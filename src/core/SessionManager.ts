@@ -72,7 +72,8 @@ import { initialConfinedStartupState, stepConfinedStartup, classifyConfinedStart
 const squash = (text: string): string => text.replace(/\s+/g, '');
 import { extractGeminiFinalAssistantBlock, meaningfulTail, meaningfulNonBlankTail } from './paneText.js';
 import { ensureClaudeFirstRunAnswered } from './ensureInteractiveReady.js';
-import { PROJECT_TRUST_SEEDERS } from '../providers/adapters/engineSessionHooks.js';
+import { PROJECT_TRUST_SEEDERS, ENGINE_PRETOOL_GUARDS, type EnginePretoolGuard, type EngineGuardContext } from '../providers/adapters/engineSessionHooks.js';
+import { engineGuardMachineId, isEngineGuardHooksRefusedError, resolveGuardNodePath } from './engineGuardHooks.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 import type { DegradedTmuxGuard } from '../monitoring/DegradedTmuxGuard.js';
 
@@ -949,6 +950,13 @@ export function isExecTimeout(err: unknown): boolean {
 /** Generic tier words agy resolves to its own default (never a model pin to check for withdrawal).
  *  A closed-set whole-value check on a configured model id, not a reading of anyone's text. */
 const AGY_TIER_WORDS: ReadonlySet<string> = new Set(['fast', 'balanced', 'capable', 'haiku', 'sonnet', 'opus']);
+
+/** This process's environment as a map (what a tmux server started now would inherit). */
+function processEnvMap(): Map<string, string> {
+  const env = new Map<string, string>();
+  for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string') env.set(k, v);
+  return env;
+}
 
 export class SessionManager extends EventEmitter {
   private pendingHeadlessSpawns = 0;
@@ -2284,6 +2292,26 @@ rm()  { "${shimRunner}" rm  "$@"; }
   /** Identity lookup after a new-session timeout, same 5 s as other tmux calls. */
   static NEW_SESSION_LOOKUP_TIMEOUT_MS = 5_000;
 
+  /**
+   * The tmux server's global environment (one read per launch): a session inherits it, so the
+   * Gemini launch check reads a variable from the launch's -e values, then here, then the default.
+   * Null when it cannot be read (the check then falls back to the defaults).
+   */
+  private tmuxGlobalEnvironment(): Map<string, string> | null {
+    try {
+      const out = withSyncOp(() => execFileSync(this.config.tmuxPath, ['show-environment', '-g'], { encoding: 'utf-8', timeout: 5000 }));
+      const env = new Map<string, string>();
+      for (const line of String(out).split('\n')) {
+        const eq = line.indexOf('=');
+        if (eq > 0 && !line.startsWith('-')) env.set(line.slice(0, eq), line.slice(eq + 1));
+      }
+      return env;
+    } catch {
+      // @silent-fallback-ok — no tmux server yet (or unreadable): the launch check uses the defaults.
+      return null;
+    }
+  }
+
   private telemetryIdentityEnvFlags(topicId?: number | 'platform' | null): string[] {
     const flags: string[] = [];
     const machineId = this.telemetryMachineId();
@@ -2598,6 +2626,75 @@ rm()  { "${shimRunner}" rm  "$@"; }
         reason: `Why: ${err instanceof Error ? err.message : String(err)}`,
         impact: 'Threadline and browser tools are missing in that Antigravity session until the next spawn rewrites the file',
       });
+    }
+  }
+
+  /** The engine pre-tool guard context for this agent on this machine (spec engine-guard-hooks-agy-gemini). */
+  private engineGuardCtx(): EngineGuardContext {
+    return { agentHome: this.config.projectDir, agentId: this.config.projectName, machineId: engineGuardMachineId(this.telemetryMachineId(), this.config.projectDir) };
+  }
+
+  /** Listener told about each guarded spawn (engine, version) — the adapter-log reader and the version canary. */
+  private engineGuardSpawnListener: ((e: { framework: string; label: string; version: string; provenVersions: readonly string[] }) => void) | null = null;
+
+  setEngineGuardSpawnListener(fn: ((e: { framework: string; label: string; version: string; provenVersions: readonly string[] }) => void) | null): void {
+    this.engineGuardSpawnListener = fn;
+  }
+
+  private noteEngineGuardSpawn(framework: string, guard: EnginePretoolGuard, version: string): void {
+    try {
+      this.engineGuardSpawnListener?.({ framework, label: guard.label, version, provenVersions: guard.provenVersions });
+    } catch (err) {
+      // @silent-fallback-ok — the listener is a signal path; the spawn is unaffected.
+      console.warn(`[SessionManager] engine guard spawn listener failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * A spawn refused because the engine's pre-tool guard hook could not be made to run: reported as
+   * a degradation to the agent (which records it as a blocker), never to the owner's attention path.
+   */
+  private reportEngineGuardRefusal(label: string, err: unknown): void {
+    const detail = isEngineGuardHooksRefusedError(err) ? err.detail : (err instanceof Error ? err.message : String(err));
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.engineGuardHooks',
+      primary: `Start ${label} sessions with Instar's two pre-tool guards installed`,
+      fallback: `The ${label} spawn was refused (a session without the guards is not started)`,
+      reason: `Why: ${detail}`,
+      impact: `${label} sessions and jobs on this machine stay refused until this is fixed; other engines are unaffected`,
+    });
+  }
+
+  /**
+   * Write the pre-tool guard hook into an engine's account work home before a spawn
+   * (engine-guard-hooks-agy-gemini §2.3), through the per-engine table. A refusal releases the
+   * engine's quota reservation first (as the not-signed-in refusals do), is reported, and is
+   * rethrown so the spawn fails with the named cause. An interactive spawn passes its conversation
+   * target, which is told the refusal once in plain words (as the Gemini launch check does).
+   */
+  private ensureEngineWorkHomeHooks(framework: string, workHome: string, releaseReservation: () => void, noticeTarget?: AgyConversationTarget): void {
+    const guard = ENGINE_PRETOOL_GUARDS[framework as keyof typeof ENGINE_PRETOOL_GUARDS];
+    if (!guard?.prepareWorkHome) return;
+    try {
+      const r = guard.prepareWorkHome(workHome, { ...this.engineGuardCtx(), nodePath: resolveGuardNodePath() });
+      if (r.state === 'written') console.log(`[SessionManager] ${guard.label} work home ${workHome}: pre-tool guard hook written`);
+      if (r.removedForeign.length) {
+        DegradationReporter.getInstance().report({
+          feature: 'SessionManager.engineGuardHooks.foreignHook',
+          primary: `Keep only Instar's pre-tool guard hook in the ${guard.label} work home`,
+          fallback: 'Removed the hook(s) Instar did not write',
+          reason: `Why: ${workHome} held hook(s) Instar did not write: ${r.removedForeign.join(', ')}`,
+          impact: 'Nothing for the session; recorded so the removal is visible',
+        });
+      }
+      if (r.recordError) console.warn(`[SessionManager] engine guard rollback record not written: ${r.recordError}`);
+    } catch (err) {
+      try { releaseReservation(); } catch { /* @silent-fallback-ok — the refusal below stands either way */ }
+      this.reportEngineGuardRefusal(guard.label, err);
+      if (noticeTarget && isEngineGuardHooksRefusedError(err)) {
+        this.sendAgyNotice(noticeTarget, err.plainReason, `engine-guard-refused:${framework}:${err.detail}`);
+      }
+      throw err;
     }
   }
 
@@ -6025,6 +6122,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
       throw err;
     }
     if (agyJobHome) this.ensureAgyWorkHomeMcp(agyJobHome);
+    // engine-guard-hooks-agy-gemini §2.3: the work home's pre-tool guard hook, written (and verified)
+    // before the job starts; a refusal releases the quota reservation and fails the job by name.
+    if (agyJobHome) {
+      this.ensureEngineWorkHomeHooks(headlessFramework, agyJobHome, () => {
+        if (agyPlacement?.kind === 'antigravity' && agyPlacement.accountId && agyPlacement.reservationId) {
+          antigravityQuotaGate().release(agyPlacement.accountId, agyPlacement.reservationId, Date.now());
+        }
+      });
+    }
     const agyJobLogFile = agyJobHome ? this.agyJobRunLog(agyJobHome, options.name) : undefined;
     // Precision (round 10): the job's 0600 prompt file lives under the slot's 0700
     // job-scratch folder; dirs of runs that are no longer live (SIGKILL, crash, a spawn
@@ -6293,6 +6399,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
     }
     assertBrowserMcpProfilesSafe(resolvedCwd, headlessFramework, this.originConfigHome(headlessFramework, headlessSpec.envOverrides), this.config.projectDir);
+    // engine-guard-hooks-agy-gemini §2.7: the engine version reaches the work-home hook (it only
+    // attributes the adapter's log lines and drives the canary signal; it allows or blocks nothing).
+    {
+      const jobGuard = agyJobHome ? ENGINE_PRETOOL_GUARDS[headlessFramework] : undefined;
+      if (jobGuard?.prepareWorkHome) {
+        const version = jobGuard.engineVersion({ agentId: this.config.projectName, binaryPath: headlessBinaryPath });
+        headlessSpec.envOverrides[jobGuard.versionEnvName] = version;
+        this.noteEngineGuardSpawn(headlessFramework, jobGuard, version);
+      }
+    }
     const frameworkEnvFlags: string[] = [];
     for (const [k, v] of Object.entries(headlessSpec.envOverrides)) {
       frameworkEnvFlags.push('-e', `${k}=${v}`);
@@ -10160,6 +10276,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
         throw err;
       }
       this.ensureAgyWorkHomeMcp(agyHome);
+      // engine-guard-hooks-agy-gemini §2.3: the work home's pre-tool guard hook, written and verified
+      // before the session starts; a refusal releases the quota reservation and refuses the spawn.
+      this.ensureEngineWorkHomeHooks(framework, agyHome, () => {
+        if (agySessionPlan?.kind === 'antigravity') {
+          releaseAgySessionPlacement(antigravityQuotaGate(), agySessionPlan.accountId, agySessionPlan.reservationId, Date.now());
+        }
+      }, agyConversationTargetOf(options));
       agyTopicKeyForSpawn = agyTopicKey(agyConversationTargetOf(options));
       // D13: a move between homes copies only after the prior pane's agy exited, and only
       // between accounts of the same owner principal.
@@ -10200,6 +10323,23 @@ rm()  { "${shimRunner}" rm  "$@"; }
         panePid: null,
         pendingMove: resumePlan.movedFrom ?? null,
       }, Date.now());
+    }
+    // engine-guard-hooks-agy-gemini §2.3/§2.4 stage 1: an engine whose guard hook lives in the launch
+    // folder guards only the agent's own folders (the agent home, inside it, or a worktree of its
+    // repository). Any other folder launches in the agent home as a fresh session, told once.
+    const launchGuard = ENGINE_PRETOOL_GUARDS[framework];
+    if (launchGuard?.decideLaunchFolder) {
+      const decision = launchGuard.decideLaunchFolder({
+        agentHome: this.config.projectDir,
+        ...(options?.cwd ? { requestedCwd: options.cwd } : {}),
+        ...(options?.resumeSessionId ? { resumeSessionId: options.resumeSessionId } : {}),
+      });
+      if (decision.redirected) {
+        console.warn(`[SessionManager] ${launchGuard.label}: launch folder ${options?.cwd} is not the agent's own; launching in ${decision.cwd}`);
+        options = { ...options, cwd: decision.cwd, ...(decision.dropResume ? { resumeSessionId: undefined } : {}) };
+        if (decision.dropResume) resumeReopenFailed = true;
+        if (decision.notice) this.sendAgyNotice(agyConversationTargetOf(options), decision.notice, `engine-guard-folder:${tmuxSession}:${decision.cwd}`);
+      }
     }
     if (resumeReopenFailed && effectiveInitialMessage) {
       effectiveInitialMessage = `${RESUME_REOPEN_FAILED_NOTE}\n\n${effectiveInitialMessage}`;
@@ -10271,6 +10411,42 @@ rm()  { "${shimRunner}" rm  "$@"; }
       else if (seeded.result.reason !== 'already-recorded' && seeded.result.reason !== 'no-home') {
         console.warn(`[SessionManager] ${framework}: could not record folder trust in ${seeded.home} — ${seeded.result.reason}`);
       }
+    }
+    // engine-guard-hooks-agy-gemini §2.4 stage 2: before a no-approval launch whose guard hook lives
+    // in the launch folder, check the merged engine settings would run Instar's hook exactly, write
+    // it, and add the launch variables (applied as tmux -e values after the INSTAR_* flags, so an
+    // inherited value cannot win). A throw here refuses cleanly, before the tmux window exists.
+    if (launchGuard?.checkLaunch) {
+      const version = launchGuard.engineVersion({ agentId: this.config.projectName, binaryPath });
+      try {
+        const checked = launchGuard.checkLaunch({
+          folder: options?.cwd ?? this.config.projectDir,
+          agentHome: this.config.projectDir,
+          machineId: this.engineGuardCtx().machineId,
+          nodePath: resolveGuardNodePath(),
+          engineVersion: version,
+          launchEnv: { ...launchSpec.envOverrides },
+          // No tmux server yet: the new server will inherit this process's environment.
+          tmuxGlobalEnv: this.tmuxGlobalEnvironment() ?? processEnvMap(),
+        });
+        Object.assign(launchSpec.envOverrides, checked.envOverrides);
+        if (checked.install.trackedFileChanged) {
+          console.warn(`[SessionManager] ${launchGuard.label}: ${checked.install.path} is tracked by its repository and was changed to add the pre-tool guard hook`);
+        }
+        if (checked.install.recordError) console.warn(`[SessionManager] engine guard rollback record not written: ${checked.install.recordError}`);
+      } catch (err) {
+        this.reportEngineGuardRefusal(launchGuard.label, err);
+        if (isEngineGuardHooksRefusedError(err)) {
+          this.sendAgyNotice(agyConversationTargetOf(options), err.plainReason, `engine-guard-refused:${framework}:${err.detail}`);
+        }
+        throw err;
+      }
+      this.noteEngineGuardSpawn(framework, launchGuard, version);
+    } else if (launchGuard && agyHome) {
+      // A work-home engine: the version reaches the hook through the INSTAR_* allowlist.
+      const version = launchGuard.engineVersion({ agentId: this.config.projectName, binaryPath });
+      launchSpec.envOverrides[launchGuard.versionEnvName] = version;
+      this.noteEngineGuardSpawn(framework, launchGuard, version);
     }
     const memoryScoped = Boolean(memoryPlan?.scopeDir && memoryPlan.settingsPath);
     if (memoryScoped) {

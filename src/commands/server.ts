@@ -18898,6 +18898,16 @@ export async function startServer(options: StartOptions): Promise<void> {
       droppedOriginRegistry, leaseCoordinatorRef, updateChecker, autoUpdater, L: agyServerLate,
     });
 
+    // Engine pre-tool guards (docs/specs/engine-guard-hooks-agy-gemini.md §2.7): the adapter-log
+    // reader and the engine-version canary, started only when an engine with a guard entry is configured.
+    try {
+      const { wireEngineGuardSignals } = await import('./engineGuardWiring.js');
+      if (wireEngineGuardSignals({ config, sessionManager })) console.log(pc.dim('  Engine pre-tool guard signals: on'));
+    } catch (err) {
+      // @silent-fallback-ok (logged): the guards themselves do not depend on these signals.
+      console.warn(`[engine-guards] signals not started: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
     // InUseAccountResolver — answers "which pool account is the agent running on
     // right now" for the dashboard "in use" badge (read-only; cached probe of
     // `claude auth status`). One shared instance so the TTL cache is honored.

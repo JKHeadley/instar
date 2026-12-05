@@ -1,0 +1,236 @@
+{
+  "ts": "2026-12-04T21:59:40.521Z",
+  "slug": "engine-guard-hooks-agy-gemini",
+  "headCommit": "41df458a4960c947eb4f2da8b844fa51a3b95c25",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 18,
+  "loc": 2571,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/antigravityWiring.ts",
+      "src/commands/engineGuardWiring.ts",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/commands/setup.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/durableNode.ts",
+      "src/core/engineGuardHooks.ts",
+      "src/data/awareness/engine-pretool-guards.md",
+      "src/monitoring/EngineGuardSignals.ts",
+      "src/providers/adapters/antigravity-cli/admission.ts",
+      "src/providers/adapters/antigravity-cli/workHomeHooks.ts",
+      "src/providers/adapters/antigravity-cli/workHomeMcp.ts",
+      "src/providers/adapters/engineGuardHooksRollback.ts",
+      "src/providers/adapters/engineSessionHooks.ts",
+      "src/providers/adapters/gemini-cli/capabilities.ts",
+      "src/providers/adapters/gemini-cli/geminiGuardHooks.ts"
+    ],
+    "addedLines": 2525,
+    "deletedLines": 46
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: the writes run at spawn, boot and drift repair, each idempotent, and the signal reader only reports."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Gives Antigravity sessions and jobs and Gemini CLI interactive sessions the same two pre-tool guards Claude Code and Codex run, through one shipped Node adapter, under a converged Tier 2 spec; fail-closed at spawn, installed by init and the update path, unit, integration and e2e tested.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T21-58-54-536Z-engine-guard-hooks-agy-gemini-3beb44e2.json",
+      "hash": "b20a5f36dbf4fba32244aef11c9d3590c5c3138e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/engine-guard-hooks-agy-gemini.md",
+      "hash": "6ae608221dd08bcaeaac78500bdb3b5d6c517e33",
+      "stagedHash": "6ae608221dd08bcaeaac78500bdb3b5d6c517e33"
+    },
+    "spec": {
+      "path": "docs/specs/engine-guard-hooks-agy-gemini.md",
+      "hash": "c0e28cfe22bd7f17f514711cbade1c618ec13035",
+      "stagedHash": "c0e28cfe22bd7f17f514711cbade1c618ec13035",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/engine-guard-hooks-agy-gemini-convergence.md",
+        "stagedHash": "7f5c083da8bfc7717b290fd56e0ec628792e637e"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 833
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 550
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 204
+      },
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 470
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 587
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 316
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 1000
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/antigravityWiring.ts",
+        "added": 35,
+        "deleted": 1,
+        "baseBlob": "cd6a082b85515f7efebb274ee9403b000a522150",
+        "stagedBlob": "76bbb855b8313172a2a6c760eb2183869fd30305"
+      },
+      {
+        "path": "src/commands/engineGuardWiring.ts",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9ffdbf25f717e32b825caa651476975481b07d1f"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "1f0cc8f3e9ce6ddb8b0d80dbe41aa3f8d829b21e",
+        "stagedBlob": "e53bee414081ddedaf7acb77708dc9af974355e1"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "1954373eaa49d83601256be61083f5a96a17a13e",
+        "stagedBlob": "5fe01c43047492d31d61db0f51aae848ae5ac7ee"
+      },
+      {
+        "path": "src/commands/setup.ts",
+        "added": 5,
+        "deleted": 39,
+        "baseBlob": "a3e26a440379fc95184ea75096d4b20d04a34c94",
+        "stagedBlob": "f0dbbb68907b21669cecd03eed99711982b79f9b"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 559,
+        "deleted": 1,
+        "baseBlob": "65e11d5e43954c8927d95eb35a673c575ea9634c",
+        "stagedBlob": "36075ba3397b63df0736eedfb92a803e40b8476f"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 177,
+        "deleted": 1,
+        "baseBlob": "f70949d72b53a16dd82ebc0eab2c581b7de67576",
+        "stagedBlob": "dc7c471533bc70093919f1b9ac4ce0208c036886"
+      },
+      {
+        "path": "src/core/durableNode.ts",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e43b5c4184f28dcecd4e202ada92069dae0ad2ff"
+      },
+      {
+        "path": "src/core/engineGuardHooks.ts",
+        "added": 170,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "595423591f6ce402f25825d9d621468e16959fc6"
+      },
+      {
+        "path": "src/data/awareness/engine-pretool-guards.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "adcd099accb6fb6bfb3e9c4ff9ada59d243b1cea"
+      },
+      {
+        "path": "src/monitoring/EngineGuardSignals.ts",
+        "added": 303,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a63b0643db3b587d4e6f96a4560102da6fcdea90"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/admission.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "7c0da4e86037afd3d9b352cd2bf968103f918bf3",
+        "stagedBlob": "31762bfd641d679619769b6722fc3a8a3d810d80"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/workHomeHooks.ts",
+        "added": 242,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b6fc43e893ebff276c91b7016954d98d2ad34ea0"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/workHomeMcp.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "62ed9a02d40cfb40e8368359404ff26f7aec3b01",
+        "stagedBlob": "5a6d4d1066bead7b884b51ccde711f200069d799"
+      },
+      {
+        "path": "src/providers/adapters/engineGuardHooksRollback.ts",
+        "added": 151,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "aa9af5d0f86675d6f214ebfa15ee95699847a815"
+      },
+      {
+        "path": "src/providers/adapters/engineSessionHooks.ts",
+        "added": 88,
+        "deleted": 0,
+        "baseBlob": "9ef4a0fc48daafe3c470e5de12be8497e821d7ec",
+        "stagedBlob": "5111803153729f1553bcfb2579ced66c6bf59d9e"
+      },
+      {
+        "path": "src/providers/adapters/gemini-cli/capabilities.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "2ad12e6fe7519ce7213ad03c837ed2c82c62d5f5",
+        "stagedBlob": "a7d81abc534dfb5cedda761ca6ca8f305dc1f846"
+      },
+      {
+        "path": "src/providers/adapters/gemini-cli/geminiGuardHooks.ts",
+        "added": 674,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b93569e029687ee363bf981294d7a344e6311136"
+      }
+    ]
+  }
+}

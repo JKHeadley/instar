@@ -1,0 +1,29 @@
+{
+  "version": 3,
+  "slug": "engine-guard-hooks-agy-gemini",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T23:11:36.644Z",
+  "artifactPath": "upgrades/side-effects/engine-guard-hooks-agy-gemini.md",
+  "artifactSha256": "776977967cd2e0b92cef3af29bf0f5281efa7f1eada9f7d6dff732443717b720",
+  "specPath": "docs/specs/engine-guard-hooks-agy-gemini.md",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Follow-on to the guard change: comment tags on the adapter literal fail-closed catches in PostUpdateMigrator and the spec ladder reason, so the pre-push rule tests pass; no behaviour change, same converged Tier 2 spec.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/engine-guard-hooks-agy-gemini-convergence.md",
+      "iterations": 9,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: the writes run at spawn, boot and drift repair, each idempotent, and the signal reader only reports."
+  }
+}

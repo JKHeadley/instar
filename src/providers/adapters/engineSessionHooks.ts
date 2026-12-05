@@ -8,6 +8,11 @@
  *  - ENGINE_LOGIN_READERS — the engine's OWN structured login answer for one config home, used as
  *    evidence by the never-silent judge (§3.2, §3.6). Claude Code: `claude auth status`, with the
  *    empty-home canary (a NO counts only once the check has been shown able to say no).
+ *  - ENGINE_PRETOOL_GUARDS — the two pre-tool guards (dangerous-command guard, external-operation
+ *    gate) for engines whose hook contract differs from Claude Code's
+ *    (docs/specs/engine-guard-hooks-agy-gemini.md): Antigravity writes its hook into the account's
+ *    work home at every spawn; Gemini CLI decides the launch folder, checks the merged settings and
+ *    writes the project settings file before every interactive launch.
  *
  * An engine with no entry simply has no hook: callers skip it.
  */
@@ -17,6 +22,17 @@ import path from 'node:path';
 import type { IntelligenceFramework } from '../../core/intelligenceProviderFactory.js';
 import { ensureCodexProjectTrusted, type CodexTrustResult } from '../../core/ensureCodexProjectTrusted.js';
 import { ClaudeAuthStatusReader } from '../../core/ClaudeAuthStatus.js';
+import { recordEngineGuardWrite } from '../../core/engineGuardHooks.js';
+import { ensureAgyWorkHomeHooks, refreshAgyWorkHomesHooks } from './antigravity-cli/workHomeHooks.js';
+import { agyMachineStateDir, readAgyAcceptedBinary } from './antigravity-cli/admission.js';
+import {
+  checkGeminiLaunch,
+  decideGeminiLaunchFolder,
+  readGeminiEngineVersion,
+  type GeminiFolderDecision,
+  type GeminiLaunchCheckInput,
+  type GeminiLaunchCheckResult,
+} from './gemini-cli/geminiGuardHooks.js';
 
 export type ProjectTrustSeeder = (
   envOverrides: Record<string, string | undefined>,
@@ -85,5 +101,77 @@ export const ENGINE_LOGIN_READERS: Partial<Record<IntelligenceFramework, EngineL
       return { loggedIn: null, detail: 'signed-out answer not yet proven on this machine' };
     }
     return { loggedIn: ans.loggedIn, ...(ans.loginExpiresAt ? { detail: `login expires ${ans.loginExpiresAt}` } : {}) };
+  },
+};
+
+// ── pre-tool guards for engines whose hook contract differs from Claude's ───────────────────
+
+export interface EngineGuardContext {
+  /** The agent's own project folder (the `.instar` parent). */
+  agentHome: string;
+  /** The agent id (projectName). */
+  agentId: string;
+  machineId: string;
+}
+
+export interface EnginePretoolGuard {
+  /** Plain engine name for notices and degradation reports. */
+  label: string;
+  /** The launch variable that carries the engine version to the adapter's log. */
+  versionEnvName: string;
+  /**
+   * Engine versions on which the live proof (spec §4.2) showed the hook loads and fires under the
+   * no-approval launch. Any other version raises one "not yet proven" signal (the canary, §2.7);
+   * nothing is blocked by it. Filled from the recorded live proof.
+   */
+  provenVersions: readonly string[];
+  engineVersion(input: { agentId: string; binaryPath?: string | null }): string;
+  /** Write the hook into an account work home at spawn; throws EngineGuardHooksRefusedError. */
+  prepareWorkHome?(workHome: string, ctx: EngineGuardContext & { nodePath: string | null }): { state: 'unchanged' | 'written'; removedForeign: string[]; recordError?: string };
+  /** Boot / drift-repair refresh of every listed work home; never throws. */
+  refreshWorkHomes?(workHomes: readonly string[], ctx: EngineGuardContext & { nodePath: string | null }): Array<{ home: string; state: string; removedForeign?: string[]; detail?: string }>;
+  /** Stage 1 of the launch check (before the browser-profile check): which folder to launch in. */
+  decideLaunchFolder?(input: { agentHome: string; requestedCwd?: string; resumeSessionId?: string }): GeminiFolderDecision;
+  /** Stage 2 (where the trust seeders run, before the tmux window): check, write, and the launch variables. */
+  checkLaunch?(input: Omit<GeminiLaunchCheckInput, 'redactionExemptsGeminiCliPrefix'>): GeminiLaunchCheckResult;
+}
+
+/**
+ * Gemini versions whose installed source shows environment redaction never removing a
+ * `GEMINI_CLI_` name (`shouldRedactEnvironmentVariable` returns early for that prefix; read from
+ * the installed 0.72.0 package). On any other version the launch check treats redaction settings
+ * as able to remove a launch variable.
+ */
+export const GEMINI_REDACTION_PREFIX_EXEMPT_VERSIONS: readonly string[] = Object.freeze(['0.72.0']);
+
+export const ENGINE_PRETOOL_GUARDS: Partial<Record<IntelligenceFramework, EnginePretoolGuard>> = {
+  'antigravity-cli': {
+    label: 'Antigravity',
+    versionEnvName: 'INSTAR_ENGINE_VERSION',
+    provenVersions: Object.freeze([]),
+    engineVersion: ({ agentId }) => readAgyAcceptedBinary(agyMachineStateDir(agentId))?.version ?? 'unknown',
+    prepareWorkHome: (workHome, ctx) => {
+      const r = ensureAgyWorkHomeHooks(workHome, { nodePath: ctx.nodePath, agentHome: ctx.agentHome });
+      const rec = recordEngineGuardWrite(ctx.agentHome, ctx.machineId, { kind: 'agy-work-home', path: workHome });
+      return { state: r.state, removedForeign: r.removedForeign, ...(rec.error ? { recordError: rec.error } : {}) };
+    },
+    refreshWorkHomes: (workHomes, ctx) => {
+      const out = refreshAgyWorkHomesHooks({ workHomes, agentHome: ctx.agentHome, nodePath: ctx.nodePath });
+      for (const r of out) {
+        if (r.state === 'written' || r.state === 'unchanged') recordEngineGuardWrite(ctx.agentHome, ctx.machineId, { kind: 'agy-work-home', path: r.home });
+      }
+      return out;
+    },
+  },
+  'gemini-cli': {
+    label: 'Gemini CLI',
+    versionEnvName: 'GEMINI_CLI_INSTAR_ENGINE_VERSION',
+    provenVersions: Object.freeze([]),
+    engineVersion: ({ binaryPath }) => readGeminiEngineVersion(binaryPath),
+    decideLaunchFolder: (input) => decideGeminiLaunchFolder(input),
+    checkLaunch: (input) => checkGeminiLaunch({
+      ...input,
+      redactionExemptsGeminiCliPrefix: GEMINI_REDACTION_PREFIX_EXEMPT_VERSIONS.includes(input.engineVersion),
+    }),
   },
 };
