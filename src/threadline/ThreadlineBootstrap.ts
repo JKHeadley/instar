@@ -505,15 +505,22 @@ export async function bootstrapThreadline(
   // Always create trust manager when relay is enabled — needed for processing
   // inbox entries even when the daemon handles the relay connection.
   if (relayEnabled) {
-    trustManager = new AgentTrustManager({
-      stateDir: config.stateDir,
-      // A first contact is not a grant: while the unknown-sender check is
-      // enforcing, a new fingerprint profile starts `untrusted`.
-      newFingerprintProfileLevel: () => newFingerprintProfileLevel(relayUnknownSenderTrustMode()),
-      onFingerprintProfileCreated: (level) => {
-        if (level === 'untrusted') relayUnknownSenderTrustCounters.profilesCreatedUntrusted++;
-      },
-    });
+    try {
+      trustManager = new AgentTrustManager({
+        stateDir: config.stateDir,
+        // A first contact is not a grant: while the unknown-sender check is
+        // enforcing, a new fingerprint profile starts `untrusted`.
+        newFingerprintProfileLevel: () => newFingerprintProfileLevel(relayUnknownSenderTrustMode()),
+        onFingerprintProfileCreated: (level) => {
+          if (level === 'untrusted') relayUnknownSenderTrustCounters.profilesCreatedUntrusted++;
+        },
+      });
+    } catch (error) {
+      // Failed initialization never returns shutdown(), so release discovery's
+      // heartbeat here rather than leaving a partially started agent probing peers.
+      stopHeartbeat();
+      throw error;
+    }
   }
 
   if (relayEnabled) {
