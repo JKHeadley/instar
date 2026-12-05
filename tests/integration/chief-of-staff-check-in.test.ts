@@ -33,7 +33,7 @@ function keypair() {
 }
 const ctxV = () => ({ countDroppedField: () => {}, countJailReject: () => {} });
 
-function app(opts: { loop: boolean; progress?: boolean; anchor?: boolean; preview?: boolean; incomplete?: boolean }) {
+function app(opts: { loop: boolean; progress?: boolean; anchor?: boolean; preview?: boolean; incomplete?: boolean; dashboardUnavailable?: boolean }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cos-checkin-')); dirs.push(dir);
   const keys = keypair();
   const tracker = new InitiativeTracker(dir);
@@ -43,6 +43,10 @@ function app(opts: { loop: boolean; progress?: boolean; anchor?: boolean; previe
     journal: {
       emit: (recordKey, build) => { const hlc: HlcTimestamp = { physical: ++clock, logical: 0, node: 'm1' }; const data = build(hlc, 'm1'); if (!data) return { outcome: 'dropped' }; const v = chiefOfStaffRecordStoreSchema.validate(data, ctxV()); if (!v) return { outcome: 'dropped:schema' }; entries.push({ data: { ...v, recordKey, hlc, op: 'put', origin: 'm1' }, origin: 'm1' }); return { outcome: 'emitted', seq: ++seq }; },
       loadUnion: () => entries.slice(),
+      readDashboard: async () => {
+        if (opts.dashboardUnavailable) throw new Error('test dashboard worker unavailable');
+        return { complete: opts.incomplete ? null : entries.slice(), recent: entries.slice() };
+      },
       loadUnionCompleteReadOnly: () => opts.incomplete ? null : entries.slice(),
     },
     verifyRenewal: (r) => verify(`cos-renewal:${r.renewedAt}:${r.renewedVia}:${r.principal}:${r.machine}`, String(r.machineSignature), keys.pub),
@@ -91,6 +95,12 @@ describe('POST /chief-of-staff/check-in', () => {
     expect((await request(a).post('/chief-of-staff/check-in').set(auth).send({ pin: '424242' })).status).toBe(503);
     expect((await request(a).get('/chief-of-staff').set(auth)).status).toBe(503);
   });
+  it('distinguishes an unavailable journal from a disabled Chief of Staff', async () => {
+    const { a } = app({ loop: true, dashboardUnavailable: true });
+    const answer = await request(a).get('/chief-of-staff').set(auth).expect(503);
+    expect(answer.body.reason).toBe('chief-of-staff-read-unavailable');
+  });
+
   it('a missing or wrong PIN renews nothing; the right PIN writes a signed renewal and the lease reads live with the conversation key', async () => {
     const { a, entries } = app({ loop: true });
     const before = await request(a).get('/chief-of-staff').set(auth);

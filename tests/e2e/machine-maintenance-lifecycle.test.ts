@@ -72,6 +72,13 @@ describe('machine maintenance lifecycle', () => {
     expect(res.body.nextWindow.restartAt).toBeGreaterThan(res.body.nextWindow.start);
   });
 
+  it('routes enrolment offers to the owner even without a lifeline topic', () => {
+    const src = fs.readFileSync(path.resolve('src/commands/server.ts'), 'utf-8');
+    const enrolment = src.slice(src.indexOf('const controller = new ec.EnrolmentController('), src.indexOf('ec.setActiveEnrolmentController(controller)'));
+    expect(enrolment).toContain('const topic = _cosTopicId() ?? tg.getLifelineTopicId();');
+    expect(enrolment).toContain('tg.sendOfferList(topic, text, buttons)');
+  });
+
   it('operator controls are alive on the production wiring: routes answer (PIN-gated), a skip shows in the status', async () => {
     const store = new HostMaintenanceStore({ dir: path.join(dir, 'host') });
     const wired = new DrainRehearsal({ ...(rehearsal as unknown as { deps: ConstructorParameters<typeof DrainRehearsal>[0] }).deps, store, controls: () => store.readControls() });

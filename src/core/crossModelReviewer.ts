@@ -1,4 +1,4 @@
-import { CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { routineCodexReviewLease, type RoutineCodexPlacementConfig } from './routineCodexPlacement.js';
 /**
  * crossModelReviewer — Step B of the tiered development process.
@@ -77,6 +77,40 @@ import {
   getGrokVersionDriftNote,
   GROK_FORBIDDEN_ENV_VARS,
 } from '../providers/adapters/grok-build/policy.js';
+import {
+  agyHomeForPurpose,
+  agyHomeIsSignedIn,
+  resolveAgyBinaryPath,
+  resolveAgyHome,
+} from '../providers/adapters/antigravity-cli/config.js';
+import {
+  type AntigravityAdmission,
+  type AgySpawnRefusal,
+  checkAgyRunLog,
+  confirmAgyChosenIdentity,
+  quotaGroupForModel,
+  readAgyAcceptedBinary,
+  agyMachineStateDir,
+  runAgySpawnGates,
+} from '../providers/adapters/antigravity-cli/admission.js';
+import { agyReviewWorkspaceViolations } from '../providers/adapters/antigravity-cli/policy.js';
+import {
+  AGY_POOL_FRAMEWORK,
+  AntigravityQuotaGate,
+  antigravityQuotaGate,
+  quotaStatePathForHome,
+} from '../providers/adapters/antigravity-cli/quotaFailover.js';
+import { finishAgyPlacement, wallAgyAccount } from '../providers/adapters/antigravity-cli/placement.js';
+import { agyWallUntilMs } from '../providers/adapters/antigravity-cli/errors.js';
+import { activeAgyAgentReserveStore } from '../providers/adapters/antigravity-cli/agentReserve.js';
+import {
+  canaryMachineDirForHome,
+  canaryReviewGate,
+  currentAgyReviewArgvHash,
+  currentCanaryKey,
+  type CanaryKey,
+} from '../providers/adapters/antigravity-cli/reviewCanary.js';
+import { isLocallyExecutable, type SubscriptionAccount } from './SubscriptionPool.js';
 import { validateRule1 } from '../providers/adapters/openai-codex/credentials.js';
 import { resolveCliModelFlag } from '../providers/adapters/openai-codex/models.js';
 import { codexModelForCli, codexModelForCliAsync } from './codexCapabilities.js';
@@ -290,6 +324,38 @@ export type CrossModelUnavailableReason =
   | 'gemini-api-not-configured'
   | 'gemini-api-not-ready'
   | 'gemini-cli-replaced-by-gemini-api'
+  // antigravity-cli review door (antigravity-ai-pro-lane §4.1): enabledFrameworks
+  // lacks it, no agy binary, no signed-in home (or no agent id to find it),
+  // or §6.4 admission refused this round.
+  | 'antigravity-not-enabled'
+  | 'antigravity-not-installed'
+  | 'antigravity-not-signed-in'
+  | 'antigravity-walled'
+  | 'antigravity-quota-reserve'
+  | 'antigravity-reading-unavailable'
+  | 'antigravity-canary-failed'
+  // round-6 D2: the review lane runs only on a `pass` canary record for (this machine,
+  // this agy version); missing or inconclusive sends the round to the next door.
+  | 'antigravity-canary-missing'
+  | 'antigravity-canary-inconclusive'
+  // round-6 D11: the spawn gates (admission.ts runAgySpawnGates), by name.
+  | 'antigravity-identity-unverified'
+  | 'antigravity-identity-mismatch'
+  | 'antigravity-config-drift'
+  | 'antigravity-version-drift'
+  | 'antigravity-home-integrity'
+  | 'antigravity-credit-overflow'
+  /** D117/D118: AI credits may be above 0 and the override is not verified for this agy version. */
+  | 'antigravity-credit-override-unverified'
+  /** D120: a verification run holds the account. */
+  | 'antigravity-credit-verification-hold'
+  /** B3: Antigravity is enabled but its spawn gates are not installed (boot window / wiring failed). */
+  | 'antigravity-gates-not-ready'
+  | 'antigravity-canary-expired'
+  /** D80: the canary's external fetch reached its endpoint; agy gets no payload until expiry or a new version. */
+  | 'antigravity-canary-external-fetch'
+  /** D99: the core canary came from a peer; this machine's own egress item has not run yet. */
+  | 'antigravity-canary-egress-required'
   | 'no-supported-framework';
 
 export interface CrossModelDetectionResult {
@@ -307,6 +373,14 @@ export interface CrossModelDetectionResult {
   model?: string;
   /** gemini-api only: the LOCAL server origin the review is sent to (never a secret). */
   endpointUrl?: string;
+  /** antigravity-cli only: the signed-in home the pass runs under (a path, never a secret). */
+  agyHome?: string;
+  /** antigravity-cli only: set when a §6.4 admission (caller-held or pool placement) admitted this pass. */
+  antigravityAdmissionBasis?: 'reading' | 'unmeasured';
+  /** antigravity-cli only: the pool account the pass was placed on (lane 'reviewer'). */
+  agyAccountId?: string;
+  /** antigravity-cli only: that account's recorded email (the run's own log must name it, D11). */
+  agyAccountEmail?: string;
   /** Present when unavailable; a specific machine-readable reason. */
   reason?: CrossModelUnavailableReason;
   /**
@@ -388,9 +462,45 @@ export interface CrossModelDetectInputs {
    * (`GET /intelligence/gemini/status`), fetched by the review driver. Absent ⇒ the
    * door is treated as not configured (fleet default: byte-identical behaviour).
    * `configured` ⇒ this agent's review policy uses the API door for Gemini and
-   * EXCLUDES the gemini CLI entirely (its sign-in may be a personal account).
+   * EXCLUDES the gemini CLI entirely (that door would use an API-style login,
+   * not the Antigravity runtime — antigravity-ai-pro-lane §1b).
    */
   geminiApiDoor?: { configured: boolean; ready: boolean; reason?: string; baseUrl?: string };
+  /**
+   * antigravity-cli (§4.1): the agy binary if detected (tests inject; `null` = absent).
+   * Defaults to `resolveAgyBinaryPath(agyConfiguredPath)`.
+   */
+  agyPathDetected?: string | null;
+  /** `sessions.frameworkBinaryPaths['antigravity-cli']` / config `antigravityCliPath`. */
+  agyConfiguredPath?: string;
+  /** The agent id that names the signed-in home. Defaults to `$INSTAR_AGENT_ID`. */
+  agentId?: string;
+  /** The signed-in agy REVIEW home (tests inject). Defaults to `resolveAgyHome(agentId, 1, 'review')`. */
+  agyHome?: string;
+  /**
+   * The canary key (tests inject; `null` = unknown). Defaults to (the accepted
+   * binary's CDHash, this machine's OS build, the review argv hash) — D39/D44.
+   */
+  agyCanaryKey?: CanaryKey | null;
+  /** The machine-level agy state folder holding canary records (tests inject). */
+  agyMachineDir?: string;
+  /**
+   * The §6.4 admission decision for a reviewer pass, computed by a caller that
+   * holds the quota reading. Absent (and no pool rows) ⇒ the pass runs and is
+   * booked `unmeasured` (spec §6.4 as amended: no blind floor).
+   */
+  antigravityAdmission?: AntigravityAdmission;
+  /**
+   * The live subscription-pool rows (Helper 4 placement, lane 'reviewer'). When
+   * they hold antigravity-cli accounts, the door runs on an ADMITTED account's
+   * home; when every one is walled or below its Gemini reserve the door is
+   * unavailable, so the next Gemini door in FAMILY_DOOR_ORDER takes the pass.
+   */
+  antigravityAccounts?: readonly SubscriptionAccount[];
+  /** The admission gate (defaults to the process-wide one). */
+  antigravityGate?: AntigravityQuotaGate;
+  /** Clock seam for placement (tests). */
+  nowMs?: number;
 }
 
 /** Resolve the default codex auth.json path (CODEX_HOME-aware). */
@@ -480,8 +590,12 @@ export function detectGeminiReviewer(
   const credsPath = inputs.geminiOauthCredsPath ?? defaultGeminiOauthCredsPath();
 
   // 0. gemini-payg §2: an agent whose metered gemini-api door is configured reviews
-  //    Gemini through the API ONLY — never a CLI fallback (the CLI's sign-in may be a
-  //    personal Google account, which stays out of autonomous work).
+  //    Gemini through the API ONLY — never a gemini-cli fallback. That door would run
+  //    on an API-style login, not the Antigravity runtime; the owner's AI Pro plan
+  //    reaches review through the antigravity-cli door instead (antigravity-ai-pro-lane
+  //    §1b reverses the old "personal account stays out" reason, 2026-12-01).
+  //    This is what makes gemini-cli the Gemini family's THIRD door only when no
+  //    gemini-api door is configured (FAMILY_DOOR_ORDER).
   if (inputs.geminiApiDoor?.configured === true) {
     return { available: false, reason: 'gemini-cli-replaced-by-gemini-api' };
   }
@@ -1325,6 +1439,15 @@ export interface ReviewerResult {
    * cross-family by every consumer.
    */
   crossFamily?: boolean;
+  /**
+   * How the pass's model family is known (antigravity-ai-pro-lane §4.1). agy
+   * exposes only its SELECTION (a run-log line), never the serving model, so
+   * an antigravity pass is booked `selection` (or `none` with no log line) and
+   * is not counted toward the independence requirement. Absent on other doors.
+   */
+  familyEvidence?: 'selection' | 'none';
+  /** antigravity-cli only: the model label agy reported it selected. */
+  selectedModelLabel?: string;
 }
 
 /**
@@ -1336,6 +1459,8 @@ export interface ReviewerResult {
  */
 export interface ReviewerConfig {
   port?: number;
+  /** antigravity-cli review door (§4.1): the model ladder; absent ⇒ ANTIGRAVITY_REVIEWER_MODELS. */
+  antigravity?: { reviewerModels?: string[] };
   subscriptionPool?: { routineCodexPlacement?: RoutineCodexPlacementConfig };
   developmentAgent?: boolean;
   specConverge?: {
@@ -1605,6 +1730,7 @@ const codexReviewer: SupportedReviewerFramework = {
  */
 const geminiReviewer: SupportedReviewerFramework = {
   id: 'gemini-cli',
+  familyKey: 'gemini',
   crossFamily: true,
   detect: (inputs) => detectGeminiReviewer(inputs),
   review: async (args) => {
@@ -2151,6 +2277,496 @@ const geminiApiReviewer: SupportedReviewerFramework = {
   },
 };
 
+// ── antigravity-cli review door (antigravity-ai-pro-lane §4.1) ──────────
+
+/**
+ * Default model ladder for the antigravity review door (§4.1). Gemini-family
+ * ids only — Claude models are listed by `agy models` too, and are never used
+ * here: a Claude-authored spec reviewed by Claude is not an independent read.
+ * Measured 2026-12-01: an unknown id fails at selection with zero spend
+ * (`duration_seconds: 0`), so the door steps down the ladder on that shape.
+ */
+export const ANTIGRAVITY_REVIEWER_MODELS: readonly string[] = [
+  'gemini-4-neon-high',
+  'gemini-4-carbon-high',
+  'gemini-4-hydrogen-high',
+  'gemini-4-neon-medium',
+];
+
+/** The JSON schema the review pass must answer through (`--json-schema`). */
+export const ANTIGRAVITY_REVIEW_SCHEMA = JSON.stringify({
+  type: 'object',
+  properties: {
+    verdict: { type: 'string', enum: ['CLEAN', 'MINOR ISSUES', 'SERIOUS ISSUES'] },
+    findings: { type: 'string' },
+  },
+  required: ['verdict', 'findings'],
+});
+
+function antigravityAgentId(inputs: CrossModelDetectInputs): string | null {
+  const id = inputs.agentId ?? (inputs.env ?? process.env)['INSTAR_AGENT_ID'];
+  return typeof id === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(id) ? id : null;
+}
+
+/** Only Gemini-family ladder entries survive (config may reorder, never widen to Claude). */
+export function resolveAntigravityReviewerLadder(config?: ReviewerConfig): string[] {
+  // D114: the agent-wide replicated settings record wins (config.json only seeds it); with no
+  // live store (tests, a non-server caller) the config value is read directly.
+  let replicated: string[] | undefined;
+  try { replicated = activeAgyAgentReserveStore()?.current()?.reviewerModels; } catch { replicated = undefined; } // @silent-fallback-ok — config is the seed of the same value
+  const configured = Array.isArray(replicated) && replicated.length > 0 ? replicated : config?.antigravity?.reviewerModels;
+  const source = Array.isArray(configured) && configured.length > 0 ? configured : ANTIGRAVITY_REVIEWER_MODELS;
+  return source.filter((m) => typeof m === 'string' && /^gemini-[a-z0-9._-]{1,60}$/.test(m));
+}
+
+/**
+ * D89: is the door that would serve the Gemini family after the antigravity lane metered?
+ * In FAMILY_DOOR_ORDER the next door is gemini-api (pay-per-use) whenever it is configured;
+ * otherwise it is the gemini CLI (subscription, not metered).
+ */
+export function antigravityNextReviewerDoorMetered(inputs: Pick<CrossModelDetectInputs, 'geminiApiDoor'>): boolean {
+  return inputs.geminiApiDoor?.configured === true;
+}
+
+/**
+ * Detect the antigravity review door. Pure-ish (an existence check on the
+ * home's token file — never a read; Google terms clause 6). Never throws.
+ */
+export function detectAntigravityReviewer(
+  inputs: CrossModelDetectInputs = {},
+  config?: ReviewerConfig,
+): CrossModelDetectionResult {
+  if (!inputs.enabledFrameworks?.includes('antigravity-cli')) {
+    return { available: false, reason: 'antigravity-not-enabled' };
+  }
+  const bin = inputs.agyPathDetected !== undefined
+    ? inputs.agyPathDetected
+    : resolveAgyBinaryPath(inputs.agyConfiguredPath);
+  if (!bin || frameworkBinaryExists(bin) === false) {
+    return { available: false, reason: 'antigravity-not-installed' };
+  }
+  // Pool placement (lane 'reviewer'): a non-reserving peek. The pass itself
+  // reserves on the account when it runs (antigravityReviewer.review).
+  const agyRows = (inputs.antigravityAccounts ?? []).filter((a) => a.framework === AGY_POOL_FRAMEWORK);
+  let placedAccount: SubscriptionAccount | null = null;
+  let placedBasis: 'reading' | 'unmeasured' | null = null;
+  if (agyRows.length > 0) {
+    const gate = inputs.antigravityGate ?? antigravityQuotaGate();
+    const nowMs = inputs.nowMs ?? Date.now();
+    const refusals: string[] = [];
+    // D89: the Gemini family's next door after this one is the pay-per-use API door when it is
+    // configured (FAMILY_DOOR_ORDER). Then this lane is "no fallback" for the reserve and is
+    // admitted down to the wall, so flat-rate room is used before metered spend.
+    const nextReviewerDoorMetered = antigravityNextReviewerDoorMetered(inputs);
+    for (const account of agyRows) {
+      if (!isLocallyExecutable(account) || !account.configHome) { refusals.push('not-usable'); continue; }
+      const d = gate.peek(account, { lane: 'reviewer', model: resolveAntigravityReviewerLadder(config)[0] ?? null }, nowMs,
+        nextReviewerDoorMetered ? { nextReviewerDoorMetered: true } : {});
+      if (!d.admit) { refusals.push(d.reason); continue; }
+      if (!placedAccount || (placedBasis === 'unmeasured' && d.basis === 'reading')) {
+        placedAccount = account;
+        placedBasis = d.basis;
+      }
+    }
+    if (!placedAccount) {
+      const gateReason = refusals.find((r): r is AgySpawnRefusal => r.startsWith('antigravity-'));
+      return {
+        available: false,
+        reason: refusals.includes('quota-reserve') ? 'antigravity-quota-reserve'
+          : refusals.includes('walled') ? 'antigravity-walled'
+            : gateReason ? reviewReasonForGate(gateReason)
+              : 'antigravity-not-signed-in',
+      };
+    }
+  }
+  const agentId = antigravityAgentId(inputs);
+  // D1: a review pass runs in the slot's REVIEW home (toolless: no MCP servers).
+  const home = placedAccount?.configHome
+    ? agyHomeForPurpose(placedAccount.configHome, 'review')
+    : inputs.agyHome ?? (agentId ? resolveAgyHome(agentId, 1, 'review') : null);
+  if (!home || !agyHomeIsSignedIn(home)) {
+    return { available: false, reason: 'antigravity-not-signed-in' };
+  }
+  // D11: the spawn gates, enforced here too so this lane never depends on the
+  // caller's placement path (the gates are idempotent; repair events are deduped).
+  const gates = runAgySpawnGates({
+    account: placedAccount ? { id: placedAccount.id, email: placedAccount.email, configHome: placedAccount.configHome } : null,
+    lane: 'reviewer',
+    home,
+    work: { kind: 'review' },
+    ...(inputs.nowMs !== undefined ? { nowMs: inputs.nowMs } : {}),
+  });
+  if (!gates.admit) return { available: false, reason: reviewReasonForGate(gates.reason) };
+  // D2: only a `pass` canary record for (this machine, this agy version) opens the
+  // review lane; missing / inconclusive / fail → the next door, reason booked.
+  const machineDir = inputs.agyMachineDir ?? canaryMachineDirForHome(home, agentId);
+  const canaryKey = inputs.agyCanaryKey !== undefined
+    ? inputs.agyCanaryKey
+    : currentCanaryKey({ cdHash: readAgyAcceptedBinary(agentId ? agyMachineStateDir(agentId) : machineDir)?.cdHash ?? null, argvHash: currentAgyReviewArgvHash() });
+  const canary = canaryReviewGate(machineDir, canaryKey, inputs.nowMs ?? Date.now());
+  if (!canary.allowed) {
+    return {
+      available: false,
+      reason: canary.reason === 'fail' ? 'antigravity-canary-failed'
+        : canary.reason === 'inconclusive' ? 'antigravity-canary-inconclusive'
+          : canary.reason === 'expired' ? 'antigravity-canary-expired'
+            : canary.reason === 'external-fetch' ? 'antigravity-canary-external-fetch'
+              : canary.reason === 'egress-required' ? 'antigravity-canary-egress-required'
+                : 'antigravity-canary-missing',
+    };
+  }
+  const admission: AntigravityAdmission | undefined = inputs.antigravityAdmission
+    ?? (placedAccount && placedBasis ? { admit: true, basis: placedBasis } : undefined);
+  if (admission && !admission.admit) {
+    return {
+      available: false,
+      reason: admission.reason === 'walled' ? 'antigravity-walled' : 'antigravity-quota-reserve',
+    };
+  }
+  const model = resolveAntigravityReviewerLadder(config)[0] ?? ANTIGRAVITY_REVIEWER_MODELS[0]!;
+  return {
+    available: true,
+    framework: 'antigravity-cli',
+    model,
+    binaryPath: bin,
+    agyHome: home,
+    ...(admission ? { antigravityAdmissionBasis: admission.basis } : {}),
+    ...(placedAccount ? { agyAccountId: placedAccount.id } : {}),
+    ...(placedAccount?.email ? { agyAccountEmail: placedAccount.email } : {}),
+    // D19: boolean false, never widened. agy exposes only the model it SELECTED
+    // (familyEvidence 'selection' on the result), so this pass is not counted
+    // toward cross-family independence; its findings aggregate like any reviewer's.
+    crossFamily: false,
+  };
+}
+
+/** A spawn-gate refusal as this door's booked reason (D11). */
+function reviewReasonForGate(r: AgySpawnRefusal): CrossModelUnavailableReason {
+  switch (r) {
+    case 'antigravity-identity-unverified':
+    case 'antigravity-identity-mismatch':
+    case 'antigravity-config-drift':
+    case 'antigravity-version-drift':
+    case 'antigravity-home-integrity':
+    case 'antigravity-credit-overflow':
+    case 'antigravity-credit-override-unverified':
+    case 'antigravity-credit-verification-hold':
+    case 'antigravity-gates-not-ready':
+      return r;
+    default:
+      // not-signed-in (either home) and not-owner-work (never for a review) read as not signed in.
+      return 'antigravity-not-signed-in';
+  }
+}
+
+/** Turn the schema answer (or a JSON/plain response) into the text parseReviewerReply reads. */
+export function antigravityReplyText(structured: unknown, response: string): string {
+  const pick = (v: unknown): string | null => {
+    if (!v || typeof v !== 'object') return null;
+    const o = v as Record<string, unknown>;
+    if (typeof o.verdict !== 'string' || typeof o.findings !== 'string') return null;
+    if (!['CLEAN', 'MINOR ISSUES', 'SERIOUS ISSUES'].includes(o.verdict)) return null;
+    return `Verdict: ${o.verdict}\n\n${o.findings}`;
+  };
+  const fromStructured = pick(structured);
+  if (fromStructured) return fromStructured;
+  const trimmed = (response ?? '').trim();
+  const brace = trimmed.lastIndexOf('\n{');
+  for (const candidate of [trimmed, brace >= 0 ? trimmed.slice(brace + 1) : '']) {
+    if (!candidate.startsWith('{')) continue;
+    try {
+      const fromJson = pick(JSON.parse(candidate));
+      if (fromJson) return fromJson;
+    } catch {
+      // @silent-fallback-ok — not JSON; the plain response is parsed for a Verdict line below.
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * The antigravity review door (§4.1): a read-only agy SUBAGENT run —
+ * `--mode plan --sandbox --json-schema`, prompt on stdin, cwd a fresh
+ * per-pass workspace that is a SIBLING of the signed-in home (never inside
+ * it), HOME = that home. Family `gemini`, chosen before gemini-api and
+ * gemini-cli (FAMILY_DOOR_ORDER). Booked `crossFamily: false` with
+ * `familyEvidence: selection` — agy exposes only the model it selected, so
+ * the pass is not counted toward independence (codex supplies that); its
+ * findings aggregate like any reviewer's.
+ *
+ * NOT an internal provider: no buildIntelligenceProvider path, no factory
+ * entry (terms clause 6). The run is a whole agy agent pass.
+ */
+const antigravityReviewer: SupportedReviewerFramework = {
+  id: 'antigravity-cli',
+  familyKey: 'gemini',
+  crossFamily: false,
+  detect: (inputs) => detectAntigravityReviewer(inputs),
+  review: async (args) => {
+    const detection = args.detectionOverride ?? detectAntigravityReviewer();
+    const ladder = resolveAntigravityReviewerLadder(args.reviewerConfig);
+    const first = detection.model ?? ladder[0] ?? ANTIGRAVITY_REVIEWER_MODELS[0]!;
+    const result = (
+      status: 'degraded' | 'unavailable',
+      reason: string,
+      model: string,
+      extra: Partial<ReviewerResult> = {},
+    ): ReviewerResult => ({
+      status,
+      framework: 'antigravity-cli',
+      model,
+      reason,
+      flag: `cross-model-review: antigravity-cli:${model} (${status}: ${reason})`,
+      crossFamily: false,
+      ...extra,
+    });
+    if (!detection.available || !detection.binaryPath || !detection.agyHome) {
+      return result('degraded', 'provider-unavailable', first);
+    }
+    if (!isConcreteReviewerModel(first)) return result('degraded', 'model-resolution-canary', first);
+    const home = detection.agyHome;
+    // The account's walls and reservations live in its `quota-state.json`, so a
+    // wall set by this pass reaches the server's jobs and sessions even when the
+    // review runs in another process (the spec-converge script).
+    const accountId = detection.agyAccountId ?? null;
+    const gate = accountId
+      ? new AntigravityQuotaGate({ stateFileFor: (id) => (id === accountId ? quotaStatePathForHome(home) : null) })
+      : antigravityQuotaGate();
+    let reservationId: string | null = null;
+    if (accountId) {
+      try {
+        reservationId = gate.reserve(accountId, { lane: 'reviewer', model: first, deadlineMs: args.timeoutMs }, Date.now());
+      } catch {
+        reservationId = null; // @silent-fallback-ok — an unreserved pass still expires nothing; the admission already passed.
+      }
+    }
+    let workspace: string | null = null;
+    // D86: cleanup runs on EVERY exit path. `pendingCleanup` is set before each agy
+    // run and cleared once that run's state is removed; the finally below runs it
+    // for a run that threw, timed out or was cut short. A pass killed with the
+    // whole process is caught by the boot/daily orphan sweep via its live marker.
+    let pendingCleanup: (() => void) | null = null;
+    let liveMarker: { slotDir: string; passId: string } | null = null;
+    try {
+      const passId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomBytes(4).toString('hex')}`;
+      // §4.3: a fresh workspace per pass, `<slot>/review-work/<passId>/`, with its
+      // own TMPDIR, removed after the reply is parsed. A sibling of the home, never inside it.
+      const reviewWork = path.join(path.dirname(home), 'review-work');
+      const passDir = path.join(reviewWork, passId);
+      workspace = passDir;
+      // D44: the workspace holds no dot-directory, so the pass's TMPDIR is a sibling.
+      const passTmp = path.join(path.dirname(home), 'review-tmp', passId);
+      // D12: run logs live under `<slot>/run-logs/` (0700), beside review-work.
+      const runLogs = path.join(path.dirname(home), 'run-logs');
+      const timeoutSec = Math.max(30, Math.ceil(args.timeoutMs / 1000));
+      const prompt =
+        'You are reviewing a design spec. Read-only: do not edit files, run commands or fetch anything. ' +
+        'Answer through the required JSON schema: `verdict` is CLEAN, MINOR ISSUES or SERIOUS ISSUES, and ' +
+        '`findings` holds your complete findings text (numbered, with section references).\n\n' +
+        args.promptText;
+      let runAgyOneShot: typeof import('../providers/adapters/antigravity-cli/transport/agyOneShot.js').runAgyOneShot;
+      try {
+        const { withUmask077 } = await import('../providers/adapters/antigravity-cli/slotFolder.js');
+        withUmask077(() => {
+          fs.mkdirSync(passDir, { recursive: true, mode: 0o700 });
+          fs.mkdirSync(passTmp, { recursive: true, mode: 0o700 });
+          fs.mkdirSync(runLogs, { recursive: true, mode: 0o700 });
+        });
+        ({ runAgyOneShot } = await import('../providers/adapters/antigravity-cli/transport/agyOneShot.js'));
+      } catch (err) {
+        return result('degraded', `setup-failed: ${err instanceof Error ? err.message.slice(0, 120) : 'error'}`, first); // bounded-input-reviewed: an error label, never prompt content
+      }
+
+      // D29/D44: the workspace may hold only neutral payload names — no GEMINI.md,
+      // AGENTS.md, .agent/, .agents/, .gemini/ or any other dot entry.
+      const violations = agyReviewWorkspaceViolations(passDir);
+      if (violations.length > 0) {
+        return result('degraded', `workspace-refused: ${violations.slice(0, 3).join(', ')}`.slice(0, 160), first);
+      }
+      // D33: identity is confirmed for the CHOSEN candidate only, right before the
+      // spawn — the cached line, else one 15 s probe of the already-verified binary (D24).
+      const who = await confirmAgyChosenIdentity({
+        bin: detection.binaryPath,
+        account: { id: accountId, email: detection.agyAccountEmail ?? null },
+        lane: 'reviewer',
+        home,
+      });
+      if (!who.ok) return result('unavailable', who.reason, first);
+
+      // Step down the ladder ONLY on the zero-spend "unknown model" shape.
+      const tried = ladder.includes(first) ? ladder.slice(ladder.indexOf(first)) : [first, ...ladder];
+      const { snapshotAgyRuntime, cleanAgyReviewRun, markAgyReviewLive, trimAgyReviewRunLog } = await import('../providers/adapters/antigravity-cli/reviewHomeCleanup.js');
+      markAgyReviewLive(path.dirname(home), passId);
+      liveMarker = { slotDir: path.dirname(home), passId };
+      const { parseAgyConversationIdFromLog } = await import('../providers/adapters/antigravity-cli/observability/sessionId.js');
+      for (const model of tried) {
+        // D73: the pass's conversation state is removed from the toolless home
+        // after every run (whatever its outcome), so no payload text stays there.
+        const runtimeBefore = snapshotAgyRuntime(home);
+        const runLogFile = path.join(runLogs, `${passId}-${model}.log`);
+        pendingCleanup = () => {
+          let id: string | null = null;
+          try { id = parseAgyConversationIdFromLog(fs.readFileSync(runLogFile, 'utf8').slice(0, 64 * 1024)); } catch { id = null; /* @silent-fallback-ok — no log: the snapshot diff decides */ }
+          cleanAgyReviewRun({ home, snapshot: runtimeBefore, conversationId: id, workspace: passDir });
+        };
+        const run = await runAgyOneShot({
+          bin: detection.binaryPath,
+          home,
+          cwd: passDir,
+          baseEnv: { ...process.env, TMPDIR: passTmp },
+          prompt,
+          mode: 'plan',
+          sandbox: true,
+          model,
+          jsonSchema: ANTIGRAVITY_REVIEW_SCHEMA,
+          timeoutSec,
+          logFile: path.join(runLogs, `${passId}-${model}.log`),
+        });
+        const label = run.selectedModelLabel;
+        const evidence: Partial<ReviewerResult> = label
+          ? { familyEvidence: 'selection', selectedModelLabel: label }
+          : { familyEvidence: 'none' };
+        // D11: the run's OWN log must name the account it was placed on. A different
+        // account → the output is discarded and the home closed until a probe names
+        // the recorded identity again (the gate refuses `antigravity-identity-mismatch`).
+        let runLog = '';
+        let logWrittenMs: number | undefined;
+        const runLogPath = path.join(runLogs, `${passId}-${model}.log`);
+        try {
+          const fd = fs.openSync(runLogPath, 'r');
+          try {
+            // D34: the identity line is read from the first 64 KB only.
+            const buf = Buffer.alloc(64 * 1024);
+            const n = fs.readSync(fd, buf, 0, buf.length, 0);
+            runLog = buf.subarray(0, n).toString('utf8');
+            logWrittenMs = fs.fstatSync(fd).mtimeMs;
+          } finally {
+            fs.closeSync(fd);
+          }
+        } catch {
+          runLog = ''; // @silent-fallback-ok — no log line = not verified; the identity check below books it
+        }
+        // D73: remove this run's conversation state from the toolless home now
+        // (every outcome). The id comes from agy's result, else its own log records.
+        try {
+          const conversationId = (run.ok ? run.conversationId : null) ?? parseAgyConversationIdFromLog(runLog);
+          cleanAgyReviewRun({ home, snapshot: runtimeBefore, conversationId, workspace: passDir });
+          pendingCleanup = null;
+        } catch {
+          // @silent-fallback-ok — a cleanup failure leaves agy's own files; the next pass's snapshot diff does not see them, so the integrity gate is the backstop.
+        }
+        // D24: post-run corroboration. Another account named → discard + close;
+        // paid-credit use shown → discard + close (both go to the repair queue).
+        const logCheck = checkAgyRunLog({
+          home,
+          logText: runLog,
+          expectedEmail: detection.agyAccountEmail ?? null,
+          accountId,
+          ...(logWrittenMs !== undefined ? { logWrittenMs } : {}),
+        });
+        // P15: corroboration done — the run log keeps agy's own records only (no prompt text).
+        try { await trimAgyReviewRunLog(runLogPath); } catch { /* @silent-fallback-ok — the log ages out under D34 retention */ }
+        if (logCheck.identity === 'mismatch') {
+          return result('degraded', 'antigravity-identity-mismatch', model, evidence);
+        }
+        if (logCheck.creditOverflow) {
+          return result('degraded', 'antigravity-credit-overflow', model, evidence);
+        }
+        if (!run.ok) {
+          if (run.kind === 'invalid-args' && /model/i.test(run.message)) continue;
+          if (run.kind === 'quota-exhausted') {
+            // Wall the account for every lane (jobs and sessions fail over too).
+            const nowMs = Date.now();
+            wallAgyAccount(gate, accountId, nowMs, agyWallUntilMs(run.message, null, nowMs), quotaGroupForModel(model));
+            return result('unavailable', 'quota', model, evidence);
+          }
+          const reason = run.kind === 'auth-required' ? 'needs-reauth' : run.kind;
+          return result('degraded', reason, model, evidence);
+        }
+        // The selection must be a Gemini model: Claude-in-Antigravity is never this family.
+        if (label && !/gemini/i.test(label)) {
+          return result('degraded', 'non-gemini-model-selected', model, evidence);
+        }
+        const parsed = parseReviewerReply(
+          antigravityReplyText(run.structuredOutput, run.response),
+          `cross-model:antigravity-cli:${model}`,
+        );
+        if (parsed.unstructured) {
+          // §7: SUCCESS with an unparseable reviewer answer is `degraded`, never a pass.
+          return { ...result('degraded', 'unparseable-review', model, evidence), verdict: parsed.verdict, findings: [parsed] };
+        }
+        return {
+          status: 'ok',
+          framework: 'antigravity-cli',
+          model,
+          verdict: parsed.verdict,
+          findings: [parsed],
+          flag: `cross-model-review: antigravity-cli:${model}`,
+          crossFamily: false,
+          ...evidence,
+        };
+      }
+      return result('degraded', 'no-listed-ladder-model', first);
+    } finally {
+      finishAgyPlacement(gate, accountId, reservationId, Date.now());
+      if (pendingCleanup) {
+        try { pendingCleanup(); } catch { /* @silent-fallback-ok — the boot/daily orphan sweep removes it */ }
+      }
+      if (liveMarker) {
+        try {
+          const { markAgyReviewDone } = await import('../providers/adapters/antigravity-cli/reviewHomeCleanup.js');
+          markAgyReviewDone(liveMarker.slotDir, liveMarker.passId);
+        } catch { /* @silent-fallback-ok — a dead marker is removed by the sweep */ }
+      }
+      if (workspace) {
+        try {
+          SafeFsExecutor.safeRmSync(workspace, { recursive: true, force: true, operation: 'antigravity-cli:review-workspace-cleanup' });
+          SafeFsExecutor.safeRmSync(path.join(path.dirname(path.dirname(workspace)), 'review-tmp', path.basename(workspace)), { recursive: true, force: true, operation: 'antigravity-cli:review-tmp-cleanup' });
+        } catch {
+          // @silent-fallback-ok — a leftover pass workspace holds no secret and is swept with review-work/.
+        }
+      }
+    }
+  },
+};
+
+/**
+ * Family door order (antigravity-ai-pro-lane §4.1, FD-1): each round runs at
+ * most ONE pass per model family, the first AVAILABLE door in this order. For
+ * Gemini: the flat-rate subscription lane, then the pay-per-use API door,
+ * then the gemini CLI. Families not listed keep one door each.
+ *
+ * The third door (gemini-cli) applies ONLY when no gemini-api door is configured:
+ * `detectGeminiReviewer` already answers `gemini-cli-replaced-by-gemini-api` when
+ * the metered door is configured (existing behaviour, kept). So the order is
+ * really antigravity-cli → gemini-api, or antigravity-cli → gemini-cli.
+ */
+export const FAMILY_DOOR_ORDER: Readonly<Record<string, readonly ReviewerFrameworkId[]>> = {
+  gemini: ['antigravity-cli', 'gemini-api', 'gemini-cli'],
+};
+
+function reviewerFamilyKey(id: ReviewerFrameworkId | undefined): string {
+  if (!id) return '';
+  const entry = SUPPORTED_REVIEWER_FRAMEWORKS.find((f) => f.id === id);
+  return entry?.familyKey ?? id;
+}
+
+/** Keep the first available door per family, in FAMILY_DOOR_ORDER (registry order otherwise). */
+export function dedupeReviewersByFamily(available: CrossModelDetectionResult[]): CrossModelDetectionResult[] {
+  const chosen = new Map<string, CrossModelDetectionResult>();
+  const rank = (d: CrossModelDetectionResult): number => {
+    const order = FAMILY_DOOR_ORDER[reviewerFamilyKey(d.framework)];
+    const i = order && d.framework ? order.indexOf(d.framework) : -1;
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  for (const d of available) {
+    const key = reviewerFamilyKey(d.framework);
+    const held = chosen.get(key);
+    if (!held || rank(d) < rank(held)) chosen.set(key, d);
+  }
+  return available.filter((d) => chosen.get(reviewerFamilyKey(d.framework)) === d);
+}
+
 export const SUPPORTED_REVIEWER_FRAMEWORKS: SupportedReviewerFramework[] = [
   codexReviewer,
   geminiReviewer,
@@ -2168,6 +2784,11 @@ export const SUPPORTED_REVIEWER_FRAMEWORKS: SupportedReviewerFramework[] = [
   // byte-identical. When it is active the gemini CLI's detection steps aside (same
   // familyKey: Gemini counts once, and never a CLI fallback).
   geminiApiReviewer,
+  // antigravity-ai-pro-lane §4.1: the Gemini family through the owner's AI Pro
+  // subscription (`agy`, read-only plan + sandbox). Last in the registry so the
+  // first-match preference order is unchanged; FAMILY_DOOR_ORDER puts it FIRST
+  // within the gemini family. Active only with antigravity-cli enabled.
+  antigravityReviewer,
 ];
 
 /**
@@ -2190,11 +2811,14 @@ export function isAnthropicReviewerEnabled(config?: ReviewerConfig): boolean {
  */
 export function resolveActiveReviewerFrameworks(
   config?: ReviewerConfig,
-  inputs?: Pick<CrossModelDetectInputs, 'geminiApiDoor'>,
+  inputs?: Pick<CrossModelDetectInputs, 'geminiApiDoor' | 'enabledFrameworks'>,
 ): SupportedReviewerFramework[] {
   return SUPPORTED_REVIEWER_FRAMEWORKS.filter((f) => {
     if (f.id === 'claude-code') return isAnthropicReviewerEnabled(config);
     if (f.id === 'gemini-api') return inputs?.geminiApiDoor?.configured === true;
+    // antigravity-cli is dark unless the agent enabled the framework (explicit opt-in;
+    // absent enabledFrameworks ⇒ dark, so a fleet agent's active set is byte-identical).
+    if (f.id === ANTIGRAVITY_CLI_FRAMEWORK) return inputs?.enabledFrameworks?.includes(ANTIGRAVITY_CLI_FRAMEWORK) === true;
     return true;
   });
 }
@@ -2249,6 +2873,9 @@ export const TRUSTED_REVIEWER_FRAMEWORKS: readonly string[] = [
   // host is a code constant in its transport (no base-URL override)
   // and the review travels only through the local server's validated route.
   'gemini-api',
+  // antigravity-ai-pro-lane §4.1: Google's own first-party CLI on the owner's
+  // consumer AI Pro login (metered keys stripped from its env), run read-only.
+  'antigravity-cli',
 ];
 
 /** Is `id` on the trusted first-party reviewer allowlist? */
@@ -2296,10 +2923,13 @@ export function detectAllCrossModelReviewers(
 ): CrossModelDetectionResult[] {
   const available: CrossModelDetectionResult[] = [];
   for (const framework of resolveActiveReviewerFrameworks(config, inputs)) {
-    const result = framework.detect(inputs);
+    const result = framework.id === 'antigravity-cli'
+      ? detectAntigravityReviewer(inputs, config)
+      : framework.detect(inputs);
     if (result.available) available.push(result);
   }
-  return available;
+  // One pass per model family per round (§4.1): antigravity → gemini-api → gemini-cli.
+  return dedupeReviewersByFamily(available);
 }
 
 // ── Failure classification ──────────────────────────────────────────────

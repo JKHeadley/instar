@@ -95,6 +95,11 @@ export interface AppForwardPayload {
   seed: string;
   ownerName: string | null;
   memoryPersonId: string | null;
+  /**
+   * Wave 3: the receiving machine confirmed the sender's authenticated device belongs to the
+   * owner. Kept on a forward only for an owner event (never one naming a team or MSP sender).
+   */
+  ownerConfirmed?: true;
   urgent?: AppUrgent;
   /**
    * A team member's stop ends their own conversation, not the agent's resume queue, on whichever machine
@@ -124,6 +129,7 @@ export function parseAppForward(payload: unknown): AppForwardPayload | null {
     kind: 'app-forward', event: p.event as MessageEvent | MediaMessageEvent, seed: p.seed,
     ownerName: typeof p.ownerName === 'string' ? p.ownerName : null,
     memoryPersonId: typeof p.memoryPersonId === 'string' ? p.memoryPersonId : null,
+    ...(p.ownerConfirmed === true && typeof p.memoryPersonId !== 'string' && ev.senderRole !== 'team' && ev.senderRole !== 'msp' ? { ownerConfirmed: true as const } : {}),
     ...(p.urgent === 'stop' || p.urgent === 'pause' ? { urgent: p.urgent } : {}),
     ...(p.stopScope === 'conversation' || ev.senderRole === 'team' ? { stopScope: 'conversation' as const } : {}),
   };
@@ -489,6 +495,8 @@ export interface DeliverStoredInput {
   event: MessageEvent | MediaMessageEvent;
   ownerName: string;
   memoryPersonId: string | null;
+  /** Wave 3: the server confirmed the sender's device is the owner's (→ AppDispatchInput.ownerConfirmed). */
+  ownerConfirmed?: boolean;
   /** SEC-164 §4.5: a one-line note for the session only (never stored), e.g. that a key was removed. */
   sessionNote?: string;
 }
@@ -518,6 +526,7 @@ export async function dispatchStoredAppMessage(s: AppConversationService, input:
   const outcome = await dispatch({
     conversationKey: key, alias: input.alias, title: input.title, text: sessionText, messageId: event.messageId,
     ownerName: input.ownerName, memoryPersonId: input.memoryPersonId, originVerdict,
+    ...(input.ownerConfirmed === true && !input.memoryPersonId ? { ownerConfirmed: true } : {}),
     ...(originClient ? { originClient } : {}),
     ...(notes.length > 0 ? { notes } : {}),
   });
@@ -641,6 +650,7 @@ async function deliverForwarded(s: AppConversationService, key: string, f: AppFo
   const r = await dispatchStoredAppMessage(s, {
     key, alias, title: conv.title ?? 'Untitled', event: f.event,
     ownerName: forwardSpeakerName(s, f), memoryPersonId: f.memoryPersonId,
+    ...(f.ownerConfirmed ? { ownerConfirmed: true } : {}),
   });
   s.appendDelivery(key, f.event.messageId, r.outcome, f.seed);
 }
@@ -696,7 +706,7 @@ export function createAppDrainDeliver(d: AppDrainDeps) {
       if (teamSignatureFailed(svc, f)) { refuseForward(svc, key, f, dmsg.messageId, 'a team event whose signature failed'); return { kind: 'local-delivered' }; }
       if (teamPersonMissing(f)) { refuseForward(svc, key, f, dmsg.messageId, 'a team send with no person'); return { kind: 'local-delivered' }; }
       if (!svc.deps.registry.isAppBound(alias)) svc.deps.registry.bindApp(alias);
-      const r = await dispatchStoredAppMessage(svc, { key, alias, title: conv.title ?? 'Untitled', event: f.event, ownerName: forwardSpeakerName(svc, f), memoryPersonId: f.memoryPersonId });
+      const r = await dispatchStoredAppMessage(svc, { key, alias, title: conv.title ?? 'Untitled', event: f.event, ownerName: forwardSpeakerName(svc, f), memoryPersonId: f.memoryPersonId, ...(f.ownerConfirmed ? { ownerConfirmed: true } : {}) });
       // A refusal here says nothing about an earlier attempt that may have reached a machine:
       // `unknown` yields to its outcome, where a refusal could override it.
       svc.appendDelivery(key, dmsg.messageId, r.outcome === 'refused' ? 'unknown' : r.outcome, f.seed);

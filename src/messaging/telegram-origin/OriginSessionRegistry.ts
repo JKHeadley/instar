@@ -2,8 +2,9 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { mkdir, open, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import type { OriginHookChallenge, OriginNativeHookProof } from './OriginNativeHookProof.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from '../../core/frameworkFacts.js';
 
-export type OriginHarness = 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+export type OriginHarness = 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
 export interface OriginSessionLaunch {
   sessionId: string;
   harnessId: OriginHarness;
@@ -36,7 +37,7 @@ export type OriginTokenVerification =
  * be attributed to it at recovery (see `attributeVerifier`). */
 interface Entry { verifier: string; binding: OriginSessionBinding; priorVerifiers?: string[] }
 const MAX_PRIOR_VERIFIERS = 4;
-const harnesses = new Set<string>(['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build']);
+const harnesses = new Set<string>(['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build', ANTIGRAVITY_CLI_FRAMEWORK]);
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 
 /** Preparation-only credentials. Neither raw tokens nor destination permissions are stored. */
