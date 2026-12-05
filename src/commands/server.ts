@@ -204,6 +204,7 @@ import { closeAllSqlite } from '../core/SqliteRegistry.js';
 import { DP_SUBSCRIPTION_RELOGIN_ACTION, DP_TELEGRAM_ORIGIN_RECOVERY } from '../data/provenanceCoverage.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from '../core/JudgmentProvenanceLog.js';
 import { SessionManager, type SessionTerminateAuthority, IDLE_PROMPT_PATTERNS } from '../core/SessionManager.js';
+import type { AgyTopicEntry } from '../core/AgyTopicSessions.js';
 import {
   sharedLifelineIngressSecretHolder,
   LIFELINE_SECRET_HEADER,
@@ -38679,6 +38680,12 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (convResume.handles(topicKey)) return convResume.codex.unpark(topicKey);
               return /^\d+$/.test(topicKey) ? tpCodexResume.unpark(topicKey) : false;
             },
+          },
+          // Antigravity's own topic store (Telegram, Slack and app keys alike).
+          agyResume: {
+            has: (topicKey) => sessionManager.hasAgyConversationForProfile(topicKey),
+            take: (topicKey) => sessionManager.takeAgyConversationForProfile(topicKey),
+            restore: (topicKey, taken) => sessionManager.restoreAgyConversationForProfile(topicKey, taken as AgyTopicEntry),
           },
           escalation: {
             // §9 FABLE marker = the live escalated model id on the topic's session.
