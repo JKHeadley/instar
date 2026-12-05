@@ -158,3 +158,13 @@ Verdict: Concur with the review
 - A2: the switch is read only from `INSTAR_PAPERWORK_MODE` or `$HOME/.instar/paperwork-mode`. No repository file is consulted, and no workflow in `.github` runs either hook. Residual (not new): a commit that edits `.husky/*` could export the variable, but such a commit could equally remove the gate.
 - Minor: in warn mode the decision-audit line is finalised as a pass, so owed commits are visible only through `~/.instar/paperwork-owed.jsonl`. The weekly report must read that file (CMT-2781).
 - Change-class line `capability — ladder: not applicable: <reason>` is a valid route under fix-classification.md point 5, and the reason given (local hooks only, no fleet runtime) fits.
+
+## Group-review repair (5 Dec 2026, 01:05)
+
+The group's independent reviewer found that warn mode could pass a commit without running the untracked later-work marker check, which the spec lists under "What stays refusing". The check reads the spec the trace names, so with no trace (or a trace spec that was owed and never read) it had no text to scan, and the no-trace path exited before reaching it.
+
+Repair: the check is now one function, `enforceNoOrphanDeferrals(spec, content)`. When the trace's spec was read it scans that spec, unchanged. When it was not, it scans every readable staged spec (`docs/specs/*.md`, not the ELI16 overviews, read from the index), on both the no-trace path and the main path. The detector's constants and `findOrphanDeferrals` moved, text unchanged, above the point where the no-trace path exits, because they were declared after it.
+
+Refuse mode is unchanged: there, a missing trace or an unreadable trace spec refuses before this check, exactly as before. Two new tests in `tests/unit/instar-dev-precommit-sha-error.test.ts` cover warn mode with no trace: an untracked marker in a staged spec still refuses, and a tracked one passes.
+
+The same review found the e2e fixture fault (the copied hook lacked `scripts/lib/paperwork-mode.mjs`), repaired in c7b0d7fe.

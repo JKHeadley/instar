@@ -37,3 +37,5 @@ Everything ships in one small change: the switch, the warnings, the owed record,
 ## What you actually need to decide
 
 Nothing new: the Chief of Staff already ruled yes on 4 December at 20:50, based on the owner's own messages. This overview records what that yes covers.
+
+**A repair after review (5 December).** A reviewer found one hole: when a commit had no trace at all, warn mode let it through without checking its specs for promises of "later work" that nobody is tracking. That check is supposed to keep refusing even in warn mode. It now reads every spec in the commit in that case, so an untracked promise is still refused.

@@ -198,6 +198,32 @@ describe('instar-dev pre-commit — artifact sha-mismatch error message', () => 
     expect(checks).toContain('tier2-spec-stamp');
   });
 
+  // Group-review repair (5 Dec 2026): with no trace there is no trace spec, so the
+  // untracked later-work marker check scans every readable staged spec instead.
+  function stageSpecText(body: string): void {
+    fs.writeFileSync(path.join(sandbox, 'docs', 'specs', 'later-work.md'), `---\ntitle: Later work\n---\n\n${body}\n`);
+    execFileSync('git', ['add', 'docs/specs/later-work.md'], { cwd: sandbox });
+  }
+
+  it('paperwork warn mode still refuses an untracked later-work marker in a staged spec when the trace is missing', async () => {
+    const home = tmpHome();
+    stageSrcWithoutTrace();
+    stageSpecText('The retry handling is deferred to a later change.');
+    const result = await runHook(paperworkEnv(home, 'warn'), sandbox);
+    const out = result.stderr + result.stdout;
+    expect(result.status).not.toBe(0);
+    expect(out).toContain('Spec docs/specs/later-work.md contains 1 orphan deferral mention(s)');
+  });
+
+  it('paperwork warn mode passes a staged spec whose later-work marker is tracked when the trace is missing', async () => {
+    const home = tmpHome();
+    stageSrcWithoutTrace();
+    stageSpecText('The retry handling is deferred to a later change. <!-- tracked: CMT-2781 -->');
+    const result = await runHook(paperworkEnv(home, 'warn'), sandbox);
+    expect(result.status).toBe(0);
+    expect(result.stderr + result.stdout).toContain('OK (paperwork warn mode)');
+  });
+
   it('paperwork warn mode does NOT relax the secret scan (an engineering/safety check)', async () => {
     const home = tmpHome();
     stageSrcWithoutTrace();
