@@ -591,6 +591,7 @@ export interface TolerantReadResult {
   entries: JournalEntry[];
   skippedCorrupt: number;
   truncated: boolean;
+  ioFailed?: true;
 }
 
 /** Per-kind meta sidecar contents. */
@@ -1920,9 +1921,9 @@ export class CoherenceJournal {
    * file via a bounded reverse tail read (per-line try/catch; corrupt lines are
    * skipped + counted). Reads at most `byteCeiling` bytes from the file end.
    */
-  readTail(kind: JournalKind, limit = 100, byteCeiling = DEFAULT_READ_BYTE_CEILING): TolerantReadResult {
+  readTail(kind: JournalKind, limit = 100, byteCeiling = DEFAULT_READ_BYTE_CEILING, checkIo = false): TolerantReadResult {
     const filePath = this.currentFilePath(kind);
-    return readTailTolerant(this.io, filePath, limit, byteCeiling);
+    return readTailTolerant(this.io, filePath, limit, byteCeiling, checkIo ? { allowMissing: true } : undefined);
   }
 
   // ---- single-process lock ------------------------------------------------
@@ -2063,6 +2064,7 @@ export function readTailTolerant(
   filePath: string,
   limit: number,
   byteCeiling: number,
+  checkIo?: { allowMissing: boolean },
 ): TolerantReadResult {
   // Reads the same window as before (the last min(size, byteCeiling) bytes) and returns exactly
   // the same entries, corrupt count and truncation flag, but walks it backwards in
@@ -2071,12 +2073,14 @@ export function readTailTolerant(
   // lines were wanted; under OwnershipApplier.tick that blocked a server thread for 11.6 s on a
   // loaded Laptop (2026-11-27). Cost is now O(limit) as the reader's contract says.
   const result: TolerantReadResult = { entries: [], skippedCorrupt: 0, truncated: false };
-  if (!io.existsSync(filePath)) return result;
+  if (!checkIo && !io.existsSync(filePath)) return result;
 
   let size: number;
   try {
     size = io.statSync(filePath).size;
-  } catch { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
+  } catch (err) {
+    /* @silent-fallback-ok: best-effort callers keep the legacy empty result; strict callers receive an incomplete read. */
+    if (checkIo && (!checkIo.allowMissing || (err as NodeJS.ErrnoException)?.code !== 'ENOENT')) result.ioFailed = true;
     return result;
   }
   if (size === 0) return result;
@@ -2111,7 +2115,10 @@ export function readTailTolerant(
     while (pos > windowStart && result.entries.length < limit) {
       const chunkStart = Math.max(windowStart, pos - TAIL_READ_CHUNK_BYTES);
       const chunk = Buffer.alloc(pos - chunkStart);
-      io.readSync(fd, chunk, 0, chunk.length, chunkStart);
+      const bytesRead = io.readSync(fd, chunk, 0, chunk.length, chunkStart);
+      if (checkIo && bytesRead !== chunk.length) {
+        return { entries: [], skippedCorrupt: 0, truncated: result.truncated, ioFailed: true };
+      }
       pos = chunkStart;
       // `head` holds no newline, so only the new chunk can contain one. A chunk with no newline
       // (part of a line longer than a chunk) is prepended without rescanning `head`, so a long
@@ -2143,7 +2150,7 @@ export function readTailTolerant(
     }
     if (windowStart > 0) result.truncated = true;
   } catch {
-    return { entries: [], skippedCorrupt: 0, truncated: result.truncated };
+    return { entries: [], skippedCorrupt: 0, truncated: result.truncated, ...(checkIo ? { ioFailed: true } : {}) };
   } finally {
     if (fd !== null) {
       try {

@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "jev-first-stop-check",
+  "sessionId": "d3f99a09-585e-48aa-8d7e-8435f3321651",
+  "timestamp": "2026-12-01T00:23:53.491Z",
+  "artifactPath": "upgrades/side-effects/jev-first-stop-check.md",
+  "artifactSha256": "2551dc81ba89bc5b14b01fa9cabdb80b99703f0744e7ba386d3e1086e209f1c6",
+  "coveredFiles": [
+    "docs/specs/jev-first-stop-check.eli16.md",
+    "src/core/JevFirstStopCheck.ts",
+    "tests/unit/JevFirstStopCheck.test.ts",
+    "upgrades/side-effects/jev-first-stop-check.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small fix in a shadow-only, dev-gated check: the [clipped] marker on a route-clipped turn now survives the final length cut (the token fragment was already removed); cut happens after the scrub so nothing new can leak; a revert fully undoes it.",
+  "eli16Path": "docs/specs/jev-first-stop-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/jev-first-stop-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

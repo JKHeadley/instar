@@ -35,6 +35,8 @@ import type { AgentTrustManager, AgentTrustLevel } from './AgentTrustManager.js'
 import type { MCPAuth, MCPTokenInfo, MCPTokenScope } from './MCPAuth.js';
 import { DEFAULT_RELAY_URL } from './constants.js';
 import { evaluateOutboundGrounding } from './ThreadlineGroundingGate.js';
+import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from './pairingStatus.js';
+import { TrustProfilesUnavailableError } from './AgentTrustManager.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -1421,48 +1423,53 @@ export class ThreadlineMCPServer {
           }
 
           case 'status': {
-            if (this.deps.reloadTrustBeforePairingRead) trustManager.reload();
-            if (args.fingerprint) {
-              const profile = trustManager.getProfileByFingerprint(args.fingerprint);
-              if (!profile || profile.pairingState === undefined) {
-                return errorResult(`No pairing for fingerprint "${args.fingerprint}"`);
-              }
-              const detail: Record<string, unknown> = {
-                peerFp: profile.fingerprint ?? args.fingerprint,
-                peerName: profile.agent,
-                state: profile.pairingState,
-                verifiedAt: profile.verifiedAt ?? null,
-                trustSource: profile.source,
-                peerAcked: profile.peerAcked ?? false,
-                pairingId: profile.pairingId ?? null,
-                sasFingerprint: profile.sasFingerprint ?? null,
-              };
-              // Local operator surface: show the SAS words for a pending pairing
-              // so the operator can compare them out-of-band against the peer's.
-              if (profile.pairingState === 'pending-verification') {
-                const pending = trustManager.getPendingPairing(args.fingerprint);
-                if (pending) {
-                  detail.sasWords = pending.sasWords;
-                  detail.instruction =
-                    'Compare these 12 SAS words IN ORDER with the peer\'s locally-rendered SAS over an ' +
-                    'out-of-band channel. If they match exactly, confirm via the dashboard Threadline ' +
-                    'pairing panel (PIN-gated). If they differ, deny — that is a MITM signal.';
+            try {
+              if (this.deps.reloadTrustBeforePairingRead) trustManager.reload();
+              if (args.fingerprint) {
+                const profile = trustManager.getProfileByFingerprint(args.fingerprint);
+                if (!profile || profile.pairingState === undefined) {
+                  return errorResult(`No pairing for fingerprint "${args.fingerprint}"`);
                 }
+                const detail: Record<string, unknown> = {
+                  peerFp: profile.fingerprint ?? args.fingerprint,
+                  peerName: profile.agent,
+                  state: profile.pairingState,
+                  verifiedAt: profile.verifiedAt ?? null,
+                  trustSource: profile.source,
+                  peerAcked: profile.peerAcked ?? false,
+                  pairingId: profile.pairingId ?? null,
+                  sasFingerprint: profile.sasFingerprint ?? null,
+                };
+                // Local operator surface: show the SAS words for a pending pairing
+                // so the operator can compare them out-of-band against the peer's.
+                if (profile.pairingState === 'pending-verification') {
+                  const pending = trustManager.getPendingPairing(args.fingerprint);
+                  if (pending) {
+                    detail.sasWords = pending.sasWords;
+                    detail.instruction =
+                      'Compare these 12 SAS words IN ORDER with the peer\'s locally-rendered SAS over an ' +
+                      'out-of-band channel. If they match exactly, confirm via the dashboard Threadline ' +
+                      'pairing panel (PIN-gated). If they differ, deny — that is a MITM signal.';
+                  }
+                }
+                return jsonResult({ pairing: detail });
               }
-              return jsonResult({ pairing: detail });
+              const pairings = trustManager
+                .listProfiles()
+                .filter((p) => p.pairingState !== undefined)
+                .map((p) => ({
+                  peerFp: p.fingerprint ?? null,
+                  peerName: p.agent,
+                  state: p.pairingState,
+                  verifiedAt: p.verifiedAt ?? null,
+                  trustSource: p.source,
+                  peerAcked: p.peerAcked ?? false,
+                }));
+              return jsonResult({ count: pairings.length, pairings, ...(pairings.length === 0 ? { instruction: EMPTY_PAIRING_INSTRUCTION } : {}) });
+            } catch (error) {
+              if (!(error instanceof TrustProfilesUnavailableError)) throw error;
+              return errorResult(UNAVAILABLE_PAIRING_INSTRUCTION);
             }
-            const pairings = trustManager
-              .listProfiles()
-              .filter((p) => p.pairingState !== undefined)
-              .map((p) => ({
-                peerFp: p.fingerprint ?? null,
-                peerName: p.agent,
-                state: p.pairingState,
-                verifiedAt: p.verifiedAt ?? null,
-                trustSource: p.source,
-                peerAcked: p.peerAcked ?? false,
-              }));
-            return jsonResult({ count: pairings.length, pairings });
           }
 
           case 'verify':
