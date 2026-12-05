@@ -27,7 +27,7 @@ import { generateIdentityKeyPair } from '../../src/threadline/ThreadlineCrypto.j
 /** A real Ed25519 key: pinning refuses small-order and off-curve keys (SEC-16), so fixtures must be real. */
 const PEER_KEY = generateIdentityKeyPair().publicKey.toString('hex');
 
-const PEER_FP = '8c7928aa9f04fbda947172a2f9b2d81a';
+const PEER_FP = PEER_KEY.slice(0, 32); // Protocol routing fingerprint bound to the real fixture key.
 const OWN_FP = '1111111111111111111111111111aaaa';
 const PAIRING_ID = 'cafef00dcafef00dcafef00dcafef00d';
 const SAS_WORDS = ['abandon', 'ability', 'able', 'about', 'above', 'absent'];
