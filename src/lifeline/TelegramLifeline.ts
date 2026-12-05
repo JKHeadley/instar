@@ -306,6 +306,7 @@ export class TelegramLifeline {
       projectName: this.projectConfig.projectName,
       port: this.projectConfig.port,
       stateDir: this.projectConfig.stateDir,
+      liveServerMissLimit: this.projectConfig.monitoring?.lifelineLiveServerMissLimit,
       plannedLeaseAdmission: this.projectConfig.multiMachine?.takeoverReadyPool?.plannedRestartLeaseContinuity?.admissionEnabled === true
         ? async request => {
           const secret = this.ingressSecret.get();
