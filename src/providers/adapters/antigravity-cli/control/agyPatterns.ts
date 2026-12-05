@@ -136,6 +136,10 @@ export const AGY_PROCESS_SIGNAL = {
   // substring. binaryPattern below still accepts both names.
   psGrepNeedle: '[a]ntigravity',
   binaryPattern: /(^|\/)(antigravity|agy)(\s|$)/,
+  // The agy wrapper `exec`s this binary as the tmux pane root (probed 1.5.21:
+  // one process, language server in-process), so the stuck-command watchdog
+  // matches the pane root by binaryPattern (SessionWatchdog.paneRootIsFrameworkProcess).
+  execsAsPaneRoot: true,
   /** Not interactive sessions: the desktop IDE, and agy's own server/daemon subcommands. */
   exclusionSubstrings: [
     'Antigravity.app',
