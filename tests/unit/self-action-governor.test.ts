@@ -30,6 +30,7 @@ import {
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { resetAnchorForTest } from '../../src/monitoring/selfaction/anchor.js';
 import {
+  AGE_KILL_PER_SESSION_CEILING,
   DEMOTE_EXHAUSTION_N,
   PRINCIPAL_VOLUME_THRESHOLD,
   lastResortFloorPerWindow,
@@ -89,8 +90,8 @@ describe('observe mode (FD1 — the shipped default)', () => {
   it('always ALLOWS and records the would-deny with the deciding sub-mechanism', () => {
     const gov = freshGovernor();
     const h = gov.for('age-kill-backoff');
-    // Per-target ceiling is 5 — the 6th admit of the SAME target would deny.
-    for (let i = 0; i < 5; i++) {
+    // The admit past the per-session ceiling for the SAME target would deny.
+    for (let i = 0; i < AGE_KILL_PER_SESSION_CEILING; i++) {
       const a = h.admitSync(target('session:s1'));
       expect(a.outcome).toBe('allow');
     }
@@ -120,7 +121,7 @@ describe('enforce mode — the load-bearing count floors (FD5)', () => {
     classesConfig = { 'age-kill-backoff': { mode: 'enforce' } };
     const gov = freshGovernor();
     const h = gov.for('age-kill-backoff');
-    for (let i = 0; i < 5; i++) expect(h.admitSync(target('session:s1')).outcome).toBe('allow');
+    for (let i = 0; i < AGE_KILL_PER_SESSION_CEILING; i++) expect(h.admitSync(target('session:s1')).outcome).toBe('allow');
     const sixth = h.admitSync(target('session:s1'));
     expect(sixth.outcome).toBe('queue'); // three-way: never a silent drop
     expect(sixth.reason).toBe('per-target-ceiling');
@@ -323,7 +324,7 @@ describe('emergencyDisable (FD2 — the ONLY unconditional allow-token path)', (
     classesConfig = { 'age-kill-backoff': { mode: 'enforce' } };
     const gov = freshGovernor();
     const h = gov.for('age-kill-backoff');
-    for (let i = 0; i < 5; i++) h.admitSync(target('session:s1'));
+    for (let i = 0; i < AGE_KILL_PER_SESSION_CEILING; i++) h.admitSync(target('session:s1'));
     emergencyDisable = true;
     // The cached read refreshes within 1s of wall-clock; force it.
     vnow += 5_000;
@@ -555,8 +556,8 @@ describe('config override validation (LOAD-time, never throw-in-admit)', () => {
     classesConfig = { 'age-kill-backoff': { perTargetCountCeiling: 'lots' } };
     const gov = freshGovernor();
     const h = gov.for('age-kill-backoff');
-    for (let i = 0; i < 5; i++) expect(h.admitSync(target('session:s1')).reason).not.toBe('observe-would-deny');
-    expect(h.admitSync(target('session:s1')).reason).toBe('observe-would-deny'); // code default 5 applied
+    for (let i = 0; i < AGE_KILL_PER_SESSION_CEILING; i++) expect(h.admitSync(target('session:s1')).reason).not.toBe('observe-would-deny');
+    expect(h.admitSync(target('session:s1')).reason).toBe('observe-would-deny'); // code default applied
     expect(gov.peekAuditBuffer().some((r) => r.type === 'policy-override-invalid')).toBe(true);
   });
 
