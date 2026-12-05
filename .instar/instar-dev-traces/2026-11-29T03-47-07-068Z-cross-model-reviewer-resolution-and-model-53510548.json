@@ -1,0 +1,48 @@
+{
+  "version": 3,
+  "slug": "cross-model-reviewer-resolution-and-model",
+  "sessionId": "374bb5ad-c885-45ea-943f-5043cf97b8bf",
+  "timestamp": "2026-11-29T03:47:07.068Z",
+  "artifactPath": "upgrades/side-effects/cross-model-reviewer-resolution-and-model.md",
+  "artifactSha256": "679f3598c54d15b8afca4b771c10adcee4ea4324031be9bda69576c064a131fc",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-29T03-46-41-514Z-permanent-agent-links.json",
+    "docs/specs/cross-model-reviewer-resolution-and-model.eli16.md",
+    "docs/specs/cross-model-reviewer-resolution-and-model.md",
+    "docs/specs/reports/cross-model-reviewer-resolution-and-model-convergence.md",
+    "skills/spec-converge/SKILL.md",
+    "skills/spec-converge/scripts/cross-model-review.mjs",
+    "src/core/crossModelReviewer.ts",
+    "tests/integration/cross-model-review-newest-module.test.ts",
+    "tests/unit/crossModelReviewer-resolution-outcomes.test.ts",
+    "upgrades/next/cross-model-reviewer-resolution-and-model.md",
+    "upgrades/side-effects/cross-model-reviewer-resolution-and-model.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A dev-only review script, one classification helper and additive record fields; a revert fully undoes it; converged (3 rounds, Tier-1 cap) and approved spec; second-pass reviewer concurred after six folds",
+  "eli16Path": "docs/specs/cross-model-reviewer-resolution-and-model.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cross-model-reviewer-resolution-and-model.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "2a81a1438e62",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 3
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/cross-model-reviewer-resolution-and-model-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  }
+}

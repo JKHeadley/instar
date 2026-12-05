@@ -28,7 +28,8 @@ export function handleProfileProposalReply(input: {
       confirmation: { echo: proposal.core, name: input.name(proposal.target), eligible,
         validAtCommit: () => input.requests.validAtCommit(proposal) },
     });
-  });
+  }, proposal => input.eligible(proposal.target)
+    && input.placement(proposal.target) === proposal.contextStamp);
 }
 
 /** The production consumer keeps delivery failure outside the committed-result cache. */
