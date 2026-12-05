@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "watchdog-pane-root-antigravity",
+  "sessionId": "16fbc81e-d8ba-4fbd-9d68-c647e93766d6",
+  "timestamp": "2026-12-04T05:58:37.424Z",
+  "artifactPath": "upgrades/side-effects/watchdog-pane-root-antigravity.md",
+  "artifactSha256": "0a152890459900796919b37a17417d9b922bb43fd214fbf8664245e22a922fbb",
+  "coveredFiles": [
+    "src/monitoring/SessionWatchdog.ts",
+    "src/monitoring/frameworkProcessSignals.ts",
+    "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+    "tests/unit/SessionWatchdog-pane-root.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The stuck-command watchdog's existing pane-root match is extended to a framework whose process signal opts in (execsAsPaneRoot); only Antigravity opts in. No new signal, kill path or decision rule; Claude Code and Codex unchanged; Grok deliberately left out.",
+  "eli16Path": "docs/eli16/watchdog-pane-root-antigravity.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/watchdog-pane-root-antigravity.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}

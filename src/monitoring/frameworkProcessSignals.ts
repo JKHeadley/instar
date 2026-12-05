@@ -53,6 +53,16 @@ export interface FrameworkProcessSignal {
    * prefix.
    */
   readonly exclusionSubstrings: ReadonlyArray<string>;
+  /**
+   * True when the framework's interactive launch line `exec`s this binary as
+   * the tmux pane root, so the stuck-command watchdog may match the pane root
+   * by `binaryPattern` (minus `exclusionSubstrings`). Set only after the
+   * framework's process tree is probed: every child of that root becomes a
+   * stuck-command candidate, so a machine-shared helper living under it
+   * (grok-build's leader) must be protected first. Claude Code and Codex are
+   * matched by bare name and do not need it.
+   */
+  readonly execsAsPaneRoot?: boolean;
 }
 
 const CLAUDE_CODE_SIGNAL: FrameworkProcessSignal = {
@@ -165,6 +175,7 @@ const ANTIGRAVITY_CLI_SIGNAL: FrameworkProcessSignal = {
   // Native binary; never node/npx-wrapped. Unmatchable pattern by design.
   nodePattern: /antigravity-cli-never-node-wrapped(?!)/,
   exclusionSubstrings: [...AGY_PROCESS_SIGNAL.exclusionSubstrings],
+  execsAsPaneRoot: AGY_PROCESS_SIGNAL.execsAsPaneRoot,
 };
 
 const PROCESS_SIGNALS: Record<IntelligenceFramework, FrameworkProcessSignal> = {
