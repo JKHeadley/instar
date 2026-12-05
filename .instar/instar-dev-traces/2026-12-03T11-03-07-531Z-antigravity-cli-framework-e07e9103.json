@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "antigravity-cli-framework",
+  "sessionId": "faf16dd6-715b-4f06-a903-ecbbfd125985",
+  "timestamp": "2026-12-03T11:03:07.531Z",
+  "artifactPath": "upgrades/side-effects/antigravity-cli-framework.md",
+  "artifactSha256": "d2d3c8def7b22ef5605acfe1e7dbd0f71ffdfe7da8ce4790e51f2c8dd5710b72",
+  "specPath": "docs/specs/antigravity-ai-pro-lane.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "upgrades/side-effects/antigravity-cli-framework.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "After the main merge: one in-window @silent-fallback-ok comment restores the no-silent-fallbacks count to its 493 baseline; the PR's two-line capacity-wait check had pushed that catch's existing exemption out of the scanner's 20-line window. No code behavior changes. Side-effects section 7k.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

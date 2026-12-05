@@ -123,6 +123,9 @@ export interface NoticeInput {
 }
 
 export function renderNotice(n: NoticeInput): string {
+  if (n.silenceClass === 'outbound-review') {
+    return 'An answer in this conversation was held by the outgoing message check and has not been delivered.';
+  }
   if (n.kind === 'waiting' && n.waitingReason === 'restarting-sign-in') {
     return `${lead(n.count)} yet. The session got stuck on an old sign-in, so I'm restarting it on its own sign-in, which still works. I'll tell you here if that doesn't fix it.`;
   }

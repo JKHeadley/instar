@@ -19,12 +19,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { UNAVAILABLE_PAIRING_INSTRUCTION } from './pairingStatus.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { PairingPendingStore, type PendingPairingRecord } from './PairingPendingStore.js';
 import { deriveSASv2, deriveSasBitsV2, deriveSasFingerprintV2, derivePairingIdV2 } from './ThreadlineCrypto.js';
-import { isAcceptableIdentityKey, type InviteTrust } from '@sagemindai/threadline-core';
+import { computeFingerprint, isAcceptableIdentityKey, type InviteTrust } from '@sagemindai/threadline-core';
 import { earliestMark } from './encryptedSeenMark.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
+import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -276,12 +278,10 @@ function atomicWrite(filePath: string, data: string): void {
   }
 }
 
-function safeJsonParse<T>(filePath: string, fallback: T): T {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-  } catch {
-    return fallback;
+export class TrustProfilesUnavailableError extends Error {
+  constructor(filePath: string, reason: string) {
+    super(`Pairing records unavailable: cannot safely read trust profiles at ${filePath} (${reason}). ${UNAVAILABLE_PAIRING_INSTRUCTION}`);
+    this.name = 'TrustProfilesUnavailableError';
   }
 }
 
@@ -296,7 +296,17 @@ export class AgentTrustManager implements InviteTrust {
   private readonly threadlineDir: string;
   private readonly profilesPath: string;
   private readonly auditPath: string;
-  private profiles: Record<string, AgentTrustProfile>;
+  private profileData: Record<string, AgentTrustProfile> = {};
+  private profilesError: TrustProfilesUnavailableError | null = null;
+  private storeEstablished = false;
+  /** Exact validated/written bytes; null means a proven first-run absence. */
+  private profilesBaseline: Buffer | null = null;
+  // Every read and mutation goes through this accessor. A failed reload must
+  // not leave stale or unpersisted authority usable in the running process.
+  private get profiles(): Record<string, AgentTrustProfile> {
+    this.assertBackingUnchanged();
+    return this.profileData;
+  }
   private onTrustChange: TrustChangeCallback | null;
   private saveDirty = false;
   private saveTimer: ReturnType<typeof setInterval> | null = null;
@@ -338,7 +348,7 @@ export class AgentTrustManager implements InviteTrust {
     this.auditPath = path.join(this.threadlineDir, 'trust-audit.jsonl');
     this.onTrustChange = options.onTrustChange ?? null;
     this.machineId = options.machineId ?? '?';
-    this.profiles = this.loadProfiles();
+    this.profileData = this.loadProfiles();
     this.pendingStore = new PairingPendingStore({ stateDir: options.stateDir });
   }
 
@@ -1387,11 +1397,23 @@ export class AgentTrustManager implements InviteTrust {
    * identity-verified (here) AND that machine's own encrypted channel (the outbound gate).
    */
   isCredentialShareAllowedForProfile(profile: AgentTrustProfile | null): boolean {
+    if (this.profilesError) throw this.profilesError;
     if (!profile) return false;
-    if (profile.source !== 'mutual-verified') return false;
-    if (profile.pairingState !== 'mutual-verified' && profile.pairingState !== 'identity-verified') return false;
-    // level >= 'trusted'
-    return this.compareTrust(profile.level, 'trusted') >= 0;
+    // A supplied object can outlive a successful reload as well as a failed one.
+    // Resolve authority from the current map and retain the peer's key binding;
+    // display names cannot identify a replacement profile. Legacy profiles without
+    // fingerprints qualify only while they are an actual member of this map.
+    const current = profile.fingerprint
+      ? this.getProfileByFingerprint(profile.fingerprint)
+      : Object.values(this.profiles).find((candidate) => candidate === profile) ?? null;
+    if (!current || current.peerIdentityPub !== profile.peerIdentityPub) return false;
+    if (typeof current.fingerprint !== 'string' || !/^[0-9a-f]{32}$/i.test(current.fingerprint)
+      || typeof current.peerIdentityPub !== 'string' || !isPinnableIdentityKeyHex(current.peerIdentityPub)
+      || computeFingerprint(Buffer.from(current.peerIdentityPub, 'hex')) !== current.fingerprint.toLowerCase()
+      || current.invitePausedReason !== undefined) return false;
+    if (current.source !== 'mutual-verified') return false;
+    if (current.pairingState !== 'mutual-verified' && current.pairingState !== 'identity-verified') return false;
+    return this.compareTrust(current.level, 'trusted') >= 0;
   }
 
   // ── Interaction Recording ───────────────────────────────────────
@@ -1660,7 +1682,7 @@ export class AgentTrustManager implements InviteTrust {
    * Force reload profiles from disk.
    */
   reload(): void {
-    this.profiles = this.loadProfiles();
+    this.profileData = this.loadProfiles();
     this.pendingStore.reload();
   }
 
@@ -1669,13 +1691,16 @@ export class AgentTrustManager implements InviteTrust {
    * Call on shutdown for clean exit.
    */
   flush(): void {
-    if (this.saveDirty) {
-      this.save();
+    try {
+      if (this.saveDirty) this.save();
+    } catch (error) {
+      if (!(error instanceof TrustProfilesUnavailableError)) throw error;
+    } finally {
       this.saveDirty = false;
-    }
-    if (this.saveTimer) {
-      clearInterval(this.saveTimer);
-      this.saveTimer = null;
+      if (this.saveTimer) {
+        clearInterval(this.saveTimer);
+        this.saveTimer = null;
+      }
     }
   }
 
@@ -1690,7 +1715,8 @@ export class AgentTrustManager implements InviteTrust {
     if (!this.saveTimer) {
       this.saveTimer = setInterval(() => {
         if (this.saveDirty) {
-          this.save();
+          try { this.save(); }
+          catch (error) { if (!(error instanceof TrustProfilesUnavailableError)) throw error; }
           this.saveDirty = false;
         }
       }, 5000); // Flush every 5 seconds
@@ -1699,22 +1725,124 @@ export class AgentTrustManager implements InviteTrust {
     }
   }
 
-  private loadProfiles(): Record<string, AgentTrustProfile> {
-    const data = safeJsonParse<ProfilesFile>(this.profilesPath, {
-      profiles: {},
-      updatedAt: '',
+  private unavailableProfiles(reason: string): never {
+    const error = new TrustProfilesUnavailableError(this.profilesPath, reason);
+    this.profilesError = error;
+    DegradationReporter.getInstance().report({
+      feature: 'Threadline.trustProfiles',
+      primary: 'read and preserve verified agent pairing records',
+      fallback: 'trust reads and changes are unavailable until valid records can be reloaded; the original file is preserved',
+      reason: error.message,
+      impact: 'agent connections cannot use this trust store while it is unreadable',
     });
+    throw error;
+  }
+
+  /** Read type and bytes from the same descriptor; never follow an authority-file link. */
+  private readProfilesBytes(): Buffer {
+    if (typeof fs.constants.O_NOFOLLOW !== 'number' || fs.constants.O_NOFOLLOW === 0) {
+      return this.unavailableProfiles('no-follow-unavailable');
+    }
+    const fd = fs.openSync(this.profilesPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      if (!fs.fstatSync(fd).isFile()) return this.unavailableProfiles('profile-not-regular-file');
+      return fs.readFileSync(fd);
+    } finally { fs.closeSync(fd); }
+  }
+
+  /** Never adopt external changes at a read/mutation/save boundary; only reload may do that. */
+  private assertBackingUnchanged(): void {
+    if (this.profilesError) throw this.profilesError;
+    if (this.profilesBaseline !== null) {
+      let bytes: Buffer;
+      try { bytes = this.readProfilesBytes(); }
+      catch (error) {
+        if (error instanceof TrustProfilesUnavailableError) throw error;
+        return this.unavailableProfiles((error as NodeJS.ErrnoException).code ?? 'read-error');
+      }
+      if (!bytes.equals(this.profilesBaseline)) this.unavailableProfiles('changed-on-disk');
+      return;
+    }
+    // First creation may already have tentative profiles in memory. Disk absence,
+    // not the in-memory map's size, is the invariant before its first write.
+    for (const [file, label] of [[this.profilesPath, 'profile'], [this.auditPath, 'audit']]) {
+      let present = true;
+      try { fs.lstatSync(file); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT') this.unavailableProfiles(`${label}-${code ?? 'lookup-error'}`);
+        present = false;
+      }
+      if (present) this.unavailableProfiles(`${label}-unexpected-entry`);
+    }
+  }
+
+  private loadProfiles(): Record<string, AgentTrustProfile> {
+    const unavailable = (reason: string): never => this.unavailableProfiles(reason);
+    let bytes: Buffer;
+    try {
+      bytes = this.readProfilesBytes();
+    } catch (error) {
+      if (error instanceof TrustProfilesUnavailableError) throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' && !this.storeEstablished && !this.profilesError
+        && Object.keys(this.profileData).length === 0) {
+        let profileEntryAbsent = false;
+        try { fs.lstatSync(this.profilesPath); }
+        catch (profileError) {
+          const profileCode = (profileError as NodeJS.ErrnoException).code;
+          if (profileCode !== 'ENOENT') return unavailable(`profile-${profileCode ?? 'lookup-error'}`);
+          profileEntryAbsent = true;
+        }
+        if (!profileEntryAbsent) return unavailable('profile-entry-present');
+        try { fs.lstatSync(this.auditPath); }
+        catch (auditError) {
+          const auditCode = (auditError as NodeJS.ErrnoException).code;
+          if (auditCode === 'ENOENT') return {};
+          return unavailable(`audit-${auditCode ?? 'lookup-error'}`);
+        }
+      }
+      return unavailable(code ?? 'read-error');
+    }
+    let data: ProfilesFile;
+    try { data = JSON.parse(bytes.toString('utf8')) as ProfilesFile; }
+    catch { return unavailable('invalid-json'); }
+    const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+    if (!record(data) || !record(data.profiles) || Object.values(data.profiles).some((p) =>
+      !record(p) || typeof p.agent !== 'string' || !TRUST_ORDER.includes(p.level as AgentTrustLevel)
+      || typeof p.source !== 'string' || !record(p.history)
+      || !Array.isArray(p.allowedOperations) || !p.allowedOperations.every((operation) => typeof operation === 'string')
+      || !Array.isArray(p.blockedOperations) || !p.blockedOperations.every((operation) => typeof operation === 'string')
+    )) return unavailable('invalid-profile-shape');
+    // A current-record lookup must have one owner, never select a grant by record order.
+    // Missing legacy fingerprints remain readable but do not confer credential authority.
+    const owners = new Set<string>();
+    for (const profile of Object.values(data.profiles)) {
+      if (typeof profile.fingerprint !== 'string' || !profile.fingerprint) continue;
+      const fingerprint = profile.fingerprint.toLowerCase();
+      if (owners.has(fingerprint)) return unavailable('duplicate-fingerprint');
+      owners.add(fingerprint);
+    }
     backfillPairingMethod(data.profiles);
+    this.storeEstablished = true;
+    this.profilesBaseline = bytes;
+    this.profilesError = null;
     return data.profiles;
   }
 
   private save(): void {
+    // A previously scheduled flush must never replace the damaged input.
+    if (this.profilesError) return;
+    this.assertBackingUnchanged();
     try {
       const data: ProfilesFile = {
-        profiles: this.profiles,
+        profiles: this.profileData,
         updatedAt: new Date().toISOString(),
       };
-      atomicWrite(this.profilesPath, JSON.stringify(data, null, 2));
+      const text = JSON.stringify(data, null, 2);
+      atomicWrite(this.profilesPath, text);
+      this.profilesBaseline = Buffer.from(text, 'utf8');
+      this.storeEstablished = true;
     } catch {
       // Save failure should never break trust evaluation
     }

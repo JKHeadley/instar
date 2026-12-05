@@ -35,7 +35,10 @@
  * a pool row and grants nothing.
  */
 
+import fs from 'node:fs';
 import type { IdentityOracle, IdentityOracleResult } from './CredentialLocationLedger.js';
+import { AGY_FRAMEWORK, agyTokenPath, resolveAgyBinaryPath } from '../providers/adapters/antigravity-cli/config.js';
+import { probeAgyIdentity, type AgyIdentity } from '../providers/adapters/antigravity-cli/policy.js';
 import {
   readCodexSlotIdentity,
   type CodexSlotIdentity,
@@ -46,18 +49,69 @@ export interface CompositeCredentialIdentityOracleDeps {
   anthropic: IdentityOracle;
   /** Injected for tests; production reads the real credential file. */
   readCodex?: (codexHome: string) => CodexSlotIdentity;
+  /**
+   * Antigravity (`agy`) slot discriminator: true when the slot holds agy's login file.
+   * EXISTENCE ONLY — the token is never read (Google terms clause 6). Injected for tests.
+   */
+  isAgySlot?: (home: string) => boolean;
+  /** Antigravity identity: agy's own run log names the signed-in account. Injected for tests. */
+  probeAgy?: (home: string) => Promise<AgyIdentity>;
+}
+
+function defaultIsAgySlot(home: string): boolean {
+  try { return fs.existsSync(agyTokenPath(home)); }
+  catch { return false; } // @silent-fallback-ok: an unreadable path is "not an agy slot"; the other oracles answer
+}
+
+/** Seams for {@link defaultProbeAgy} (tests); production uses the real resolver, D24 check and probe. */
+export interface DefaultAgyProbeDeps {
+  resolveBin?: () => string | null;
+  /** D24: the binary's code signature matches this machine's accepted record. */
+  binaryVerified?: (bin: string) => boolean | Promise<boolean>;
+  probe?: (bin: string, home: string) => Promise<AgyIdentity>;
+}
+
+/**
+ * Antigravity identity for a signed-in slot. The probe runs agy with HOME set to the
+ * slot, so the login file is reachable: a binary that fails the D24 signature check
+ * (for example a PATH-planted `agy`) is never run — the answer is "unavailable".
+ */
+export async function defaultProbeAgy(home: string, deps: DefaultAgyProbeDeps = {}): Promise<AgyIdentity> {
+  const bin = (deps.resolveBin ?? (() => resolveAgyBinaryPath()))();
+  if (!bin) return { email: null, authMethod: null };
+  const verified = deps.binaryVerified
+    ?? (async (b: string) => (await import('../providers/adapters/antigravity-cli/admission.js')).agyBinaryVerifiedForAccountUse(b));
+  let ok = false;
+  try { ok = await verified(bin); }
+  catch { ok = false; } // @silent-fallback-ok: an unverifiable binary is never run against a signed-in home
+  if (!ok) return { email: null, authMethod: null };
+  return (deps.probe ?? probeAgyIdentity)(bin, home);
 }
 
 export class CompositeCredentialIdentityOracle implements IdentityOracle {
   private readonly anthropic: IdentityOracle;
   private readonly readCodex: (codexHome: string) => CodexSlotIdentity;
+  private readonly isAgySlot: (home: string) => boolean;
+  private readonly probeAgy: (home: string) => Promise<AgyIdentity>;
 
   constructor(deps: CompositeCredentialIdentityOracleDeps) {
     this.anthropic = deps.anthropic;
     this.readCodex = deps.readCodex ?? readCodexSlotIdentity;
+    this.isAgySlot = deps.isAgySlot ?? defaultIsAgySlot;
+    this.probeAgy = deps.probeAgy ?? ((home: string) => defaultProbeAgy(home));
   }
 
   async resolveSlotTenant(slot: string): Promise<IdentityOracleResult> {
+    // An Antigravity home identifies itself by its login FILE's existence (never its
+    // content). Its identity comes from agy's own run log, so no token leaves agy.
+    let agy = false;
+    try { agy = this.isAgySlot(slot); } catch { agy = false; } // @silent-fallback-ok: the other oracles answer
+    if (agy) {
+      let identity: AgyIdentity;
+      try { identity = await this.probeAgy(slot); }
+      catch { return { unavailable: true, reason: 'antigravity-identity-probe-failed' }; }
+      return identity.email ? { email: identity.email } : { unavailable: true, reason: 'antigravity-not-signed-in' };
+    }
     let codex: CodexSlotIdentity;
     try {
       codex = this.readCodex(slot);
@@ -110,6 +164,7 @@ export const IDENTITY_VERIFIABLE_SLOTS: ReadonlyArray<{
 }> = [
   { provider: 'anthropic', framework: 'claude-code' },
   { provider: 'openai', framework: 'codex-cli' },
+  { provider: 'google', framework: AGY_FRAMEWORK },
 ];
 
 /** True when some identity oracle can be asked about this provider/framework pair. */

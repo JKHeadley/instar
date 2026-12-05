@@ -19,6 +19,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs } from '../core/tmuxLiteralSend.js';
 import { sanitizeTypedText } from '../core/terminalControlBytes.js';
 import type { TmuxOperations } from './MessageDelivery.js';
@@ -52,13 +53,13 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
       sessionManager.listRunningSessions().some((s) => s.tmuxSession === tmuxSession && s.id === sessionId),
     getForegroundProcess(tmuxSession: string): string {
       try {
-        return exec(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_current_command}'], {
+        return traceStudioSync('tmux-foreground', () => exec(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_current_command}'], {
           encoding: 'utf-8', timeout: 5000,
-        }).trim().split('\n')[0] || 'unknown';
+        })).trim().split('\n')[0] || 'unknown';
       } catch { /* @silent-fallback-ok — tmux query, delivery layer handles unknown */ return 'unknown'; }
     },
     isSessionAlive(tmuxSession: string): boolean {
-      return sessionManager.isSessionAlive(tmuxSession);
+      return traceStudioSync('tmux-session-alive', () => sessionManager.isSessionAlive(tmuxSession));
     },
     hasActiveHumanInput(_tmuxSession: string): boolean {
       // Agent sessions don't have human input — safe to inject
@@ -77,16 +78,23 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
         return sessionManager.sendInput(tmuxSession, typed);
       }
       const typeAndSubmit = (): boolean => {
+        const span = studioTraceBegin('delivery-effect', () => ({
+          characters: typed.length, multiline: typed.includes('\n') || typed.includes('\t'),
+        }));
         try {
           const target = `=${tmuxSession}:`;
           // Chunked — see src/core/tmuxLiteralSend.ts (`send-keys -l` payload
           // is one argv element and blows ARG_MAX on large text).
           for (const chunk of chunkLiteralForTmux(typed)) {
-            exec(tmuxBin, buildLiteralSendArgs(target, chunk), { encoding: 'utf-8', timeout: 5000 });
+            traceStudioSync('tmux-literal', () => exec(tmuxBin, buildLiteralSendArgs(target, chunk), { encoding: 'utf-8', timeout: 5000 }));
           }
-          exec(tmuxBin, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 });
+          traceStudioSync('tmux-enter', () => exec(tmuxBin, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
+          studioTraceEnd(span, 'ok');
           return true;
-        } catch { /* @silent-fallback-ok — send-keys boolean return */ return false; }
+        } catch { /* @silent-fallback-ok — send-keys boolean return */
+          studioTraceEnd(span, 'error');
+          return false;
+        }
       };
       // Same keystrokes as before, but never between another message's paste and its Enter:
       // the server thread is free during that wait now, so the write takes its turn (CMT-2537).
@@ -96,9 +104,9 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
     },
     getOutputLineCount(tmuxSession: string): number {
       try {
-        const output = exec(tmuxBin, ['capture-pane', '-t', `=${tmuxSession}:`, '-p'], {
+        const output = traceStudioSync('tmux-output-lines', () => exec(tmuxBin, ['capture-pane', '-t', `=${tmuxSession}:`, '-p'], {
           encoding: 'utf-8', timeout: 5000,
-        });
+        }));
         return output.split('\n').length;
       } catch { /* @silent-fallback-ok — capture-pane line count, 0 triggers inline delivery */ return 0; }
     },

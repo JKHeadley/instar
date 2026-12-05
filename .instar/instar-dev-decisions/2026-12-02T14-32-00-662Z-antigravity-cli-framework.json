@@ -1,0 +1,165 @@
+{
+  "ts": "2026-12-02T14:32:00.662Z",
+  "slug": "antigravity-cli-framework",
+  "headCommit": "898dbf601a3246beff2dea4979a043c110e55c42",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 51,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/commands/setup-wizard/agyPreWizard.ts",
+      "src/core/frameworkFacts.ts",
+      "src/core/textAuthorship.ts",
+      "src/memory/TopicSummarizer.ts",
+      "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+      "src/providers/adapters/antigravity-cli/signInHandOff.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 38,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Follow-up after the first full unit read of the merged tree: ratchet code fixes and making antigravity-cli complete in framework coverage tables; reviewer and Identity concurrence on the exact tree.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-02T14-29-38-182Z-antigravity-cli-framework-0660205d.json",
+      "hash": "417c97e7ef592600613026ab6de7784ac8f46836",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-cli-framework.md",
+      "hash": "5a89bc25c83b947fbbd870b2a0deefa6f7362aa0",
+      "stagedHash": "5a89bc25c83b947fbbd870b2a0deefa6f7362aa0"
+    },
+    "spec": {
+      "path": "docs/specs/antigravity-ai-pro-lane.md",
+      "hash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "stagedHash": "32c9e07fa3be730366dbdf3514bd95aaab2b60b9",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+        "stagedHash": "f8cb7315f37feb7bd042aff92d0f0e2e07cbbcce"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 2262
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1842
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 485
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 840
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 355
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 3751
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1482
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 6472
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 1453
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 230
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1710
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3486
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "b9929b4765a00f099f3ca6cea37dff3daeb49ec8",
+        "stagedBlob": "00e055c5e2933b182029878f948d1b91baf0cc95"
+      },
+      {
+        "path": "src/commands/setup-wizard/agyPreWizard.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3a469f49b86d3bb2c06d4e3709fe4fa896030f82",
+        "stagedBlob": "449b175e2af801fb53432485da9d58f9d1001c71"
+      },
+      {
+        "path": "src/core/frameworkFacts.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "4d6d99a514c9446d39f27cc1aaaefb4c98c945c1",
+        "stagedBlob": "b00d65075a27bea1198b3489b0b4e8c67fc1352b"
+      },
+      {
+        "path": "src/core/textAuthorship.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "3ad28e022d103bb664bba0339302ef5ea416897e",
+        "stagedBlob": "02368ab623e5114c4618dcfe5afd876bee1cf3db"
+      },
+      {
+        "path": "src/memory/TopicSummarizer.ts",
+        "added": 4,
+        "deleted": 5,
+        "baseBlob": "62244e025fd9c6c4db2a0df407f323959ef436bf",
+        "stagedBlob": "b8484b2b789ad12bb7ba23a1e9162a2ba41190e3"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "7454f16ab47315b5273abddcb010676fa881b2b3",
+        "stagedBlob": "c5f7c325d11983066fd875091f0b0afe12154d53"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/signInHandOff.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "b60dc88342be5879d03e58867265622144afeded",
+        "stagedBlob": "561a318306dc9061a00cde3ecdfcd3e1c826ba1c"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a14738a6253cf5e89c1208465367ad00af0b9433",
+        "stagedBlob": "318471cea139d600d12276810cebf19f24630180"
+      }
+    ]
+  }
+}

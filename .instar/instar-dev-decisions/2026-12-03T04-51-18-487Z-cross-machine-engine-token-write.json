@@ -1,0 +1,160 @@
+{
+  "ts": "2026-12-03T04:51:18.487Z",
+  "slug": "cross-machine-engine-token-write",
+  "headCommit": "71a3820434b61281c45e6e873eb1ff9593894e5a",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/topicProfileTokenCheck.ts matches token handling",
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 187,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/topicProfileTokenCheck.ts",
+      "src/core/topicProfileWriteSurface.ts",
+      "src/data/awareness/cross-machine-engine-control.md",
+      "src/messaging/TelegramAdapter.ts"
+    ],
+    "addedLines": 179,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Security-sensitive cross-machine authorization evidence; preserves the existing token predicate and human identity boundary. Full converged design and independent code/constitutional review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T04-13-21-350Z-cross-machine-engine-token-write-b09d38e5.json",
+      "hash": "f670f2c289333a188e933d85459d656650b3f85b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/cross-machine-engine-token-write.md",
+      "hash": "84fb9195af15f44c0cb1bf5055448d7757f385e6",
+      "stagedHash": "84fb9195af15f44c0cb1bf5055448d7757f385e6"
+    },
+    "spec": {
+      "path": "docs/specs/cross-machine-engine-token-write.md",
+      "hash": "ec5adcbe5904470d26ff97178332e35c528a6244",
+      "stagedHash": "ec5adcbe5904470d26ff97178332e35c528a6244",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/cross-machine-engine-token-write-convergence.md",
+        "stagedHash": "2232e4522bfa2565fd5b0422e675c32e9b3aa034"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 469
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 483
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 474
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 458
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 329
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 637
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 488
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 607
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 240
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 180
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 150
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 504
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": "9f004bfa2d3c1a2044691f3d695c94116de2f379",
+        "stagedBlob": "1492d0cb3b89769433f019d66b20363199c28f7a"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "e64a892c08441ee0d1b3d213727fc43262306846",
+        "stagedBlob": "e09282047f6f93bdf28651285adfbee64bc123c7"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "05750888960ce931e2b535821911bf4ce308091c",
+        "stagedBlob": "f62cf229b6047b66cdbf832f4dd31cfe7c24af04"
+      },
+      {
+        "path": "src/core/topicProfileTokenCheck.ts",
+        "added": 115,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c92df82a5d6ed361868fb4ac5b1f007e4dfe694e"
+      },
+      {
+        "path": "src/core/topicProfileWriteSurface.ts",
+        "added": 19,
+        "deleted": 8,
+        "baseBlob": "60f160325921b84f6e83a59b7f3b729d160e8ae8",
+        "stagedBlob": "b2717b76184c4ffca1f3e24c671d77669f80559c"
+      },
+      {
+        "path": "src/data/awareness/cross-machine-engine-control.md",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7508a3d534b8dba0158bb088bfe07f9e555b4a84"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "ddf10486b7199911edff19312007742e3e483f79",
+        "stagedBlob": "aae806d1df67cf2ae0d9c3773447d6dc358f1009"
+      }
+    ]
+  }
+}

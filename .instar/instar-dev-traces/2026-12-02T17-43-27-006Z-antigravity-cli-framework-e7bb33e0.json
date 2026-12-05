@@ -1,0 +1,27 @@
+{
+  "version": 3,
+  "slug": "antigravity-cli-framework",
+  "sessionId": "d45efc30-e704-41c6-99b8-1d9d047641c4",
+  "timestamp": "2026-12-02T17:43:27.006Z",
+  "artifactPath": "upgrades/side-effects/antigravity-cli-framework.md",
+  "artifactSha256": "45c85c42209f601159d8496e57cd8fab77bc31f1855657079ed3a458ca5e4420",
+  "specPath": "docs/specs/antigravity-ai-pro-lane.md",
+  "coveredFiles": [
+    "src/commands/setup-wizard/agyPreWizard.ts",
+    "src/providers/adapters/antigravity-cli/signInHandOff.ts",
+    "tests/unit/antigravity-round7-helpers.test.ts",
+    "upgrades/side-effects/antigravity-cli-framework.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Live-found defect: agy 1.5.21 shows a login-method menu before any sign-in link; the sign-in answers it once with Enter only for the exact observed two-row menu block with Google OAuth the sole highlight, fails closed otherwise (two-frame verdict), never re-answers; reviewer and Identity reviewed.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+      "iterations": 11,
+      "verified": true
+    }
+  }
+}
