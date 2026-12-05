@@ -35,7 +35,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseOsMajor, proofVersion, rewriteHelperRoot, rewriteProvenTable } from './lib/locked-proof-build.mjs';
+import { npmPackOptions, parseOsMajor, proofVersion, rewriteHelperRoot, rewriteProvenTable } from './lib/locked-proof-build.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TABLE_FILE = 'src/core/DesktopProvenVersions.ts';
@@ -121,7 +121,7 @@ function main() {
   }
   // The symlink must not be packed; npm pack ignores node_modules, but drop it to be sure.
   fs.unlinkSync(path.join(scratch, 'node_modules'));
-  const packed = execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', out], { cwd: scratch, encoding: 'utf8' })
+  const packed = execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', out], npmPackOptions(scratch))
     .trim().split('\n').pop();
   const tgz = path.join(out, packed);
 

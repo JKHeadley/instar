@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-04T23:37:02.198Z",
+  "slug": "locked-proof-pack-buffer",
+  "headCommit": "e7e9ef0fe4e21ca3ba45587d40ca0cf444e55d9f",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/build-locked-proof.mjs",
+      "scripts/lib/locked-proof-build.mjs"
+    ],
+    "addedLines": 12,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The patch changes how a developer build script captures one child process output. It adds no self-triggered action and changes no runtime decision."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A developer build script captures less child output; a revert fully undoes it and nothing at runtime changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T23-33-44-837Z-locked-proof-pack-buffer-dee6b50e.json",
+      "hash": "1d6063090d8962be75ae4157eed0f4c641ec9d3a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/locked-proof-pack-buffer.md",
+      "hash": "0e96ec55765e8e5129565212f2a0f098e84ef201",
+      "stagedHash": "0e96ec55765e8e5129565212f2a0f098e84ef201"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 56
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 218
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 213
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 95
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 62
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 332
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 203
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 153
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 70
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/build-locked-proof.mjs",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "32709e38e6655635d5925f12e4be2304485f98b1",
+        "stagedBlob": "7ed51094a307aff196160991fc15fa7722f45556"
+      },
+      {
+        "path": "scripts/lib/locked-proof-build.mjs",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "a0d1fae9ffe14a158e36e0d41944e6f650e1b4fd",
+        "stagedBlob": "76f4fbb8d06047846ee1c5af79240f781ba146e7"
+      }
+    ]
+  }
+}
