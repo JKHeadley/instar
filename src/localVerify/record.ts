@@ -31,6 +31,61 @@ export interface PreflightEvidence {
 
 export const PREFLIGHT_MAX_SELECTED_FILES = 5;
 
+/**
+ * Rule tests first (spec local-verify-rule-tests-first.md): bounded evidence from the PR-only run
+ * of the merged tree's tests/rule-tests.json before the full lanes. It never authorizes green.
+ */
+export interface RuleTestsEvidence {
+  /** The mode configured on the machine that ran the step. */
+  mode: 'observe' | 'enforce';
+  /** Slice 1: always false (an 'enforce' setting is only observed until the red mark lands). */
+  enforced: false;
+  outcome: 'pass' | 'red' | 'skip' | 'timeout' | 'error';
+  reason: string;
+  elapsedMs: number;
+  /** Usable entries in the merged tree's list. */
+  listLength: number;
+  /** The files run, at most RULE_TESTS_MAX_FILES, in list order. */
+  filesRun: string[];
+  /** The list had more usable files than were run. */
+  truncated: boolean;
+  /** The change edits tests/rule-tests.json. */
+  listChanged: boolean;
+  headSha: string;
+  baseSha: string;
+  /** Present only when two attempts failed assertions in this listed file with zero unhandled errors. */
+  repeatedFailedFile?: string;
+}
+
+export const RULE_TESTS_MAX_FILES = 12;
+const RULE_TESTS_KEYS = ['mode', 'enforced', 'outcome', 'reason', 'elapsedMs', 'listLength', 'filesRun', 'truncated', 'listChanged', 'headSha', 'baseSha', 'repeatedFailedFile'];
+const RULE_TEST_FILE = /^tests\/(unit|integration)\/[A-Za-z0-9_./-]+\.test\.ts$/;
+
+/** Bounded shape check for a record's `ruleTests` field (own runs and peer imports alike). */
+export function isValidRuleTestsEvidence(v: unknown, headSha: unknown, baseSha: unknown): boolean {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  const isCount = (n: unknown, max: number) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
+  const files = r.filesRun;
+  const filesOk = Array.isArray(files) && files.length <= RULE_TESTS_MAX_FILES && new Set(files).size === files.length
+    && files.every((f) => typeof f === 'string' && f.length <= 300 && RULE_TEST_FILE.test(f) && !f.includes('..'));
+  if (!filesOk) return false;
+  const run = files as string[];
+  return (r.mode === 'observe' || r.mode === 'enforce')
+    && r.enforced === false
+    && ['pass', 'red', 'skip', 'timeout', 'error'].includes(String(r.outcome))
+    && typeof r.reason === 'string' && r.reason.length > 0 && r.reason.length <= 200
+    && isCount(r.elapsedMs, 60_000)
+    && isCount(r.listLength, 10_000)
+    && typeof r.truncated === 'boolean' && typeof r.listChanged === 'boolean'
+    && (r.truncated === false || (run.length === RULE_TESTS_MAX_FILES && (r.listLength as number) > RULE_TESTS_MAX_FILES))
+    && run.length <= (r.listLength as number)
+    && r.headSha === headSha && r.baseSha === baseSha
+    && (r.repeatedFailedFile === undefined || (typeof r.repeatedFailedFile === 'string' && run.includes(r.repeatedFailedFile)))
+    && (r.outcome === 'red') === (r.repeatedFailedFile !== undefined)
+    && Object.keys(r).every((k) => RULE_TESTS_KEYS.includes(k));
+}
+
 export interface LocalVerifyRecord {
   smallPeerReceipt?: import('./smallPeerWatchdog.js').TrialReceipt;
   repo: string;
@@ -101,6 +156,8 @@ export interface LocalVerifyRecord {
   effectiveLimits?: { scale: number; deadlines: import('./policy.js').LocalVerifyDeadlines };
   /** Diagnostic or early-red preflight evidence, validated before journal/peer import. */
   preflight?: PreflightEvidence;
+  /** Rule-tests-first evidence (PR verifies only), validated before journal/peer import. */
+  ruleTests?: RuleTestsEvidence;
   firstPart?: FirstPartEvidence;
   /**
    * Present only when a borrowed helper took part in this verify (spec
@@ -375,6 +432,7 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
       && Object.keys(p).every((k) => ['mode', 'outcome', 'reason', 'elapsedMs', 'changedFiles', 'selectedFiles', 'selectedCases', 'headSha', 'baseSha', 'repeatedFailedFile'].includes(k));
     if (!valid) errors.push('preflight');
   }
+  if (x.ruleTests !== undefined && (x.kind === 'main' || !isValidRuleTestsEvidence(x.ruleTests, x.headSha, x.baseSha))) errors.push('ruleTests');
   if (x.borrowed !== undefined && (!isValidBorrowedField(x.borrowed) || x.kind === 'main')) errors.push('borrowed');
   return errors.length ? { ok: false, errors } : { ok: true, record: x as unknown as LocalVerifyRecord };
 }
