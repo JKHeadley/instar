@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "antigravity-parity-batch5",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T15:01:24.468Z",
+  "artifactPath": "upgrades/side-effects/antigravity-parity-batch5.md",
+  "artifactSha256": "a37674254f608c4948ed72b78f50c8856fbaff02ef9583f1084358e697308870",
+  "coveredFiles": [
+    "src/core/accountFollowMeCooperativeWipe.ts",
+    "tests/unit/account-followme-agy-slot-wipe.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Revoking an Antigravity account deletes both of its homes, limited to a slot-named folder; one file, unit-tested.",
+  "eli16Path": "docs/eli16/antigravity-parity-batch5.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/antigravity-parity-batch5.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
