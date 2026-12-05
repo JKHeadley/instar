@@ -7393,7 +7393,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * stretch one monitor tick; the rest waits for the next pass.
    */
   async sweepDeadJobPanes(maxAttempts = 50): Promise<number> {
-    const listed = await this.tmuxExecAsync(['list-sessions', '-F', '#{session_name}\t#{pane_dead}']);
+    // `#{pane_dead} #{session_name}`, never a tab: without a UTF-8 locale tmux
+    // prints a control character in -F output as `_` (any version), so a
+    // tab-separated line never split and the sweep never saw a dead pane on a
+    // server started without a locale. pane_dead is one character; the rest of
+    // the line is the name (which may hold spaces).
+    const listed = await this.tmuxExecAsync(['list-sessions', '-F', '#{pane_dead} #{session_name}']);
     if (listed.state !== 'success') return 0;
     const prefix = `${path.basename(this.config.projectDir)}-job-`;
     const running = new Set(this.state.listSessions({ status: 'running' }).map(s => s.tmuxSession));
@@ -7401,7 +7406,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     let attempts = 0;
     for (const line of listed.stdout.split('\n')) {
       if (attempts >= maxAttempts) break;
-      const [name, dead] = line.split('\t');
+      const gap = line.indexOf(' ');
+      const dead = gap > 0 ? line.slice(0, gap) : '';
+      const name = gap > 0 ? line.slice(gap + 1) : '';
       if (!name?.startsWith(prefix) || dead !== '1' || running.has(name)) continue;
       attempts++;
       const env = await this.tmuxExecAsync(['show-environment', '-t', `=${name}`]);
