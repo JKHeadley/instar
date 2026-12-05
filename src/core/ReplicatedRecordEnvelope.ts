@@ -183,6 +183,11 @@ export interface StoreValidateContext {
    *  automatically for a declared `pathSensitiveFields` reject; a store may also
    *  call it from `jailStoreStringField` for an imperative jail. */
   countJailReject(): void;
+  /**
+   * The journal entry's origin machine id (Project Momentum S11 §11): a store whose records describe one machine checks
+   * the body's machine id against it. Optional, so every existing context literal stays valid.
+   */
+  origin?: string;
 }
 
 /**
@@ -375,6 +380,7 @@ export function validateReplicatedEnvelope(
   const storeCtx: StoreValidateContext = {
     countDroppedField: () => counters.bumpDroppedField(),
     countJailReject: () => counters.bumpJailReject(),
+    origin,
   };
   const storeFields = schema.validate(obj, storeCtx);
   if (storeFields === null) {

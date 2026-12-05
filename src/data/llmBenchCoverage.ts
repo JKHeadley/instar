@@ -33,6 +33,10 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   'momentum-judge': { pending: 'wave-3' },
   'momentum-wait-check': { pending: 'wave-3' },
   'momentum-priority': { pending: 'wave-3' },
+  'purpose-records': { pending: 'wave-3' },
+  'purpose-daily': { pending: 'wave-3' },
+  'purpose-window': { pending: 'wave-3' },
+  'purpose-self-review': { pending: 'wave-3' },
   'telegram-origin-recovery': { exempt: 'Produces an advisory diagnostic string only, with no parsed verdict, write capability, or influence on dispatch/retry authority. As with DashboardInsightEngine, model quality is not safety-load-bearing; it remains on the shared fast tier without a benchmark-derived routing-nature claim.' },
   // ── Covered by the critical set (Wave 1 — authored 2026-07-02) ──
   MessageSentinel: { task: 'sentinel-classify' },
@@ -205,6 +209,10 @@ export type UntrustedInputFlag = true | { false: string };
 export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> = {
   'momentum-judge': true, // project-written wait/node text and evidence excerpts, all fenced as untrusted
   'momentum-priority': true, // bound project titles (fenced as data) and server-derived evidence lines
+  'purpose-records': true, // owner messages, session messages and evidence excerpts, all fenced as untrusted
+  'purpose-daily': true, // owner messages, session messages and evidence excerpts, all fenced as untrusted
+  'purpose-window': true, // owner messages, session messages and evidence excerpts, all fenced as untrusted
+  'purpose-self-review': true, // owner messages, session messages and evidence excerpts, all fenced as untrusted
   'momentum-wait-check': true, // reads messages from the project's own topic (person and agent text)
   'telegram-origin-recovery': true, // delivery identifiers/reasons may originate across a signed mesh boundary
   // The external-hog classifier judges a process's attacker-controllable name + full argv
@@ -387,6 +395,10 @@ export type JudgesClaimsFlag = { claimKind: ClaimKind } | false | { false: strin
 export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
   'momentum-judge': { claimKind: 'completionClaim' }, // judges whether a node is done and whether a project's wait is real
   'momentum-priority': false, // proposes priority changes for the owner to decide; never credits or refuses a completion/progress/health claim
+  'purpose-records': false, // judges direction against the owner's words; never credits or refuses a completion claim (delivery rests only on trusted shipped evidence)
+  'purpose-daily': false, // judges direction against the owner's words; never credits or refuses a completion claim (delivery rests only on trusted shipped evidence)
+  'purpose-window': false, // judges direction against the owner's words; never credits or refuses a completion claim (delivery rests only on trusted shipped evidence)
+  'purpose-self-review': false, // judges direction against the owner's words; never credits or refuses a completion claim (delivery rests only on trusted shipped evidence)
   'momentum-wait-check': false, // whether a waited-on exchange has moved, never a completion/authorship/receipt verdict
   'telegram-origin-recovery': false, // advisory explanation, never a completion/authorship/receipt verdict
   'subscription-relogin-supervisor': false, // selects a permitted browser action; does not credit a completion/health claim
@@ -546,6 +558,10 @@ export type ParserContractFlag =
 export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> = {
   'momentum-judge': { contractTest: 'tests/unit/MomentumJudgment.test.ts' }, // strict per-node dispositions, accept/reject, done/not-done; anything else is couldn't-check
   'momentum-priority': { contractTest: 'tests/unit/MomentumPrioritySuggestionService.test.ts' }, // strict JSON suggestions naming known projects and levels; anything else is couldn't-check
+  'purpose-records': { contractTest: 'tests/unit/PurposeRecordBuilder.test.ts' }, // strict JSON; a project missing or malformed is couldn't-check, never a guessed value
+  'purpose-daily': { contractTest: 'tests/unit/PurposeVerdict.test.ts' }, // strict JSON; a project missing or malformed is couldn't-check, never a guessed value
+  'purpose-window': { contractTest: 'tests/unit/PurposeVerdict.test.ts' }, // strict JSON; a project missing or malformed is couldn't-check, never a guessed value
+  'purpose-self-review': { contractTest: 'tests/unit/PurposeVerdict.test.ts' }, // strict JSON; a project missing or malformed is couldn't-check, never a guessed value
   'momentum-wait-check': { contractTest: 'tests/unit/MomentumSmallModelCheck.test.ts' }, // closed answer still-waiting / resolved / couldnt-check; strict parse, anything else is couldn't-check
   'telegram-origin-recovery': { false: 'The result is an opaque advisory string written to diagnostics; no output parser, closed verdict vocabulary, retry grant, or receipt claim consumes it.' },
   'subscription-relogin-supervisor': {
@@ -910,6 +926,10 @@ const notExposed = (reason: string): InjectionExposure => ({ exposed: false, inp
 export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionExposure>> = {
   'momentum-judge': exposed(EXPOSED_USER_MODEL), // project-session text and topic excerpts
   'momentum-priority': exposed(EXPOSED_USER_MODEL), // project titles (session-written) and the model's own answer
+  'purpose-records': exposed(EXPOSED_USER_MODEL), // owner and session messages and the model's own answer
+  'purpose-daily': exposed(EXPOSED_USER_MODEL), // owner and session messages and the model's own answer
+  'purpose-window': exposed(EXPOSED_USER_MODEL), // owner and session messages and the model's own answer
+  'purpose-self-review': exposed(EXPOSED_USER_MODEL), // owner and session messages and the model's own answer
   'momentum-wait-check': exposed(EXPOSED_USER_MODEL), // person and agent messages in the project's own topic
   'telegram-origin-recovery': exposed(EXPOSED_TOOL),
   // ── Sentinels ──

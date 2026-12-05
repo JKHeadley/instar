@@ -5,6 +5,8 @@ description: How Instar records project progress, evaluates waits, and wakes sta
 
 Project Momentum tracks whether a project has runnable work and whether its session is making progress. It runs behind the `projectMomentum.enabled` flag. During rollout, the existing idle checker still covers sessions that Momentum cannot assess.
 
+For a closer look at the two paths, see the [wait pipeline](/architecture/project-momentum-wait-pipeline/) and the [daily purpose review](/architecture/project-momentum-purpose-review/).
+
 ## Project records and progress
 
 - `ProjectMomentumRecords` defines the replicated records for projects, milestones, waits, and progress. `ProjectMomentumUnion` reads the replicated view, and `ProjectMomentumFold` derives the current state from its records.
