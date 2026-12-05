@@ -374,6 +374,7 @@
         "dashboard/console/projects.js",
         "dashboard/console/topic-names.js",
         "dashboard/console/unreachable-model.js",
+        "dashboard/console/work-app-link.js",
         "dashboard/console/work-model.js",
         "dashboard/console/work.js"
       ],

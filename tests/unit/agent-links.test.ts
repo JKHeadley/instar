@@ -68,6 +68,9 @@ describe('buildAgentLink', () => {
     expect(doc.ok && doc.link.ref).toBe('12345678-1234-1234-1234-123456789abc');
     const withComment = buildAgentLink(ID, { target: 'doc', ref: '12345678-1234-1234-1234-123456789abc', comment: 'p1:12345678-1234-1234-1234-123456789abc' });
     expect(withComment.ok && withComment.url).toContain('&c=p1%3A12345678');
+    const card = buildAgentLink(ID, { target: 'card', ref: 'wc_0123456789abcdef' });
+    expect(card.ok && parseAgentLink(card.url.split('#')[1])).toEqual({ id: ID, target: 'card', ref: 'wc_0123456789abcdef', comment: null });
+    expect(buildAgentLink(ID, { target: 'card', ref: 123 })).toEqual({ ok: false, error: 'bad-target' });
     const tg = buildAgentLink(ID, { target: 'conversation', ref: 144473 });
     expect(tg.ok && tg.link.ref).toBe('tg:144473');
   });
@@ -175,6 +178,39 @@ describe('instar.sh /a page and Apple link file', () => {
     expect(html).not.toMatch(/url\(\s*['"]?https?:/);
     expect(html).toContain("connect-src 'none'");
     expect(html).not.toMatch(/http-equiv="refresh"/i);
+  });
+  it('a card link also offers "Open the app" (home); other links do not', async () => {
+    const html = fs.readFileSync(path.join(root, 'site/public/a/index.html'), 'utf-8');
+    expect(html).toMatch(/<a class="btn secondary" id="open-home" rel="noopener" hidden>Open the app<\/a>/);
+    expect(html).toMatch(/<p class="small" id="open-home-note" hidden>If your app says the link is not valid, tap <b>Open&nbsp;the&nbsp;app<\/b>/);
+    const run = async (fragment: string): Promise<Record<string, { href?: string; hidden: boolean }>> => {
+      const els: Record<string, { href?: string; hidden: boolean; textContent?: string; setAttribute: (k: string, v: string) => void; addEventListener: () => void }> = {};
+      for (const id of ['ok', 'bad', 'open', 'open-home', 'open-home-note', 'what', 'copy']) {
+        els[id] = { hidden: true, setAttribute(k, v) { if (k === 'href') this.href = v; }, addEventListener() {} };
+      }
+      const g = globalThis as unknown as { document?: unknown; location?: unknown };
+      const saved = { document: g.document, location: g.location };
+      g.document = { getElementById: (id: string) => els[id] ?? null };
+      g.location = { hash: '#' + fragment };
+      try {
+        await import(pathToFileURL(path.join(root, 'site/public/a.js')).href + '?run=' + crypto.randomUUID());
+      } finally {
+        g.document = saved.document; g.location = saved.location;
+      }
+      return els;
+    };
+    const card = await run(`v=1&i=${ID}&t=card&r=wc_0123456789abcdef`);
+    expect(card['open-home'].hidden).toBe(false);
+    expect(card['open-home-note'].hidden).toBe(false);
+    expect(card['open-home'].href).toBe(`instar://a#v=1&i=${ID}&t=home`);
+    expect(card.open.href).toBe(`instar://a#v=1&i=${ID}&t=card&r=wc_0123456789abcdef`);
+    const doc = await run(`v=1&i=${ID}&t=home`);
+    expect(doc['open-home'].hidden).toBe(true);
+    expect(doc['open-home-note'].hidden).toBe(true);
+    const bad = await run(`v=1&i=${ID}&t=card&r=wx_0123456789abcdef`);
+    expect(bad['open-home'].hidden).toBe(true);
+    expect(bad['open-home-note'].hidden).toBe(true);
+    expect(bad.bad.hidden).toBe(false);
   });
   it('the Apple link file lists /a for the iPhone app and the Mac app', () => {
     // Read as text: importing the site module would pull in the site's own Astro tsconfig.

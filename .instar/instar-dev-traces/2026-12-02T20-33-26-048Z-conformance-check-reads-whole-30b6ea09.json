@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "slug": "conformance-check-reads-whole",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-02T20:33:26.048Z",
+  "artifactPath": "upgrades/side-effects/conformance-check-reads-whole.md",
+  "artifactSha256": "635a81f93c0b359ae55b4550cfeb0704c90a34696707058b71a0c40979e04356",
+  "specPath": "docs/specs/conformance-check-reads-whole.md",
+  "coveredFiles": [
+    "src/core/reviewers/standards-conformance.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Uses the existing reviewed conformance spec. The only source change is an annotation on its gating reviewer.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
