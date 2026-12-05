@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "slug": "paired-agent-recovery",
+  "sessionId": "6ac635a5-3c6e-42f4-8450-9f78b64bf7ec",
+  "timestamp": "2026-12-03T22:05:10.738Z",
+  "artifactPath": "upgrades/side-effects/paired-agent-recovery.md",
+  "artifactSha256": "cd6ddb4908913c6a439afda53f3e420bf5f4ab35db09ef4da2592ae68eda3618",
+  "specPath": "docs/specs/paired-agent-recovery.md",
+  "coveredFiles": [
+    "upgrades/side-effects/paired-agent-recovery.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Documentation-only evidence-marker correction for the reviewed trust fix. Executable inputs and policy remain unchanged; retain Tier 2 review and normal release gates.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

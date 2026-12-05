@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-03T00:38:46.707Z",
+  "slug": "held-replies-unseen",
+  "headCommit": "71a3820434b61281c45e6e873eb1ff9593894e5a",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 103,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/data/awareness/rejected-reply-observation.md",
+      "src/monitoring/neverSilent/ConversationSilenceJudge.ts",
+      "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+      "src/monitoring/neverSilent/NeverSilentStore.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/server/neverSilentRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 90,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The existing never-silent-conversation-recovery controller retains durable per-revision notice deduplication. The control edge is rejected reply to one notice; the first deadline never slides; repeat ticks settle at one status notice; a verified reply clears pressure. tests/e2e/never-silent-alive.test.ts pins this actual path and newer-input recovery; the self-action convergence registry pins the existing controller bounds."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible repair of an existing conversation delivery observation; no new content blocking authority, replay, credential handling, or configuration migration. Changes are spread across existing wiring, tests, awareness and review evidence.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T00-38-09-145Z-held-replies-unseen-95d4b37a.json",
+      "hash": "008bee70ead706cba26b30aafa36a462969c1c08",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/held-replies-unseen.md",
+      "hash": "ed54c02458defbb1506634252d384ad02facfb7a",
+      "stagedHash": "ed54c02458defbb1506634252d384ad02facfb7a"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 139
+      },
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 406
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 348
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 581
+      },
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 210
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9f004bfa2d3c1a2044691f3d695c94116de2f379",
+        "stagedBlob": "fa498a888134fafea92ff3377601167f99a32e96"
+      },
+      {
+        "path": "src/data/awareness/rejected-reply-observation.md",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "370a59c009f450295d64a6928105ef921065138e"
+      },
+      {
+        "path": "src/monitoring/neverSilent/ConversationSilenceJudge.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "f4ff05b2b1cc816f2b752b3a66bde62553713f27",
+        "stagedBlob": "3696eaa18f1f5e14f1787edaaafff1d7f83f3e94"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentPolicy.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "041c320bf6b098f1890e7c28e322cd95b0756ed5",
+        "stagedBlob": "8306296dd1accea29411ff8163dc0c5a33c56c72"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentStore.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": "90eaeea5206090f950ccc499f356989597636317",
+        "stagedBlob": "f6884f3d432dad836953a2785f9c8cf66004d5ee"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "72704fcab73109f15d178819d2d9ecd5b71b9ccb",
+        "stagedBlob": "1b40ba8b100486620ddb737ffabfca34b1ef5b5f"
+      },
+      {
+        "path": "src/server/neverSilentRoutes.ts",
+        "added": 15,
+        "deleted": 2,
+        "baseBlob": "7b54932a13fae806931776946f56fb147db30d0c",
+        "stagedBlob": "8e771606f2f136ca4c8ccb80a8461a665a87dc16"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 23,
+        "deleted": 7,
+        "baseBlob": "660861dad562bf8be5351e5ad815347b43d8c5bc",
+        "stagedBlob": "54aa9f605c31f7c41063cfff02f95ca7e158c8b9"
+      }
+    ]
+  }
+}

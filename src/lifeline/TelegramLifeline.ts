@@ -60,7 +60,7 @@ import { LifelineIngressSecretHolder, LIFELINE_SECRET_HEADER } from '../core/Lif
 // setup.ts uses @inquirer/prompts which requires Node 20.12+
 // Dynamic import to avoid breaking the lifeline on older Node versions
 // import { installAutoStart } from '../commands/setup.js';
-import { MessageQueue, type QueuedMessage } from './MessageQueue.js';
+import { MessageQueue, queuedMessageIdentity, type QueuedMessage } from './MessageQueue.js';
 import { isEphemeralCredentialCommand } from './ephemeralCredentialCommand.js';
 import { ServerSupervisor } from './ServerSupervisor.js';
 import { createProductionSessionRecoveryConsumer, stageCActivationLeaseIsLive } from '../core/CodexLifecycleProductionComposition.js';
@@ -273,6 +273,25 @@ export class TelegramLifeline {
       projectName: this.projectConfig.projectName,
       port: this.projectConfig.port,
       stateDir: this.projectConfig.stateDir,
+      plannedLeaseAdmission: this.projectConfig.multiMachine?.takeoverReadyPool?.plannedRestartLeaseContinuity?.admissionEnabled === true
+        ? async request => {
+          const secret = this.ingressSecret.get();
+          const token = this.projectConfig.authToken;
+          if (!secret || !token) return 'wait';
+          try {
+            const response = await fetch(`http://127.0.0.1:${this.projectConfig.port}/internal/planned-restart-lease-admission`, {
+              method: 'POST', redirect: 'error', signal: AbortSignal.timeout(1000),
+              headers: { Authorization: `Bearer ${token}`, [LIFELINE_SECRET_HEADER]: secret, 'X-Instar-AgentId': this.projectConfig.projectName, 'Content-Type': 'application/json' },
+              body: JSON.stringify(request),
+            });
+            if (!response.ok) return 'wait';
+            const reply = await response.json() as { admission?: unknown; requestedBy?: unknown; requestedAt?: unknown };
+            return reply.requestedBy === request.requestedBy && reply.requestedAt === request.requestedAt &&
+              (reply.admission === 'ready' || reply.admission === 'not-applicable') ? reply.admission : 'wait';
+          } catch {
+            return 'wait'; // Unavailable evidence never admits a planned shutdown.
+          }
+        } : undefined,
       // Amplifier #2 (spec §A.5): the supervisor defers a restart while an in-flight
       // sync-op marker is set. The supervisor is config-less, so the developmentAgent
       // dark-gate is resolved HERE (TelegramLifeline has projectConfig) and passed as a
@@ -1487,6 +1506,15 @@ export class TelegramLifeline {
       await this.sendFixedNotice(topicId, "I couldn't pass that pairing invite to the agent just now, and I don't store invites. Forward it again in a minute.");
       return;
     }
+    const rawStopSource = msg as unknown as Record<string, unknown>;
+    const stopOrigin: NonNullable<QueuedMessage['stopOrigin']> = {
+      chatId: msg.chat.id,
+      chatType: msg.chat.type,
+      forwarded: Boolean(rawStopSource.forward_origin || rawStopSource.forward_from || rawStopSource.forward_date),
+      viaBot: Boolean(rawStopSource.via_bot),
+      senderIsBot: Boolean((msg.from as { is_bot?: boolean }).is_bot),
+      senderChatId: (rawStopSource.sender_chat as { id?: number } | undefined)?.id,
+    };
     if (this.supervisor.healthy) {
       // Server appears healthy but forward failed. Preserve the message, but do
       // not announce an outage: a slow ingress decision is not a dead server.
@@ -1498,6 +1526,7 @@ export class TelegramLifeline {
         fromUsername: msg.from.username,
         fromFirstName: msg.from.first_name,
         timestamp: new Date(msg.date * 1000).toISOString(),
+        stopOrigin,
         queueReason: 'healthy-forward-failed',
       });
       if (this.shouldSendQueueAck(topicId)) {
@@ -1516,6 +1545,7 @@ export class TelegramLifeline {
       fromUsername: msg.from.username,
       fromFirstName: msg.from.first_name,
       timestamp: new Date(msg.date * 1000).toISOString(),
+      stopOrigin,
       queueReason: 'server-unhealthy',
     });
 
@@ -1985,6 +2015,7 @@ export class TelegramLifeline {
     media?: LifelineForwardMedia[],
     /** SEC-164 §3.5: a queued entry's removed-key kinds (never values), so the server sends the notice. */
     credentialRemovedKinds?: string[],
+    queuedOrigin?: QueuedMessage['stopOrigin'] | null,
   ): Promise<ForwardOutcome> {
     // a2a spoof-defense fields (MENTOR-LIVE-READINESS-SPEC §Recipient side). The
     // server's /internal/telegram-forward handler passes these to
@@ -1996,8 +2027,9 @@ export class TelegramLifeline {
     // matching the spec invariant (a real user typing a marker MUST be dropped).
     const rawFrom = rawMsg.from as { id?: number; is_bot?: boolean } | undefined;
     const rawSenderChat = (rawMsg as { sender_chat?: { id?: number } }).sender_chat;
-    const senderIsBot = rawFrom?.is_bot === true;
-    const senderChatId = rawSenderChat?.id !== undefined ? String(rawSenderChat.id) : undefined;
+    const senderIsBot = queuedOrigin?.senderIsBot ?? rawFrom?.is_bot === true;
+    const rawChatId = queuedOrigin?.senderChatId ?? rawSenderChat?.id;
+    const senderChatId = rawChatId === undefined ? undefined : String(rawChatId);
     const senderBotId =
       senderChatId ?? (senderIsBot && rawFrom?.id !== undefined ? String(rawFrom.id) : undefined);
 
@@ -2005,7 +2037,8 @@ export class TelegramLifeline {
     // profile-ingress recognition. Carry the platform forward metadata across
     // the lifeline hop; an older server ignores the extra field.
     const rawForward = rawMsg as unknown as Record<string, unknown>;
-    const isForwarded = Boolean(rawForward.forward_origin || rawForward.forward_from || rawForward.forward_date);
+    const isForwarded = queuedOrigin?.forwarded ?? Boolean(rawForward.forward_origin || rawForward.forward_from || rawForward.forward_date);
+    const viaBot = queuedOrigin?.viaBot ?? Boolean(rawForward.via_bot);
 
     // Scope-accretion ratification (spec autonomous-scope-accretion-completion.md
     // R38/R45): carry reply_to_message_id across the lifeline hop so a
@@ -2022,8 +2055,10 @@ export class TelegramLifeline {
         fromUserId: rawMsg.from.id,
         // Destination identity for neutral Conversations replies. The server
         // accepts this only with verified lifeline proof, never plain bearer.
-        sourceChatId: rawMsg.chat.id,
-        sourceChatType: rawMsg.chat.type,
+        sourceChatId: queuedOrigin?.chatId ?? rawMsg.chat.id,
+        sourceChatType: queuedOrigin?.chatType ?? rawMsg.chat.type,
+        stopProofVersion: queuedOrigin === null ? undefined : 1,
+        ...(viaBot ? { viaBot: true } : {}),
         fromUsername: rawMsg.from.username,
         fromFirstName: rawMsg.from.first_name,
         messageId: rawMsg.message_id,
@@ -2493,7 +2528,7 @@ export class TelegramLifeline {
         message_thread_id: msg.topicId,
         text: msg.text,
         date: Math.floor(new Date(msg.timestamp).getTime() / 1000),
-      }, replayAck, undefined, msg.credentialRemovedKinds);
+      }, replayAck, undefined, msg.credentialRemovedKinds, msg.stopOrigin ?? null);
 
       const decision = decideReplay(outcome, {
         poisonFailures: msg.replayFailures ?? 0,
@@ -2507,7 +2542,7 @@ export class TelegramLifeline {
       }
 
       if (decision.action === 'delivered') {
-        this.queue.markDelivered(msg.id); // remember id so a redelivery can't re-queue it
+        this.queue.markDelivered(queuedMessageIdentity(msg)); // remember id so a redelivery can't re-queue it
         // Handled, but refused by the server's inbound gate: it is not counted in the
         // "has now been delivered" notice (the sender was told it was not delivered).
         if (!replayAck.refused) {
@@ -2540,7 +2575,7 @@ export class TelegramLifeline {
           console.error(`[Lifeline] notifyMessageDropped threw for ${msg.id}:`, err instanceof Error ? err.message : err);
         }
         console.warn(`[Lifeline] Dropping message ${msg.id}: ${decision.dropReason} — ${msg.text.slice(0, 80)}`);
-        this.queue.markDelivered(msg.id); // deliberately handled — don't let a redelivery re-queue it
+        this.queue.markDelivered(queuedMessageIdentity(msg)); // deliberately handled — don't let a redelivery re-queue it
       } else {
         // requeue — persist the updated strike counters IN PLACE; the message
         // stays on disk for the next replay tick. A transient failure NEVER
@@ -2548,7 +2583,7 @@ export class TelegramLifeline {
         // can no longer drop a real message (the 2026-06-06 topic-21487
         // false-drop bug, where a CPU-starved-but-up server burned all 3
         // attempts in ~90s and dropped the user's question).
-        this.queue.updateReplayCounters(msg.id, {
+        this.queue.updateReplayCounters(queuedMessageIdentity(msg), {
           replayFailures: decision.poisonFailures,
           transientReplayFailures: decision.transientFailures,
         });

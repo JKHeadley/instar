@@ -112,7 +112,9 @@ export function classifyFreshProbe(input: { exitCode: number | null; timedOut: b
   };
   // Auth and usage-limit readers parse ONE JSON object: hand them the result line only.
   const auth = classifyClaudeAuthFailure(resultLine);
-  if (auth) return { verdict: 'refused', reason: auth === 'rejected' ? 'auth-rejected' : 'not-logged-in', usage };
+  // `expired` (CMT-110) is read exactly as before: it does not refuse a pool account here. Whether an
+  // expired pool login should read refused belongs to the subscription pool's own login spec.
+  if (auth && auth !== 'expired') return { verdict: 'refused', reason: auth === 'rejected' ? 'auth-rejected' : 'not-logged-in', usage };
   if (isUsageLimitOutput(resultLine)) return { verdict: 'not-run', reason: 'usage-limit', usage };
   if (!init || init.apiKeySource !== 'none' || init.served_by_anthropic !== true) {
     return { verdict: 'unavailable', reason: 'non-login-auth', usage };

@@ -40,7 +40,7 @@ async function boot(token: string | null, ownerNeeds: () => unknown = () => ROUT
   g.requestAnimationFrame = (cb: FrameRequestCallback) => setTimeout(cb, 0);
   if (token) dom.window.localStorage.setItem('instar_token', token);
   g.fetch = async (url: string, options?: { headers?: Record<string, string> }) => {
-    if (url === '/needs') expect(options?.headers?.['X-Instar-Needs-Contract']).toBe('in-place-v1');
+    if (url === '/needs') expect(options?.headers?.['X-Instar-Needs-Contract']).toBe('in-place-v2');
     const body = url === '/needs' ? ownerNeeds() : ROUTES[url];
     if (body === undefined) return new Response('{}', { status: 404 });
     if (body === null) return new Response('{}', { status: 500 });
@@ -55,6 +55,20 @@ async function boot(token: string | null, ownerNeeds: () => unknown = () => ROUT
 afterEach(() => { dom?.window.close(); });
 
 describe('console shell (jsdom)', () => {
+  it('uses detail grids for informational pages while canonical and phone-alias workspaces keep their own layout', async () => {
+    const doc = await boot('t');
+    for (const hash of ['#/work/schedule']) {
+      dom.window.location.hash = hash;
+      await flush(); await flush();
+      expect(doc.querySelector('main')?.classList.contains('detail-page'), hash).toBe(true);
+    }
+    for (const hash of ['#/work/chats', '#/chats?phone=1', '#/work/sessions', '#/sessions?phone=1', '#/settings/files', '#/files?phone=1']) {
+      dom.window.location.hash = hash;
+      await flush(); await flush();
+      expect(doc.querySelector('main')?.classList.contains('detail-page'), hash).toBe(false);
+    }
+  });
+
   it('renders the pooled topic title on Home instead of the local topic-ID placeholder', async () => {
     const oldSessions = ROUTES['/sessions?scope=pool'];
     const oldTopics = ROUTES['/telegram/topics?scope=pool'];

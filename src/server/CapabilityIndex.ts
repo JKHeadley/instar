@@ -29,6 +29,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
+import { getInternalIntelligenceState } from '../core/internalProviderGap.js';
 import { browserCapability } from '../core/linuxBrowserProvision.js';
 import { activeAutonomousJobs, DEFAULT_MAX_CONCURRENT_AUTONOMOUS } from '../core/AutonomousSessions.js';
 import type { SecretDrop } from './SecretDrop.js';
@@ -63,6 +64,12 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     prefixes: ['/channels'],
     description: 'Which peer-to-peer channels exist and which are usable right now, with the evidence for each verdict.',
     build: () => ({ configured: true, endpoints: ['GET /channels'] }),
+  },
+  {
+    key: 'internalIntelligence',
+    prefixes: [],
+    description: 'What powers the agent\'s own quick background checks (tone gate, sentinels, classifiers, summaries), separate from the engine that runs conversations. `available: false` means those checks run on simple rules. An Antigravity-only agent can never use Antigravity here (Google terms), so `nextStep` is the ONE plan: `use-silently` means use the held routes and say nothing; `ask-once` names one route to set up yourself (check /playwright-profiles first: with the owner\'s Google profile the ask is the one-tap Approve sentence), and only a step that truly needs the owner gets `nextStep.ownerSentence` with its one `tap`. Use Jev (typesafe_api_key) whenever held. `gap.routes` is the full list, for you only, never for the owner.',
+    build: () => getInternalIntelligenceState() ?? { available: null, source: 'not resolved yet' },
   },
   {
     key: 'memoryPrivacy',
@@ -162,6 +169,8 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'DELETE /subscription-pool/:id',
         'POST /subscription-pool/poll',
         'GET /subscription-pool/:id/quota',
+        'GET /subscription-pool/antigravity/quota',
+        'POST /subscription-pool/antigravity/quota/read',
         'POST /subscription-pool/swap',
         'GET /subscription-pool/proactive-swap',
         'POST /subscription-pool/proactive-swap/check',
@@ -173,6 +182,19 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /subscription-pool/follow-me/completion',
         'GET /subscription-pool/follow-me/enroll/:id/completion',
       ],
+    }),
+  },
+  // E2E-PAIRING: EXEMPT — capability classification metadata only; the internal Gemini routes
+  // are covered by the antigravity-ai-pro-lane unit, integration and e2e tests.
+  {
+    key: 'internalGemini',
+    prefixes: ['/internal-gemini'],
+    description: 'The light internal model route for quick decisions when the agent holds no Codex or Gemini CLI login for internal calls (antigravity-ai-pro-lane): a free-tier Gemini API key. GET /internal-gemini/tier reads the last free-tier check of that key (a still-paid key is never used); POST /internal-gemini/verify-tier re-checks it on demand; GET /internal-gemini/day-count is today\'s call count (Pacific), read pool-wide by peers. All three answer 503 internal-gemini-off when the route is not set up.',
+    build: () => ({
+      // Which door serves internal calls right now (null until resolved); the routes themselves
+      // answer 503 internal-gemini-off when the Gemini route is not set up.
+      internalCallsServedBy: getInternalIntelligenceState()?.servedBy ?? null,
+      endpoints: ['GET /internal-gemini/tier', 'POST /internal-gemini/verify-tier', 'GET /internal-gemini/day-count'],
     }),
   },
   {
@@ -574,7 +596,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     // The routes live under the '/mobile' prefix already claimed by the mobilePairing entry, so this
     // awareness entry claims no new top-level prefix (the empty-prefix precedent above).
     prefixes: [],
-    description: 'Native Accounts, What thinking costs and Resource usage screens for the Instar iPhone app (docs/specs/mobile-native-capacity-screens.md): GET /mobile/accounts (subscription accounts across the machines that answer: signed in or needing sign-in per machine, usage windows with reset times), GET /mobile/spend?window=today|week|month (recorded pay-per-use cost across machines with its basis, this machine\'s paid-route limits, conversation token totals), GET /mobile/resources (CPU and memory for the agent, its server and sessions on this machine). Read-only trimmed summaries for an owner phone (device-signed, ownerOnly) or the bearer token; an MSP phone gets 403 owner-phone-required. POST /mobile/accounts/sign-in/start {accountId, machineId, challenge, presenceSig} starts a fresh sign-in for one account on one machine with a Face ID presence signature in place of the dashboard PIN (owner phone only; challenge action account-sign-in, target <accountId>@<machineId>; docs/specs/account-sign-in-face-id.md); it runs start-cell\'s own core and answers the same body. POST /mobile/accounts/add {provider: claude|codex, nickname?, email, challenge, presenceSig} (challenge action account-add, target the kind) adds a Claude or Codex account and starts its sign-in on this machine, answering start-cell\'s body; the account joins the pool only when the sign-in completes with that email, and no credential is ever accepted (docs/specs/account-add-face-id.md).',
+    description: 'Native Accounts, What thinking costs and Resource usage screens for the Instar iPhone app (docs/specs/mobile-native-capacity-screens.md): GET /mobile/accounts (subscription accounts across the machines that answer: signed in or needing sign-in per machine, opaque machine grouping keys for present slots, usage windows with reset times), GET /mobile/spend?window=today|week|month (recorded pay-per-use cost across machines with its basis, this machine\'s paid-route limits, conversation token totals), GET /mobile/resources (CPU and memory for the agent, its server and sessions on this machine). Read-only trimmed summaries for an owner phone (device-signed, ownerOnly) or the bearer token; an MSP phone gets 403 owner-phone-required. POST /mobile/accounts/sign-in/start {accountId, machineId, challenge, presenceSig} starts a fresh sign-in for one account on one machine with a Face ID presence signature in place of the dashboard PIN (owner phone only; challenge action account-sign-in, target <accountId>@<machineId>; docs/specs/account-sign-in-face-id.md); it runs start-cell\'s own core and answers the same body. POST /mobile/accounts/add {provider: claude|codex, nickname?, email, challenge, presenceSig} (challenge action account-add, target the kind) adds a Claude or Codex account and starts its sign-in on this machine, answering start-cell\'s body; the account joins the pool only when the sign-in completes with that email, and no credential is ever accepted (docs/specs/account-add-face-id.md).',
     build: () => ({
       configured: true,
       endpoints: ['GET /mobile/accounts', 'GET /mobile/spend', 'GET /mobile/resources', 'POST /mobile/accounts/sign-in/start', 'POST /mobile/accounts/add'],
@@ -1504,7 +1526,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     build: ({ ctx }) => ({
       enabled: !!ctx.feedbackTriage,
       endpoints: [
-        'GET /feedback-factory/triage/queue — work items in rank order { rank, initiativeId, title, summary, severity, priority, executionState, prLink }',
+        'GET /feedback-factory/triage/queue — work items in rank order { rank, initiativeId, title, summary, severity, priority, executionState, prLink, reviewFailed }; prLink null on an open fix = link not known yet (could not check), reviewFailed true = its review failed, not waiting for approval',
         'GET /feedback-factory/triage/summary — counts by disposition/reason, authority state, last tick, self-heal/quota/brake state, floors fired today, rule-default agreement, calls used, ignoreLiveRecommended',
         'POST /feedback-factory/triage/tick — owner-only, single-flight, rate-limited; 202 { runId } (409 naming the owner elsewhere)',
         'GET /feedback-factory/triage/authority/proposal — the server-computed triage authority the operator approves with the dashboard PIN',

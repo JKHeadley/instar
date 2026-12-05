@@ -1,0 +1,38 @@
+{
+  "version": 3,
+  "slug": "antigravity-cli-framework",
+  "sessionId": "42b65c09-0994-4bb2-9772-0c266b8fb44a",
+  "timestamp": "2026-12-02T14:29:38.182Z",
+  "artifactPath": "upgrades/side-effects/antigravity-cli-framework.md",
+  "artifactSha256": "c14e35a602940f5aec9d04f4c6e00e0d1da934490adc850da68b5739c4534a53",
+  "specPath": "docs/specs/antigravity-ai-pro-lane.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/commands/setup-wizard/agyPreWizard.ts",
+    "src/core/frameworkFacts.ts",
+    "src/core/textAuthorship.ts",
+    "src/memory/TopicSummarizer.ts",
+    "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+    "src/providers/adapters/antigravity-cli/signInHandOff.ts",
+    "src/server/routes.ts",
+    "tests/unit/dashboard-door-model-controls.test.ts",
+    "tests/unit/framework-arg-rendering-matrix.test.ts",
+    "tests/unit/framework-list-drift.test.ts",
+    "tests/unit/frameworkActivitySignals.test.ts",
+    "tests/unit/frameworkProcessSignals.test.ts",
+    "tests/unit/internal-codex-account-room.test.ts",
+    "upgrades/side-effects/antigravity-cli-framework.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Follow-up after the first full unit read of the merged tree: ratchet code fixes and making antigravity-cli complete in framework coverage tables; reviewer and Identity concurrence on the exact tree.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+      "iterations": 11,
+      "verified": true
+    }
+  }
+}

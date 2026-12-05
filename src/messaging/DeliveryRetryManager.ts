@@ -11,7 +11,7 @@
  * every 30s for up to 5 minutes. Layer 3 timeout varies by message type.
  */
 
-import { HOLDER_RETRY_WINDOW_MS } from './types.js';
+import { getLastDeliveredAt, HOLDER_RETRY_WINDOW_MS } from './types.js';
 import type {
   MessageEnvelope,
   MessageType,
@@ -21,6 +21,17 @@ import type {
 import type { MessageStore } from './MessageStore.js';
 import { beginDeliveryAttempt, type DeliveryAttemptClaim, type MessageDelivery } from './MessageDelivery.js';
 import type { RemediationContext, ExecutionResult } from '../remediation/Remediator.js';
+
+/**
+ * The sender's copy was acknowledged by the receiving machine with a signed relay ack: the
+ * `relayedTo` marker, or, for copies written before it existed, the ack transition's own wording.
+ */
+export function relayAcknowledged(envelope: MessageEnvelope): boolean {
+  if (envelope.delivery.relayedTo) return true;
+  // A machine-written transition record (the relay client's own fixed wording), never a person's message.
+  return envelope.delivery.transitions.some((transition) => transition.from === 'relaying' && transition.to === 'received'
+    && typeof transition.reason === 'string' && /^relayed to machine \S+ via \S+ \(signed ack\)$/.test(transition.reason));
+}
 
 /** Layer 3 ACK timeout by message type (in minutes). null = no timeout (fire-and-forget) */
 const ACK_TIMEOUT: Record<MessageType, number | null> = {
@@ -35,6 +46,13 @@ const ACK_TIMEOUT: Record<MessageType, number | null> = {
   system: null,
   'delivery-notice': null,
 };
+
+function elapsedAckTimeout(type: MessageType, deliveredAt: string | undefined): number | null {
+  const minutes = ACK_TIMEOUT[type];
+  return minutes != null && deliveredAt && Date.now() - Date.parse(deliveredAt) > minutes * 60_000
+    ? minutes
+    : null;
+}
 
 /** Layer 1 retry backoff schedule (seconds). Doubles after each attempt. */
 const LAYER1_BACKOFF_BASE_MS = 5_000;
@@ -266,17 +284,27 @@ export class DeliveryRetryManager {
     let expired = 0;
     let escalated = 0;
 
-    const inbox = await this.store.queryInbox(this.config.agentName);
+    const inbox = this.store.queryRetryInbox
+      ? await this.store.queryRetryInbox(this.config.agentName)
+      : await this.store.queryInbox(this.config.agentName);
 
     for (const snapshot of inbox) {
+      // These phases have no retry, expiry, or acknowledgement action in this loop.
+      if (['read', 'failed', 'expired', 'dead-lettered'].includes(snapshot.delivery.phase)) continue;
       // Sent has its initial synchronous router executor; a timer must not steal it.
       if (snapshot.delivery.phase === 'sent' && !this.isExpired(snapshot)) continue;
+      if (snapshot.delivery.phase === 'delivered' && 'lastDeliveredAt' in snapshot.delivery
+        && !this.isExpired(snapshot)
+        && elapsedAckTimeout(snapshot.message.type, snapshot.delivery.lastDeliveredAt) === null) continue;
       const claim = beginDeliveryAttempt(snapshot.message.id);
       if (!claim) continue;
       try {
       const envelope = await this.store.get(snapshot.message.id);
-      if (!envelope) continue;
+      if (!envelope || envelope.message.id !== snapshot.message.id) continue;
+      const recipient = envelope.message.to.agent;
+      if (recipient !== this.config.agentName && recipient !== '*') continue;
       const phase = envelope.delivery.phase;
+      if (phase === 'sent' && !this.isExpired(envelope)) continue;
       const messageId = envelope.message.id;
       const local = this.config.isLocalEnvelope ? this.config.isLocalEnvelope(envelope) : true;
 
@@ -301,6 +329,28 @@ export class DeliveryRetryManager {
       if (this.isExpired(envelope)) {
         // §D.5: the relay queue ends its own envelopes after one pass.
         if (phase === 'relaying' || (this.config.holdForRemoteNotice?.(envelope) ?? false)) continue;
+        // An expired message that reached its recipient is not a dead letter: a 'delivered' copy
+        // (injected here) and a sender's copy the receiving machine acknowledged with a signed
+        // relay ack are archived, keeping their phase. Dead-letter stays for real non-delivery.
+        // The relay rule applies only to THIS machine's own sender copy (addressed to another
+        // machine, so not local): a receiver copy inherits transitions and markers from the sender
+        // and must never be archived on their strength.
+        const ackTimeout = phase === 'delivered' ? elapsedAckTimeout(envelope.message.type, getLastDeliveredAt(envelope.delivery)) : null;
+        const ended = phase === 'delivered'
+          ? (ackTimeout !== null ? `TTL reached after delivery; not acknowledged (ACK timeout ${ackTimeout}min)` : 'TTL reached after delivery')
+          : phase === 'received' && !local && relayAcknowledged(envelope) ? 'TTL reached after a signed relay ack; delivery is the receiving machine\'s'
+          : null;
+        if (ended && this.store.archiveEnded) {
+          // A delivered message that also missed its acknowledgement deadline keeps the Layer 3 escalation.
+          if (ackTimeout !== null && this.config.onEscalate) {
+            this.config.onEscalate(envelope, `Layer 3 ACK timeout: ${envelope.message.type} message not acknowledged after ${ackTimeout} minutes`);
+            escalated++;
+          }
+          await this.store.archiveEnded(messageId, ended);
+          this.retryState.delete(messageId);
+          expired++; // its time ran out this cycle; archived, not dead-lettered
+          continue;
+        }
         if (phase !== 'read' && phase !== 'dead-lettered' && phase !== 'failed' && phase !== 'expired') {
           await this.store.deadLetter(messageId, 'TTL expired');
           expired++;
@@ -452,34 +502,24 @@ export class DeliveryRetryManager {
 
       // ── Layer 3 Timeout: unacknowledged delivered messages ─
       if (phase === 'delivered') {
-        const timeout = ACK_TIMEOUT[envelope.message.type];
+        const timeout = elapsedAckTimeout(envelope.message.type, getLastDeliveredAt(envelope.delivery));
         if (timeout !== null) {
-          const deliveredAt = envelope.delivery.transitions
-            .filter(t => t.to === 'delivered')
-            .pop()?.at;
-          if (deliveredAt) {
-            const elapsed = Date.now() - new Date(deliveredAt).getTime();
-            if (elapsed > timeout * 60_000) {
-              // ACK timeout — escalate
-              if (this.config.onEscalate) {
-                this.config.onEscalate(
-                  envelope,
-                  `Layer 3 ACK timeout: ${envelope.message.type} message not acknowledged after ${timeout} minutes`,
-                );
-                escalated++;
-              }
-              // Mark as expired
-              envelope.delivery.phase = 'expired';
-              envelope.delivery.transitions.push({
-                from: 'delivered',
-                to: 'expired',
-                at: new Date().toISOString(),
-                reason: `ACK timeout (${timeout}min) for type=${envelope.message.type}`,
-              });
-              await this.store.updateEnvelope(envelope);
-              expired++;
-            }
+          if (this.config.onEscalate) {
+            this.config.onEscalate(
+              envelope,
+              `Layer 3 ACK timeout: ${envelope.message.type} message not acknowledged after ${timeout} minutes`,
+            );
+            escalated++;
           }
+          envelope.delivery.phase = 'expired';
+          envelope.delivery.transitions.push({
+            from: 'delivered',
+            to: 'expired',
+            at: new Date().toISOString(),
+            reason: `ACK timeout (${timeout}min) for type=${envelope.message.type}`,
+          });
+          await this.store.updateEnvelope(envelope);
+          expired++;
         }
       }
       } finally { claim.release(); }
@@ -527,7 +567,10 @@ export class DeliveryRetryManager {
   }
 
   /** Check if a message's delivery TTL has expired */
-  private isExpired(envelope: MessageEnvelope): boolean {
+  private isExpired(envelope: {
+    message: Pick<MessageEnvelope['message'], 'createdAt' | 'ttlMinutes'>;
+    delivery: Pick<MessageEnvelope['delivery'], 'expiresAt'>;
+  }): boolean {
     const createdAt = new Date(envelope.message.createdAt).getTime();
     const ttlMs = envelope.message.ttlMinutes * 60_000;
     return Date.now() > (envelope.delivery.expiresAt ?? createdAt + ttlMs);

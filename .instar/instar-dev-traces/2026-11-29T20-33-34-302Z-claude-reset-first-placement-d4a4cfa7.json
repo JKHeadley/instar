@@ -1,0 +1,36 @@
+{
+  "version": 3,
+  "slug": "claude-reset-first-placement",
+  "sessionId": "d3f99a09-585e-48aa-8d7e-8435f3321651",
+  "timestamp": "2026-11-29T20:33:34.302Z",
+  "artifactPath": "upgrades/side-effects/claude-reset-first-placement.md",
+  "artifactSha256": "e4dbdc7949daeeaebae6aa9b23f3f333e77296570c0f441678793761b2e47def",
+  "coveredFiles": [
+    "docs/specs/claude-reset-first-placement.eli16.md",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SubscriptionPool.ts",
+    "src/core/UsageWallRescue.ts",
+    "src/core/windowAwareChoice.ts",
+    "tests/integration/subscription-pin-sessions.test.ts",
+    "tests/integration/usage-wall-rescue-spawn.test.ts",
+    "tests/unit/internal-codex-account-room.test.ts",
+    "tests/unit/window-aware-choice.test.ts",
+    "tests/unit/window-aware-placement.test.ts",
+    "upgrades/next/claude-reset-first-placement.md",
+    "upgrades/side-effects/claude-reset-first-placement.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reorders eligible accounts only; no eligibility, data or config change; a revert fully undoes it",
+  "eli16Path": "docs/specs/claude-reset-first-placement.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/claude-reset-first-placement.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "2a81a1438e62",
+      "verified": true
+    }
+  }
+}

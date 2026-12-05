@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "throwaway-feedback-off",
+  "sessionId": "e45492ce-e22d-4f78-85a4-a864a45e9da6",
+  "timestamp": "2026-11-29T18:28:02.845Z",
+  "artifactPath": "upgrades/side-effects/throwaway-feedback-off.md",
+  "artifactSha256": "9a04407bffb4bfa9a70fddfcb5422265aaeabb68ec8e3ae98315e376d4e84daf",
+  "coveredFiles": [
+    "docs/eli16/throwaway-feedback-off.eli16.md",
+    "src/core/Config.ts",
+    "src/core/ThrowawayAgentGuard.ts",
+    "src/core/types.ts",
+    "tests/unit/Config-throwaway-scheduler.test.ts",
+    "tests/unit/ThrowawayAgentGuard.test.ts",
+    "upgrades/next/throwaway-feedback-off.md",
+    "upgrades/side-effects/throwaway-feedback-off.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Throwaway agents keep feedback off the real webhook: one guard decision plus its use in loadConfig; a revert fully undoes it, no state.",
+  "eli16Path": "docs/eli16/throwaway-feedback-off.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/throwaway-feedback-off.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

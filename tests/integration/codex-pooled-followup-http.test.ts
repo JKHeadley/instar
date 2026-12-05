@@ -8,6 +8,14 @@ import { ProcessIntegrity } from '../../src/core/ProcessIntegrity.js';
 import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
 import { codexFollowupFixture } from '../helpers/codexFollowupFixture.js';
 
+// Answer the fixture's two tmux environment reads in-process; every other
+// child_process call is real (see tests/helpers/codexFollowupTerminal.ts).
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  const { withCodexFollowupTerminal } = await import('../helpers/codexFollowupTerminal.js');
+  return withCodexFollowupTerminal(actual);
+});
+
 it('HTTP Telegram ingress retains the second owner message in the real durable FIFO', async () => {
   const f = codexFollowupFixture();
   ProcessIntegrity.reset();
