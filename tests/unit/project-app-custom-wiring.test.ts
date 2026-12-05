@@ -34,8 +34,9 @@ describe('custom project apps wiring', () => {
     expect(src).toContain('_projectAppSandbox = new ProjectAppSandbox({ source: paCustom, hmacSecret: () => paCustom.hmacSecret() });');
     expect(src).toContain('workBoardUnion: () => _workBoardRuntime?.svc.entries() ?? []');
     expect(src).toContain('projectAppSandbox: () => _projectAppSandbox, projectAppCustom: () => _projectAppCustom');
-    // Both commit observers (own and peer) refold and then finish any version card the phone approved.
-    expect((src.match(/kind === 'project-app-blob' \|\| kind === 'work-card-record'\) \{ _projectAppCustom\?\.invalidate\(\); _projectAppCustom\?\.scheduleSettle\(\); \}/g) ?? []).length).toBe(2);
+    // Both commit observers (own and peer) refold, finish any version card the phone approved, and rebuild the
+    // index off the stack so an outbound link check answers from memory (waiting-in-app-checked-links §2).
+    expect((src.match(/kind === 'project-app-blob' \|\| kind === 'work-card-record'\) \{ _projectAppCustom\?\.invalidate\(\); _projectAppCustom\?\.scheduleSettle\(\); _projectAppCustom\?\.scheduleWarm\(\); \}/g) ?? []).length).toBe(2);
     // And once at boot (an approve that landed while this machine was down or not the holder).
     expect(src).toContain('paCustom.scheduleSettle();');
     // The row carries whether the app runs, and folds counts past three instead of cutting them (§3.3).
@@ -44,8 +45,11 @@ describe('custom project apps wiring', () => {
     const rt = read('src/server/ProjectAppsRuntime.ts');
     expect(rt).toContain('runState: customAppRunState(src.servedVersion(a.appId).state)');
     expect(rt).toContain('...foldRowCounts(sum.counts)');
-    // A stopped app's serve card reads as settled on the Work Board (read lazily: the source is wired later).
-    expect(src).toContain('wbRuntime.svc.setStoppedAppCardCheck((cardId) => _projectAppCustom?.stoppedServeCard(cardId) === true);');
+    // A stopped app's serve card reads as settled on the Work Board (read lazily: the source is wired later), and an
+    // outbound review reads card lanes only from a built index, warming it when cold (waiting-in-app-checked-links §2).
+    expect(src).toContain('wbRuntime.svc.setStoppedAppCardCheck((cardId) => _projectAppCustom?.stoppedServeCard(cardId) === true, {');
+    expect(src).toContain('ready: () => !_projectAppCustom || _projectAppCustom.isIndexed(),');
+    expect(src).toContain('warm: () => _projectAppCustom?.scheduleWarm(),');
   });
 
   it('routes.ts mounts the custom routes and makes version cards phone-only on the Work Board', () => {

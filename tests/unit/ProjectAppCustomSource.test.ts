@@ -534,3 +534,26 @@ describe('ProjectAppCustomSource — second-pass review fixes', () => {
     expect(isPhoneOnlyCard(null, 'wc_0123456789abcdef')).toBe(false);
   });
 });
+
+describe('ProjectAppCustomSource — index warm-up for outbound reviews (waiting-in-app-checked-links §2)', () => {
+  it('reports whether the index is built, and invalidate() makes it cold', () => {
+    const { h } = created();
+    h.source.stoppedServeCard('wc_0000000000000000');
+    expect(h.source.isIndexed()).toBe(true);
+    h.source.invalidate();
+    expect(h.source.isIndexed()).toBe(false);
+  });
+
+  it('scheduleWarm rebuilds once, off the caller\'s stack, however many ask', async () => {
+    const { h } = created();
+    h.source.invalidate();
+    const before = h.source.foldCounts.index;
+    h.source.scheduleWarm();
+    h.source.scheduleWarm();
+    h.source.scheduleWarm();
+    expect(h.source.isIndexed()).toBe(false);
+    await new Promise((r) => setImmediate(r));
+    expect(h.source.isIndexed()).toBe(true);
+    expect(h.source.foldCounts.index - before).toBe(1);
+  });
+});

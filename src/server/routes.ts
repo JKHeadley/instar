@@ -429,7 +429,7 @@ import { hasMachinePick, resolveCreateMachineChoice, safeMachineLabel, type Crea
 import { reviewWithinBudget } from './outboundGateBudget.js';
 import { resolveToneRecipientClass } from './toneRecipientClass.js';
 import { recentSpecConstitutionChecks, judgeSpecApprovalAsk, SpecCheckPeerCache } from '../core/specConstitutionCheckLedger.js';
-import { RULE_DISPOSITIONS, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate } from '../core/MessagingToneGate.js';
+import { RULE_DISPOSITIONS, buildDegradedToneResult, resolveToneGateOperatorConfig, fingerprintAutomatedTemplate, B26_LINKED_TEXT_BUDGET_CHARS, serializeAskCardRow } from '../core/MessagingToneGate.js';
 import type { WriteOperation, WriteToken } from '../core/StateWriteAuthority.js';
 import { writeLifelineRestartSignal } from '../core/version-skew.js';
 import { LifelineIngressGuard } from './LifelineIngressGuard.js';
@@ -894,7 +894,7 @@ import { detectRawFilePath } from '../core/raw-file-path.js';
 import { detectParkedOnUser } from '../core/parked-on-user.js';
 import { detectSurfaceReferral } from '../core/operatorSurfaceReferral.js';
 import { telegramMessageLink, slackMessageLink, appConversationLink, workCardLink, classifyAskLinks } from '../core/messageLinks.js';
-import type { WaitingAskContext, AskLinkability } from '../core/MessagingToneGate.js';
+import type { WaitingAskContext, AskLinkability, AskLinkedCard } from '../core/MessagingToneGate.js';
 import { callerHasDocumentHome, detectOldViewLink } from '../documents/readablePages.js';
 import { signViewPath } from './middleware.js';
 import { detectAskWhenAuthorized } from '../core/ask-when-authorized.js';
@@ -4823,8 +4823,18 @@ export function createRoutes(ctx: RouteContext): Router {
    * The facts B26 reads. Deterministic, never a decision; every part can be omitted
    * ("unavailable"). A failure or an overrun here only drops facts, never the review.
    */
-  async function gatherWaitingAskFacts(text: string, channel: 'telegram' | 'slack' | 'app'): Promise<WaitingAskContext> {
+  /** Whether this agent has a registered, unrevoked machine besides this one (hand-back wording only). */
+  function askHasOtherMachine(): boolean {
+    try {
+      const idMgr = ctx.coordinator?.managers?.identityManager;
+      if (!idMgr) return true;
+      const self = idMgr.loadIdentity().machineId;
+      return idMgr.getActiveMachines().some((m) => m.machineId !== self);
+    } catch { return true; } // @silent-fallback-ok — unknown membership uses the "may be on another machine" wording; firing does not depend on it
+  }
+  async function gatherWaitingAskFacts(text: string, channel: 'telegram' | 'slack' | 'app'): Promise<{ facts: WaitingAskContext; warmAfterReview: () => void }> {
     const out: WaitingAskContext = {};
+    let warmAfterReview: () => void = () => {};
     let scan: ReturnType<typeof classifyAskLinks> | null = null;
     let consoleOrigin: ReturnType<typeof askConsoleOrigin> | null = null;
     try {
@@ -4841,7 +4851,43 @@ export function createRoutes(ctx: RouteContext): Router {
           : 'no';
       out.canLink = { message, card: askWorkBoardOn() ? phone : 'no', conversation: channel === 'app' ? phone : 'no' };
     } catch { /* @silent-fallback-ok — the capability facts are omitted and the judge is told they are unavailable */ }
-    if (!scan) return out;
+    if (!scan) return { facts: out, warmAfterReview };
+    // waiting-in-app-checked-links §2: card rows are computed FIRST, synchronously and from memory, so
+    // they never depend on how fast the Telegram log read is and no card work runs after the snapshot.
+    try {
+      const ownOrigin = consoleOrigin && !('pending' in consoleOrigin) ? consoleOrigin.origin : null;
+      const svc = ctx.workBoard?.()?.svc ?? null;
+      const warm = !!svc && svc.stoppedAppCheckReady();
+      if (svc && !warm) warmAfterReview = () => svc.warmStoppedAppCheck();
+      const otherMachine = scan.cardRefs.some((c) => ownOrigin && c.origin === ownOrigin) ? askHasOtherMachine() : false;
+      let budget = B26_LINKED_TEXT_BUDGET_CHARS;
+      const cards: AskLinkedCard[] = [];
+      for (const c of scan.cardRefs) {
+        let row: AskLinkedCard;
+        if (budget <= 0) row = { cardId: c.cardId, ownConsole: !!ownOrigin && c.origin === ownOrigin, notLookedUp: true };
+        else if (!ownOrigin || c.origin !== ownOrigin) row = { cardId: c.cardId, ownConsole: false };
+        else if (!svc) row = { cardId: c.cardId, ownConsole: true };
+        else {
+          const view = svc.view(c.cardId);
+          if (!view || !view.card.created) row = { cardId: c.cardId, ownConsole: true, found: false, otherMachine };
+          else if (view.card.redacted) row = { cardId: c.cardId, ownConsole: true, found: true, removed: true, waitingOn: 'nobody' };
+          else if (!warm) row = { cardId: c.cardId, ownConsole: true, found: true, title: String((view.card as { title?: unknown }).title ?? ''), notChecked: true };
+          else {
+            const state = svc.ownerWaitingState(view);
+            row = { cardId: c.cardId, ownConsole: true, found: true, title: String((view.card as { title?: unknown }).title ?? ''), ...(state ? { waitingOn: state } : {}) };
+          }
+        }
+        if (!row.notLookedUp) {
+          // The renderer drops a row that does not fit the remaining budget; record such a row as
+          // not looked up, so the recorded counts match what the judge was shown.
+          const len = serializeAskCardRow(row).length;
+          if (len > budget) row = { cardId: c.cardId, ownConsole: !!ownOrigin && c.origin === ownOrigin, notLookedUp: true };
+          else budget -= len;
+        }
+        cards.push(row);
+      }
+      out.cards = cards;
+    } catch { /* @silent-fallback-ok — the board could not be read; the judge is told the card facts are unavailable */ }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const lookups = (async () => {
@@ -4849,16 +4895,6 @@ export function createRoutes(ctx: RouteContext): Router {
       else if (ctx.telegram?.findLoggedMessages) {
         try { out.linked = await ctx.telegram.findLoggedMessages(scan.telegramRefs, { signal: controller.signal }); } catch { /* @silent-fallback-ok — the log could not be read in time; the judge is told the facts are unavailable */ }
       }
-      try {
-        const ownOrigin = consoleOrigin && !('pending' in consoleOrigin) ? consoleOrigin.origin : null;
-        const svc = ctx.workBoard?.()?.svc ?? null;
-        out.cards = scan.cardRefs.map((c) => {
-          if (!ownOrigin || c.origin !== ownOrigin) return { cardId: c.cardId, ownConsole: false };
-          if (!svc) return { cardId: c.cardId, ownConsole: true };
-          const view = svc.view(c.cardId);
-          return view ? { cardId: c.cardId, ownConsole: true, found: true, title: String((view.card as { title?: unknown }).title ?? '') } : { cardId: c.cardId, ownConsole: true, found: false };
-        });
-      } catch { /* @silent-fallback-ok — the board could not be read; the judge is told the card facts are unavailable */ }
     })();
     try {
       await Promise.race([lookups, new Promise<void>((resolve) => { timer = setTimeout(() => { controller.abort(); resolve(); }, WAITING_ASK_FACTS_BUDGET_MS); })]);
@@ -4866,7 +4902,7 @@ export function createRoutes(ctx: RouteContext): Router {
       if (timer) clearTimeout(timer);
     }
     // A snapshot: whatever was not ready in time stays omitted even if it lands later.
-    return { ...out };
+    return { facts: { ...out }, warmAfterReview };
   }
   const pairingInviteTelegram = ctx.pairingInvites && ctx.telegram
     ? new PairingInviteTelegram({
@@ -5885,10 +5921,11 @@ export function createRoutes(ctx: RouteContext): Router {
       // react to a nudge (`liveArtefactSignals`) and is not a queued redrive. Nothing about the
       // text decides it. Gathered BEFORE the review budget starts, inside its own allowance.
       let waitingAsk: WaitingAskContext | undefined;
+      let warmAfterReview: () => void = () => {};
       if ((channel === 'telegram' || channel === 'slack' || channel === 'app')
         && kindForSignals === 'reply' && options.liveArtefactSignals === true && options.noReactionPossible !== true) {
         try {
-          if (waitingAskLinksOn()) waitingAsk = await gatherWaitingAskFacts(text, channel);
+          if (waitingAskLinksOn()) ({ facts: waitingAsk, warmAfterReview } = await gatherWaitingAskFacts(text, channel));
         } catch {
           try { featureEvidence.record('toneGate.waitingAskLinks', { kind: 'error', reason: 'facts-gather-failed', context: { channel } }); } catch { /* @silent-fallback-ok — evidence is observability only */ }
           // @silent-fallback-ok — B26 is advisory: if its context cannot be built the rule is not rendered and the review runs as before.
@@ -6040,7 +6077,9 @@ export function createRoutes(ctx: RouteContext): Router {
         operatorTierDeliver,
         budgetDegrade,
       );
-      let result = await runGateReview(agentReach, gateBudgetMs);
+      // waiting-in-app-checked-links §2: a cold project-app index is rebuilt only after the verdict
+      // (or a failed review), never while the review is pending; the source coalesces the request.
+      let result = await runGateReview(agentReach, gateBudgetMs).finally(() => warmAfterReview());
       // sibling-machine-reach §3.4: other machines' data only NUDGES. A B17, or any B21,
       // from a review that rendered the OTHER MACHINES section is re-checked ONCE with that
       // section omitted (the exact pre-feature prompt):
