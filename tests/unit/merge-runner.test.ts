@@ -14,6 +14,9 @@ import path from 'node:path';
 import {
   DefaultMergeRunner,
   parseResultLine,
+  parseResultProblems,
+  RESULT_PROBLEMS_MAX,
+  RESULT_PROBLEM_CHARS,
   type SpawnArgs,
   type SpawnOutcome,
   type InFlightRecord,
@@ -63,6 +66,28 @@ describe('parseResultLine', () => {
   });
   it('returns null when no result line is present', () => {
     expect(parseResultLine('just some output')).toBeNull();
+  });
+});
+
+describe('parseResultProblems', () => {
+  it('returns the reasons from the result line', () => {
+    const out = 'noise\nsafe-merge-result: {"result":"refused:verify-record-unmeasurable","problems":["main health unreadable"]}\n';
+    expect(parseResultProblems(out)).toEqual(['main health unreadable']);
+  });
+  it('is null when the line has no reasons, an empty list, or is unparseable', () => {
+    expect(parseResultProblems('safe-merge-result: {"result":"merged"}')).toBeNull();
+    expect(parseResultProblems('safe-merge-result: {"result":"refused:x","problems":[]}')).toBeNull();
+    expect(parseResultProblems('safe-merge-result: {not json}')).toBeNull();
+    expect(parseResultProblems('just some output')).toBeNull();
+  });
+  it('drops non-string reasons and bounds the count and length', () => {
+    const many = Array.from({ length: RESULT_PROBLEMS_MAX + 3 }, (_, i) => `p${i}`);
+    const long = 'x'.repeat(RESULT_PROBLEM_CHARS + 50);
+    const line = `safe-merge-result: ${JSON.stringify({ result: 'refused:x', problems: [7, null, long, ...many] })}`;
+    const got = parseResultProblems(line)!;
+    expect(got).toHaveLength(RESULT_PROBLEMS_MAX);
+    expect(got[0]).toHaveLength(RESULT_PROBLEM_CHARS);
+    expect(got.every(x => typeof x === 'string')).toBe(true);
   });
 });
 
