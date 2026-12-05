@@ -15,7 +15,7 @@ import { placeMatches } from '../server/memorySessionGuard.js';
 import { topicPlaceKey } from '../users/TeamConfinement.js';
 import type { TeamView } from './access.js';
 import { foldDocument } from './fold.js';
-import type { DocRow, Vector } from './rows.js';
+import type { ConversationRef, DocRow, Vector } from './rows.js';
 
 /** What the documents bridge needs from the pairing service (kept narrow so it can be faked). */
 export interface TeamDeps {
@@ -29,14 +29,63 @@ export interface TeamDeps {
   teamRefusal(): string | null;
   /** A person's own app conversation, decided from its record (§3.2: never from which machine checks). */
   ownsConversation(personKey: string, ref: string): boolean;
-  /** Owner-only: no grant to anyone and not a team person's own conversation. */
+  /** Owner-only: no grant to anyone and not a team person's own conversation. True only on positive proof. */
   ownerOnly(ref: string): boolean;
+  /**
+   * Who can read this conversation, as the live team model can prove it (CMT-2752). `unknown` when the
+   * team is in use but its log is missing, unreadable, has gaps, is being re-checked, or its confined
+   * list cannot be read: nothing may treat that as owner-only. Absent on an older fake: derived from ownerOnly.
+   */
+  audience?(ref: string): Audience;
+}
+
+/** Who can read a conversation: proven owner-only, proven shared, or not provable right now (CMT-2752). */
+export type Audience = 'owner-only' | 'shared' | 'unknown';
+
+/** What the live team model says about one conversation, read by the server wiring (all from the pairing service). */
+export interface AudienceFacts {
+  /** `teamOn()`; `'error'` when the read threw. Off means a team was never used here: owner-only. */
+  teamOn: boolean | 'error';
+  /** Is the team log open? (null log with team on = signs of team use but no log to read) */
+  logOpen: boolean;
+  /** `teamLog().healthState()`. */
+  health: 'absent' | 'ok' | 'unreadable';
+  /** `teamLog().gaps().length`. */
+  gaps: number;
+  /** `teamPuller.refusing()`. */
+  pullerRefusing: boolean;
+  /** A team person created this conversation (`ownerOf`). */
+  ownedByPerson: boolean;
+  /** `isConfined(ref)`: null when the confined list cannot be read. */
+  confined: boolean | null;
+  /** A team person's own app conversation (`appConversationOwner`). */
+  appOwned: boolean;
+}
+
+/**
+ * Decide a conversation's audience from what the team model can prove (CMT-2752). Positive evidence of
+ * sharing wins (it only narrows what an owner-reach caller may do). Owner-only needs the team confirmed
+ * off, or a healthy, gap-free, readable log that names no owner, confinement or own app conversation
+ * (a granted conversation is on the confined list). Anything in between is `unknown`, never owner-only.
+ */
+export function resolveAudience(f: AudienceFacts): Audience {
+  if (f.teamOn === 'error') return 'unknown';
+  if (!f.teamOn) return 'owner-only';
+  if (f.ownedByPerson || f.confined === true || f.appOwned) return 'shared';
+  if (!f.logOpen || f.health !== 'ok' || f.confined === null || f.gaps > 0 || f.pullerRefusing) return 'unknown';
+  return 'owner-only';
+}
+
+/** The audience a TeamView answers, for a view built before `audience` existed (a test fake). */
+export function audienceOf(team: TeamView, ref: ConversationRef): Audience {
+  return team.audience ? team.audience(ref) : team.ownerOnly(ref) ? 'owner-only' : 'shared';
 }
 
 export function teamView(deps: TeamDeps): TeamView {
   return {
     personMay: (k, ref, op) => deps.personMay(k, ref, op),
-    ownerOnly: (ref) => deps.ownerOnly(ref),
+    ownerOnly: (ref) => (deps.audience ? deps.audience(ref) === 'owner-only' : deps.ownerOnly(ref)),
+    audience: (ref) => (deps.audience ? deps.audience(ref) : deps.ownerOnly(ref) ? 'owner-only' : 'shared'),
     sessionInPlace: (placeKey, ref) => {
       // A shared Telegram topic is its own place; only that topic's session is in it (spec §3.3).
       // An unshared topic belongs to the group's place. memorySessionGuard's reply rule is looser
