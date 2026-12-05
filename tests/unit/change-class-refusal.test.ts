@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { changeClassRefusal, makeClient, RateLimitError, CUTOVER, ADVISORY_END } from '../../scripts/lib/change-class-github.mjs';
+import { isGroupPromotion, parseGroupMembers, buildMergeBody } from '../../scripts/lib/change-class.mjs';
 
 const repo = 'JKHeadley/instar';
 const b64 = (s: string) => ({ encoding: 'base64', content: Buffer.from(s).toString('base64') });
@@ -121,5 +122,89 @@ describe('second-pass findings (renames, minor reads)', () => {
     expect(run(unreadable).result).toBe('refused:change-class-transient');
     // Readable but without the marker: the ordinary policy refusal.
     expect(run(world({ body: 'Change class: correction — corrects: CMT-1 — surface: internal: safe-merge' })).result).toBe('refused:change-class-policy');
+  });
+});
+
+describe('group promotions (Chief of Staff ruling 2026-12-04: change class cannot block a green group)', () => {
+  const HEAD = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const sixty = Array.from({ length: 60 }, (_, i) => ({ sha: `c${i}` }));
+  const groupView = (body: string, ref = 'verify/group-20261204-01') => ({ number: 10, body, head: { sha: HEAD, ref, repo: { full_name: repo } }, base: { ref: 'main' }, user: { login: 'EchoOfDawn' }, labels: [], created_at: '2026-12-20T00:00:00Z' });
+  const members = {
+    [`repos/${repo}/pulls/21`]: { number: 21, body: 'Change class: correction — corrects: fb-1 — surface: the list' },
+    [`repos/${repo}/pulls/22`]: { number: 22, body: 'no line here' },
+  };
+
+  it('the predicate: an exact group head onto main only', () => {
+    expect(isGroupPromotion({ headRef: 'verify/group-20261204-01', baseRef: 'main' })).toBe(true);
+    expect(isGroupPromotion({ headRef: 'verify/group-20261204-123', baseRef: 'main' })).toBe(true);
+    expect(isGroupPromotion({ headRef: 'verify/group-20261204-02-r4', baseRef: 'main' })).toBe(true);
+    expect(isGroupPromotion({ headRef: 'verify/group-20261204-03-staged', baseRef: 'main' })).toBe(true);
+    expect(isGroupPromotion({ headRef: 'verify/group-20261204-01-', baseRef: 'main' })).toBe(false);
+    expect(isGroupPromotion({ headRef: 'verify/group-20261204-01/x', baseRef: 'main' })).toBe(false);
+    expect(isGroupPromotion({ headRef: 'verify/group-x', baseRef: 'main' })).toBe(false);
+    expect(isGroupPromotion({ headRef: 'verify/group-20261204-01', baseRef: 'release' })).toBe(false);
+    expect(isGroupPromotion({ headRef: 'echo/group-aware-change-class', baseRef: 'main' })).toBe(false);
+    expect(isGroupPromotion({ headRef: 'verify/group-20261204-1', baseRef: 'main' })).toBe(false);
+    expect(isGroupPromotion({ headRef: 'xverify/group-20261204-01', baseRef: 'main' })).toBe(false);
+    expect(isGroupPromotion({})).toBe(false);
+  });
+
+  it('member numbers come from list lines and a Members: line, deduplicated, without the group itself', () => {
+    expect(parseGroupMembers('Group\n- #21 first\n* #22\nMembers: #23, #21, #10\n#99 prose', { self: 10 })).toEqual({ members: [21, 22, 23], truncated: false });
+    const many = Array.from({ length: 30 }, (_, i) => `- #${i + 100}`).join('\n');
+    expect(parseGroupMembers(many)).toMatchObject({ truncated: true, members: expect.any(Array) });
+    expect(parseGroupMembers(many).members).toHaveLength(25);
+  });
+
+  it('a group head with no declaration and more than 50 commits passes, warn-only per member', () => {
+    const c = world({ over: { [`repos/${repo}/pulls/10`]: groupView('Members: #21, #22\n- #23'), [`repos/${repo}/pulls/10/commits?per_page=100`]: sixty, ...members } });
+    const r = run(c);
+    expect(r).toMatchObject({ pass: true, group: true, record: { head: HEAD, line: null } });
+    expect(r.changeClass).toEqual({ mode: 'group-warn-owed', members: [
+      { pr: 21, declared: 'correction', verdict: 'ok', reason: 'Change class: correction — corrects: fb-1 — surface: the list' },
+      { pr: 22, declared: null, verdict: 'owed', reason: expect.stringMatching(/no Change class/) },
+      { pr: 23, declared: null, verdict: 'owed', reason: expect.stringMatching(/could not read the member PR/) },
+    ] });
+    const body = buildMergeBody(r.record);
+    expect(body).toMatch(/^Member #21 change class: correction\nMember #22 change class: owed\nMember #23 change class: owed\n\nChange-Class: none/);
+  });
+
+  it('refs passed by the caller mark a group before any read, so a failed read is still no refusal', () => {
+    const c = world({ over: { [`repos/${repo}/pulls/10`]: new Error('HTTP 502') } });
+    const r = run(c, measured, { headRef: 'verify/group-20261204-02', baseRef: 'main', headAuthor: 'EchoOfDawn', isCrossRepository: false });
+    expect(r).toMatchObject({ pass: true, group: true, changeClass: { mode: 'group-warn-owed', members: [] } });
+  });
+
+  it('a group branch name alone is not a group: a fork or an unlisted author is judged as an ordinary PR', () => {
+    const fork = world({ over: { [`repos/${repo}/pulls/10`]: { ...groupView(''), head: { sha: HEAD, ref: 'verify/group-20261204-01', repo: { full_name: 'someone/instar' } } }, [`repos/${repo}/pulls/10/commits?per_page=100`]: sixty } });
+    expect(run(fork).result).toBe('refused:change-class-policy');
+    const stranger = world({ over: { [`repos/${repo}/pulls/10`]: { ...groupView(''), user: { login: 'someone' } }, [`repos/${repo}/pulls/10/commits?per_page=100`]: sixty } });
+    expect(run(stranger).result).toBe('refused:change-class-policy');
+    // The caller's refs alone do not mark a group either: without same-repo and author proof the PR is read.
+    const refsOnly = world({ over: { [`repos/${repo}/pulls/10`]: { ...groupView(''), user: { login: 'someone' } }, [`repos/${repo}/pulls/10/commits?per_page=100`]: sixty } });
+    expect(run(refsOnly, measured, { headRef: 'verify/group-20261204-01', baseRef: 'main', headAuthor: 'someone', isCrossRepository: false }).result).toBe('refused:change-class-policy');
+    expect(run(refsOnly, measured, { headRef: 'verify/group-20261204-01', baseRef: 'main', headAuthor: 'EchoOfDawn', isCrossRepository: true }).result).toBe('refused:change-class-policy');
+  });
+
+  it('a rate limit on a member read marks it and the rest owed, never a refusal', () => {
+    const c = world({ over: { [`repos/${repo}/pulls/10`]: groupView('- #21\n- #22'), [`repos/${repo}/pulls/21`]: new RateLimitError('API rate limit exceeded') } });
+    const r = run(c);
+    expect(r.pass).toBe(true);
+    expect(r.changeClass.members.map((m: { verdict: string }) => m.verdict)).toEqual(['owed', 'owed']);
+  });
+
+  it('an ordinary PR is unchanged: no declaration is still refused, more than 50 commits still refused', () => {
+    expect(run(world({ over: { [`repos/${repo}/pulls/10/commits?per_page=100`]: sixty } })).result).toBe('refused:change-class-policy');
+    const declared = world({ body: 'Change class: correction — corrects: fb-1 — surface: x', over: { [`repos/${repo}/pulls/10/commits?per_page=100`]: sixty } });
+    expect(run(declared)).toMatchObject({ result: 'refused:change-class-policy', reason: expect.stringMatching(/more than 50 commits/) });
+    // A group-looking head onto another base is ordinary too.
+    const otherBase = world({ over: { [`repos/${repo}/pulls/10`]: { ...groupView(''), base: { ref: 'release' } }, [`repos/${repo}/commits/release`]: { sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' } } });
+    expect(run(otherBase).result).toBe('refused:change-class-policy');
+  });
+
+  it('an ordinary merge body is byte-identical with no group members', () => {
+    const rec = { line: 'Change class: no-behaviour-change — docs', rule: 'r', verdict: 'pass', measurement: 'not-required', head: HEAD };
+    expect(buildMergeBody(rec)).toBe(buildMergeBody({ ...rec, groupMembers: [] }));
+    expect(buildMergeBody(rec).startsWith('Change-Class:')).toBe(true);
   });
 });

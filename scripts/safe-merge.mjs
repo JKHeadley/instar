@@ -1257,7 +1257,7 @@ async function main() {
   // --- PR state + head pin -------------------------------------------------
   let view;
   try {
-    view = ghJson(['pr', 'view', pr, '--repo', repo, '--json', 'state,mergedAt,headRefOid,baseRefName,reviewDecision,isDraft,author,isCrossRepository']);
+    view = ghJson(['pr', 'view', pr, '--repo', repo, '--json', 'state,mergedAt,headRefOid,headRefName,baseRefName,reviewDecision,isDraft,author,isCrossRepository']);
   } catch (e) {
     result({ result: 'error:pr-unreadable', detail: String(e.message).slice(0, 300) });
     process.exit(2);
@@ -1336,11 +1336,18 @@ async function main() {
     const runCheck = (client) => changeClassRefusal({
       repo, pr: Number(pr), set, readLadderEntries, client,
       allowedLogins: [repo.split('/')[0], agentLogin].filter(Boolean),
+      // A group promotion (verify/group-YYYYMMDD-NN onto main) is warn-only and never refused.
+      headRef: view.headRefName, baseRef: view.baseRefName,
+      headAuthor: view.author?.login, isCrossRepository: view.isCrossRepository,
     });
     const verdict = runCheck(ccClient);
     // §2 second read: re-run uncached immediately before `gh pr merge`, so a challenge, a class-line
     // edit or a newly challenged sibling in the floor's wait is seen; the merge body comes from it.
-    if (verdict?.pass) args.changeClassRecheck = () => runCheck(changeClassClient());
+    // A group has no class line to hold steady between reads, so it takes no second read.
+    if (verdict?.pass && !verdict.group) args.changeClassRecheck = () => runCheck(changeClassClient());
+    if (verdict?.group) {
+      for (const m of verdict.changeClass.members) console.error(`safe-merge: group member #${m.pr} change class: ${m.verdict === 'ok' ? m.declared : `owed (${m.reason})`}`);
+    }
     if (verdict && !verdict.pass) {
       const extra = {};
       if (verdict.kind === 'rate-limited') {
@@ -1360,7 +1367,7 @@ async function main() {
     for (const a of verdict?.advisories ?? []) console.error(`safe-merge: change class advisory: ${a}`);
     if (verdict?.pass) { args.changeClassBody = buildMergeBody(verdict.record); args.changeClassFirstRecord = verdict.record; }
     if (args.checkOnly) {
-      result({ result: verdict?.pass ? 'change-class:pass' : 'change-class:not-applicable', pr: Number(pr), record: verdict?.record ?? null, requests: requests() });
+      result({ result: verdict?.pass ? 'change-class:pass' : 'change-class:not-applicable', pr: Number(pr), record: verdict?.record ?? null, requests: requests(), ...(verdict?.group ? { changeClass: verdict.changeClass } : {}) });
       process.exit(0);
     }
   } else if (args.checkOnly) {

@@ -2,7 +2,7 @@
 // Standard-library imports only. Every request goes through one injectable `gh` function,
 // so tests replay recorded responses and the caller can count requests against a budget.
 import { spawnSync } from 'node:child_process';
-import { LIMITS, parseDeclaration, registryMarkerPresent, judgeClass, resolveReads, artifactChangeClassLine } from './change-class.mjs';
+import { LIMITS, parseDeclaration, registryMarkerPresent, judgeClass, resolveReads, artifactChangeClassLine, isGroupPromotion, parseGroupMembers } from './change-class.mjs';
 import { lineRequired, filesEntriesUnion, isTestPath } from './shipped-surface.mjs';
 
 export const CHALLENGE_LABEL = 'class-challenged';
@@ -276,14 +276,59 @@ function refusal(kind, reason, extra = {}) {
 }
 
 /**
+ * A group promotion's change-class outcome: never a refusal and no commit or inheritance cap.
+ * Each member PR named in the group body (see parseGroupMembers) has its own body read once and
+ * its declaration parsed; a member with no valid line, or whose read fails or is rate limited, is
+ * recorded as `owed` with the reason. Nothing here throws. `view` is the group PR's REST view when
+ * the caller already has it.
+ */
+export function groupChangeClass({ repo, pr, client, view = null }) {
+  let v = view;
+  if (!v) { try { v = client.rest(`repos/${repo}/pulls/${pr}`); } catch { v = null; } }
+  const headSha = SHA_RE.test(String(v?.head?.sha ?? '')) ? v.head.sha : null;
+  const { members: numbers, truncated } = parseGroupMembers(v?.body ?? '', { self: pr });
+  const clip = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  let limited = false;
+  const members = numbers.map((n) => {
+    if (limited) return { pr: n, declared: null, verdict: 'owed', reason: 'not read: GitHub rate limit' };
+    try {
+      const m = client.rest(`repos/${repo}/pulls/${n}`);
+      const decl = parseDeclaration(m?.body ?? '', { prNumber: n });
+      return decl.ok
+        ? { pr: n, declared: decl.declaration.cls, verdict: 'ok', reason: clip(decl.declaration.line) }
+        : { pr: n, declared: null, verdict: 'owed', reason: clip(decl.refusal?.reason ?? 'no valid Change class: line') };
+    } catch (e) {
+      if (e instanceof RateLimitError) { limited = true; return { pr: n, declared: null, verdict: 'owed', reason: 'not read: GitHub rate limit' }; }
+      return { pr: n, declared: null, verdict: 'owed', reason: clip(`could not read the member PR: ${e?.message ?? e}`) };
+    }
+  });
+  const changeClass = { mode: 'group-warn-owed', members, ...(truncated ? { truncated: true } : {}), ...(v ? {} : { note: 'the group PR could not be read; no members listed' }) };
+  return {
+    pass: true,
+    group: true,
+    changeClass,
+    record: {
+      coAuthoredBy: [], line: null, rule: 'group promotion: members judged warn-only', verdict: 'pass', measurement: 'not-required',
+      head: headSha, base: null, mainSha: null, challenge: { state: 'none' }, added: [], left: [], groupMembers: members,
+    },
+  };
+}
+
+/**
  * §2: the trusted change-class check. Returns null when it does not apply, a refusal object
  * ({ result, kind, reason, message }) when the PR may not merge, or { pass: true, record } with
  * what the merge-commit trailers need.
  * - `set`: the Local Verify record's switchedOff field, or undefined (counts as unmeasurable).
  * - `now`: for the advisory window.
  */
-export function changeClassRefusal({ repo, pr, set, allowedLogins = [], client = makeClient(), now = new Date(), ladderEntries, readLadderEntries }) {
+export function changeClassRefusal({ repo, pr, set, allowedLogins = [], client = makeClient(), now = new Date(), ladderEntries, readLadderEntries, headRef, baseRef, headAuthor, isCrossRepository }) {
   if (!CHANGE_CLASS_REPOS.includes(String(repo).toLowerCase())) return null;
+  // A branch name alone is not proof of a group: any branch or fork can take the name. A group must
+  // also come from this repository and be opened by an allowed login (second-pass review, 4 Dec 2026).
+  const trusted = (login) => typeof login === 'string' && allowedLogins.some((a) => String(a).toLowerCase() === login.toLowerCase());
+  // A group promotion is recognised from the caller's refs before any read, so a failed read
+  // cannot turn it into a refusal (Chief of Staff ruling 2026-12-04: change class cannot block a green group).
+  if (isGroupPromotion({ headRef, baseRef }) && isCrossRepository === false && trusted(headAuthor)) return groupChangeClass({ repo, pr, client });
   const attempt = (fn) => {
     try { return { value: fn() }; } catch (e) {
       if (e instanceof RateLimitError) return { refusal: refusal('rate-limited', e.message) };
@@ -293,6 +338,9 @@ export function changeClassRefusal({ repo, pr, set, allowedLogins = [], client =
   const s1 = attempt(() => readSurfaceEvidence({ repo, pr, client }));
   if (s1.refusal) return s1.refusal;
   const ev = s1.value;
+  if (isGroupPromotion({ headRef: ev.view?.head?.ref, baseRef: ev.view?.base?.ref })
+    && String(ev.view?.head?.repo?.full_name ?? '').toLowerCase() === String(repo).toLowerCase()
+    && trusted(ev.view?.user?.login)) return groupChangeClass({ repo, pr, client, view: ev.view });
   if (!ev.filesComplete) return refusal('policy', 'more than 3,000 changed files; GitHub cannot list the whole diff, so split the PR');
 
   const entries = filesEntriesUnion(ev.filesLists.main ?? [], ev.filesLists.head ?? []);
