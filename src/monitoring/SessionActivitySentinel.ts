@@ -24,6 +24,7 @@
  * Implements Phase 3 of PROP-memory-architecture.md v3.1.
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Session } from '../core/types.js';
@@ -79,6 +80,12 @@ interface ExtractedEntity {
  */
 export const DIGEST_LLM_TIMEOUT_MS = 90_000;
 
+/** Scans a failing window is retried on before it goes to the pending queue. */
+export const MAX_FAILED_SCANS = 3;
+
+/** Before a session's first digest, messages this long before its start still belong to it. */
+export const FIRST_DIGEST_LEAD_IN_MS = 15 * 60_000;
+
 const VALID_ENTITY_TYPES: readonly EntityType[] = [
   'fact', 'person', 'project', 'tool', 'pattern', 'decision', 'lesson',
 ];
@@ -124,6 +131,36 @@ export function resolveSentinelScanIntervalMs(
   return minutes * 60_000;
 }
 
+/**
+ * Fingerprint of a pane capture, used only to tell "the screen changed" from
+ * "the screen is the same". Digit runs are masked so a ticking timer or
+ * elapsed-time counter on an idle prompt does not count as new work.
+ */
+export function hashPaneOutput(output: string): string {
+  const normalized = output
+    .split('\n')
+    .map((l) => l.replace(/\d+/g, '#').trimEnd())
+    .filter((l) => l.length > 0)
+    .join('\n');
+  return crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 32);
+}
+
+/**
+ * Is a session worth a digest (a model call) on this scan? Yes on its first
+ * digest; after that only when the pane fingerprint differs from the last
+ * digested one or a linked message arrived since the last digested window.
+ * Pure, so the self-action convergence ratchet drives the real rule.
+ */
+export function digestDue(
+  prior: { lastDigestedAt?: string; lastOutputHash?: string } | undefined,
+  outputHash: string | undefined,
+  hasNewMessages: () => boolean,
+): boolean {
+  if (!prior?.lastDigestedAt) return true;
+  const paneUnchanged = !outputHash || outputHash === prior.lastOutputHash;
+  return !paneUnchanged || hasNewMessages();
+}
+
 // ─── SessionActivitySentinel ────────────────────────────────────────
 
 export class SessionActivitySentinel {
@@ -131,6 +168,10 @@ export class SessionActivitySentinel {
   private readonly episodicMemory: EpisodicMemory;
   private readonly partitioner: ActivityPartitioner;
   private readonly maxRetries: number;
+  private scanInFlight: Promise<SentinelReport> | null = null;
+  private readonly sessionLocks = new Map<string, Promise<unknown>>();
+  /** Failed first-digest passes for sessions with no saved entry yet (in memory only). */
+  private readonly firstDigestFailures = new Map<string, number>();
 
   constructor(config: SentinelConfig) {
     this.config = config;
@@ -146,6 +187,19 @@ export class SessionActivitySentinel {
    * Called periodically (every 30-60 min) by the scheduler.
    */
   async scan(): Promise<SentinelReport> {
+    // Single flight. The periodic timer fires every 30 min whether or not the
+    // previous scan finished, and a scan over a busy machine takes longer than
+    // that (Studio 2026-12-03: one scan ran 31 min and wrote 181 digests).
+    // Overlapping scans each read the same stale state, digested the same
+    // windows again, and the slower one saved its old snapshot over the
+    // newer progress: the root of the 12.7k-calls-a-day burn (CMT-2677).
+    // A caller arriving mid-scan shares the scan already running.
+    if (this.scanInFlight) return this.scanInFlight;
+    this.scanInFlight = this.runScan().finally(() => { this.scanInFlight = null; });
+    return this.scanInFlight;
+  }
+
+  private async runScan(): Promise<SentinelReport> {
     const report: SentinelReport = {
       scannedAt: new Date().toISOString(),
       sessionsScanned: 0,
@@ -155,38 +209,19 @@ export class SessionActivitySentinel {
     };
 
     const sessions = this.config.getActiveSessions();
-    const state = this.episodicMemory.getSentinelState();
 
     // Process any pending retries first
-    await this.retryPending(state);
+    await this.retryPending(this.episodicMemory.getSentinelState());
 
     for (const session of sessions) {
       report.sessionsScanned++;
 
       try {
-        const sessionState = state.sessions[session.id];
-        const lastDigestedAt = sessionState?.lastDigestedAt;
-
-        // Check if there's new activity since last digest
-        if (lastDigestedAt && sessionState?.lastActivityAt) {
-          if (sessionState.lastActivityAt <= lastDigestedAt) {
-            report.sessionsSkipped++;
-            continue;
-          }
-        }
-
-        const digests = await this.digestActivity(session, lastDigestedAt);
-        report.digestsCreated += digests.length;
-
-        // Update sentinel state
-        if (digests.length > 0) {
-          const latest = digests[digests.length - 1];
-          state.sessions[session.id] = {
-            lastDigestedAt: latest.endedAt,
-            lastActivityAt: latest.endedAt,
-            digestCount: (sessionState?.digestCount ?? 0) + digests.length,
-          };
-        }
+        await this.withSessionLock(session.id, async () => {
+          const outcome = await this.digestIfChanged(session);
+          if (outcome === 'unchanged') report.sessionsSkipped++;
+          else report.digestsCreated += outcome;
+        });
       } catch (err: any) {
         DegradationReporter.getInstance().report({
           feature: 'SessionActivitySentinel.scan',
@@ -199,10 +234,114 @@ export class SessionActivitySentinel {
       }
     }
 
-    state.lastScanAt = report.scannedAt;
-    this.episodicMemory.saveSentinelState(state);
+    this.updateState((state) => { state.lastScanAt = report.scannedAt; });
 
     return report;
+  }
+
+  /**
+   * Digest one session only when something changed since its last digest:
+   * the pane text differs from the last digested capture, or a linked
+   * Telegram message arrived after the last digested window. An unchanged
+   * session costs no model call. (The previous check compared
+   * lastActivityAt to lastDigestedAt, but both were always written with the
+   * same value, so it could never see new activity: it skipped forever once
+   * state was saved, and re-digested everything whenever an overlapping scan
+   * had lost that save.)
+   */
+  /**
+   * `final` is the end-of-session pass: no later scan will see this session,
+   * so a failed window goes straight to the pending queue instead of waiting
+   * for a retry that never comes.
+   */
+  private async digestIfChanged(session: Session, final = false): Promise<number | 'unchanged'> {
+    const prior = this.episodicMemory.getSentinelState().sessions[session.id];
+    const output = this.config.captureSessionOutput(session.tmuxSession);
+    const outputHash = output && output.trim() ? hashPaneOutput(output) : undefined;
+    // The message cursor is the newest digested message. A session first
+    // digested from its pane alone has none yet: its cursor starts at the
+    // session's own window start (not the capture time), so a first message
+    // stamped before that capture but logged after it is still read. State
+    // written before the cursor existed falls back to lastDigestedAt.
+    const messageCursor = prior?.lastMessageAt ?? prior?.lastDigestedAt;
+    const startMs = Date.parse(session.startedAt);
+    const messageFloor = Number.isFinite(startMs) ? new Date(startMs - FIRST_DIGEST_LEAD_IN_MS - 1).toISOString() : undefined;
+    const floorIfFirst = prior?.lastDigestedAt ? undefined : messageFloor;
+    // On a topic with older history the newest covered message can predate the
+    // session; the cursor never sits below the session's own window start.
+    const laterOf = (x?: string, y?: string) => (!x ? y : !y ? x : x > y ? x : y);
+
+    if (!digestDue(prior, outputHash, () => this.hasNewTelegram(session, messageCursor!))) return 'unchanged';
+
+    // A window whose model call fails (an error or a reply that does not
+    // parse) is retried on the next scans, up to MAX_FAILED_SCANS; on the
+    // last try a failure goes to the pending queue and progress moves past
+    // it, so one bad window cannot charge every scan forever.
+    const failedScans = prior?.failedScans ?? this.firstDigestFailures.get(session.id) ?? 0;
+    const giveUp = final || failedScans + 1 >= MAX_FAILED_SCANS;
+    const r = await this.digestWindows(session, prior?.lastDigestedAt, messageCursor, output, giveUp);
+    if (r.failed) {
+      this.recordProgress(session.id, { coveredUntil: r.coveredUntil, lastMessageAt: laterOf(r.lastMessageAt, floorIfFirst), digestsAdded: r.digests.length, failedScans: failedScans + 1 });
+    } else if (r.coveredUntil) {
+      this.recordProgress(session.id, { coveredUntil: r.coveredUntil, lastMessageAt: laterOf(r.lastMessageAt, floorIfFirst), digestsAdded: r.digests.length, outputHash, failedScans: 0 });
+    }
+    return r.digests.length;
+  }
+
+  private hasNewTelegram(session: Session, since: string): boolean {
+    if (!this.config.getTopicForSession || !this.config.getTelegramMessages) return false;
+    const topicId = this.config.getTopicForSession(session.tmuxSession);
+    if (!topicId) return false;
+    return this.config.getTelegramMessages(topicId, since).some((m) => m.timestamp > since);
+  }
+
+  /**
+   * Record a session's digest progress. Never moves lastDigestedAt or the
+   * message cursor backwards. The pane fingerprint is recorded only after a
+   * clean pass, so a failed pass is retried on the next scan.
+   */
+  private recordProgress(sessionId: string, p: { coveredUntil?: string; lastMessageAt?: string; digestsAdded: number; outputHash?: string; failedScans: number }): void {
+    const later = (x?: string, y?: string) => (!x ? y : !y ? x : x > y ? x : y);
+    this.updateState((state) => {
+      const prior = state.sessions[sessionId];
+      const lastDigestedAt = later(prior?.lastDigestedAt, p.coveredUntil);
+      const lastMessageAt = later(prior?.lastMessageAt, p.lastMessageAt);
+      const lastOutputHash = p.outputHash ?? prior?.lastOutputHash;
+      if (!lastDigestedAt) {
+        // Nothing digested yet: there is no saved entry to carry the count.
+        this.firstDigestFailures.set(sessionId, p.failedScans);
+        return;
+      }
+      this.firstDigestFailures.delete(sessionId);
+      state.sessions[sessionId] = {
+        lastDigestedAt,
+        lastActivityAt: lastDigestedAt,
+        digestCount: (prior?.digestCount ?? 0) + p.digestsAdded,
+        ...(lastOutputHash ? { lastOutputHash } : {}),
+        ...(lastMessageAt ? { lastMessageAt } : {}),
+        ...(p.failedScans > 0 ? { failedScans: p.failedScans } : {}),
+      };
+    });
+  }
+
+  /** Re-read, change, write: each session's progress lands as soon as it is made. */
+  private updateState(mutate: (state: SentinelState) => void): void {
+    const state = this.episodicMemory.getSentinelState();
+    mutate(state);
+    this.episodicMemory.saveSentinelState(state);
+  }
+
+  /** Serialise the periodic scan and the end-of-session synthesis per session. */
+  private async withSessionLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.sessionLocks.get(sessionId) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    const tail = run.catch(() => undefined);
+    this.sessionLocks.set(sessionId, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.sessionLocks.get(sessionId) === tail) this.sessionLocks.delete(sessionId);
+    }
   }
 
   /**
@@ -210,46 +349,84 @@ export class SessionActivitySentinel {
    * Returns activity digests created.
    */
   async digestActivity(session: Session, lastDigestedAt?: string): Promise<ActivityDigest[]> {
+    return (await this.digestWindows(session, lastDigestedAt, lastDigestedAt)).digests;
+  }
+
+  /**
+   * Digest the windows after lastDigestedAt. Stops at the first failed window
+   * (failed: true; coveredUntil is the end of the last good window) unless
+   * giveUp is set, in which case a failed window goes to the pending queue and
+   * the pass continues. lastMessageAt is the newest message stamped strictly before the end of the
+   * covered windows.
+   */
+  private async digestWindows(
+    session: Session,
+    lastDigestedAt?: string,
+    messageCursor?: string,
+    capturedOutput?: string | null,
+    giveUp = true,
+  ): Promise<{ digests: ActivityDigest[]; coveredUntil?: string; lastMessageAt?: string; failed: boolean }> {
     // Capture session output
-    const sessionOutput = this.config.captureSessionOutput(session.tmuxSession);
-    if (!sessionOutput || sessionOutput.trim().length === 0) return [];
+    const sessionOutput = capturedOutput !== undefined ? capturedOutput : this.config.captureSessionOutput(session.tmuxSession);
+    if (!sessionOutput || sessionOutput.trim().length === 0) return { digests: [], failed: false };
 
     // Get linked Telegram messages if available
     let telegramMessages: TelegramLogEntry[] | undefined;
-    if (this.config.getTopicForSession && this.config.getTelegramMessages) {
-      const topicId = this.config.getTopicForSession(session.tmuxSession);
-      if (topicId) {
-        telegramMessages = this.config.getTelegramMessages(topicId, lastDigestedAt);
-      }
+    const topicId = this.config.getTopicForSession?.(session.tmuxSession) ?? undefined;
+    if (topicId && this.config.getTelegramMessages) {
+      telegramMessages = this.config.getTelegramMessages(topicId, messageCursor);
     }
 
-    // Partition into activity units
+    // Partition into activity units. Before the first digest, messages from a
+    // short lead-in before the session's start still count: a session spawned
+    // to answer a message starts just after that message.
+    const startMs = Date.parse(session.startedAt);
     const units = this.partitioner.partition({
       sessionOutput,
       telegramMessages,
       lastDigestedAt,
+      messagesAfter: messageCursor,
+      windowStart: Number.isFinite(startMs) ? new Date(startMs - FIRST_DIGEST_LEAD_IN_MS).toISOString() : undefined,
     });
 
-    if (units.length === 0) return [];
+    if (units.length === 0) return { digests: [], failed: false };
 
-    // Digest each unit via LLM
     const digests: ActivityDigest[] = [];
-    const topicId = this.config.getTopicForSession?.(session.tmuxSession) ?? undefined;
-
+    let coveredUntil: string | undefined;
+    let failed = false;
     for (const unit of units) {
-      try {
-        const digest = await this.digestUnit(session, unit, topicId);
-        if (digest) {
-          digests.push(digest);
+      // A window already digested is never sent to the model again. saveDigest
+      // de-duplicates on the same key, but only AFTER the model call.
+      const existing = this.episodicMemory.findDigestForWindow(session.id, unit.startedAt, unit.endedAt);
+      let ok = !!existing;
+      if (!existing) {
+        try {
+          const digest = await this.digestUnit(session, unit, topicId);
+          if (digest) {
+            digests.push(digest);
+            ok = true;
+          }
+        } catch {
+          // @silent-fallback-ok — a failed window is retried next scan (bounded) or queued below
+          ok = false;
         }
-      } catch (err: any) {
-        // Save to pending queue for retry
-        const rawContent = this.formatUnitForPending(session, unit);
-        this.episodicMemory.savePending(session.id, rawContent);
       }
+      if (!ok) {
+        if (!giveUp) { failed = true; break; }
+        // Last try: keep the raw window in the pending queue and move on.
+        this.episodicMemory.savePending(session.id, this.formatUnitForPending(session, unit));
+      }
+      if (!coveredUntil || unit.endedAt > coveredUntil) coveredUntil = unit.endedAt;
     }
 
-    return digests;
+    let lastMessageAt: string | undefined;
+    for (const m of telegramMessages ?? []) {
+      // Strictly before the covered end: a window that ends at a message's
+      // stamp (a pause or time boundary) does NOT contain that message; it
+      // opens the next window, which may have failed and must be re-read.
+      if (coveredUntil && m.timestamp < coveredUntil && (!lastMessageAt || m.timestamp > lastMessageAt)) lastMessageAt = m.timestamp;
+    }
+    return { digests, coveredUntil, lastMessageAt, failed };
   }
 
   /**
@@ -263,15 +440,17 @@ export class SessionActivitySentinel {
       synthesisCreated: false,
     };
 
-    // First, create any remaining digests for unprocessed activity
-    const state = this.episodicMemory.getSentinelState();
-    const lastDigestedAt = state.sessions[session.id]?.lastDigestedAt;
-
+    // First, create any remaining digests for unprocessed activity. Shares
+    // the per-session lock with the periodic scan, so the two never digest
+    // the same window side by side.
     try {
-      const finalDigests = await this.digestActivity(session, lastDigestedAt);
-      report.digestCount += finalDigests.length;
+      await this.withSessionLock(session.id, async () => {
+        const outcome = await this.digestIfChanged(session, true);
+        if (outcome !== 'unchanged') report.digestCount += outcome;
+        this.firstDigestFailures.delete(session.id);
+      });
     } catch {
-      // Continue to synthesis even if final digest fails
+      // @silent-fallback-ok — continue to synthesis even if the final digest fails
     }
 
     // Get all digests for this session
