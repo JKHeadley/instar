@@ -133,6 +133,8 @@ import type { AutoExpiryHold } from '../core/types.js';
 import { registerLocalVerifyRoutes } from '../localVerify/localVerifyRoutes.js';
 import { registerLineStewardRoutes } from '../localVerify/lineSteward/lineStewardRoutes.js';
 import { registerHelperRoutes } from '../localVerify/helper/helperRoutes.js';
+import { registerPlannedGapRoutes } from '../localVerify/plannedGapRoutes.js';
+import { PlannedGapStore, messageStoreApprovalResolver, type PlannedGapPolicy } from '../localVerify/PlannedGapStore.js';
 import { cleanMergeHoldReason } from '../localVerify/operatorQueue.js';
 import { getActiveWorkAdmission } from '../core/workAdmission.js';
 import { getActiveOverloadShedPlanner } from '../core/OverloadShedPlanner.js';
@@ -20962,6 +20964,33 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // docs/specs/local-verify-peer-drain.md: a running or queued borrowed-helper slice counts as "machine in use" in the drain answer.
     helperBusy: () => ctx.localVerifyHelper?.get()?.busyNow() === true,
   });
+
+  // ── planned gaps (declared machine windows Local Verify admission honours) ──
+  // Read-only here; the record is written by the booking session's helper through PlannedGapStore.
+  // The approving sessions are read live (liveConfig) from monitoring.localVerify.plannedGaps; absent ⇒ no gap binds.
+  {
+    const plannedGapStateDir = ctx.config.stateDir;
+    const plannedGapMachine = plannedGapStateDir ? localMachineIdentity(plannedGapStateDir) : null;
+    const plannedGapStore = plannedGapStateDir
+      ? new PlannedGapStore({
+          stateDir: plannedGapStateDir,
+          resolveApproval: messageStoreApprovalResolver(plannedGapStateDir),
+          policy: (): PlannedGapPolicy => {
+            // Read live (as localVerifyWiring's operatorSession is), falling back to the startup config.
+            const fromStartup = (ctx.config.monitoring as { localVerify?: { plannedGaps?: unknown } } | undefined)?.localVerify?.plannedGaps;
+            const raw = ctx.liveConfig ? ctx.liveConfig.get<unknown>('monitoring.localVerify.plannedGaps', fromStartup ?? null) : fromStartup;
+            const pg = raw && typeof raw === 'object' ? raw as { bookerSession?: unknown; bookerMachine?: unknown; chiefSession?: unknown } : undefined;
+            const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
+            return { bookerSession: str(pg?.bookerSession), bookerMachine: str(pg?.bookerMachine), chiefSession: str(pg?.chiefSession) };
+          },
+        })
+      : null;
+    registerPlannedGapRoutes(router, {
+      store: () => plannedGapStore,
+      stateDir: plannedGapStateDir ?? '',
+      selfMachineId: () => plannedGapMachine?.().id ?? null,
+    });
+  }
 
   // ── borrowed-machine helper role (local-verify-borrowed-unit-slices B) ──
   // Dark: 404 unless this machine's own monitoring.localVerify.helper.enabled is true.

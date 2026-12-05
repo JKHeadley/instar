@@ -1,0 +1,37 @@
+{
+  "version": 3,
+  "slug": "planned-gap-record",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T23:56:13.142Z",
+  "artifactPath": "upgrades/side-effects/planned-gap-record.md",
+  "artifactSha256": "b1be7eb7797f1835e0444ba6198caca99b42e66ee0863b59f2d6edbbd8adf281",
+  "specPath": "docs/specs/planned-gap-record.md",
+  "coveredFiles": [
+    "docs/specs/planned-gap-record.eli16.md",
+    "docs/specs/planned-gap-record.md",
+    "docs/specs/reports/planned-gap-record-convergence.md",
+    "src/data/awareness/local-verify-planned-gaps.md",
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/PlannedGapStore.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/plannedGapRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/local-verify-planned-gaps-alive.test.ts",
+    "tests/integration/local-verify-planned-gaps-route.test.ts",
+    "tests/unit/localVerify/PlannedGapStore.test.ts",
+    "upgrades/next/planned-gap-record.md",
+    "upgrades/side-effects/planned-gap-record.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "A new capability with persistent state and an admission decision function that a later dispatcher change will call; inert until a booking session is configured, but it holds approval checks and a write lock, so it went through full spec convergence.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/planned-gap-record-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  }
+}
