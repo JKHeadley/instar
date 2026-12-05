@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-verification-20261204-01-r4",
+  "sessionId": "echo-increasing-throughput",
+  "timestamp": "2026-12-05T05:40:53.441561+00:00",
+  "artifactPath": "upgrades/side-effects/group-verification-20261204-01-r4.md",
+  "artifactSha256": "fc367b69bdb880888c2acd7b0afb77609f73aafbe9d849ff6d92856a292ca29e",
+  "coveredFiles": [
+    "tests/unit/account-followme-agy-slot-wipe.test.ts",
+    "tests/unit/agy-peer-targets.test.ts",
+    "tests/unit/antigravity-parity-batch1.test.ts",
+    "tests/unit/console-agents.test.ts",
+    "tests/unit/dashboard-pairing-panel.test.ts",
+    "tests/unit/global-secret-store.test.ts",
+    "tests/unit/locked-proof-build.test.ts",
+    "tests/unit/mac-keychain-write.test.ts",
+    "tests/unit/secret-store-keychain-output.test.ts",
+    "tests/unit/tunnel-manager-rewrite.test.ts",
+    "tests/unit/tunnel-self-heal.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Group test-integrity review after removal of the disputed test skip.",
+  "sideEffectsPath": "upgrades/side-effects/group-verification-20261204-01-r4.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
