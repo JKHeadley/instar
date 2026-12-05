@@ -2,7 +2,7 @@
 title: "Orders come back: overdue orders, parked work, earlier decisions, the goal's number, a weekly frame review, and load on one session"
 slug: "orders-come-back"
 author: "echo"
-status: "draft"
+status: "approved"
 created: 2026-12-05
 tier: 2
 parent-principle: "Close the Loop (Untracked = Abandoned)"
@@ -11,18 +11,27 @@ lessons-engaged:
   - "promise-reach-design (2026-07-28): a resurfacer over the whole commitment stock is a treadmill (+314 net rows per 28 days). This spec re-surfaces only ORDERS (dated, with a named assignee), never the whole stock."
   - "dated-commitment-reminder (2026-07-25): coverage must be a property of a scan, not of a registration step that can be skipped; send first, stamp after."
   - "chief-of-staff-stall-prevention (2026-11-28): the Chief's deadlines need a watch that checks at the recorded time. This spec is the small generic slice of that idea and must not build a second deadline lane."
+  - "Missed work is picked up, not reported to the person (operator ruling of 18 November 2026, recorded agent-locally; PR 3833 carries it): orders never reach the person, and a stopped assignee is started."
+  - "Round 1 of this review (5 December 2026): the pass must not ride a gate that is dark or dry-run where it matters."
   - "The 4 December dropped-directive audit: 36 orders, 5 done, 8 silently dropped, 4 tracked-but-overdue, 3 re-ordered as if new."
-origin: "The operator's question of 4 December 2026: why weeks of work on the test and merge line needed the operator's own questions to surface the obvious fixes, and what gap in agent capability that reveals. The Chief of Staff answered on 5 December with six proposals, and the operator approved whatever is needed to unblock this work. Exact message references are kept in the agent's local project record, not in this public repository."
+origin: "The operator's question of 4 December 2026: why weeks of work on the test and merge line needed the operator's own questions to surface the obvious fixes, and what gap in agent capability that reveals. The Chief of Staff answered on 5 December with six proposals, and the operator approved whatever is needed to unblock this work. Exact message references are kept in the authoring agent's local project record for this spec (its Orders Come Back handoff folder, provenance note), not in this public repository."
 checked-against: "origin/main 1680e43f29 (5 December 2026, 11:56 PT); file:line references below are to that commit"
 evidence: ".instar/state/handoffs/cos-restore/dropped-directive-audit-20261204.md (row numbers below refer to its table)"
 eli16-overview: "docs/specs/orders-come-back.eli16.md"
-approved: false
-review-convergence: null
+review-convergence: "2026-12-05T21:15:43.635Z"
+review-iterations: 6
+review-completed-at: "2026-12-05T21:15:43.635Z"
+review-report: "docs/specs/reports/orders-come-back-convergence.md"
+related-work-review-sha256: f3fd5e730f466a373b5fe84c4acda38460636f6738f70d9e7ce351686fc5f5d5
+cross-model-review: "codex-cli:gpt-6.2-astra"
+cross-model-review-reason: "gemini-not-authed; codex ran all six rounds and never returned a clean verdict; five round-6 design findings fixed after the cap, not re-reviewed"
+approved: true
+approved-by: "echo (authoring agent), 2026-12-05: converged at the Tier 2 cap with five round-6 design fixes disclosed as not re-reviewed; no constitution or protected-path amendment, so agent approval applies; build is pre-approved by the operator per the agent-local provenance note"
 ---
 
 # Orders come back
 
-Filed for the multi-reviewer spec review on 5 December 2026 by the Orders Come Back project session. Nothing here is built. A first draft was written from the development agent's installed reference files and live server; this version was checked against the source at `origin/main` 1680e43f29, and every insertion point below names a file and line at that commit. The section "Confirmed on main" lists where the code differed from the draft, and the last section lists what is still unverified.
+Filed for the multi-reviewer spec review on 5 December 2026 by the Orders Come Back project session; revised after round 1. Nothing here is built. Every insertion point names a file and line at `origin/main` 1680e43f29. "Confirmed on main" lists what the code showed and what round 1 corrected; the last section lists what is still unverified.
 
 The plain-language overview is in its own file, `docs/specs/orders-come-back.eli16.md`.
 
@@ -65,7 +74,7 @@ The conclusion for design: do not add a tracker. Add the missing fields to the c
 
 ```related-work-json
 {
-  "observedAt": "2026-12-05T20:46:00Z",
+  "observedAt": "2026-12-05T21:02:00Z",
   "paths": [
     "src/monitoring/CommitmentTracker.ts",
     "src/monitoring/lateNoticeCore.ts",
@@ -90,7 +99,7 @@ The conclusion for design: do not add a tracker. Add the missing fields to the c
       "coverage": "checked",
       "evidence": "Chief of Staff registry on the development agent read 2026-12-05 20:46Z (22 projects); relevant: User Intent Alignment, Increasing Throughput, Pipeline Strategy",
       "locator": "evidence:agent-local-chief-of-staff-registry-2026-12-05T2046Z",
-      "matchCount": 2,
+      "matchCount": 3,
       "matches": [
         {
           "ref": "project:user-intent-alignment",
@@ -101,6 +110,11 @@ The conclusion for design: do not add a tracker. Add the missing fields to the c
           "ref": "project:increasing-throughput",
           "decision": "set-aside",
           "reason": "It is the session whose overload the audit names; it consumes proposal 6's signal but owns no overlapping design."
+        },
+        {
+          "ref": "project:pipeline-strategy",
+          "decision": "extend",
+          "reason": "Its daily comparison and the hourly pipeline report are the model-run interpretation layer; proposal 4 supplies the model-free merges-a-day series underneath them, registered as the pipeline project's goal number."
         }
       ]
     },
@@ -146,7 +160,7 @@ The conclusion for design: do not add a tracker. Add the missing fields to the c
         {
           "ref": "https://github.com/JKHeadley/instar/pull/3833",
           "decision": "extend",
-          "reason": "Promise follow-through rebuild adds POST /commitments/:id/reschedule; orders use that same route with a required reason, and its pickup path excludes orders like the late notice."
+          "reason": "Orders never carry topicId, so its person-facing pickup and reschedule never see them; its makePickUp becomes the start path for a stopped assignee once on main. Separate route family (/orders) avoids its parkedAt and reschedule shapes."
         },
         {
           "ref": "https://github.com/JKHeadley/instar/pull/4220",
@@ -189,341 +203,319 @@ The conclusion for design: do not add a tracker. Add the missing fields to the c
 }
 ```
 
-## Confirmed on main (1680e43f29)
+## Confirmed on main (1680e43f29), and what round 1 corrected
 
-The draft was written without the current source. Read at `origin/main` 1680e43f29, five of its assumptions were wrong, and the design below is corrected for each.
+The first draft was written without the current source. Read at `origin/main` 1680e43f29, and then challenged by seven reviewers in round 1, these assumptions were wrong. The design below is built on what the code does.
 
-| Draft assumed | Main shows | Design change |
+| Assumed | What the code shows | Design consequence |
 |---|---|---|
-| The check-in tick is lease-gated to one machine. | `CheckInReminderTicker` (`src/monitoring/CheckInReminderTicker.ts:21`, armed at `src/server/AgentServer.ts:7856`) is machine-local by design (`docs/specs/check-in-reminder-server-tick.md:82-94`). Each machine handles only rows whose `ownerMachineId` is its own (`checkInReminderCore.ts:86`, `lateNoticeCore.ts:97`). | The pass is machine-local with the same ownership rule. The digest's once-a-day key lives on the order rows' owner machine (see Shared design). |
-| Parking is a new `to` value on `POST /commitments/:id/transition`. | The transition route (`src/server/routes.ts:43302`) takes `{owner, blockedOn, actionClass, supersededBy}` and has no `to`. The gate is `CommitmentTracker.transitionState` (`CommitmentTracker.ts:1531`). | Parking gets its own pair of routes, `POST /commitments/:id/park` and `/unpark`, built on `mutate()` with the same terminal-status refusal (409) and owner-machine forwarding as the transition route. |
-| A quota pause lets script jobs run, so a script job can collect the goal number. | Script jobs skip the quota check (`src/scheduler/JobScheduler.ts:1230`), but the enforcement pause (`QuotaManager.ts:335` calls `sched.pause()`) skips every scheduled job, scripts included (`JobScheduler.ts:1060-1062`). A server `setInterval` tick is touched by neither. | Collectors run on a server tick beside the check-in ticker, never as scheduled jobs. A test asserts collection continues while the scheduler is paused. |
-| Queue Pace might take an extra queue. | `QueuePace.ts:37` is a fixed `as const` list of five, and `queuePaceRoutes.ts:44` rejects any other id. | The goal number keeps its own ledger. Queue Pace is not changed. |
-| A commitment past `hardDeadlineAt` expires. | No code does this (`CommitmentTracker.ts:368` comment; `PromiseBeacon.ts:1125` says "handled elsewhere", and it is not). Only `expireSync` (`:2440`) sets `expired`, from the age sweep and `expiresAt`. | No reliance on `hardDeadlineAt`. The age sweep (`sweepAutoExpiry`, `:2287`; 21 days for agent rows, `autoExpiryDisposition` `:2485`) is the only path by which an open order could quietly leave; proposal 1 closes it. The missing hard-deadline expiry goes to its owner as a separate defect and is not fixed here. |
+| The pass can ride the check-in reminder's tick. | `CheckInReminderTicker` (`src/monitoring/CheckInReminderTicker.ts:21`, built `routes.ts:42067-42101`) skips its whole run as `feature-dark` when the check-in reminder is off (`routes.ts:42071`), and its dry-run switch (`routes.ts:41957`, default true) suppresses all sends. The reminder is in dry-run on the development agent and off by default on the fleet. | The order pass has its **own** ticker and its **own** switch, `followThrough.enabled`. It shares no gate with the check-in reminder. |
+| Orders can share the person-facing late notice with a carve-out. | `lateNoticeCore.ts` acts on any pending agent-owned row with a numeric `topicId`; open PR 3833 replaces it with a pickup path that starts sessions and messages the person's topic, and adds its own `parkedAt` and `reschedule {newTime, message}`. Old code after a rollback would see the same rows. | **An order never carries `topicId`.** Every person-facing path on main, in PR 3833, and in any older version filters on `topicId`, so orders are invisible to all of them by construction. No change to `lateNoticeCore.ts` or to PR 3833. |
+| The existing handoff can reach the assignee. | `promiseHandoff.ts` finds a session by `telegram.getSessionForTopic(topicId)` on its own machine only, and its text says the user has been told (`lateNoticeCore.ts:236`). | Order notices are inter-session messages (`POST /messages/send`, `routes.ts:47250`, which already routes by `to.machine`) with their own template, sent to the machine that currently holds the recipient's conversation. |
+| One machine can be chosen per conversation by the speaker election. | `SpeakerElection.decide` takes only a numeric Telegram topic, says "speak" on every Slack-holding machine, and is gated off on the fleet, where it answers "speak" on every machine (`SpeakerElection.ts:125`). Its header rules out recovery actions. | The pass has its own single-sender rule: only the machine holding the agent's writer lease runs the pass's sends and starts. Each message is addressed to the machine where the recipient's session runs. |
+| Parking is a `to` value on the transition route; reassignment uses that route. | The transition route (`routes.ts:43302`) takes only `{owner, blockedOn, actionClass, supersededBy}`; the gate is `transitionState` (`CommitmentTracker.ts:1531`). | Orders get their own small route family under `/orders` (below). |
+| A quota pause lets script jobs run. | Script jobs skip the quota check (`JobScheduler.ts:1230`), but the enforcement pause (`QuotaManager.ts:335` → `sched.pause()`) skips every job, scripts included (`JobScheduler.ts:1060-1062`). A server `setInterval` is touched by neither. | Goal-number collectors run on a server tick, never as scheduled jobs. |
+| The goal number can live on the Chief of Staff binding, or on new replicated kinds. | Bindings are written only through the owner's confirmation path, and rewriting one changes its identity (`ChiefOfStaffStore.ts`, `BindingInput` `:520`). New kinds on the coherence-journal replication are gated per store to the development agent and off on the fleet. | No binding field and no new replicated kind. Every new record is written on one machine and read merged across machines (proxied on read), the way commitments already are (`commitmentsMeshRows`, `mergeCommitmentViews`). |
+| Queue Pace can hold the series. | Its list is a fixed `as const` of five (`QueuePace.ts:37`), enforced at `queuePaceRoutes.ts:44`. | Own ledger. |
+| A dedupe key lets the receiver drop a repeated message. | Inter-session messages have no idempotency key; each send gets a new id. | Pending before send, stamp after; attempts capped at three per key, so a crash loop delivers one list or notice at most three times in a day, then the key is stamped `gave-up`. |
+| A past `hardDeadlineAt` expires a commitment. | No code does this (`CommitmentTracker.ts:368` comment; `PromiseBeacon.ts:1125`). | Not relied on. Reported as its own defect (see Left behind). |
 
-Other insertion points confirmed:
-
-- **Commitment type:** `src/monitoring/CommitmentTracker.ts:68`. `softDeadlineAt` `:366`, `owner` `:150`, `blockedOn` `:152`, `autoExpiryHold` `:189` (`{reason, setAt}`, `src/core/types.ts:1964`), late-notice stamps `:350-364`, `originMachineId` `:435`.
-- **Creation chokepoint:** `POST /commitments`, `routes.ts:42291`, checks `:42396-42428`. Its existing refusal returns 400 with a message and no error code; the new order refusal adds the code `order-needs-date-and-result`. `dateMissing` is built at `lateNoticeCore.ts:263` and attached at `routes.ts:42527-42534`.
-- **Deliver and withdraw:** `routes.ts:43224` and `:43408`. Withdraw already requires `reason` (`:43413`).
-- **Person-facing late notice and session handoff:** pure rules in `src/monitoring/lateNoticeCore.ts`, sending in `CheckInReminderReconciler.ts:245-330`, person send at `routes.ts:41998-42048`, session handoff in `src/monitoring/promiseHandoff.ts` (wired `routes.ts:41967-41972`), which finds the session by `telegram.getSessionForTopic(topicId)`.
-- **Inter-session send:** `POST /messages/send`, `routes.ts:47250`; types in `src/messaging/types.ts:18`.
-- **Caller identity:** the shared bearer token proves no session. Two patterns exist on main: a memory-scoped session token resolves to the calling session (`src/server/chiefOfStaffQuestionRoute.ts:3-5`), and an `X-Instar-Session` header is checked against live sessions and otherwise recorded as `self-reported:<name>` (`src/server/geminiPaygRoutes.ts:12-14`, `:166`).
-- **Session-start fetch:** `PostUpdateMigrator.getSessionStartHook()` (`src/core/PostUpdateMigrator.ts:21566`); the preferences block is `:21888-21915`.
-- **Chief of Staff binding:** `src/core/ChiefOfStaffStore.ts`, replicated kind `chiefOfStaff`, `BindingInput` `:520`, fields `:177-188`. It has no goal-number field today.
-- **Decision journal:** `src/core/DecisionJournal.ts` (`decision-journal.jsonl`, `:246`); the server already writes rows itself in `src/core/OrgActionCheck.ts:587-597`, which is the pattern proposals 2 and 3 follow.
-- **Migrations:** `migrateConfig()` `PostUpdateMigrator.ts:19676`. Agent awareness goes in a new `src/data/awareness/orders-come-back.md` entry, which reaches existing agents with no migration.
+Other confirmed insertion points: `Commitment` `CommitmentTracker.ts:68` (`softDeadlineAt` `:366`, `autoExpiryHold` `:189`, `originMachineId` `:435`); creation chokepoint `routes.ts:42396-42428` (a dated row needs `beaconEnabled` plus a `topicId`, or a `followThroughOptOutReason`); auto-expiry `sweepAutoExpiry` `:2287`, `autoExpiryDisposition` `:2485`, hold exemption `:2491`; deliver `routes.ts:43224`; withdraw `:43408` (reason required `:43413`); session-start hook `PostUpdateMigrator.getSessionStartHook()` `:21566`, preferences block `:21888-21915`; decision journal `src/core/DecisionJournal.ts`, server-side writes already made in `src/core/OrgActionCheck.ts:587-597`; `migrateConfig()` `PostUpdateMigrator.ts:19676`; caller identity patterns in `chiefOfStaffQuestionRoute.ts:3-5` (memory-scoped token resolves the session) and `geminiPaygRoutes.ts:12-14` (`X-Instar-Session` checked against live sessions, else `self-reported:<name>`).
 
 ## One deadline lane
 
-Three designs touch dates on work. They share one record and one clock, and each keeps a distinct job.
+Every date on a piece of work is `softDeadlineAt` on one commitment row. Nothing in this spec, the Chief of Staff deadline-watch spec or User Intent Alignment keeps a second date or timer for the same work.
 
-- **The date is always `softDeadlineAt` on a commitment.** An order is a commitment. This spec, the deadline-watch spec and User Intent Alignment never keep a second date or a second timer for the same piece of work.
-- **Overdue promise follow-through** (`docs/specs/overdue-promise-follow-through.md`, approved, built on main in `lateNoticeCore.ts`) tells a *person* when a promise made to them in their conversation passes its time, and hands the promise to the conversation's session. It reads every pending agent-owned row with a `softDeadlineAt` and a numeric `topicId`. An order would match that predicate, so without a change the person in the issuer's conversation (on the development agent, the operator in the Chief of Staff conversation) would be told an internal order is late. Change: `isLateNoticeDue` and `isDueSoonNudgeDue` return false for a row with an `assignee`. For orders the same two moments, due-soon and overdue, go to the assignee's session through `handOffPromise`, resolved from `assignee` instead of `topicId`. The issuer hears in the morning digest. A person is never told about an order through this path.
-- **Chief of Staff deadline watches** (`docs/specs/chief-of-staff-stall-prevention.md`, converged 28 November, not built on main) add a typed fallback action, a check of completion evidence at the deadline, and cross-machine acknowledgement. That spec already says each deadline is a commitment with a durable id and a linked watch. So a watch attaches to an order by the order's commitment id and reads its `softDeadlineAt`; it carries no date of its own. Plain "tell me when it is late" is this spec's digest. A fallback action is only the watch's job. When a watch exists for an order, the digest line shows the watch's state ("watch armed, fallback held") instead of a second line. This spec does not build watches, and it replaces the development agent's hand-run `cos-checkat.sh` only for checks that have no fallback.
-- **User Intent Alignment** (converged 3 December, build in PR 4220, not on main) tracks requests a *person* makes and routes a stuck request to its owner session, asking that session to record it through `POST /commitments`. When that session records an order to serve the request, the order carries `requestId`. The ledger keeps the person-facing view and its own routing; the digest keeps the session-facing view. They send to different readers about different records, so neither repeats the other.
+- **Promises to a person** (overdue-promise follow-through on main; PR 3833 if it lands) are rows with a `topicId`. They keep their own person-facing path. Orders have no `topicId` and never enter it.
+- **Chief of Staff deadline watches** (`chief-of-staff-stall-prevention`, converged 28 November, not built) add a typed fallback action at a deadline. That spec already models each deadline as a commitment with a linked watch, so a watch attaches to an order by the order's commitment id and reads its date. This spec owns "tell the issuer it is late, and start the assignee"; a watch owns "take this fallback action". When a watch exists for an order, the digest shows the watch's state on that order's line instead of a second line.
+- **User Intent Alignment** (converged 3 December, PR 4220 open) tracks what a person asks for, and routes a stuck request to its session asking it to record work through `POST /commitments`. When that work is an order to another session, it is recorded through `POST /orders` with `requestId`. The ledger stays the person-facing view; the digest stays the session-facing view.
 
 ## Shared design
 
-Three choices apply to all six proposals.
+### One record: an order is a commitment with an `order` block
 
-**One record.** An order is a commitment with an assignee. No new store. New optional fields on `Commitment`:
+No new store. An order is a row in the existing commitment store, created only through the server's three order paths (`POST /orders`, the unconfirmed capture in `POST /messages/send`, and the weekly frame-review job), with:
 
-| Field | Meaning |
+- `topicId` **absent** (see Confirmed on main), `owner: agent`, `blockedOn: none`, `softDeadlineAt` set;
+- `followThroughOptOutReason: "order: followed through by the order pass"` set by the server. `POST /commitments` refuses a dated row with an opt-out (`routes.ts:42418-42421`), so orders are never created through it: `POST /orders` calls `CommitmentTracker.record()` directly, as the route itself does after validation. PromiseBeacon, which needs a `topicId`, never touches an order;
+- `autoExpiryHold: {reason: "open order", setAt}` written in the same `record()` save (which is extended to accept it), so the age sweep on this or any older version never archives a confirmed open order. It is cleared when the order closes. Unconfirmed orders (proposal 1, step 2) carry no hold;
+- one new optional field, `order`, holding everything order-specific, so no existing field name (including PR 3833's `parkedAt`) is reused:
+
+| `order.` field | Meaning |
 |---|---|
-| `issuer` | `{ conversationKey, session? }` of the session that gave the order. Set by the server from the authenticated caller, never from text. |
-| `assignee` | `{ conversationKey, session? }` of the session that must do it. The conversation key is the durable identity; a session name is resolved at send time through the project registry, because session names die on restart. |
-| `expectedResult` | One sentence. Optionally a `doneCheck` in one of the two forms the Chief of Staff tracker already checks by itself (`PR owner/repo#N merged`, `page URL contains "text"`). |
-| `kind` | `lever`, `emergency` or `routine`. Default `routine`. |
-| `subject` | `{ text, refs[] }`. `refs` are exact handles: `pr:4257`, `file:path`, `project:key`, `cmt:2442`. |
-| `redates[]` | Each change of `softDeadlineAt` on an order: old date, new date, reason, time. |
-| `parked` | Present while parked. See proposal 2. |
-| `supersedes[]` | Ids of earlier decisions this one replaces. See proposal 3. |
+| `issuer` | `{conversationKey, session, verified}`. Set by the server: the session a memory-scoped token resolves to (`verified: true`, the only verified case); else the `X-Instar-Session` name resolved to its conversation key through the server's own registry (`verified: false`). A caller that cannot be resolved to a conversation key is refused (`order-unknown-issuer`), so no order exists that nobody can be shown. |
+| `author` | Optional. `frame-review` for orders the weekly job makes; settable only by the server, never by a caller. |
+| `assignee` | `{conversationKey}`. Validated at creation against the conversation registry; an unknown key is refused (`order-unknown-assignee`). Session names are never stored, because they die on restart. |
+| `expectedResult` | Non-empty text, stored in full and shown clamped (see Fixed limits), plus an optional `doneCheck` in one of the two forms the Chief of Staff tracker already checks itself (`PR owner/repo#N merged`, `page URL contains "text"`). No sentence count. |
+| `kind` | `lever`, `emergency` or `routine`. Required, no default. |
+| `project` | The project key from the Chief of Staff registry. Required for `lever`; optional otherwise. Frame reviews and load shares count only orders with a project; unscoped orders are counted per assignee under "no project". |
+| `subject` | `{text, refs[]}`. `refs` are exact handles (`pr:4257`, `file:path`, `project:key`, `cmt:2442`, `order:<id>`), at most 20. Optional; when given, ref matches drive proposal 3. |
+| `history[]` | Every confirm, dismiss, link, reschedule, park, unpark, reassign, adopt, withdraw and deliver: an event id generated on the originating machine, actor (with `verified`), time, reason, old and new values. Append-only. |
+| `park` | Present while parked (proposal 2). |
+| `supersedes[]`, `continues[]` | Ids of earlier decisions this one replaces or carries forward; or `unrelatedTo[] {id, reason}` (proposal 3). |
+| `requestId` | Optional link to a User Intent Alignment request. |
 
-The date is the existing `softDeadlineAt`. No new date field is added; the commitment already has four.
+All free text is clamped, stripped of control characters and passed through the existing credential redaction before it is stored. Wherever it is shown to a session it is fenced as untrusted data, as `handoffContinuation.ts` already does.
 
-**Who is calling.** `issuer` is set by the server, never from the body. It is the session a memory-scoped token resolves to; else the `X-Instar-Session` name when it matches a live session; else `self-reported:<name>`. The design gives the issuer no authority that a wrong name could abuse: it decides only who receives the digest. Withdrawal by a session other than the recorded issuer is allowed (the existing route requires a reason) and is shown in the issuer's next digest as "withdrawn by X, reason ...".
+### Routes
 
-**One pass.** A server-side pass with no session and no model, run from the same 5-minute tick the check-in reminder uses (`CheckInReminderTicker`). Like that tick it is machine-local: each machine handles only orders whose `ownerMachineId` is its own, which is the machine the issuer recorded them on. It computes, per issuer: overdue orders, parked items whose return condition is met, orders re-dated three or more times, goal numbers that stopped, dated targets missed, frame-review items with no answer, and load concentration.
+`POST /orders` records an order and queues its notice (proposal 1); `POST /orders/:id/confirm` and `/dismiss` settle an order recorded from a message; `POST /orders/:id/link` records `continues`, `supersedes` or `unrelatedTo`. `CommitmentTracker.record()` is extended to accept and persist the `order` block and `autoExpiryHold` in one save, so neither is dropped. `GET /orders?issuer=&assignee=&state=open|overdue|parked|closed&ref=`. `POST /orders/:id/{deliver,withdraw,reschedule,park,unpark,reassign}`, each requiring `reason` (deliver requires `evidence` instead), each built on `CommitmentTracker.mutate()`, refusing a closed order with 409, and forwarding to the row's owner machine as PATCH does. `GET /follow-through/digest?conversation=` returns what that conversation's digest says right now. `GET /follow-through/load`. `POST /follow-through/pass` runs the pass now, idempotently.
 
-**One digest.** Once a day at the issuer's configured time (default 08:00 local, the Chief of Staff's existing note time), the pass sends one message to the issuer's session through the inter-session message path as type `info`. It is a fixed template with no model-written text. It has at most twelve lines across all sections, oldest and highest priority first, then "and N more" with a link to `GET /follow-through/digest`. If the issuer's session is not running, the digest is held and the session-start hook injects it when a session for that conversation next starts, the same way learned preferences are injected. A day with nothing to report sends no message. The digest key is issuer plus local date plus machine. It is written as pending before the send and stamped after acceptance (send first, stamp after, as the dated reminder does), so a retry replays the same key and the receiver can drop a repeat. An issuer whose orders sit on two machines (it moved mid-week) can get two lists that day, each naming its machine; that is accepted rather than adding a cross-machine reservation.
+**Who may act.** Any session may call any of these routes; nothing is refused on identity, because identity on a shared token is only partly provable. Every action records its actor with `verified`. Actions by someone other than the issuer (for withdraw, reassign, park) or the assignee (for deliver, reschedule) are listed in the issuer's next digest as "by X, reason ...". The identity decides who is told, never what is allowed. A `self-reported` issuer is never an injection target: its digest is available only by pull (the session-start fetch and `GET /follow-through/digest`), never pushed into a session.
 
-What the digest is not: it never goes to a person's conversation, never marks anything done, never moves an order, and never repeats an item within a day. The at-the-moment notice to the assignee reuses the existing `[promise due soon]` and `[promise overdue]` handoffs, routed to the assignee for orders (see One deadline lane). The division is: the assignee hears at the moment, the issuer hears each morning.
+### One pass, unified
 
-Configuration lives under one block, `followThrough`, with existence-checked defaults added in `migrateConfig()`.
+A server ticker, built in `routes.ts` beside the check-in ticker (with the start function and session lookups passed in through the route context) but independent of it, every 5 minutes, gated only by `followThrough.enabled`. No session, no model. The route `POST /follow-through/pass` and the ticker share one in-flight pass, as the check-in ticker already does. **Only the machine holding the agent's writer lease (`MultiMachineCoordinator.holdsLease()`, true on a single machine) sends, starts, or collects anything.** Every message is addressed with `to.machine` set to the machine where the recipient conversation's session runs, from the pool session list (`findRemoteSession`, `src/server/mobileSessionRoutes.ts:166`, which gives each session's platform, conversation id and machine; the conversation key is `<platform>:<id>`). If two machines briefly both believe they hold the lease, each may send one list that day; the sent-record (below) makes this visible, and it is accepted.
+
+**Where orders live, on every agent (replication on or off).** Commitment replication is built only when `replication.enabled` is set, which the fleet does not set by default (`server.ts:6153`), so this spec cannot rely on it. Two rules make orders reachable without it: (1) **one writer**: every order write (`POST /orders` and every `/orders/:id/*` route) is forwarded to the current lease holder (`currentHolder()`) through a new signed machine-to-machine verb, `order-write` (fence class `work`; each mutation carries its own event id, so a retried mutation after a timeout is applied once), built whenever `followThrough.enabled` is on (independent of replication; the existing `commitment-mutate` verb is built only with replication and lacks create, park, reschedule, reassign and link). The origin machine resolves the issuer and places it inside the signed message; the lease holder takes `verified: true` only from a signed message whose origin resolved a memory-scoped token, never from a body or header field. A forwarded write carries `hop: 1` and is never forwarded again: a receiver that is not (or no longer) the holder and does not hold the row stores or applies it locally. The row is stored in the lease holder's commitment store, so nearly all orders sit on one machine. When the holder is unknown, unreachable, or answers without the verb (`no-handler`, a version-fence refusal, `route-missing` or `disabled`, as during a rolling update), the write is stored locally instead (the fan-out reads still find it), never refused, and the lease holder's pass adopts each such local order into its own store through `order-write` once the peer answers, after which the peer's copy becomes an adoption marker: it records the new holder, drops its `autoExpiryHold`, is left out of every list, the pass and the digest, forwards any further write to the holder, and is left for the age sweep to archive. Adoption is retried each pass until the peer accepts the marker. A test covers an adopted order delivered on the holder, then read after the holder's copy leaves the 30-day window: it is never listed as overdue and never picked up. If two copies of one id ever both carry changes, they settle by rule: `order.history` is append-only with an event id and time per event, so the copies merge as the union of events (event ids are generated by the machine where the write originates; confirm, dismiss, link and adopt are events too), and the order's state is the latest closing event (delivered or withdrawn beats any later reschedule or park, because a closed order is never reopened by a stale copy). Every other field (assignee, date, park) is the result of replaying the merged events in one fixed order: event time, then originating machine id, then event id; so two reassignments made apart settle on the same assignee whichever copy is read first, and a test replays them in both orders. Until adoption completes, a write to an id with two copies goes to every reachable copy, and no session is started for an order whose reachable copies disagree on whether it is closed. A test covers a lost create response, a lease move, edits on both copies, and reconnection; when the forwarded call's outcome is unknown, the caller retries with the same `retryId`, so no second order is made. The unconfirmed-order capture is always written locally, with its `retryId` set to the source message id, so a message send never waits on a peer; (2) **reads fan out**: the pass, `GET /orders` and the digest read the local store plus each peer's order rows, and ordinary commitments whose hold has a due `reviewBy`, through the existing signed peer read with `?scope=local` (the same fan-out the blocker pool read and project roster inventory use), windowed to open orders and orders closed in the last 30 days (an exact-handle lookup for proposal 3 asks peers by ref with no window, so a withdrawal older than 30 days on a peer is still found), with one shared 60-second cache per machine, where a peer answering 404 or `no-handler` (an older version) counts as holding no orders rather than as unreadable, so orders left on a former lease holder are still seen, and a write to such an order is forwarded to the machine that holds it. When `replication.enabled` is on, the replica is read instead of fanning out. A peer that does not answer is named in every list's coverage line ("orders on machine X could not be read"), never silently omitted, and the pass makes no start for an order when a peer that matters to that order (its row holder, or the conversation's topic owner) cannot be read.
+
+The pass computes, per issuer conversation: overdue orders; orders closed or acted on by someone else; parked orders whose return came; orders rescheduled or parked three or more times; frame-review items with no disposition; goal numbers not measured; dated targets missed; load concentration (Chief of Staff only).
+
+### One digest per issuer, once a day
+
+At the issuer conversation's configured hour (default 08:00 local), the lease holder sends one inter-session message of type `info` to the session now serving that conversation, through `POST /messages/send` with `to.machine` set. It is a fixed template with no model text, free text fenced as data.
+
+- **Order of lines:** days overdue, oldest first, so the oldest item is never the one pushed behind the remainder link. At most twelve lines, then "and N more" with a link to `GET /follow-through/digest`. (Twelve is a readability bound for a message read at the start of a working session; it drops nothing, because the remainder is one link away and the oldest are always shown. It is configurable.)
+- **It gets louder.** An order on its seventh consecutive daily listing is copied, once, into the Chief of Staff's digest with the issuer named. An issuer that is the Chief of Staff gets the line marked "7 days".
+- **When the issuer is not running.** The pass does not hold a stored copy. The session-start hook fetches `GET /follow-through/digest?conversation=<own>` (beside the preferences block, silent on 503 or empty), which computes the list from current state on whichever machine the session starts. A day where the session never starts is caught by the next rule.
+- **When the issuer is gone.** An issuer conversation with no live session for 7 days has its open orders listed in the Chief of Staff's digest under "Orders from a conversation that has stopped". On an agent with no Chief of Staff they are never sent to the owner: each such order stays in its assignee's notices and pickup, which do not depend on the issuer, and appears in `GET /follow-through/digest` for any session that asks.
+- **Record of sending.** A small ledger on the lease holder, `state/follow-through/sent.jsonl`, keyed (issuer conversation, local date) and (order, date, moment), written as pending with an attempt count before each send and stamped after acceptance; kept 30 days; read by fan-out like the orders, so a new lease holder sees the previous holder's ledger when it is reachable. Commitment rows are never written just because they were listed. A crash between send and stamp can repeat the send; attempts are capped at three per key, so at most three deliveries of one list or notice can happen in a day, after which the key is stamped `gave-up` and the list stays available by pull. A lease move to a machine that cannot reach the old holder's ledger can repeat one day's list; that is accepted and visible.
+
+A day with nothing to report sends no message.
+
+### The assignee hears at the moment
+
+At creation (proposal 1), 30 minutes before the date when the order was given more than an hour ahead, and when the date passes, the assignee's conversation receives an inter-session message with a fixed order template (never the person-facing text): what is owed, to whom, by when, the expected result, and the three ways to close it. If no session is serving the assignee's conversation when the date passes, the pass asks the existing start path to start one, once per order per date, as described in proposal 1, step 5.
 
 ## Proposal 1: an overdue order comes back by itself
 
-**Failure it prevents.** Rows 3, 9, 12, 19, 24, 29, 31, 32 and 33: a row existed, its date passed, nothing happened. Rows 1, 6, 15 and 21: an order was given in a message and no row was made. Rows 9 and 35: dates moved three times with no one noticing.
-
-**Existing mechanism it extends.** The commitment record (`CommitmentTracker.ts:68`), the `softDeadlineAt` late-notice rules (`lateNoticeCore.ts`), the creation chokepoint (`routes.ts:42396-42428`), and the check-in reminder's server tick (`CheckInReminderTicker`).
+**Failure it prevents.** Audit rows 3, 9, 12, 19, 24, 29, 31, 32, 33 (a row existed, its date passed, nothing happened); rows 1, 6, 15, 21 (an order given in a message with no record); rows 9 and 35 (dates moved three times unnoticed).
 
 **Smallest change.**
 
-1. `POST /commitments` accepts `assignee`, `expectedResult`, `kind` and `subject`. A row with an assignee is an order. An order without `softDeadlineAt` and `expectedResult` is refused with `order-needs-date-and-result`. This mirrors the existing rule that refuses a commitment with no follow-through choice.
-2. An order is open until one of three things is recorded: delivered with evidence (`POST /commitments/:id/deliver`, existing), re-dated with a reason (`POST /commitments/:id/reschedule`), or withdrawn with a reason (existing withdraw, reason made mandatory for orders). The assignee may deliver or ask for a new date. Only the issuer may withdraw.
-3. The daily pass lists, for each issuer, every open order past its date. It appears every day until one of the three is recorded. The line shows the order, the assignee, days late, and the count of re-dates.
-4. An order re-dated three or more times is listed in its own section even while its new date is in the future.
-5. The commitment auto-expiry sweep skips orders: `autoExpiryDisposition` (`CommitmentTracker.ts:2485`) returns "keep" for a row with an `assignee`, beside its existing `autoExpiryHold` check (`:2491`). An order can leave only by one of the three recorded closes. This closes the path by which a pending row whose date has passed is archived at 21 days with no result.
-7. Orders are kept out of the person-facing late notice and get the moment-of-deadline handoff at the assignee instead (see One deadline lane). `isLateNoticeDue` and `isDueSoonNudgeDue` gain one clause each (no `assignee`); a twin pair for orders resolves the session from `assignee.conversationKey` and calls the existing `handOffPromise` inject. Both share the reconciler's existing caps and dry-run switch.
-6. Orders given only in a message. The existing promised-update capture records a dated promise from a message the agent sends to a person. The same capture is extended to inter-session messages of type `handoff`: when the body names a time and no order id is attached, the `POST /messages/send` answer carries `orderMissing` with the time it found and the exact call that records it. This is a hint in the response, not a refusal, following the `dateMissing` pattern.
+1. **Giving an order is one call that records it; the lease holder sends it.** `POST /orders {assignee, softDeadlineAt, expectedResult, kind, project?, subject?, body?, retryId}` writes the row with its creation notice as a pending outbox entry in the same save, and returns. The creation handler never sends. The lease holder's pass is the only sender of outbox entries; the route triggers an immediate pass on the holder so the assignee hears within seconds, and a crash after the save is covered by the next pass. An order's id is derived from the issuer conversation and its `retryId` (a hash of the two), so a retried call yields the same id on whichever machine stores it, and the fan-out read collapses copies by id: a lost response followed by a lease move and a retry cannot make two orders. The issuer sees `priorDecisions` in the answer before anything is sent (proposal 3).
+2. **Orders given only in a free-text message are recorded anyway, as unconfirmed.** When a `handoff` or `request` message between two live sessions of this agent names a time (the existing model-free `detectPromisedTime` used for `dateMissing`) and carries no order id, `POST /messages/send` creates an unconfirmed order: issuer the sender's conversation (resolved as above; a sender that does not resolve creates nothing), assignee the recipient's conversation, date the time found, `order.unconfirmed: true`, and returns its id in `orderRecorded`. It is listed in the sender's digest under "Orders you sent without recording" until confirmed (`POST /orders/:id/confirm {expectedResult, kind}`) or dismissed with a reason (`POST /orders/:id/dismiss`). An unconfirmed order that is neither confirmed nor dismissed within seven days closes itself as `expired-unconfirmed` and is listed once more; it carries no `autoExpiryHold`, sends no notice to the assignee, gets no pickup, and is not counted as overdue, because the time may not be a deadline. So an order given in words is recorded by the send itself, and a false match costs a week of one line, not a growing store. The detector misses times it cannot parse, messages of type `info`, and orders given inside one session's own conversation. That gap is stated, not covered: the weekly frame review receives, per issuer, the count of `handoff` and `request` messages sent to another session that carried no order id at all (a count that does not use the parser), so a session that gives work mostly in words is visible.
+3. **Closing.** An order is open until delivered with evidence, withdrawn with a reason, or (for a frame-review item) given a disposition. Rescheduling with a reason keeps it open and re-arms both the due-soon and overdue notices for the new date; a test proves the order comes back when the new date passes.
+4. **Daily return.** Every open order past its date appears in the issuer's digest each day until closed. An order rescheduled or parked three or more times is listed in its own section even while its date is in the future. Three is the point at which a date has been missed or moved more often than kept; it is a listing, not a refusal, and configurable.
+5. **Pickup, not only listing.** When a confirmed order passes its date and no session is serving the assignee's conversation, the lease holder starts that conversation's session with the order message as its brief. For a Telegram-topic conversation that is `spawnSessionForTopic` (`src/commands/server.ts:1725`), passed to the pass as a dependency at boot, the same function the server already uses to start a topic's session. No start path keyed by an app or Slack conversation exists on main, so for those the order is listed to the issuer as "could not start: no start path for this conversation kind", and the assignee still receives the order message when its next session starts (the session-start fetch also lists orders owed by the conversation). It starts nothing while the quota enforcement pause is on, or while the owner has paused that project or conversation; it starts each assignee conversation at most once per day whatever the number of orders or reschedules; and it stays below `maxSessions` and the spawn limiter. The start follows the existing autonomous wake sequence (`AgentStopSurfacer.wakeTopic`, `src/commands/server.ts:27970` onward) with the reality checks the resume queue already applies (`ResumeQueueDrainer.validateReality`, `src/monitoring/ResumeQueueDrainer.ts:663-675`): it starts nothing if the pool session list shows a live session for the conversation on any machine (the order notice goes to that session instead); if a peer that matters to this conversation cannot be read (one that owns its topic, last ran its session, or holds the order row; an unrelated offline or older peer does not block it); if `claimTopicOwnershipOnSpawn` answers `owned-elsewhere`, `in-flight`, `lost` or `error` (it proceeds on `claimed`, `already-owned`, `dark` and `unwired`, as the existing wake sequence does; where the claim is `dark`, the fully read pool session list is the guard against a second session); if the operator stopped the conversation or the Chief of Staff stood it down; or if the project binding does not match. Each refusal is listed to the issuer with its reason. Where PR 3833's pickup (`makePickUp`) is on main and accepts the conversation's kind, the pass calls it instead. A start that is refused, paused or failed is listed in the issuer's digest with the reason, never retried in a loop.
+6. **Age sweep.** Open orders carry `autoExpiryHold` (above), so they are never archived; the hold is removed when the order closes.
 
-**Data model and routes.** Fields above, added to the `Commitment` interface as optional and carried by its existing replication. `POST /commitments/:id/reschedule {softDeadlineAt, reason}` (owner-machine forwarded like PATCH; this is the same route open PR 3833 adds for promises to a person, so whichever lands first adds it and the other extends it, with `reason` required for orders). A plain PATCH of `softDeadlineAt` on an order is refused with `order-redate-needs-reason` and the route to use. `GET /commitments/orders?issuer=&assignee=&state=open|overdue|parked`. `GET /follow-through/digest?issuer=` (what was or would be sent today). `POST /follow-through/pass` (run now, idempotent).
-
-**How it avoids noise.** Scope is orders only: rows with an assignee. On the development agent that is tens of rows, not the 2,772 in the store. The whole stock stays with the `promise-review` job. One digest a day per issuer, twelve lines. On first run after migration no existing row is an order, because none has an assignee, so there is no backlog flood. Existing overdue rows are offered once to their conversation's session as a count with a link ("41 dated promises are past their date; mark the ones that are orders"), and never again.
+**How it avoids noise.** Scope is orders only. On the development agent that is tens of rows, not the 2,772 in the store; the whole stock stays with `promise-review`. No existing row becomes an order, so there is no backlog flood. One digest a day per issuer.
 
 **Testing.**
-- Unit: the overdue predicate on both sides of every clause (assignee present or not, date before or after now, each of the three closes, parked or not); re-date without a reason refused; re-date count; auto-expiry skips an order; digest truncation at twelve lines with the right remainder count; no digest on an empty day.
-- Unit: `isLateNoticeDue` and `isDueSoonNudgeDue` false for an order and unchanged for every non-order case in the existing table; the order handoff resolves the assignee, never the topic's session.
-- Integration: create an order through the route, advance the clock, run the pass, read one digest; confirm the person-facing send was not called for the order; run the pass again and read none; deliver and read none the next day; a second issuer's orders never appear in the first issuer's digest.
-- End to end: boot the real server with a past-due order and confirm the issuer's session receives exactly one message through the production path, and that a restart on the same day sends nothing.
-- Wiring: the pass's message sender, clock, lease check and commitment store are the real ones, not no-ops.
+- Unit: overdue predicate on each side of each clause; reschedule re-arms; the third reschedule or park lists; `retryId` returns the same order; free text clamped and fenced; an order has no `topicId` and is ignored by `isLateNoticeDue`; age sweep keeps an open order and releases a closed one.
+- Integration: a dated `request` message with no order id creates an unconfirmed order, listed until confirmed or dismissed; `POST /orders`, advance the clock, run the pass, read one digest; run again, read none; deliver, read none the next day; a second issuer never sees the first's orders; the person-facing send is never called; a sender that ignores the `orderRecorded` answer still has its order listed.
+- End to end: real server with `followThrough.enabled` and the check-in reminder **off**; a past-due order produces exactly one digest through the production send path, and a restart the same day sends none. A second case with the assignee not running confirms one start request.
+- Multi-machine: two machines, only the lease holder sends; an order recorded on machine A whose issuer conversation now lives on machine B reaches B; a lease move mid-send repeats at most one list; a crash after the order is saved and before its notice is sent still notifies the assignee on the next pass.
+- Wiring: the ticker, clock, message sender, lease check, start path and store are real, not no-ops.
 
-**Out of scope.** Fallback actions when a deadline passes (deadline watches). Reviving a dead assignee session (PromiseBeacon escalation, Project Momentum). Judging whether the work is really done (the `doneCheck` uses the tracker's existing two forms; anything else is the issuer's reading). Draining the existing stock of undated rows.
+## Proposal 2: setting something aside requires a way back
 
-## Proposal 2: setting something aside requires a return condition
-
-**Failure it prevents.** Row 1: the merge train was ranked fifth with "pays only once first-run failures fall under about 12%" and no date; nine days lost. Row 9: "revisit once the M5 and Laptop are both verifying", no date. Row 24: parked with the owner's agreement, row never closed. Row 36: "re-read at 40 runs" was never read. Row 28: cancelled with a recorded reason, then reopened without it.
-
-**Existing mechanism it extends.** The `POST /commitments/:id/transition` route, `autoExpiryHold`, and Project Momentum's rule that a wait must carry a review deadline.
+**Failure it prevents.** Rows 1, 9, 24, 28, 36: set aside with no date or number, then lost or re-ordered.
 
 **Smallest change.**
 
-1. New routes `POST /commitments/:id/park` and `POST /commitments/:id/unpark` (the transition route on main has no `to` field; see Confirmed on main), and the same pair on evolution actions. Park is refused unless it carries a `reason` and a return condition. The return condition is `returnAt` (an absolute instant), or `returnWhen` (a registered goal number, a comparison and a value, for example first-run failure rate below 12), and in the second case also `reviewBy`, a backstop date no more than 30 days out. The backstop exists because a number that stops being measured must not strand the item.
-2. The daily pass evaluates return conditions. When one is met, or the backstop arrives, the item is unparked and listed in the issuer's digest under "Came back", with its original reason and the reading that brought it back.
-3. A parked item is not overdue and is not listed until then. That is the point of parking: silence with a guaranteed end.
-4. `autoExpiryHold` gains an optional `reviewBy`. New holds require it. Existing holds with no date are listed once, as a count with a link, in the first weekly frame review of their project, and are otherwise untouched.
-5. Parking writes one row to the decision journal from the server (decision, reason, return condition, subject). The agent does not have to remember to log it. This is what makes the reason findable later (proposal 3).
+1. `POST /orders/:id/park {reason, returnAt? | returnWhen?: {metric, op, value}, reviewBy}`. A reason and `reviewBy` are always required; `returnAt` or `returnWhen` is optional on top. `reviewBy` is any future date the parker chooses, with no upper limit: the guarantee is that the item comes back, not how soon. A `returnWhen` on a metric that stops reporting still returns at `reviewBy`.
+2. The pass unparks when the date or the reading arrives. Unparking and writing the "came back" record (reason, trigger, reading, recipient) happen in one `mutate()` of the row's `order.history`, so a restart between unpark and digest cannot lose the return.
+3. A parked order is not overdue. Each park counts toward the three-moves rule in proposal 1.
+4. `autoExpiryHold` on ordinary commitments gains an **optional** `reviewBy`. Existing callers are not refused. The pass also reads ordinary commitments whose hold has a due `reviewBy` (a filtered read, not the whole stock), and sends one line to the session serving that commitment's conversation, as an inter-session message, never to the person.
+5. Parking writes one decision-journal row from the server (decision, reason, return, subject), the same way `OrgActionCheck` already writes rows.
 
-**Data model and routes.** `parked: { reason, returnAt?, returnWhen?: {metric, op, value}, reviewBy?, parkedAt, parkedBy }`. Park and unpark refuse a terminal row with 409 and forward to the owner machine, exactly as `transitionState` does. While `parked` is present the row is exempt from auto-expiry (the backstop guarantees it comes back). `GET /commitments/orders?state=parked`. No new store.
+**Testing.** Unit: refused without reason or `reviewBy`; return on each side of the comparison; a stale metric still returns at `reviewBy`; unpark and record are atomic across a simulated crash. Integration: park, feed a reading that crosses, run the pass, read "came back" and the journal row. End to end: a parked order whose `reviewBy` is past is open again and listed.
 
-**How it avoids noise.** A parked item produces exactly one line, on the day it returns. A return on a number fires once when the comparison first holds, not on every reading.
+## Proposal 3: earlier decisions are shown at the moment of deciding
 
-**Testing.**
-- Unit: park refused without reason; refused without a return condition; `returnWhen` refused without `reviewBy`; backstop beyond 30 days refused; condition met and not met on each side of the comparison; a metric with no fresh reading does not fire and the backstop still does; the item appears once.
-- Integration: park through the route, feed a metric reading that crosses the value, run the pass, read the "Came back" line; confirm the journal row exists.
-- End to end: real server boot with a parked item whose `returnAt` is past; the issuer gets it in the digest and the item is open again.
-
-**Out of scope.** Parking by the server on its own judgement. Changing Project Momentum waits, which already carry a review deadline. Changing Local Verify holds, which are a run control and not a decision record. Number-based return depends on proposal 4; date-based return does not and ships first.
-
-## Proposal 3: earlier decisions are shown before an order or a reversal
-
-**Failure it prevents.** Rows 1, 28 and 29: re-ordered on 4 December as new, with the earlier outline, measurement and reason unread. The Chief of Staff ruled on the original bottleneck without reading its own note of 20 November. A lookup reported "no source" for an approval that existed in the conversation history. A change merged against a written hold because the grouping method never read holds.
-
-**Existing mechanism it extends.** The attribution trace, the decision journal, conversation search, semantic search, and the response-hint pattern.
+**Failure it prevents.** Rows 1, 28, 29 (re-ordered with the earlier outline, measurement or reason unread), and a change merged past a written hold because the grouping script never read holds.
 
 **Smallest change.**
 
-1. One read, `GET /decisions/prior?q=<subject text>&ref=<handle>`, that queries in this order: orders and commitments by `subject.refs` (exact match, covering open, parked, withdrawn and delivered rows with their reasons); the decision journal; and, for words credited to a person, the attribution trace. With `q`, it also runs the existing semantic search over the same stores. It returns at most five items, each with what was decided, by whom, when, the reason, and a pointer to the record.
-2. The answer always carries `searched` and `unsearched` lists. An empty result with an unsearched store is reported as `couldnt-check`, never as "nothing found". This is the rule conversation search and the attribution trace already follow, and it is the exact fault in the "no source" case above.
-3. Placement at the moment of decision. The responses to creating an order, parking, withdrawing and re-dating carry `priorDecisions` from this read, computed from the order's `subject`. The agent sees it in the same tool result that records its ruling. Nothing is blocked. If earlier items are shown and the new order does not set `supersedes` or `continues` for at least one, the response says so in one field, `unlinkedPrior: true`, and the order is listed in the next digest under "Ordered again without linking the earlier decision" until linked or marked unrelated with a reason.
-4. Exact-handle lookups for scripts. `GET /decisions/prior?ref=pr:4275` is deterministic and uses no model. A grouping or merge script calls it and reads any open hold or parked reason on that change. For a hold to be found this way it must be recorded as a parked order or a commitment with that `ref`, not only as a line in a file. The agent-awareness text says this plainly.
-5. Server-side journal writes. Order creation with `kind: lever`, parking, withdrawal and reversal each write one decision-journal row automatically. The journal on the development agent has one row because writing it is voluntary. After this change it fills as a side effect.
+1. `GET /decisions/prior?ref=<handle>&q=<text>` reads, in order: orders and commitments indexed by `subject.refs` (exact match, all states, with reasons); the local decision journal's last 90 days; and, with `q`, the existing semantic search. Every exact-handle match for a hold, a park or an open order is returned in full and never cut. Other matches are capped at five with `truncated: N` when more exist. The whole read has one time budget (default 2 seconds); what it could not reach is listed in `unsearched`, and every answer carries `coverage: complete | partial`, independently of whether anything matched. Coverage is computed only over the stores that can record a hold, a park or an order (the commitment and order rows, local and fanned out); the decision journal is advisory and a remote journal being unreachable is listed in `unsearched` without making coverage partial, so a healthy multi-machine agent answers `complete`; an empty answer with anything unsearched is `couldnt-check`, never "nothing found".
+2. The answers to `POST /orders`, park, withdraw and reschedule carry `priorDecisions`, and for `POST /orders` they are computed before the notice is queued. When an exact `pr:`, `cmt:` or `order:` match (never a `project:` match) is an open hold, a park or an open order on the same handle, `POST /orders` records the order but holds only its creation notice until the issuer links it (`continues`, `supersedes` or `unrelatedTo` with a reason) through `/orders/:id/link`, or until the earliest of 24 hours, the due-soon moment, and one hour before the date; an order created less than an hour before its date, or already past it, is never held. The earlier decisions shown are capped at five, newest first, with a count of the rest. When the hold ends unlinked, the notice is sent with the earlier decision attached, so the assignee sees the hold or park before acting; due-soon and overdue notices and the pickup are never held (the hold always ends before the date, so no held order is ever overdue), and the first message the assignee receives about the order, whichever notice it is, carries the earlier decision, and a pickup brief also carries the earlier decision. This completes the record rather than refusing the decision; an unlinked order stays in the issuer's digest until linked. A meaning match never holds anything. If any are shown and the order sets none of `supersedes`, `continues` or `unrelatedTo` for them, the answer carries `unlinkedPrior: true` and the order is listed in the next digest under "Ordered again without linking the earlier decision" until linked.
+3. **Continuations carry the history; shared tags do not.** A ref match only puts the earlier decision in front of the decider. Counts carry over only when the new order sets `continues: [id]` (at creation, or afterwards through `POST /orders/:id/link {continues|supersedes|unrelatedTo, reason}`): the new order then shows the earlier order's reschedule and park events, by their original event ids, and the three-moves rule counts them. Two different pieces of work in the same project never inherit each other's history. An order created on the same exact `pr:` or `cmt:` ref as a withdrawn order, without any link, is listed under "Ordered again without linking" until linked, so withdraw-and-recreate is visible.
+4. Scripts use the exact-handle path (`?ref=pr:4275`), which uses no model. A script that groups or merges changes should call it before acting and treat any answer whose `coverage` is not `complete` as "do not act on this change this round". Instar's own built-in grouping is not changed by this spec; agent-side grouping scripts that merged past a hold are the owning project's follow-up (Left behind). For a hold to be found this way it must be recorded as a parked order or commitment with that ref; the awareness text says so.
+5. The server writes journal rows for lever orders, parks, withdrawals and supersessions.
 
-**Data model and routes.** `subject` and `supersedes` on the commitment; `GET /decisions/prior`; a `priorDecisions` block on four existing responses.
+**Data and cost.** An in-memory index by ref, rebuilt on load and on each mutate; the journal read is a bounded tail, and the journal gains a retention of 180 days with the same archive rule as other ledgers. Meaning search ships live with the rest: its result is shown as "possibly related" in a separate list from exact matches, so a weak match at the moment of ruling is labelled as weak rather than withheld.
 
-**How it avoids noise.** It is a response field, not a message. Five items at most. The exact-handle path has no model call. The meaning search reuses the existing index with a short time budget; when it does not answer in time the field says `couldnt-check` and the write proceeds.
+**Testing.** Unit: exact match in every state; holds never cut; `truncated` and `couldnt-check`; counts carried on re-create. Integration: order on `pr:1`, park it, order again on `pr:1`, read the park reason; semantic index down still returns exact results. Semantic correctness: realistic pairs that must match (merge train / grouped runs of ten) and must not (two unrelated orders sharing "verifier"), with the rate reported.
 
-**Testing.**
-- Unit: exact-handle match across each row state; ordering and the cap of five; `couldnt-check` when any store is unsearched and the result is empty; `unlinkedPrior` set and cleared.
-- Integration: record an order with `ref pr:1`, park it with a reason, then create a second order on `pr:1` and read the first in `priorDecisions`; simulate the semantic index down and read `couldnt-check` with the exact-handle results still present.
-- End to end: real server; create, withdraw with a reason, re-create on the same subject, confirm the withdrawal reason is in the response and a journal row exists for each step.
-- Semantic correctness: realistic pairs that must match (merge train and grouped runs of ten) and pairs that must not (two unrelated orders that share the word "verifier").
+## Proposal 4: the goal's number is always measured
 
-**Out of scope.** Blocking a reversal. Proving who said what, which stays with the attribution trail. Replaying model gate decisions, which is the decision-replayability standard. Reading free-form hold files. Searching other agents' records.
-
-## Proposal 4: the goal's number is always measured and the measuring cannot be paused
-
-**Failure it prevents.** Row 6: hourly numbers ran for one day and stopped. Rows 4 and 5: targets with dates were never closed out or reset. Rows 15 and 16: a count to drive down and a wait time to measure, both abandoned. Rows 32 and 36: lost when the reporting session was paused for quota. The audit's seventh lever: the missing numbers are why the other six went unseen.
-
-**Existing mechanism it extends.** Queue Pace's hourly ledger and its `unknown` rule; the Chief of Staff tracker's self-checkable items; the quota pause's existing distinction between AI jobs (gated) and script checks (run).
+**Failure it prevents.** Rows 4, 5, 6, 15, 16 (numbers stopped, targets never closed), 32 and 36 (lost to a quota pause).
 
 **Smallest change.**
 
-1. A project binding in the Chief of Staff registry (`ChiefOfStaffStore.ts`, `BindingInput` `:520`) gains an optional `goalMetric`, replicated with the binding: a label, a unit, a cadence, and a collector. The collector is either a built-in (`merged-per-day` over the binding's linked repositories, read the same way the tracker already reads merges) or a script path that prints one number. A model-run collector is refused at registration. This is the structural form of "cannot be paused": the measuring never runs on the path a quota or priority pause gates.
-2. The server runs collectors on its own `setInterval` tick, armed beside the check-in ticker in `AgentServer.ts`, with a timeout and no session. It is not a scheduled job: the enforcement pause stops every scheduled job, scripts included (`JobScheduler.ts:1060-1062`), and a server tick is outside it. Collectors run on the machine that owns the binding's lease for writing (one writer per binding), and and appends each reading to a per-project ledger. A failed or timed-out run records `unknown` with the reason. A genuine zero is recorded as zero.
-3. Pauses. A quota pause, an agent-ordered priority pause and a project pause do not stop collection. During a pause the owner asked for, collection continues and nothing is raised.
-4. The daily pass adds one digest line to the project's lead and to the Chief of Staff when no reading has landed for three cadences ("Merges a day has not been measured since Friday 14:00"), and one line when a dated target passed unmet with no close-out. A missed target is closed by recording a new target with a reason or dropping it with a reason. Until then it returns daily, like an overdue order.
-5. The reading is available to proposal 2 as a `returnWhen` metric and to proposal 5 as the unit of worth.
-6. Interpretation stays a model job and stays pausable. A report that names the largest constraint and its owner can sit on top of the ledger. If it is paused, the numbers are still there when it resumes.
+1. A goal-number definition per project (label, unit, cadence, collector, optional dated targets) in a small store `state/goal-metrics/definitions.json`, written by the project's session or the Chief of Staff through `PUT /goal-metrics/:project`, read merged across machines with the newest write per project winning. It is not a binding field.
+2. **Collectors.** A built-in (`merged-per-day` over the project's linked repositories, read the way the Chief of Staff tracker already reads merges) or a script. A script must live under the agent's `.instar/goal-collectors/`, is resolved with symlinks and `..` refused, runs with `execFile` (no shell), and must match the SHA-256 recorded when it was registered; a mismatch or a missing file records `unknown` with the reason. A registration that arrived by replication runs a script only after the local machine's copy matches that hash. A model-run collector is refused.
+3. **Running.** A server `setInterval` beside the order pass, never a scheduled job, so the enforcement pause and project pauses do not stop it. One collector at a time, asynchronous, a 60-second timeout ending in SIGKILL, output capped at 4 KB, one number parsed. Collectors run on the lease holder.
+4. **Readings** are appended by the machine that collected them to `logs/goal-metrics/<project>.jsonl`, keyed by project and cadence slot, and read merged across machines with one reading per slot, so a change of machine never splits the series. Collectors run on the lease holder. A failure is `unknown`, a zero is zero. Readings are kept 400 days.
+5. **Signals.** The project's lead and the Chief of Staff get one digest line when three cadences pass with no reading, and one when a dated target passes unmet without a recorded close-out (new target with reason, or dropped with reason). Three cadences is the smallest gap that is not a single late or failed run; it is configurable.
+6. Readings feed proposal 2's `returnWhen` and proposal 5's unit of worth. Interpretation stays a model job and may pause; the numbers do not.
 
-**Data model and routes.** `goalMetric` and optional `targets[] {value, by, reason}` on the binding. `PUT /chief-of-staff/projects/KEY/goal-metric`. `GET /chief-of-staff/projects/KEY/goal-metric?since=` returns the series and coverage. Ledger at `logs/goal-metrics/<key>.jsonl`. Queue Pace is not used: its queue list is fixed at five (`QueuePace.ts:37`, refused by `queuePaceRoutes.ts:44`).
+**Testing.** Unit: script outside the folder, symlink escape, hash mismatch, timeout kill, output cap; zero vs unknown; staleness on both sides; target close-out. Integration: register, tick, read; scheduler in enforcement pause and readings continue; failing script gives `unknown` then the digest line. End to end: a reading lands with no session running and the scheduler paused. Multi-machine: writer moves mid-day and the series has one entry per slot.
 
-**How it avoids noise.** Collection is silent. The only messages are "the number stopped" and "a target passed", each one line in the existing digest, each once a day until closed. One number per project. A second number needs a second, deliberate registration.
+## Proposal 5: a weekly "question the frame" review
 
-**Testing.**
-- Unit: model collector refused; timeout records `unknown`; zero recorded as zero; staleness at three cadences on both sides; target close-out states.
-- Integration: register a script collector, tick, read the series; place the scheduler in quota pause and in project pause and confirm readings continue; make the script fail and confirm `unknown` plus the digest line after three cadences.
-- End to end: real server boot with a registered metric; a reading lands with no session running.
-- Wiring: the collector runner is not the job scheduler's AI path; asserted by running under an active enforcement pause.
-
-**Out of scope.** Dashboards. Choosing the number, which is the project lead's with the owner's goal in view. Acting on the number. Machine-time attribution ("where the minutes went") as a built-in: on the development agent that is a script collector over the Local Verify journal; a general built-in is later work. Converting the development agent's current hourly model job is the development agent's own follow-up, listed in the build order.
-
-## Proposal 5: a weekly "question the frame" review by an independent session
-
-**Failure it prevents.** Row 1 and the write-up's fifth cause: for nine days every session improved one full test run per change and none asked why it was one run per change. The same morning a single such question found that 29% of test-machine minutes went to re-testing code that had already passed. Row 19: a fix worth ten or more merges a day sat untouched because it was nobody's question.
-
-**Existing mechanism it extends.** The job scheduler, the Chief of Staff project registry, `POST /docs`, the spec-review habit of independent reviewers, and proposals 1, 2 and 4 for follow-through.
+**Failure it prevents.** Nine days of improving one full test run per change with nobody asking why one run per change; a fix worth ten merges a day untouched because it was nobody's question.
 
 **Smallest change.**
 
-1. One built-in weekly job. For each project bound in the registry for more than seven days and not paused by the owner, it starts a fresh session that is not the project's session and not the Chief of Staff's. Where the agent has more than one model family installed, it uses a different family from the project's session, by the same routing spec-converge uses for its outside reviewers.
-2. The reviewer is given only: the project's approved goal, the goal number's series (proposal 4), the open, parked and overdue orders (proposals 1 and 2), and last week's review. It is not given the project's conversation, so it does not inherit the project's assumptions.
-3. It must return exactly three items. Each has: the thing the project treats as fixed; the evidence that it is treated as fixed; what breaking it would be worth, in the goal number's unit, marked as measured or estimated; and the cheapest test that would settle it within a day. An item repeated from an earlier week must say what changed. A review that cannot name three says why, and that is a valid result.
-4. The result is one document per project. The digest to the project's lead and to the Chief of Staff carries one line per project with the link.
-5. Each item must get a disposition from the project's lead within seven days: test it (this creates a dated order with `kind: lever`), park it with a return condition, or reject it with a reason. An item with no disposition is listed daily after day seven, through the same pass. Dispositions are journaled, so next week's reviewer sees them.
-6. The review proposes. It never changes a priority, an order or a plan. Priorities remain the owner's.
+1. One built-in weekly job, `frame-review-weekly`. For each project bound for more than seven days and not paused by the owner, it starts a fresh reviewer that is not the project's session and not the Chief of Staff, on a different model family where one is installed (the routing spec-converge uses). Reviewers run one at a time, counted under the spawn cap, spread across the week; a project skipped for capacity is retried the next day and recorded.
+2. The reviewer sees only: the project's approved goal, the goal number's series, its open, parked and overdue orders, the count of `handoff` and `request` messages with no order id (proposal 1, step 2), and last week's review with its dispositions. Not the project's conversation.
+3. It returns items ranked by worth. **The top three become orders**; any further items are recorded in the document only, so a long answer never loses the week. Each: the thing treated as fixed, the evidence, what breaking it would be worth in the goal number's unit (measured or estimated), and the cheapest test that would settle it within a day. A repeat must say what changed. Fewer than three, with a reason, is valid.
+4. The result is one document per project. **Each of the top three items becomes an order** (`kind: lever`, issuer the Chief of Staff conversation, or the agent's lead conversation where there is none, with `author: frame-review` recorded on the order, assignee the project's lead conversation, date seven days out, expected result "disposition recorded"). So dispositions use the order routes: test it (deliver, with the new dated order's id as evidence), park it (which counts as this week's disposition: a parked review item is not listed as undisposed, and it returns on its `reviewBy` like any parked order), or withdraw with the reason it is rejected. No separate index.
+5. The review never changes a priority, an existing order or a plan. Its top three items become new orders to dispose of the question (test, park or withdraw), issued for the Chief of Staff by the server itself, with the review recorded as its author: the weekly job is created server-side with the issuer set by the server to the Chief of Staff conversation (or the lead conversation where there is none) and `author: frame-review`; no HTTP caller can set `author: frame-review`, which is the protected claim. A caller that names the Chief of Staff's session through `X-Instar-Session` gets an ordinary unverified order, and the assignee's notice shows the issuer as unverified; only the internal job's orders carry the standing delegation. The ranked review is saved once per project and review week before any order is made, and each order's `retryId` is derived from project, week and rank, so a restart after the first order lands makes no duplicates. These orders are dated a week out and are picked up like any other order. Tests cover attribution and pickup.
 
-**Data model and routes.** `GET /frame-reviews?project=KEY`; `POST /frame-reviews/:id/items/:n/disposition {action: test|park|reject, …}`. Reviews are stored as documents plus a small index row. Job slug `frame-review-weekly`, with a catch-up policy of "run once if missed".
+**Cost.** One reviewer run per project per week, capped by `followThrough.frameReview.maxUsdPerRun` (default 2 US dollars) and counted in the existing usage ledger; a run that would exceed it is skipped and recorded. It is the only model spend in this spec, so a quota pause may delay it; the skipped week runs on release.
 
-**How it avoids noise.** One document per project per week. One digest line per project. Three items, never more. The owner receives nothing unless open decision 2 says otherwise. Cost is one reviewer run per project per week under a per-project spend cap; this job is judgement, so a quota pause may delay it, and the skipped week is recorded and run on release.
-
-**Testing.**
-- Unit: project selection (age, owner pause); output validator (exactly three items, each with the four parts, repeat rule); disposition deadline arithmetic.
-- Integration: run the job against a fixture project with a stub reviewer; read the document, the index and the digest line; record each disposition and confirm the order, the parked item and the journal row.
-- End to end: real server with the job enabled and one bound project; the review document exists and the lead's session receives one line.
-- Semantic correctness: a fixture project with a planted fixed assumption (one run per change, with a series showing re-test minutes) must yield an item naming it; scored on a small set of such fixtures and reported, not gated.
-
-**Out of scope.** Daily alignment against the owner's words (Project Alignment). Reviewing code. Reviewing agents without standing projects. Letting the reviewer run experiments itself.
+**Testing.** Unit: project selection; validator accepts any number of items with the four parts, orders only the top three, keeps the rest in the document; repeat rule. Integration: stub reviewer on a fixture project, read the document and the three orders; each disposition closes its order and writes a journal row. End to end: one bound project, the job runs, the lead's conversation gets the order messages. Semantic correctness: a fixture with a planted fixed assumption should yield an item naming it, scored and reported.
 
 ## Proposal 6: no single session holds both the emergencies and the long-term levers
 
-**Failure it prevents.** The audit's first pattern: thirteen dropped or stalled items with one session (rows 1, 2, 7, 12, 14, 19, 21, 24, 29, 30, 31, 33, 36), which also held the only right to merge and every emergency on the line. Urgent work displaced important work every day and nothing showed it.
-
-**Existing mechanism it extends.** The order record from proposal 1 (`assignee`, `kind`) and the daily pass.
+**Failure it prevents.** Thirteen dropped or stalled items with one session that also held the only right to merge and every emergency.
 
 **Smallest change.**
 
-1. `kind` on an order: `lever` (changes the goal number over weeks), `emergency` (must be handled today), `routine`. The issuer sets it.
-2. The daily pass computes, per assignee, open levers, overdue levers, and emergencies opened in the last seven days. It raises one line to the Chief of Staff when a session has at least three overdue levers and at least three emergencies in the window, or holds more than 40% of all overdue levers on a project. The thresholds are configuration. The line names the session and both counts.
-3. The line returns daily until the Chief of Staff records one of two things: a reassignment (the existing transition, changing `assignee` on some orders), or "accepted" with a reason and a review date, which is a parked decision under proposal 2 and comes back on that date.
-4. At assignment time, creating a `lever` order for a session already over the threshold returns `assigneeLoad` in the response with the counts. It is a hint in the tool result at the moment of deciding, and it does not refuse the order.
-5. The server never reassigns work.
+1. `kind` is required on every order (proposal 1), so counts are not starved by a default.
+2. The lease holder computes, from the fanned-out order view, per assignee conversation: open and overdue levers, overdue orders of any kind, and emergencies given in the last seven days; and per project, each assignee's share of overdue levers. Coverage is shown: a peer it could not read is named.
+3. **The judgement is the Chief of Staff's, from a stated floor.** The digest shows the Chief of Staff, once a day, any assignee that has at least one overdue lever and at least one emergency given in the window, with both counts and its share. That floor only decides what is put in front of the reader; it refuses nothing. The Chief of Staff answers by reassigning orders (`POST /orders/:id/reassign`) or by deferring the signal for that assignee (`POST /follow-through/load/:conversation/defer {reason, reviewBy}`), which hides only that assignee's load line until `reviewBy`. Deferring touches no order: their dates, overdue listings and pickups continue.
+4. Creating a `lever` order for an assignee already shown in that list returns `assigneeLoad` with the counts. It is a hint, not a refusal.
+5. The server never reassigns.
 
-**Data model and routes.** `kind` on the commitment. `GET /follow-through/load` returns the per-session counts. No new store.
-
-**How it avoids noise.** At most one line per overloaded session per day, to one reader. An agent with one session never sees it. Counts come from recorded orders only; the server does not infer emergencies from activity.
-
-**Testing.**
-- Unit: both threshold rules on each side; window arithmetic; cleared by reassignment; cleared by acceptance and returns on the review date.
-- Integration: create orders through the route to put one session over the threshold; read the load route, the digest line and the `assigneeLoad` hint on the next lever order.
-- End to end: real server; the Chief of Staff's session receives the line once.
-
-**Out of scope.** Splitting exclusive rights such as merge custody; that is an operating decision the signal informs. Measuring a session's real capacity. Automatic balancing.
+**Testing.** Unit: floor on each side; window arithmetic; cleared by reassignment; parked signal returns. Integration: orders that put one assignee on the list; read the load route, the digest line and the hint. Multi-machine: one project's orders split across two machines are counted once each.
 
 ## Ranking by value per effort, and build order
 
 Effort is a builder's estimate for one session with tests, not measured.
 
-| Rank | Proposal | Value | Effort | Why this rank |
-|---|---|---|---|---|
-| 1 | 1. Overdue order comes back | Would have re-raised 9 tracked rows and forced a row for 7 untracked ones | About 1 day | Fields, one pass, one template. Everything else rides on it. |
-| 2 | 4. Goal's number always measured | The audit calls its absence the reason the rest went unseen | 1 to 2 days | Small server tick plus a ledger. Independent of the others. |
-| 3 | 2. Parking needs a return | Rows 1, 9, 24, 36, including the largest lever | Half a day for dates; half a day more for numbers after 4 | One transition and one clause in the pass. |
-| 4 | 6. Emergencies and levers split | Names the structural cause behind 13 rows | Half a day | One field and one count once 1 exists. |
-| 5 | 3. Earlier decisions shown | Rows 1, 28, 29 and the hold that was merged past | 1 day for exact handles and server-side journal writes; 1 to 2 more for meaning search | The exact-handle slice is cheap and covers scripts; meaning search can follow. |
-| 6 | 5. Weekly frame review | Highest ceiling: the question that found 29% waste | About 2 days | Needs 4 for its unit and 1 and 2 for follow-through. |
+| Rank | Proposal | Why this rank | Effort |
+|---|---|---|---|
+| 1 | 1. Orders come back (with pickup) | Everything else rides on the order record and the pass. | 1 to 1.5 days |
+| 2 | 4. Goal number measured | The audit calls its absence the reason the rest went unseen. Independent. | 1.5 days |
+| 3 | 2. Parking needs a way back | Rows 1, 9, 24, 36, including the largest lever. Same pass. | Half a day |
+| 4 | 6. Load signal | One count on the same record. | Half a day |
+| 5 | 3. Earlier decisions shown | Exact handles are cheap and cover scripts; meaning search on top. | 1.5 days |
+| 6 | 5. Frame review | Needs 1, 2 and 4. Highest ceiling. | 2 days |
 
-Build order:
-
-1. **Day 1.** Proposal 1: order fields, the three closes, the pass, the digest, the routes, the three test tiers, the template and migration entries. This retires the hand-run deadline checks for the plain case.
-2. **Day 2.** Proposal 2 with date return, and proposal 6. Both are small additions to the same pass and record.
-3. **Days 3 to 4.** Proposal 4. Then number-based return for proposal 2. On the development agent, re-register the pipeline's hourly counts as a script collector and keep the model job for interpretation only.
-4. **Day 5.** Proposal 3, exact handles and journal side effects. Meaning search after.
-5. **Days 6 to 7.** Proposal 5.
-
-Until proposal 5 is built, the Chief of Staff can run the frame review by hand each week as an ordinary scheduled job on the development agent. That is a stopgap for one agent and is not the feature.
+Build order: proposal 1 first, as its own pull request with all three test tiers (Monday 7 December 12:00); then 2 and 6 together; then 4; then 3; then 5. Until 5 ships, the Chief of Staff can run the review by hand weekly on its own agent; that stopgap is not the feature.
 
 ## Decision points touched
 
-| Decision point | Class | Basis |
+| Decision point | Classification | Basis, evidence, or floor and arbiter |
 |---|---|---|
-| Is this order overdue, parked, due back, or re-dated three times? | invariant | Arithmetic over durable fields. No model. |
-| What goes in today's digest, and in what order? | invariant | Fixed template, fixed cap, oldest and highest priority first. |
-| Has the goal number stopped, or a target passed? | invariant | Reading times against cadence and dates. |
-| Is one session carrying both loads? | invariant for the count; judgement for the response | The server counts. The Chief of Staff decides, and must record a decision. |
-| Which earlier decisions match this subject? | invariant for exact handles; judgement-candidate for meaning search | Floor: exact handles always searched, coverage always reported. Fallback: `couldnt-check`. |
-| What does this project treat as fixed? | judgement | An independent reviewer; output shape validated; never authoritative. |
-| Close, re-date, park, withdraw, reassign | judgement by the issuer or assignee | The server requires a reason and records it. It never chooses. |
+| Does a message between sessions name a time with no order id (record an unconfirmed order)? | judgment-candidate | floor: the detector is the existing model-free time parser; a false match costs one line until dismissed with a reason; arbiter: the sender, who confirms or dismisses; fallback: the weekly count of `handoff` and `request` messages with no order id, which does not use the parser. |
+| Is this order overdue (open, `softDeadlineAt` past, not parked)? | invariant | basis: enumerable-domain; evidence: three durable fields and the clock, every combination enumerated in unit tests, no competing signal. |
+| Has a parked order's return come (date passed, or a fresh reading crosses the stated comparison, or `reviewBy` passed)? | invariant | basis: enumerable-domain; evidence: the parker stated the comparison; the server only evaluates it; a stale reading cannot fire it and `reviewBy` always can. |
+| Which machine sends and starts? | invariant | basis: external-constraint; evidence: the existing writer lease names exactly one holder at a time; the pass and its route share one in-flight run on that holder. |
+| Is this an order? Does it carry `topicId`? | invariant | basis: irreversible-consequence; evidence: a person told about an internal order cannot be un-told; orders are created only by the server's order paths (`POST /orders`, the unconfirmed capture in `POST /messages/send`, and the weekly frame-review job), none of which ever sets `topicId`. |
+| What goes in today's digest, and in what order? | judgment-candidate | floor: every overdue order is always reachable (oldest shown first, remainder one link away); arbiter: the issuer session reading it; fallback: the session-start fetch, then the 7-day copy to the Chief of Staff; never the owner. |
+| Should an order moved three times be shown early? | judgment-candidate | floor: it is shown, never refused; arbiter: the issuer; fallback: it is still listed when overdue. Three is configurable. |
+| Has the goal number stopped (three cadences without a reading)? | judgment-candidate | floor: a line to the lead and the Chief of Staff, nothing blocked; arbiter: the lead, who records a close-out or a fix; fallback: the line repeats daily. |
+| Is one session carrying both loads? | judgment-candidate | floor: the counts are shown when at least one overdue lever and one recent emergency coexist; arbiter: the Chief of Staff, who reassigns or parks with a reason; fallback: daily repeat, then the parked signal returns on its date. |
+| Which earlier decisions match? | invariant for exact handles; judgment-candidate for meaning search | exact: basis: enumerable-domain; evidence: string equality on recorded handles. Meaning: floor: exact matches always shown in full and listed apart; arbiter: the deciding session; fallback: `couldnt-check` when a store is unreachable. |
+| Should an order's creation notice wait for the issuer to link an earlier decision? | judgment-candidate | floor: only on exact `pr:`, `cmt:` or `order:` matches to an open hold, park or open order; holds only the creation notice; until the earliest of 24 hours, the due-soon moment and one hour before the date (never held when created within the hour or overdue); due notices and pickup never held; arbiter: the issuer's link; fallback: the notice is sent with the earlier decision attached. |
+| Should the assignee's session be started for an overdue order? | judgment-candidate | floor: once per assignee conversation per day, below `maxSessions` and the spawn limiter, lease holder only; arbiter: the existing start function's own admission (`spawnSessionForTopic`) for Telegram-topic conversations; other kinds are listed, not started; fallback: listed as "could not start the assignee" to the issuer. |
+| What does a project treat as fixed? | judgment-candidate | floor: validated shape, the top three items become orders and the rest are recorded; arbiter: an independent reviewer proposes, the project lead disposes; fallback: no review this week, recorded and re-run. |
+| Is a script collector allowed to run? | invariant | basis: irreversible-consequence; evidence: running an attacker-chosen script is not reversible; folder, no-escape and hash checks are exact. |
+| Close, reschedule, park, withdraw, reassign | judgment-candidate | floor: the server requires a reason (and `reviewBy` for a park), records the actor with `verified`, and tells the issuer; it never chooses; arbiter: the acting session; fallback: an order nobody acts on stays listed and is picked up when overdue. |
 
-Signal and authority: every detector here signals. The only refusals are at creation (an order with no date or result, a park with no way back, a model-run collector). Those are refusals of an incomplete record, not of an action.
+## Fixed limits
+
+Signal and authority: every detector here signals. The only refusals are of incomplete or unsafe records: an order with no date, result, kind or known assignee; a park with no reason or `reviewBy`; a collector outside the folder or with a changed hash. One thing waits rather than refuses: a new order's creation notice, for at most a day, when it names the same change as an earlier hold or park; it then sends with that decision attached. A change (deliver, reschedule, park) to an order whose only copy sits on an unreachable machine is answered 503 naming that machine; "never refused" applies to creating an order.
+
+| Limit | Basis | What it rejects |
+|---|---|---|
+| Twelve digest lines | Readability of a message read at session start; nothing is dropped (oldest first, remainder one link away); configurable. | Nothing; lines 13 and on are behind the link. |
+| Three moves before early listing | The point at which a date has moved more often than it was kept; listing only; configurable. | Nothing is refused. |
+| Seven days before copying to the Chief of Staff, and before an issuer counts as gone | One working week of daily listings; configurable. | Nothing is refused. |
+| Three cadences before "not measured" | The smallest gap that is not one late or failed run; configurable. | Nothing is refused. |
+| Five non-exact prior decisions | Response size at the moment of ruling; exact-handle holds and parks are never cut and `truncated` says how many more exist. | Only weak meaning matches past five. |
+| 1,000 characters of free text per field shown in a notice; 20 refs | Bounded input for injected text; the full text is stored and one link away. | Nothing is refused: longer text is shown clamped with a link to the full order. |
+| 60-second collector timeout, 4 KB output | A collector prints one number; a hung script must not hold the tick. | A script that needs longer records `unknown`. |
+| Three frame-review items become orders | One week's disposition load for one lead; fewer is valid; more are kept in the document. | Nothing is lost: items past three are recorded, not ordered. |
+| One day's wait for a creation notice on an exact match | Long enough for the issuer's next session to link the earlier decision; ends earlier at the due-soon moment or one hour before the date. | Nothing; the notice then sends with the earlier decision attached. |
+| One pickup start per assignee conversation per day | One restart is enough to put the work in front of a session; more would loop on a failing start. | Further starts that day; the order stays listed. |
+| Three send attempts per key per day | Bounds duplicates from a crash between send and stamp, since messages carry no idempotency key. | A fourth attempt that day; the list stays available by pull and the next day's key is fresh. |
+| 2 US dollars per frame-review run | The only model spend here; configurable and recorded in the usage ledger. | A run whose estimate exceeds it. |
 
 ## Multi-machine posture
 
-Unified. The fields live on the commitment and inherit its replication. The pass is machine-local, as the check-in reminder is (`docs/specs/check-in-reminder-server-tick.md:82-94`): each machine acts only on orders whose `ownerMachineId` is its own, so no two machines speak for one order. The digest key (issuer, local date, machine) makes a retry a no-op. Goal-metric collectors run on the binding's current writer machine; a script collector that needs a particular machine declares it, and a reading from an unreachable machine is `unknown`. The prior-decisions read reports each machine it could not reach in `unsearched`. Frame-review jobs follow ordinary job placement.
+Default unified, and every surface is unified:
+
+- **Orders** are commitment rows written only on the lease holder and read by fan-out across peers (or from the replica where `replication.enabled` is on). Posture: unified by one writer plus proxied reads; an unreachable peer is named, never omitted. Writes to an order still held by a former lease holder are forwarded to it.
+- **The pass** runs sends and starts only on the writer-lease holder, reads orders through the one-writer, fan-out rule in Shared design (or the replica where replication is on), and addresses each message to the machine hosting the recipient's session, so a moved conversation is reached where it now lives. Posture: unified (one sender, merged read).
+- **Sent-records, goal-number definitions and readings** are written on one machine and read merged across machines (proxied on read), by the same fan-out as orders. No new replicated kind is added, so nothing depends on replication that is off on the fleet. A peer that cannot be read is named in the coverage line; readings are deduplicated by slot.
+- **Goal-metric scripts** are files on each machine; the definition and its hash replicate, and a machine whose local file does not match records `unknown` rather than running something else.
+- **Frame reviews** are documents plus orders, both already unified.
+- **Prior-decision reads** report each machine or store they could not reach in `unsearched`. The decision journal stays the existing per-machine file; reading other machines' journals is not added here, and their absence is reported, never silent.
 
 ## Agent Awareness
 
-One new entry, `src/data/awareness/orders-come-back.md` (format per `src/data/awareness/README.md`), written into every agent's instructions as a feature note, in plain words:
+A new entry, `src/data/awareness/orders-come-back.md`, written into every agent's instructions with no migration:
 
-- When I tell another session to do something by a time, I record it as an order (`POST /commitments` with `assignee`, `softDeadlineAt`, `expectedResult`); when I change its date, I give the reason through the re-date route.
-- When I set something aside, I park it with its way back.
-- When I am about to rule on something, I read `priorDecisions` in the response before I send the ruling; when I record a hold on a change, I record it with the change's handle so scripts can find it.
-- What the morning list is, and what `orderMissing`, `unlinkedPrior` and `assigneeLoad` ask of me.
+- to give another session work by a time, call `POST /orders`; it records and sends in one step;
+- to set something aside, park it with a reason and a review date;
+- read `priorDecisions` in the answer before ruling; record a hold on a change with that change's handle;
+- what the morning list is, and what `orderRecorded`, `unlinkedPrior` and `assigneeLoad` ask.
 
-Registry First rows ("What orders have I given that are late or parked?", "Was this decided before?", "Is this project's number being measured?", "Is one session carrying too much?") are rows under a core heading and so edit `generateClaudeMd()` (`src/scaffold/templates.ts:342`) with a matching `migrateClaudeMd()` step (`PostUpdateMigrator.ts:10098`).
+Four Registry First rows under a core heading ("What orders have I given that are late or parked?", "Was this decided before?", "Is this project's number being measured?", "Is one session carrying too much?") edit `generateClaudeMd()` (`src/scaffold/templates.ts:342`) with a matching content-guarded `migrateClaudeMd()` step (`PostUpdateMigrator.ts:10098`).
 
 ## Migration Parity
 
-- `migrateConfig()`: add the `followThrough` block if absent.
-- `migrateClaudeMd()`: add the four Registry First rows behind content checks. The awareness entry needs no migration.
-- Built-in job `frame-review-weekly` added to the built-in job set; existing agents receive it on update.
-- Session-start hook (always overwritten; `getSessionStartHook()` `PostUpdateMigrator.ts:21566`) fetches a held digest for the session's conversation, in a block beside the preferences fetch (`:21888-21915`), silent on 503 or empty.
-- No change to existing commitment rows. The new fields are optional and absent on old rows. Old rows are never treated as orders.
+- `migrateConfig()`: add the `followThrough` block when absent, with `enabled: true`.
+- `migrateClaudeMd()`: the four rows, behind content checks.
+- Built-in job `frame-review-weekly` added to the built-in set.
+- Session-start hook (always overwritten): the digest fetch beside the preferences block.
+- Existing commitment rows are untouched. Old rows are never orders.
 - Every migration is safe to run twice.
 
-## Rollout
+## Maturation plan
 
-The operator has directed, for another build that split itself into dark phases on 1 December 2026, that work not be held back by limits with no concrete basis. On that basis, and on the merits, the default is live for all agents once the three test tiers pass. The concrete exceptions:
+- **test-agent-live:** each proposal is driven end to end on a throwaway agent with two sessions and two machines before its pull request is called done: an order goes late and the issuer gets the list while the check-in reminder is off; a stopped assignee is started; a parked order returns; a re-order shows the earlier decision; the goal number keeps counting through a quota pause; a frame review creates three orders.
+- **dev-agent-live:** live on the development agent as each proposal merges, with `followThrough.enabled: true` and no dry-run, because nothing reaches the operator (`ownerSummary: "none"`) and every send is an inter-session message.
+- **fleet:** live with the release that carries each proposal; `followThrough.enabled` defaults to true on update through the config migration, and rollback is the same switch.
+- **graduation criterion:** on the development agent over two weeks, every order given through the order paths is either closed or listed in its issuer's morning list (no order missing from both, checked against the commitment rows), no person-facing notice is ever sent for an order, and no duplicate pickup start is recorded.
+- **dark-window:** none.
+- **ladder:** not applicable: specification only; each proposal is rolled out when it is built, in build order (1, then 2 and 6, then 4, then 3, then 5), on the test agent, then the development agent, then the fleet, and carries its own Change class line then.
 
-- **Meaning search in proposal 3** ships after the exact-handle slice, because its match quality on real decisions has not been measured and a wrong "related decision" at the moment of ruling is worse than none. It is the only part held back, and its condition is a measured match rate on the fixture pairs.
-- **Proposal 5** runs only where the Chief of Staff registry has a standing project, and under a per-project spend cap, because it is the only part that spends model budget.
+## Rollout and rollback
 
-House format asks for a maturation plan, so in its terms: **test-agent-live** is a throwaway agent with two sessions exercising each proposal's end-to-end case; **dev-agent-live and fleet** are at merge; **dark window** is none, except the two items above; **graduation criterion** for those two is stated with them; **ladder** key `followThrough.enabled`. Rollback is turning that key off: the pass stops, the fields stay and are inert.
+The operator has directed that work not be held back by limits with no concrete basis. On that basis, and on the merits, every part ships live once its three test tiers pass. The frame review spends model budget, and runs only where a standing project exists, under its per-run cap.
 
-Live proof before "done": a user-role run on a throwaway agent drives each proposal through its real surface (an order goes late and the issuer's session receives the list; a parked item returns; a re-order shows the earlier decision; a paused scheduler still records the number; a frame review lands and asks for dispositions; an overloaded session is named), with pass or fail recorded.
+Rollback: `followThrough.enabled: false` stops the pass, the collectors and the job; orders stay as inert rows. A version rollback is safe by construction: older code ignores rows without `topicId` for person notices, and `autoExpiryHold` keeps the age sweep from archiving open orders.
 
-## Frontloaded decisions
+Live proof before "done": a user-role run on a throwaway agent with two sessions drives each proposal through its real surface: an order goes late and the issuer gets the list while the check-in reminder is off; a stopped assignee is started; a parked order returns; a re-order shows the earlier decision; a paused scheduler still records the number; a frame review lands as three orders; an overloaded session is shown.
 
-1. An order is a commitment with an assignee, not a new store, not a Work Board card and not a Momentum node. Commitments are where the Chief of Staff's orders were already being recorded, and Momentum nodes are writable only by the project's own session.
-2. The date is `softDeadlineAt`. No fifth date field.
-3. Parked is a sub-object reached through the existing transition route, with status left as `pending`, so that code switching on status is untouched. Reviewers may prefer a status value; the cost is every status switch in the tracker.
-4. The digest is a fixed template with no model text, sent as `info` so it raises no acknowledgement escalation.
-5. Orders are exempt from auto-expiry.
-6. Measurement collectors may not be model-run. Interpretation may.
-7. The frame reviewer does not read the project's conversation.
-8. The server never reassigns, parks, closes or re-dates on its own.
+## Frontloaded Decisions
 
-## Open decisions
+1. An order is a commitment row with an `order` block and no `topicId`, created only by the server's three order paths (`POST /orders`, the unconfirmed capture, the frame-review job). Not a new store, card or Momentum node: commitments are where orders were already recorded, and leaving out `topicId` keeps every person-facing path away from them on every version.
+2. The date is `softDeadlineAt`. No new date field.
+3. Orders have their own route family; the transition route is untouched.
+4. The pass has its own ticker and switch, independent of the check-in reminder.
+5. The digest is a fixed template with no model text, type `info`, pulled at session start rather than stored.
+6. Identity decides who is told, never what is allowed.
+7. Collectors are server-run, never model-run, never scheduled jobs.
+8. The frame reviewer does not read the project's conversation, and its items are orders.
+9. The server never reassigns, closes, reschedules or parks on its own. It may start a stopped assignee's session once per assignee conversation per day.
+10. **The operator sees no late orders.** The operator gets nothing new by default; the counts (late, came back, closed) are available at `GET /follow-through/summary` for the Chief of Staff's own daily note. Basis: the operator's standing direction that missed work is to be picked up, not reported to them (agent-local provenance record). Config: `followThrough.ownerSummary: "none"`. The Chief of Staff carries this choice to the operator once with the converged spec; a different answer changes this setting only.
+11. **Frame-review findings go to the project's lead and the Chief of Staff only.** A weekly page for the operator would need a ranking across projects that this spec does not design, so it is not built here; the Chief of Staff may raise it as its own proposal. Config: `followThrough.frameReview.ownerPage: false`.
+12. **An overloaded session is shown to the Chief of Staff daily until work moves or a reason is parked; no order is ever refused for load.** A refusal would be a new authority on an unverifiable identity.
 
-Three questions for the owner. The build follows the recommended option for each. The Chief of Staff puts them to the operator once, on one short page, with the converged spec (project brief, 5 December); this project does not ask him directly. A different answer changes configuration defaults only, not the design.
+## Open questions
 
-**1. Should you see late orders at all?**
-- A. No. Agents handle them among themselves. Your morning note gains one line with three counts: late, came back, closed. (Recommended.)
-- B. Yes, but only orders more than seven days late, listed in your morning note.
-- C. Nothing at all, not even the counts.
+*(none)*
 
-**2. Who reads the weekly "question the frame" findings?**
-- A. Only the project's lead session and the Chief of Staff.
-- B. Those, plus one weekly page for you with the three findings judged most valuable across all projects. (Recommended, since these are the questions you asked on Friday.)
-- C. Those, plus every project's three findings sent to you.
+## Left behind
 
-**3. When one session is carrying both the emergencies and the long-term work, how firm should the system be?**
-- A. Tell the Chief of Staff every morning until it moves work or records why not. (Recommended.)
-- B. The same, and also refuse to assign that session any new long-term item until it is under the limit.
-
-## Left behind, on purpose
-
-- Fallback actions on a missed deadline, cross-machine watch acknowledgement and session restoration: Chief of Staff deadline watches and Project Momentum.
-- Requests a person makes of the agent: User Intent Alignment.
-- Who said what: the attribution trail.
-- Draining the existing stock of undated commitments: `promise-review`.
-- Turning on features that are in dry-run on the development agent (dated reminder, agent-owned follow-through, goal re-alignment, Project Momentum). Each has its own graduation. This spec does not depend on any of them, and the readings above suggest each deserves its own review.
+- `hardDeadlineAt` is documented as expiring a commitment, and no code does it. Not needed here; kept on this project's agent-local follow-up list to route to the commitments owner.
+- PR 3833's pickup (`makePickUp`) is the preferred start path for a stopped assignee once it is on main; until then the existing start path is used.
+- The decision journal is per machine; a pooled journal read is later work, reported as `unsearched` meanwhile.
+- A weekly page of frame-review findings for the operator (needs a cross-project ranking design).
 
 ## What could not be verified
 
-- **Why the existing overdue notice did not move the audited rows.** The rows were confirmed overdue and pending. Main's late notice reads them (`lateNoticeCore.ts`), but on the development agent `commitments.checkInReminder.dryRun` is true, so it sent nothing; whether that is the whole reason was not traced row by row.
-- **Owner-machine of the Chief of Staff's existing rows.** The machine-local pass assumes an issuer's orders sit on the machine it records them from. the development agent's Chief of Staff has moved between machines; how its 5 December rows are stamped was not read.
-- **Deadline-watch and User Intent Alignment code.** Neither is on main (watches: no implementation found; User Intent Alignment: PR 4220, open). The joins in "One deadline lane" are to their specs, and are re-checked when either lands.
-- **The audit's own limits carry over.** It did not read about 1,100 sent-message files, other sessions' logs or the Local Verify journal, so the row counts are a floor.
-- **Effort figures** are estimates, and the spec has not yet been through the constitution check or any reviewer.
+- **A start path for app and Slack conversations.** None exists on main; this spec lists those orders instead of starting a session. Building one is a follow-up for the session-lifecycle owner.
+- **A machine that is offline.** Orders it holds (from before it lost the lease) cannot be read until it returns; every list names it in its coverage line. This is the same limit promises have today, made visible rather than silent.
+- **Why the existing overdue notice did not move the audited rows.** On the development agent the check-in reminder is in dry-run, which suffices to explain silence; it was not traced row by row.
+- **The audit's limits carry over.** It did not read about 1,100 sent-message files, other sessions' logs or the Local Verify journal, so its counts are a floor.
+- **Effort figures** are estimates.
