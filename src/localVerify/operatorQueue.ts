@@ -61,6 +61,7 @@ export interface SavedQueueEntry {
   priority?: number;
   remoteAttempts?: number;
   preflightBypassRetry?: true;
+  ruleTestsBypassRetry?: true;
   preflightRediscoverable?: true;
 }
 
@@ -223,6 +224,7 @@ export function parseSavedEntry(e: unknown): SavedQueueEntry | null {
     && optional(x.priority, (v) => v === 0 || v === 10)
     && optional(x.remoteAttempts, (v) => count(v, 10_000))
     && optional(x.preflightBypassRetry, (v) => v === true)
+    && optional(x.ruleTestsBypassRetry, (v) => v === true)
     && optional(x.preflightRediscoverable, (v) => v === true);
   if (!ok) return null;
   return {
@@ -236,6 +238,7 @@ export function parseSavedEntry(e: unknown): SavedQueueEntry | null {
     ...(x.priority !== undefined ? { priority: x.priority as number } : {}),
     ...(x.remoteAttempts !== undefined ? { remoteAttempts: x.remoteAttempts as number } : {}),
     ...(x.preflightBypassRetry === true ? { preflightBypassRetry: true as const } : {}),
+    ...(x.ruleTestsBypassRetry === true ? { ruleTestsBypassRetry: true as const } : {}),
     ...(x.preflightRediscoverable === true ? { preflightRediscoverable: true as const } : {}),
   };
 }
