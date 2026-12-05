@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-04T18:38:38.266Z",
+  "slug": "github-compare-commits-read",
+  "headCommit": "41df458a4960c947eb4f2da8b844fa51a3b95c25",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 22,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/data/effect-kinds.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Exact-name read classification for one connector action, ruled by Identity and Security, with a converged and approved spec; edits the always-overwritten hook template, so it meets the fleet-migration risk floor.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T18-36-44-369Z-github-compare-commits-read-26f7fb05.json",
+      "hash": "64de4b6a85ebdd0788ea56687789297a5c9f76f6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/github-compare-commits-read.md",
+      "hash": "4084bd35c1b499f87f2d847655751d401bc95673",
+      "stagedHash": "4084bd35c1b499f87f2d847655751d401bc95673"
+    },
+    "spec": {
+      "path": "docs/specs/github-compare-commits-read.md",
+      "hash": "9628c6b0264b990bce0d58131dc2290eff091a22",
+      "stagedHash": "9628c6b0264b990bce0d58131dc2290eff091a22",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/github-compare-commits-read-convergence.md",
+        "stagedHash": "3dc7d66b22671fa358601b32fae2dabce1b40cfe"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 74
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 643
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 216
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 158
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 162
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1103
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 127
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 227
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 198
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 110
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 121
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1739
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "65e11d5e43954c8927d95eb35a673c575ea9634c",
+        "stagedBlob": "4284f187fe84d072033cc195202ea2652e2f819a"
+      },
+      {
+        "path": "src/data/effect-kinds.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "e8991808afc74563eb89c79d500bd1d7a4dbf4e2",
+        "stagedBlob": "8c64c61818acd0294ffadf35e040760c1560ed1f"
+      }
+    ]
+  }
+}
