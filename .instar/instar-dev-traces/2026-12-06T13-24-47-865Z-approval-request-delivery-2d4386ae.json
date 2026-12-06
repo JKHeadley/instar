@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "approval-request-delivery",
+  "sessionId": "49e24850-d5ef-47cc-a75e-61f8dab2413f",
+  "timestamp": "2026-12-06T13:24:47.865Z",
+  "artifactPath": "upgrades/side-effects/approval-request-delivery.md",
+  "artifactSha256": "842573eedf309b3b8796c90e1d34330c0c8e608a92765496c9418fed9208ab16",
+  "coveredFiles": [
+    "tests/e2e/trust-account-path-alive.test.ts",
+    "tests/unit/hook-installation.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only repair: two fixtures still asserted the pre-change wait message without delivery proof; the hook fixture now covers a delivered card (waiting) and no proof (unconfirmed), and the no-adapter e2e expects a plain refusal. Both keep exit-2 and no-write; no runtime code changes.",
+  "eli16Path": "docs/specs/approval-request-delivery.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/approval-request-delivery.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
