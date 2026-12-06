@@ -36,7 +36,11 @@ export const TRUST_RECORD_TYPES = ['request', 'request-status', 'receipt', 'acce
   // Delivery metadata only: an older reader's schema rejects this unknown record type and its
   // fold has no matching case. The original request and approval checks remain valid; no grant,
   // acceptance or consumption meaning changes, so this does not raise minReader.
-  'request-carrier'] as const;
+  'request-carrier',
+  // Who raised a request (approval-request-delivery amendment, 2026-12-03): a label the calling session
+  // supplied, never proof and never a permission input. A separate record type, not a request field,
+  // because a reader treats a record with an unknown field as absent; an older reader ignores this type.
+  'request-origin'] as const;
 export type TrustRecordType = typeof TRUST_RECORD_TYPES[number];
 
 /** A change the person can approve, as structured data the server renders and hashes. */
@@ -144,6 +148,8 @@ const KNOWN = new Set([
   // request
   'requestId', 'code', 'proposalHash', 'principal', 'adapter', 'approverPlatformId', 'cardMessageId', 'cardChatId',
   'expiresAt', 'status', 'change', 'summary',
+  // request-origin
+  'raisedBy',
   // receipt
   'receiptId', 'senderId', 'chatId', 'chatType', 'messageId', 'replyToMessageId', 'text', 'senderIsBot', 'forwarded',
   'uniqueKey', 'receivedAt', 'receivedBy',
@@ -221,6 +227,7 @@ export class TrustJourneyStore {
   // but are never requests themselves. Keep each marker so a mismatched one cannot shadow a
   // matching one merely because replication presented it later.
   private requestCarriers = new Map<string, RequestCarrierRecord[]>();
+  private requestOrigins = new Map<string, { raisedBy: string; at: string }>();
   private receiptsByKey = new Map<string, Receipt>();
   private consumedReceiptKeys = new Set<string>();
   /** Used state from consumption records, independent of load order (a consumption may fold first). */
@@ -230,7 +237,7 @@ export class TrustJourneyStore {
   private closedRequests = new Map<string, RequestRecord['status']>();
   private withdrawnAcceptanceIds = new Set<string>();
   private acceptances = new Map<string, AcceptanceRecord>();
-  private acceptanceSent = new Map<string, { statementMessageId: string; at: string }>();
+  private acceptanceSent = new Map<string, { statementMessageId: string; at: string; accountId?: string }>();
   private consumptions = new Map<string, ConsumptionRecord>();
   private changes: ChangeLogRecord[] = [];
   /** Legacy grants by kind key: the machines whose gate config defines today's behaviour. */
@@ -304,6 +311,11 @@ export class TrustJourneyStore {
         this.requests.set(r.requestId as string, { ...(r as unknown as RequestRecord), change: r.change as TrustChange, summary: (r.summary as string[]) ?? [] });
         break;
       }
+      case 'request-origin': {
+        if (!str(r.requestId) || !str(r.raisedBy, 200) || this.requestOrigins.has(r.requestId)) break;
+        this.requestOrigins.set(r.requestId, { raisedBy: r.raisedBy, at: r.at });
+        break;
+      }
       case 'request-carrier': {
         if (r.adapter !== 'device' || !str(r.requestId) || !str(r.principal)
           || !str(r.proposalHash) || !str(r.expiresAt, 40)) break;
@@ -318,7 +330,7 @@ export class TrustJourneyStore {
         break;
       }
       case 'receipt': this.receiptsByKey.set(r.uniqueKey as string, r as unknown as Receipt); break;
-      case 'acceptance-sent': this.acceptanceSent.set(`${r.principal}|${r.adapter}`, { statementMessageId: r.statementMessageId as string, at: r.at }); break;
+      case 'acceptance-sent': this.acceptanceSent.set(`${r.principal}|${r.adapter}`, { statementMessageId: r.statementMessageId as string, at: r.at, ...(typeof r.accountId === 'string' ? { accountId: r.accountId } : {}) }); break;
       case 'acceptance': this.acceptances.set(`${r.principal}|${r.adapter}`, r as unknown as AcceptanceRecord); break;
       case 'acceptance-withdrawn': this.withdrawnAcceptanceIds.add(r.acceptanceId as string); break;
       case 'consumption': {
@@ -385,6 +397,8 @@ export class TrustJourneyStore {
     return matches && r.adapter !== 'device' ? { ...r, adapter: 'device' } : r;
   }
   request(id: string) { const r = this.requests.get(id); return r ? this.withStatus(this.withCarrier(r)) : null; }
+  /** The session that raised a request, as that session named itself; a label, never proof. */
+  requestOrigin(id: string) { return this.requestOrigins.get(id) ?? null; }
   openRequests() { return this.allRequests().filter((r) => r.status === 'open'); }
   allRequests() { return [...this.requests.values()].map((r) => this.withStatus(this.withCarrier(r))); }
   requestByCode(code: string) { return this.openRequests().find((r) => r.code === code) ?? null; }
