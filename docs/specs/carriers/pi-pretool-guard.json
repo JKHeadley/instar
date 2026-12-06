@@ -1,0 +1,18 @@
+{
+  "generatedAt": "2026-12-05T17:31:09.683Z",
+  "slug": "pi-pretool-guard",
+  "carriers": {
+    "CMT-2710": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Follow-ups left by the Antigravity and Gemini CLI pre-tool guard change: give Pi sessions the same two pre-tool guards (the dangerous-command guard and the external-operation gate) through a Pi tool_call extension, PR by Sat 5 Dec 18:00 PT; then decide whether the other Codex pre-tool hooks (sign-in profile guard, origin guard, grounding, deferral detector, self-stop guard, attribution gate) shoul"
+    },
+    "CMT-2796": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Follow-ups left by the Pi pre-tool guard change: (1) re-run the live proof on the released package within 7 days of publication; (2) pipe mode for Pi (the Pi binary plus the guard launch member), now off for every engine but Claude and Codex; (3) if the Pi guard is ever rolled back, delete the Pi extension file in a later release once sessions launched before the rollback have ended; (4) let opera"
+    }
+  }
+}

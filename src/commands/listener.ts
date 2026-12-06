@@ -13,6 +13,7 @@
  *   instar listener purge     — Delete all listener data (GDPR right-to-erasure)
  */
 
+import { unixSocketPath } from '../core/unixSocketPath.js';
 import { execSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -199,7 +200,7 @@ export async function listenerStatus(opts: { dir?: string }): Promise<void> {
   }
 
   // Check socket connection
-  const socketPath = path.join(stateDir, 'listener.sock');
+  const socketPath = unixSocketPath(stateDir, 'listener.sock');
   console.log(`  Socket:        ${fs.existsSync(socketPath) ? pc.green(socketPath) : pc.dim('not available')}`);
 
   // Check inbox

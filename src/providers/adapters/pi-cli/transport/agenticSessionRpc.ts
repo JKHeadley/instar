@@ -14,6 +14,11 @@
  *   turn_end                        → turn-end (usage from message.usage)
  *   agent_start / agent_end / rest  → provider-raw (pi run boundaries)
  *
+ * Tools: this session is started with `--no-tools -ne` (docs/specs/pi-pretool-guard.md 2.4), so
+ * the model has no tools and tool_execution_* events do not arrive. Do not choose this channel
+ * for work that needs Pi to run tools; an Instar-started interactive or job session carries the
+ * guarded tools instead.
+ *
  * The subscription guard (policy.ts) runs at start(): an Anthropic-routed
  * model pattern throws PiAnthropicRouteError before any process spawns.
  *

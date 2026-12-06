@@ -63,8 +63,8 @@ describe('engine pre-tool adapter migration', () => {
 describe('agent awareness', () => {
   it('the registry carries the pre-tool guards entry for new and existing agents', () => {
     const entry = eligibleEntries({ port: 4321, hasTelegram: false }).find((e) => e.id === 'engine-pretool-guards');
-    expect(entry?.title).toBe('Pre-tool guards on Antigravity and Gemini CLI');
+    expect(entry?.title).toBe('Pre-tool guards on Antigravity, Gemini CLI and Pi');
     const section = renderRegistrySection({ port: 4321, hasTelegram: false });
-    expect(section).toContain('Pre-tool guards on Antigravity and Gemini CLI');
+    expect(section).toContain('Pre-tool guards on Antigravity, Gemini CLI and Pi');
   });
 });

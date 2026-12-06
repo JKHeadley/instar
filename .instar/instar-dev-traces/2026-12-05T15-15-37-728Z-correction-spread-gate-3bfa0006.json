@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "correction-spread-gate",
+  "sessionId": "2bd7d5e9-ee4c-4ede-abb3-ebc989f878a4",
+  "timestamp": "2026-12-05T15:15:37.728Z",
+  "artifactPath": "upgrades/side-effects/correction-spread-gate.md",
+  "artifactSha256": "52d891a09597b12df472a8288f52c57e5a25228fe632d725832f81d2c2f2427e",
+  "coveredFiles": [
+    "src/core/types.ts",
+    "src/monitoring/CorrectionAnalyzer.ts",
+    "src/server/routes.ts",
+    "tests/unit/CorrectionAnalyzer.test.ts",
+    "upgrades/eli16/correction-spread-gate.md",
+    "upgrades/next/correction-spread-gate.md",
+    "upgrades/reviews/correction-spread-gate-independent.md",
+    "upgrades/side-effects/correction-spread-gate.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Threshold change on a signal-only gate; revert or config restores the old bar.",
+  "eli16Path": "upgrades/eli16/correction-spread-gate.md",
+  "sideEffectsPath": "upgrades/side-effects/correction-spread-gate.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

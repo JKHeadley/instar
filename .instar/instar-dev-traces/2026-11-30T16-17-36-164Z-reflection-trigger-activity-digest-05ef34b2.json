@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "reflection-trigger-activity-digest",
+  "sessionId": "9bfc72e6-e476-4986-a6a6-d7e549c66f6b",
+  "timestamp": "2026-11-30T16:17:36.164Z",
+  "artifactPath": "upgrades/side-effects/reflection-trigger-activity-digest.md",
+  "artifactSha256": "e7ecfe869b3a807e5a118dea12ae095f8b64834eec2781004c4f909855a060c4",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/scaffold/templates/jobs/instar/reflection-trigger.md",
+    "tests/unit/reflection-trigger-activity-digest.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Classifier: suggestedTier 1, 32 changed lines across 2 in-scope files, riskFloor 1 with no reasons. Replaces jq with python3 in a job body.",
+  "eli16Path": "docs/specs/reflection-trigger-activity-digest.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/reflection-trigger-activity-digest.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

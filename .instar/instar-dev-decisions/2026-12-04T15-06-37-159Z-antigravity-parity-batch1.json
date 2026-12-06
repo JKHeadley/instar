@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-04T15:06:37.159Z",
+  "slug": "antigravity-parity-batch1",
+  "headCommit": "967c0f10ec9358711edc2a861c1ea23e2fb219dc",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 112,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/framework-name-ratchet-baseline.json",
+      "src/core/IdentityRenderer.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/monitoring/PresenceProxy.ts",
+      "src/monitoring/frameworkActivitySignals.ts",
+      "src/recommended/aiDoors.ts",
+      "src/recommended/recipes.ts",
+      "src/threadline/ThreadResumeMap.ts"
+    ],
+    "addedLines": 94,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Five small Antigravity parity fixes, each local to one call site and covered by a unit test; Claude and Codex paths are unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T14-55-48-339Z-antigravity-parity-batch1-ae927c2e.json",
+      "hash": "09c89eba50b4d47839b227a5ff2209eb8cf1075d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-parity-batch1.md",
+      "hash": "9a2a8461fa9fade85196caeeec50748dd4c1962b",
+      "stagedHash": "9a2a8461fa9fade85196caeeec50748dd4c1962b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/framework-name-ratchet-baseline.json",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "e6ab62f83e7ae5a0068e93cb26b32cf4f5123170",
+        "stagedBlob": "3bc7dc3da1c3324d3f13d1710d4a703e78743d87"
+      },
+      {
+        "path": "src/core/IdentityRenderer.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "bdc27145624c10256e338308dd5135502c50e431",
+        "stagedBlob": "f6a12a0d16ebb686a2d0516a65df7449bca3af84"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 42,
+        "deleted": 11,
+        "baseBlob": "efc0e1cc727e7d5bbb9ffb80097cf3478de555ba",
+        "stagedBlob": "534764141c9889bc989d9293c896811df0133868"
+      },
+      {
+        "path": "src/monitoring/PresenceProxy.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "a75e41eccb0fefb7e9bd0582936040c2350babc0",
+        "stagedBlob": "429829235e0669351d4b6b41dfa3c6781e0402ac"
+      },
+      {
+        "path": "src/monitoring/frameworkActivitySignals.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "e805fa5893ff09b413de7144db1ecc762afcae81",
+        "stagedBlob": "880a8cd6b3afb4bbdab6069f2affd325c08d6f60"
+      },
+      {
+        "path": "src/recommended/aiDoors.ts",
+        "added": 9,
+        "deleted": 3,
+        "baseBlob": "3eb884dca9ae40115e127e61068e2cd78b5908f2",
+        "stagedBlob": "e2723565c537546a30e5026f2e80a6fa95619e21"
+      },
+      {
+        "path": "src/recommended/recipes.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "c2dc4fcc488fcd973c0acf47ac7d3ef4f0950314",
+        "stagedBlob": "80afc72d7b4360072c580f5f776d1779483e64b5"
+      },
+      {
+        "path": "src/threadline/ThreadResumeMap.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "b6e173c4ad76d0497250287b2bbcc4375fdf1e3f",
+        "stagedBlob": "199b344c9a90360926ffb0c90b3c757dcb18a755"
+      }
+    ]
+  }
+}

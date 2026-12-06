@@ -89,7 +89,7 @@ describe('server MessageDelivery → SessionManager inject wiring', () => {
 
   it('server.ts builds its MessageDelivery tmux operations from the factory', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../src/commands/server.ts'), 'utf-8');
-    expect(src).toMatch(/const tmuxOps: TmuxOperations = createMessageDeliveryTmuxOps\(\{ sessionManager, tmuxBin \}\);/);
+    expect(src).toMatch(/const tmuxOps: TmuxOperations = \{\s*\.\.\.createMessageDeliveryTmuxOps\(\{ sessionManager, tmuxBin \}\),\s*onDelivered:/);
     expect(src).toContain('new MessageDelivery(messageFormatter, tmuxOps)');
     // No second, inline copy of the send body that could drift from the factory.
     expect(src).not.toMatch(/sendKeys\(tmuxSession: string, text: string\): boolean \{/);

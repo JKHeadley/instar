@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { npmPackJson } from '../helpers/npmPackJson.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
@@ -23,16 +24,7 @@ describe('PostUpdateMigrator package template shape', () => {
   });
 
   it('publishes free-text guard under src/templates even when dist/templates is absent', () => {
-    const raw = execFileSync('npm', ['pack', '--dry-run', '--json'], {
-      cwd: repoRoot,
-      encoding: 'utf-8',
-      // The pack file-list JSON crossed execFileSync's 1MB default maxBuffer at
-      // ~1.05MB (ENOBUFS, CI shard-4 2026-07-08) — same headroom as
-      // npm-pack-templates-smoke.test.ts.
-      maxBuffer: 16 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const parsed = JSON.parse(raw) as Array<{ files: Array<{ path: string }> }>;
+    const parsed = npmPackJson<Array<{ files: Array<{ path: string }> }>>(repoRoot, ['--dry-run']);
     const files = new Set(parsed[0]?.files.map(file => file.path) ?? []);
 
     expect(files.has('src/templates/hooks/free-text-guard.sh')).toBe(true);
@@ -49,14 +41,7 @@ describe('PostUpdateMigrator package template shape', () => {
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
-    const raw = execFileSync('npm', ['pack', '--json', '--pack-destination', tmp], {
-      cwd: repoRoot,
-      encoding: 'utf-8',
-      // Same ENOBUFS headroom as above — the --json file list is ~1MB.
-      maxBuffer: 16 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const parsed = JSON.parse(raw) as Array<{ filename: string }>;
+    const parsed = npmPackJson<Array<{ filename: string }>>(repoRoot, ['--pack-destination', tmp]);
     const tarball = parsed[0]?.filename;
     expect(tarball).toBeTruthy();
 

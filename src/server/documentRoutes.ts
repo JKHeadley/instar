@@ -192,7 +192,13 @@ export function createDocumentRoutes(deps: DocumentRouteDeps): Router {
       primary = conversationOfPlace(r.caller.principal.placeKey);
       if (!primary) { res.status(400).json({ error: 'primary-required', detail: 'Name the conversation this session belongs to.' }); return; }
     } else {
-      primary = deps.ownerConversation();
+      // An owner-reach session that runs in a conversation of the owner's own (a project topic, the
+      // Chief of Staff topic) keeps its documents there, so a decision it asks for is answered where it
+      // asked: the owner's message and the session notice follow the document's conversation (§3.4,
+      // §3.5). A shared conversation, or a session with no conversation (scheduler, lifeline), keeps the
+      // owner's default conversation. Corrects: the Chief of Staff's ask, answered 2026-12-02 19:28, landed in Lifeline.
+      const own = r.caller.principal.kind === 'agent' ? conversationOfPlace(r.caller.principal.placeKey) : null;
+      primary = own && r.svc.isOwnerOnly(own) ? own : deps.ownerConversation();
     }
     if (!primary) { res.status(409).json({ error: 'documents-need-a-conversation', detail: 'Documents need the Instar app or Telegram. Share this as a read-only page instead.' }); return; }
     // People open documents through a permanent address; without one, share a read-only page instead (§3.9).

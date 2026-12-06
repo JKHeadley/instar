@@ -3452,9 +3452,19 @@ fi
 
 # Extract recent session activity and key events (filter out noise, keep significant events)
 echo "=== RECENT ACTIVITY (Last 4 Hours) ==="
-tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r 'select(.type | IN("job_triggered","job_gate_skip","job_skipped") | not) | "\(.timestamp) [\(.type)] \(.summary // .metadata.slug // "")"' | tail -100
-echo "--- volume summary (noise types excluded above) ---"
-tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r '.type' 2>/dev/null | sort | uniq -c | sort -rn
+tail -500 "$RECENT_LOGS" 2>/dev/null | python3 -c '
+import sys, json, collections
+noise, events = ("job_triggered", "job_gate_skip", "job_skipped"), []
+for line in sys.stdin.buffer:
+    try: events.append(dict(json.loads(line.decode("utf-8", "replace"))))
+    except (ValueError, TypeError): pass
+for e in [e for e in events if e.get("type") not in noise][-100:]:
+    meta = e.get("metadata") if isinstance(e.get("metadata"), dict) else {}
+    print(e.get("timestamp"), "[%s]" % e.get("type"), e.get("summary") or meta.get("slug") or "")
+print("--- volume summary (noise types excluded above) ---")
+for t, n in collections.Counter(str(e.get("type")) for e in events).most_common(): print(n, t)
+if not events: sys.exit("no activity events parsed")
+' || echo "WARNING: activity log could not be read; do not treat this as a quiet period"
 
 echo ""
 echo "=== YOUR TASK ==="
@@ -4495,21 +4505,32 @@ function installHooks(stateDir: string): void {
   fs.writeFileSync(path.join(hooksDir, 'mcp-health-autorefresh.sh'), migrator.getHookContent('mcp-health-autorefresh'), { mode: 0o755 });
 
   // Dangerous command guard — supports safety levels 1 (ask user) and 2 (self-verify)
-  fs.writeFileSync(path.join(hooksDir, 'dangerous-command-guard.sh'), `#!/bin/bash
+  SafeFsExecutor.atomicWriteFileSync(path.join(hooksDir, 'dangerous-command-guard.sh'), `#!/bin/bash
 # Dangerous command guard — safety infrastructure for autonomous agents.
 # Supports safety.level in .instar/config.json:
 #   Level 1 (default): Block and ask user. Level 2: Agent self-verifies.
 # Input: Claude passes the command as arg \$1; Codex (stdin-only) delivers the
 # hook event as JSON on stdin. Claude uses tool_input.command; Codex's exec_command
 # tool uses tool_input.cmd — accept either (verified live 2026-05-24).
+# Hook input that cannot be read is blocked, never treated as an empty command: python3
+# reads it first, node if python3 is missing or fails (docs/specs/pi-pretool-guard.md 2.1).
 INPUT="$1"
 if [ -z "$INPUT" ]; then
-  INPUT="$(cat 2>/dev/null | python3 -c "import sys,json
-try:
-    d=json.load(sys.stdin); ti=d.get('tool_input',{}) or {}
-    print(ti.get('command') or ti.get('cmd') or '')
-except Exception:
-    print('')" 2>/dev/null)"
+  RAW_INPUT="$(cat 2>/dev/null)"
+  if [ -n "$RAW_INPUT" ]; then
+    INPUT_READ=""
+    INPUT="$(printf '%s' "$RAW_INPUT" | python3 -c "import sys,json
+d=json.load(sys.stdin); ti=(d.get('tool_input') if isinstance(d,dict) else None) or {}
+print(ti.get('command') or ti.get('cmd') or '')" 2>/dev/null)" && INPUT_READ=1
+    if [ -z "$INPUT_READ" ]; then
+      INPUT="$(printf '%s' "$RAW_INPUT" | node -e "let s='';process.stdin.on('data',(c)=>{s+=c;}).on('end',()=>{try{const d=JSON.parse(s);const t=(d&&typeof d==='object'&&!Array.isArray(d)&&d.tool_input)||{};if(typeof t!=='object'||Array.isArray(t))process.exit(3);process.stdout.write(String(t.command||t.cmd||''));}catch(e){process.exit(3);}});" 2>/dev/null)" && INPUT_READ=1
+    fi
+    if [ -z "$INPUT_READ" ]; then
+      echo "BLOCKED: the safety guard could not read this command's hook input, so it was blocked." >&2
+      echo "This machine needs a working python3 or node for the guard to check commands. Tell the operator the command guard cannot read its input." >&2
+      exit 2
+    fi
+  fi
 fi
 INSTAR_DIR="\${CLAUDE_PROJECT_DIR:-.}/.instar"
 
@@ -4607,7 +4628,7 @@ for sql_spec in \\
     fi
   fi
 done
-+
+
 # 'gh pr merge' watch-exit-merge gate — closes the PR #539 class.
 # 'gh run watch' returns 0 on workflow COMPLETION regardless of conclusion;
 # branch-protection checks can still be RED. Refuse 'gh pr merge' if any
@@ -4655,7 +4676,7 @@ except Exception:
     fi
   fi
 fi
-`, { mode: 0o755 });
+`, { operation: 'init.installHooks.dangerousCommandGuard', mode: 0o755 });
 
   // Grounding before messaging — full pipeline with convergence check.
   // Uses PostUpdateMigrator as single source of truth (DRY).
@@ -4703,6 +4724,8 @@ fi
   // Engine pre-tool adapter (docs/specs/engine-guard-hooks-agy-gemini.md §2.6): runs the two guards
   // above for Antigravity and Gemini CLI sessions. Same content and atomic write as the update path.
   SafeFsExecutor.atomicWriteFileSync(path.join(hooksDir, 'engine-pretool-adapter.js'), migrator.getHookContent('engine-pretool-adapter'), { operation: 'init.installHooks:engine-pretool-adapter', mode: 0o755 });
+  // Pi's pre-tool guard extension (docs/specs/pi-pretool-guard.md §2.5): Pi sessions load it from here.
+  SafeFsExecutor.atomicWriteFileSync(path.join(hooksDir, 'pi-pretool-guard.js'), migrator.getHookContent('pi-pretool-guard'), { operation: 'init.installHooks:pi-pretool-guard', mode: 0o644 });
   // Organization never rules check (docs/specs/org-never-actions.md §A): a new agent gets the gate too.
   // It allows everything until the agent joins an organization whose policy says otherwise.
   fs.writeFileSync(path.join(hooksDir, 'org-policy-gate.sh'), OrgPolicyGateHooks.wrapper(), { mode: 0o755 });

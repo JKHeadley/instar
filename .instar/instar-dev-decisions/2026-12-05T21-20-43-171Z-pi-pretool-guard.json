@@ -1,0 +1,188 @@
+{
+  "ts": "2026-12-05T21:20:43.171Z",
+  "slug": "pi-pretool-guard",
+  "headCommit": "70caf2a3eb383e2756d6b989ee52eafabd520f46",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 830,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/data/awareness/engine-pretool-guards.md",
+      "src/providers/adapters/engineGuardHooksRollback.ts",
+      "src/providers/adapters/engineSessionHooks.ts",
+      "src/providers/adapters/pi-cli/guardExtension.ts",
+      "src/providers/adapters/pi-cli/transport/agenticSessionRpc.ts",
+      "src/providers/adapters/pi-cli/transport/piSpawn.ts",
+      "src/providers/adapters/pi-cli/transport/rpcClient.ts"
+    ],
+    "addedLines": 803,
+    "deletedLines": 27
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: the extension and guard files are written at launch, update and init, each idempotent; the operator notice is sent at most once per machine and set of kinds; adapter calls happen only in response to a tool call."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Adds a safety guard to every Pi session and job (new capability on a safety invariant, fleet-wide via migration), so the risk floor is Tier 2; driven by a converged, approved spec.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T20-37-41-903Z-pi-pretool-guard-974b06bf.json",
+      "hash": "22856ea4d42f367b8b6e9b4474c8efe9ad285646",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pi-pretool-guard.md",
+      "hash": "7dfc106dabb4ee1684f8e28d4f04e0f22335368b",
+      "stagedHash": "7dfc106dabb4ee1684f8e28d4f04e0f22335368b"
+    },
+    "spec": {
+      "path": "docs/specs/pi-pretool-guard.md",
+      "hash": "6555f5fcd074fb91481ace8df9310255f8053865",
+      "stagedHash": "6555f5fcd074fb91481ace8df9310255f8053865",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/pi-pretool-guard-convergence.md",
+        "stagedHash": "58ab1cc0c9ab8395c08e1d7865ae53cdd478d848"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 973
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 666
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 360
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 490
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 347
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 666
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 315
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 592
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 379
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2593
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 21,
+        "deleted": 8,
+        "baseBlob": "e53bee414081ddedaf7acb77708dc9af974355e1",
+        "stagedBlob": "a0531b7975fd8004a4b2de98754f108c2a67c15d"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "5fe01c43047492d31d61db0f51aae848ae5ac7ee",
+        "stagedBlob": "6b36d5b3889fec8b73589ffcfcae3e9913980e67"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 131,
+        "deleted": 16,
+        "baseBlob": "421432e89aff7f81418074ee26aae7b0644ce591",
+        "stagedBlob": "43eaaac3d51d594d4ac17bba8c1c2fb70a24e132"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 72,
+        "deleted": 0,
+        "baseBlob": "dc7c471533bc70093919f1b9ac4ce0208c036886",
+        "stagedBlob": "a808f5c9348e3b923a95f1f8c7e5c2821f55a90f"
+      },
+      {
+        "path": "src/data/awareness/engine-pretool-guards.md",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "adcd099accb6fb6bfb3e9c4ff9ada59d243b1cea",
+        "stagedBlob": "24894de3debb9cd247162b9d2e162712d9392768"
+      },
+      {
+        "path": "src/providers/adapters/engineGuardHooksRollback.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "aa9af5d0f86675d6f214ebfa15ee95699847a815",
+        "stagedBlob": "7df8327a11b84d38c7cbb6a6102e16dc2c63c5be"
+      },
+      {
+        "path": "src/providers/adapters/engineSessionHooks.ts",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": "5111803153729f1553bcfb2579ced66c6bf59d9e",
+        "stagedBlob": "af197a0c02c0163fa5c845fa44b959f25d6ca3c3"
+      },
+      {
+        "path": "src/providers/adapters/pi-cli/guardExtension.ts",
+        "added": 499,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1ad5588d177c3d872850ade033f4fbf7fea2705d"
+      },
+      {
+        "path": "src/providers/adapters/pi-cli/transport/agenticSessionRpc.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "16edce71cc44d5bb37ae33aa61f4feca1006eb1d",
+        "stagedBlob": "34c0a440c98b004c0381b445d4d64a5885812af4"
+      },
+      {
+        "path": "src/providers/adapters/pi-cli/transport/piSpawn.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "938de7c0f5712bf8f9aef10ad92bb21eb823c266",
+        "stagedBlob": "540e1535fd0c24fe54620c74d76558d8156740d9"
+      },
+      {
+        "path": "src/providers/adapters/pi-cli/transport/rpcClient.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "c9b9d6c8c4faffce422657c1b2babde2d2903e62",
+        "stagedBlob": "350131e6a4301a46ab93e78fd37ce9a1dc85a7d6"
+      }
+    ]
+  }
+}

@@ -1054,11 +1054,29 @@ Before any high-risk action (deploying, pushing to git, modifying files outside 
 
 **Earned from:** The same 2026-11-18 design. Its documents were plain but assumed the reader had followed the session: lanes, shadow, rungs and helpers were used without saying what they are.
 
+### P27. A Design Composes With Instar's Shipped and In-Progress Designs (find the designs it touches; the review is given them)
+
+**Statement:** A design composes with Instar's shipped and in-progress designs. Finding the ones it touches is part of the design, and the review is given them.
+
+**Source:** Justin, 2026-11-29 13:43 PST, topic 144201, answering "yes" to this exact text. It is also the constitution article *A Design Composes With Instar's Shipped and In-Progress Designs* in `docs/STANDARDS-REGISTRY.md`, a child of *Occam's Razor — Simplest Robust Route*.
+
+**Translation:**
+- "In-progress" covers designs that exist but are not yet shipped code: unbuilt specs on main, open and draft spec pull requests, project design and handoff files, and the plans recorded in the project registry, including standing projects.
+- Before sending a design to review, search for the designs it touches: specs on main, open and draft spec pull requests, project design and handoff files, and the project registry with its standing projects. If it is shown to the owner before the search is done, mark it as a draft with the search still open.
+- Search by meaning, not by word. A word in the owner's request, such as "standing project", may be the name of a design that already exists; treat it as a reference to check, not only as a description.
+- In the spec, name each related design found and say whether this design extends it, composes with it, or builds parallel machinery beside it; parallel machinery needs a stated reason.
+- "Prefer existing mechanisms" includes mechanisms that are planned but not yet built.
+- Speed is welcome; a fast design still does the search. A design that has not looked is not finished.
+
+**Enforcement (structural):** `skills/spec-converge/templates/reviewer-lessons-aware.md` Q7 asks the lessons-aware reviewer, in every round, to identify the shipped and in-progress designs the spec touches and to judge whether it composes with them, extends one, or builds parallel machinery. Parallel machinery without a stated reason is a material finding. This is a reviewer judgment, so enforcement is partial: no inventory of in-progress designs is built for the review automatically yet (that is tracked separately), and nothing stops an unreviewed design being shown to the owner.
+
+**Earned from:** 2026-11-29, topic 144201 (Token Pacing). Eight minutes after the owner asked whether the work should become a built-in standing project, an agent sent him a design for one and called it the spec. It had not been through `/spec-converge`, and it contradicted Project Momentum's Standing Projects plan (in that project's handoff files and draft pull request 3747) and the owner's 2026-11-28 direction against unintelligent scripts. He had to catch it: *"This spec doesn't seem to be very compatible/aligned with our plans for Instar Standing Projects."* No reviewer would have been given that plan, because each reviewer receives the spec, the documents it references and its own fixed reading, and none is given the designs in progress.
+
 ## Part 4 — How the lessons-aware reviewer uses this index
 
 The 8th `/spec-converge` reviewer (see `skills/spec-converge/SKILL.md`) loads this document plus the linked `feedback_*.md` files and the principles in `CLAUDE.md`, then asks for each spec under review:
 
-For each Part 1 principle (P1-P26):
+For each Part 1 principle (P1-P27):
 - Does the spec engage with this principle?
 - Does it contradict it?
 - If contradicting, is there an explicit, defended rationale in the spec?
@@ -1080,6 +1098,7 @@ Output: structured findings per category, with citations to this index. Findings
 
 - 2026-08-22 — Added P24 (*Never Silently Cut the Data a Decision Depends On*), pending operator ratification; source article + converged audit `docs/audits/truncated-judgment-input.md`.
 - 2026-11-18 — Added P25 (*A Safeguard Must Leave a Benefit*) and P26 (*Documents Stand on Their Own*), at Justin's direct request in topic 145097 (17:44 PST). Enforced through the lessons-aware reviewer's Q6 and the ELI16 template.
+- 2026-11-29 — Added P27 (*A Design Composes With Instar's Shipped and In-Progress Designs*), mirroring the constitution article Justin ratified in topic 144201 (13:43 PST). Enforced through the lessons-aware reviewer's Q7.
 
 | Date | Change |
 |---|---|

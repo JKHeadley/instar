@@ -29,7 +29,7 @@ export const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
  * The canonical one-shot argv — pinned, no ambiguity. EVAL-VERIFIED (pi
  * 0.78.1, P0.1):
  *
- *   pi -p --mode json --no-session --offline [--model <pattern>] <prompt>
+ *   pi -p --mode json --no-session --offline --no-tools -ne [--model <pattern>] <prompt>
  *
  * - `-p` is pi's one-shot/print entrypoint.
  * - `--mode json` emits the typed JSONL event stream on stdout (the format
@@ -53,6 +53,10 @@ export function buildPiOneShotArgv(model: string | undefined, prompt: string): s
     'json',
     '--no-session',
     '--offline',
+    // No tools and no extensions (docs/specs/pi-pretool-guard.md §2.4): a one-shot asks for an
+    // answer, as Claude's one-shots do with an empty tool list.
+    '--no-tools',
+    '-ne',
     ...(model ? ['--model', model] : []),
     prompt,
   ];

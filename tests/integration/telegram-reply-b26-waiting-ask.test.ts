@@ -33,6 +33,14 @@ interface Opts {
   tunnel?: { url: string | null } | null;
   slackUrl?: string | null;
   workBoard?: boolean;
+  /** A stand-in board service for card facts (waiting-in-app-checked-links §2). */
+  board?: {
+    cards: Record<string, { created?: boolean; redacted?: boolean; title?: string; state: 'owner' | 'someone-else' | 'nobody' | null }>;
+    ready?: boolean;
+    onWarm?: () => void;
+    viewCalls?: string[];
+  };
+  otherMachine?: boolean;
 }
 
 describe('B26_WAITING_ASK_UNLINKED through POST /telegram/reply', () => {
@@ -74,6 +82,16 @@ describe('B26_WAITING_ASK_UNLINKED through POST /telegram/reply', () => {
       pendingRelayLookup: (id: string) => id === REDRIVE_ID,
       ...(o.tunnel === undefined ? {} : { tunnel: o.tunnel }),
       ...(o.slackUrl === undefined ? {} : { slack: { getWorkspaceUrl: () => o.slackUrl } }),
+      ...(o.board ? { workBoard: () => ({ svc: {
+        view: (id: string) => { o.board!.viewCalls?.push(id); const c = o.board!.cards[id]; return c ? { card: { cardId: id, created: c.created !== false, redacted: c.redacted ? { by: { kind: 'agent' }, at: 'x' } : null, title: c.title ?? 'A card' }, status: 'needs-approval', pickups: [] } : null; },
+        ownerWaitingState: (v: { card: { cardId: string } }) => o.board!.cards[v.card.cardId]?.state ?? null,
+        stoppedAppCheckReady: () => o.board!.ready !== false,
+        warmStoppedAppCheck: () => o.board!.onWarm?.(),
+      } }) } : {}),
+      ...(o.otherMachine === undefined ? {} : { coordinator: { managers: { identityManager: {
+        loadIdentity: () => ({ machineId: 'm_self' }),
+        getActiveMachines: () => (o.otherMachine ? [{ machineId: 'm_self', entry: {} }, { machineId: 'm_peer', entry: {} }] : [{ machineId: 'm_self', entry: {} }]),
+      } } } }),
     };
     app.use(createRoutes(ctx));
     const srv = app.listen(0);
@@ -256,6 +274,61 @@ describe('B26_WAITING_ASK_UNLINKED through POST /telegram/reply', () => {
       const r = await h.get('/telegram/search?q=screen&topicId=42');
       expect(r.status).toBe(200);
       expect(r.body.results[0].messageLink).toBe(ASK_LINK);
+    });
+  });
+
+  describe('card facts: who a linked card waits on (waiting-in-app-checked-links §2)', () => {
+    const TUNNEL = 'https://agent.example-tunnel.dev';
+    const cardLink = (id: string) => `${TUNNEL}/dashboard/console/#/work/board?card=${id}`;
+    const A = 'wc_0123456789abcdef'; const B = 'wc_1111111111111111'; const GONE = 'wc_2222222222222222';
+
+    it('a done card reads nobody, a waiting card reads owner, and view() runs once per card', async () => {
+      const viewCalls: string[] = [];
+      const h = await start({ tunnel: { url: TUNNEL }, board: { viewCalls, cards: { [A]: { state: 'nobody', title: 'Old ask' }, [B]: { state: 'owner', title: 'Live ask' } } } });
+      await h.reply(`Waiting on you: ${cardLink(A)} and ${cardLink(B)}`);
+      expect(h.prompts[0]).toContain(`"cardId":"${A}","onBoard":true,"title":"Old ask","waitingOn":"nobody"`);
+      expect(h.prompts[0]).toContain('"waitingOn":"owner"');
+      expect(viewCalls.sort()).toEqual([A, B].sort());
+      expect(h.prompts[0].indexOf('LINKED CARDS')).toBeLessThan(h.prompts[0].indexOf('LINKED MESSAGES'));
+    });
+
+    it('a card not served here is not available at this link, worded by whether another machine exists', async () => {
+      const peer = await start({ tunnel: { url: TUNNEL }, otherMachine: true, board: { cards: { [B]: { created: false, state: null } } } });
+      await peer.reply(`It's waiting in your app: ${cardLink(GONE)} and ${cardLink(B)}`);
+      expect(peer.prompts[0]).toContain('not available at this link: not the ask (this machine cannot show that card');
+      expect(peer.prompts[0].split('"availableAtThisLink":false').length - 1).toBe(2);
+      await close();
+      const solo = await start({ tunnel: { url: TUNNEL }, otherMachine: false, board: { cards: {} } });
+      await solo.reply(`It's waiting in your app: ${cardLink(GONE)}`);
+      expect(solo.prompts[0]).toContain('not available at this link: not the ask (no such card)');
+    });
+
+    it('a removed card never shows its title', async () => {
+      const h = await start({ tunnel: { url: TUNNEL }, board: { cards: { [A]: { redacted: true, title: 'HIDDEN TITLE', state: 'nobody' } } } });
+      await h.reply(`Waiting on you: ${cardLink(A)}`);
+      expect(h.prompts[0]).toContain(`{"cardId":"${A}","removed":true,"waitingOn":"nobody"}`);
+      expect(h.prompts[0]).not.toContain('HIDDEN TITLE');
+    });
+
+    it('a full evidence budget: rows past it are not looked up, every looked-up card row is shown, and the count matches', async () => {
+      const long = 'x'.repeat(4080);
+      const ids = ['wc_3000000000000001', 'wc_3000000000000002', 'wc_3000000000000003', 'wc_3000000000000004'];
+      const cards = Object.fromEntries(ids.map((id) => [id, { state: 'owner' as const, title: long }]));
+      const h = await start({ tunnel: { url: TUNNEL }, board: { cards } });
+      await h.reply(`Waiting on you: ${ids.map(cardLink).join(' ')}`);
+      expect(h.prompts[0].split('"waitingOn":"owner"').length - 1).toBe(3);
+      expect(h.prompts[0]).toContain('1 further link(s) not listed (evidence budget)');
+    });
+
+    it('a cold project-app index: no wait state, UNCONFIRMED, and the index is warmed only after the verdict', async () => {
+      let warmedBeforeVerdict = false; let warmed = 0; let verdictGiven = false;
+      const board = { ready: false, onWarm: () => { warmed++; if (!verdictGiven) warmedBeforeVerdict = true; }, cards: { [A]: { state: 'nobody' as const, title: 'Cold' } } };
+      const h = await start({ tunnel: { url: TUNNEL }, board, verdict: () => { verdictGiven = true; return PASS; } });
+      await h.reply(`Waiting on you: ${cardLink(A)}`);
+      expect(h.prompts[0]).toContain('who it waits on is not known here: UNCONFIRMED');
+      expect(h.prompts[0]).not.toContain('"waitingOn":"nobody"');
+      expect(warmed).toBe(1);
+      expect(warmedBeforeVerdict).toBe(false);
     });
   });
 });

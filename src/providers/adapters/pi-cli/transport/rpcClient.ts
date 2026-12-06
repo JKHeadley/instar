@@ -96,10 +96,14 @@ export interface PiRpcClientOptions {
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const CLOSE_GRACE_MS = 3_000;
 
+/** RPC commands this client refuses to send. */
+const PI_RPC_REFUSED_COMMANDS: ReadonlySet<string> = new Set(['bash']);
+
 /**
  * One spawned `pi --mode rpc` process. Create with `PiRpcClient.spawn()`,
  * drive with the typed command methods, consume `events()`, then `close()`.
  */
+
 export class PiRpcClient {
   private readonly child: ChildProcess;
   private readonly pending = new Map<string, { resolve: (r: PiRpcResponse) => void; timer: NodeJS.Timeout }>();
@@ -110,7 +114,8 @@ export class PiRpcClient {
   private nextId = 1;
 
   static spawn(options: PiRpcClientOptions): PiRpcClient {
-    const argv: string[] = ['--mode', 'rpc', '--offline'];
+    // No tools and no extensions (docs/specs/pi-pretool-guard.md §2.4).
+    const argv: string[] = ['--mode', 'rpc', '--offline', '--no-tools', '-ne'];
     if (options.noSession) argv.push('--no-session');
     if (options.sessionDir) argv.push('--session-dir', options.sessionDir);
     if (options.sessionId) argv.push('--session-id', options.sessionId);
@@ -191,6 +196,11 @@ export class PiRpcClient {
 
   /** Send a raw command object (an `id` is attached automatically). */
   request(command: Record<string, unknown>, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS): Promise<PiRpcResponse> {
+    // Pi's RPC `bash` command runs a shell command with no tool_call or user_bash event, so no
+    // guard sees it (docs/specs/pi-pretool-guard.md §2.4). This client never sends it.
+    if (PI_RPC_REFUSED_COMMANDS.has(String(command['type'] ?? ''))) {
+      return Promise.resolve({ type: 'response', command: String(command['type']), success: false, error: 'refused: this command runs a shell command no guard can see' });
+    }
     if (this.closed || this.exited) {
       return Promise.resolve({ type: 'response', command: String(command['type'] ?? 'unknown'), success: false, error: 'client closed' });
     }
