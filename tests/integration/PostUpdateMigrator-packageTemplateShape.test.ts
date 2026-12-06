@@ -35,12 +35,6 @@ describe('PostUpdateMigrator package template shape', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-pack-template-shape-'));
     tempDirs.push(tmp);
 
-    // The compiler `npm run build` uses (TypeScript 7); `npx tsc` resolves install-order dependently.
-    execFileSync(process.execPath, [path.join(repoRoot, 'node_modules', 'typescript-native', 'bin', 'tsc')], {
-      cwd: repoRoot,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-
     const parsed = npmPackJson<Array<{ filename: string }>>(repoRoot, ['--pack-destination', tmp]);
     const tarball = parsed[0]?.filename;
     expect(tarball).toBeTruthy();
@@ -53,6 +47,26 @@ describe('PostUpdateMigrator package template shape', () => {
     });
 
     const packageDir = path.join(extractDir, 'package');
+
+    // Compile the current source INTO THIS TEST'S OWN extracted package, never
+    // into the shared repo dist/. Rebuilding the repo's dist/ in place rewrote
+    // every file while the other lanes of the same run were importing it: an
+    // e2e test then loaded a half-written module ("does not provide an export
+    // named ...", nuke-c-min, 5 Dec 2026) and the live conversation-graph
+    // fixture saw "fixture-build-changed-during-snapshot". Whatever dist/ the
+    // pack carried is replaced, so the code under test is still freshly built.
+    // The compiler `npm run build` uses (TypeScript 7); `npx tsc` resolves install-order dependently.
+    SafeFsExecutor.safeRmSync(path.join(packageDir, 'dist'), {
+      recursive: true,
+      force: true,
+      operation: 'tests/integration/PostUpdateMigrator-packageTemplateShape.test.ts replace packed dist',
+    });
+    execFileSync(
+      process.execPath,
+      [path.join(repoRoot, 'node_modules', 'typescript-native', 'bin', 'tsc'), '--outDir', path.join(packageDir, 'dist')],
+      { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+
     const agentDir = path.join(tmp, 'agent');
     fs.mkdirSync(agentDir, { recursive: true });
     fs.symlinkSync(path.join(repoRoot, 'node_modules'), path.join(packageDir, 'node_modules'), 'dir');
