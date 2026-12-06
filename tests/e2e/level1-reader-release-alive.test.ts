@@ -115,7 +115,17 @@ describe('Level 1 reader release E2E (feature is alive)', () => {
 
   it('nothing in production writes either: the Work Board principal is still pin or presence, and no source emits endorsements', () => {
     const svc = fs.readFileSync(path.join(ROOT, 'src/core/WorkBoardService.ts'), 'utf8');
-    expect(svc).toContain("| { kind: 'person'; personKey: string; proof: 'pin' | 'presence'; isOwner: boolean };");
+    // The person arm is exactly PersonWriteBy: no inline person arm and no By/ByProof arm (comments ignored).
+    const principal = svc.match(/export type WorkPrincipal\s*=([\s\S]*?)\n(?:\n|export )/)?.[1]
+      ?.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    expect(principal).toMatch(/\|\s*PersonWriteBy\s*;\s*$/);
+    expect(principal).not.toMatch(/'person'/);
+    expect(principal).not.toMatch(/\bBy(?:Proof)?\b/);
+    // tsc enforces the exact proof set (catches aliases too); this keeps that compile-time guard from being removed.
+    expect(svc).toContain("export const WORK_PRINCIPAL_PERSON_PROOF_IS_NARROW: ExactlyEqual<Extract<WorkPrincipal, { kind: 'person' }>['proof'], 'pin' | 'presence'> = true;");
+    const store = fs.readFileSync(path.join(ROOT, 'src/core/WorkCardStore.ts'), 'utf8');
+    const writer = store.match(/export type PersonWriteBy\s*=\s*\{([^}]+)\};/)?.[1];
+    expect(writer).toMatch(/(?:^|;)\s*proof:\s*'pin'\s*\|\s*'presence'\s*;/);
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

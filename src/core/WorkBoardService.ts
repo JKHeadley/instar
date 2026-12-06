@@ -128,6 +128,11 @@ export type WorkPrincipal =
   /** A person's write: only the proofs written today (`PersonWriteBy`), never the wider read vocabulary. */
   | PersonWriteBy;
 
+/** Compile-time guard (level1 reader release): the person arm of WorkPrincipal must prove with exactly 'pin' | 'presence'.
+ *  Any widening (an inline arm, a `By`/`ByProof` arm, an Extract of By, or a new alias) makes the type `false`, so this line fails tsc. */
+type ExactlyEqual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+export const WORK_PRINCIPAL_PERSON_PROOF_IS_NARROW: ExactlyEqual<Extract<WorkPrincipal, { kind: 'person' }>['proof'], 'pin' | 'presence'> = true;
+
 export interface Refusal { ok: false; status: number; error: string; detail?: Record<string, unknown> }
 export type Result<T> = ({ ok: true } & T) | Refusal;
 
