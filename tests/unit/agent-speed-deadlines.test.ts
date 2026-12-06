@@ -26,6 +26,7 @@ describe('agent-speed deadline guidance', () => {
     const legacy = '# Example\n\n```md\n## Agent-speed deadlines\n';
     const updated = addAgentSpeedDeadlines(legacy);
     expect(updated).toBe(AGENT_SPEED_DEADLINES_SECTION + '\n\n' + legacy);
+    expect(addAgentSpeedDeadlines(legacy, { appendOnly: true })).toBe(legacy);
     expect(addAgentSpeedDeadlines(updated)).toBe(updated);
   });
   it('preserves leading front matter and a banner when EOF is inside a comment', () => {
