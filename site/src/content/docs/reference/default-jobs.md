@@ -15,7 +15,6 @@ path until its script is enabled.
 |-----|------|-------|---------|
 | `health-check` | `*/5 * * * *` (every 5 min) | Haiku | Verify infrastructure health |
 | `commitment-detection` | `*/5 * * * *` (every 5 min) | Haiku | Detect new commitments in the recent conversation flow |
-| `promise-review` | `23 */6 * * *` (every 6h at minute 23) | Sonnet | Review up to 30 due promises, retain or prioritize uncertain work, and propose evidence-backed closures through the server. Gated by `commitments.promiseReview`; closures use shadow mode until graduation. Never sends messages. |
 | `commitment-checkin-reminder` | `*/5 * * * *` (every 5 min) | — (no LLM) | Post one reminder for each commitment whose check-in date has arrived. Ships disabled. |
 | `promise-review` | `23 */6 * * *` (every 6h, at :23) | Sonnet | Review up to 30 due open promises; keep them, adjust priority, or propose evidence-backed completion/archive. Never sends messages. Gated by `commitments.promiseReview` (live on development agents, dark on the fleet); closures stay in shadow until graduation, and the server enforces evidence and per-run/day closure caps. |
 | `reflection-trigger` | `0 */4 * * *` (every 4h) | Opus | Reflect on recent work and surface insights |
@@ -23,6 +22,7 @@ path until its script is enabled.
 | `evolution-proposal-evaluate` | `0 */6 * * *` (every 6h) | Sonnet | Evaluate evolution proposals against current goals |
 | `evolution-proposal-implement` | `0 1,7,13,19 * * *` (4× daily) | Opus | Implement evolution proposals that passed evaluation |
 | `overseer-guardian` | `0 */6 * * *` (every 6h) | Sonnet | Guardian oversight — safety, alignment, value drift |
+| `guardian-activity-report-script` | `0 */6 * * *` (every 6h) | Script | Summarizes the last 24 hours of guardian job runs, failures and skips. Saves a local report. Disabled by default. |
 | `insight-harvest` | `0 */8 * * *` (every 8h) | Opus | Synthesize learnings into evolution proposals |
 | `overseer-infrastructure` | `0 6 * * *` (daily 6am) | Haiku | Infrastructure oversight — quotas, health, scheduled work |
 | `overseer-development` | `0 8 * * *` (daily 8am) | Haiku | Development oversight — open work, blockers, follow-through |

@@ -57,7 +57,21 @@ export interface CheckInReminderTickStatus {
   ticks: number;
   lastTickAt: string | null;
   lastSkip: CheckInTickSkip | null;
-  lastReport: CheckInReminderPassReport | null;
+  /**
+   * The last FINISHED pass, stamped with when it started and finished. A tick stamps
+   * `lastTickAt` when it starts, so during a pass `lastTickAt` is newer than this report:
+   * read `inFlight` before pairing the two (a read during the 15:12 pass on 5 Dec showed
+   * the 15:07 practice report beside the 15:12 tick time).
+   */
+  lastReport: (CheckInReminderPassReport & { startedAt: string; finishedAt: string }) | null;
+  /**
+   * A pass is running now. Its result is usually not in `lastReport` yet; while it raises the
+   * undelivered notice after giving up, `lastReport` already holds it (compare `startedAt` with
+   * `inFlightSince`: equal means the report is the running pass's).
+   */
+  inFlight: boolean;
+  /** When the running pass started, or null when none is running. */
+  inFlightSince: string | null;
   consecutiveFailures: number;
   lastError: string | null;
   ledgerWriteFailures: number;
@@ -72,6 +86,8 @@ export class CheckInReminderTicker {
   private lastTickAt: number | null = null;
   private lastSkip: CheckInTickSkip | null = null;
   private lastReport: CheckInReminderPassReport | null = null;
+  private lastReportStartedAt = 0;
+  private lastReportFinishedAt = 0;
   private consecutiveFailures = 0;
   private lastError: string | null = null;
   private ledgerWriteFailures = 0;
@@ -89,11 +105,13 @@ export class CheckInReminderTicker {
   /** One pass, or the pass already running. The route calls this too. */
   pass(opts: { quiet: boolean }): Promise<CheckInReminderPassReport> {
     if (this.inFlight) return this.inFlight;
-    const run = this.runAndRecord(opts).finally(() => {
+    // One start time for the running pass and its report, so the two always agree.
+    const since = this.nowMs();
+    this.inFlightSince = since;
+    const run = this.runAndRecord(opts, since).finally(() => {
       if (this.inFlight === run) this.inFlight = null;
     });
     this.inFlight = run;
-    this.inFlightSince = this.nowMs();
     return run;
   }
 
@@ -127,9 +145,11 @@ export class CheckInReminderTicker {
    * commitment: a route or job pass that gives up must raise the notice too,
    * or those rows are never due again and nothing says so.
    */
-  private async runAndRecord(opts: { quiet: boolean }): Promise<CheckInReminderPassReport> {
+  private async runAndRecord(opts: { quiet: boolean }, startedAt: number): Promise<CheckInReminderPassReport> {
     const report = await this.deps.runPass(opts);
     this.lastReport = report;
+    this.lastReportStartedAt = startedAt;
+    this.lastReportFinishedAt = this.nowMs();
     this.consecutiveFailures = 0;
     this.lastError = null;
     this.recordLedger(report);
@@ -162,7 +182,13 @@ export class CheckInReminderTicker {
       ticks: this.ticks,
       lastTickAt: this.lastTickAt === null ? null : new Date(this.lastTickAt).toISOString(),
       lastSkip: this.lastSkip,
-      lastReport: this.lastReport,
+      lastReport: this.lastReport === null ? null : {
+        ...this.lastReport,
+        startedAt: new Date(this.lastReportStartedAt).toISOString(),
+        finishedAt: new Date(this.lastReportFinishedAt).toISOString(),
+      },
+      inFlight: this.inFlight !== null,
+      inFlightSince: this.inFlight !== null ? new Date(this.inFlightSince).toISOString() : null,
       consecutiveFailures: this.consecutiveFailures,
       lastError: this.lastError,
       ledgerWriteFailures: this.ledgerWriteFailures,

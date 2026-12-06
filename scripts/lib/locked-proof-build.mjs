@@ -6,6 +6,16 @@
  * reaches the proven-versions table, and it only ever does so in a scratch copy.
  */
 
+/**
+ * Options for the `npm pack` child. npm writes one "npm notice" line per packed file to stderr (about 18,000 for this
+ * package), so a piped stderr overruns execFileSync's buffer and the build dies with ENOBUFS after everything else
+ * has built (Mini, 2026-12-04). stderr goes straight to the caller's (or `stderr`, a stdio value); only stdout, the
+ * tarball name, is captured.
+ */
+export function npmPackOptions(cwd, stderr = 'inherit') {
+  return { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', stderr], maxBuffer: 16 * 1024 * 1024 };
+}
+
 /** The marker every test-build row carries instead of a proof path. */
 export const PROOF_IN_PROGRESS = 'PROOF-RUN-IN-PROGRESS';
 

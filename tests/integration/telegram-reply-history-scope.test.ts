@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRoutes } from '../../src/server/routes.js';
 import { MessagingToneGate } from '../../src/core/MessagingToneGate.js';
+import { SESSION_LIMITED_ACCESS_NOTICE } from '../../src/messaging/userNotices.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const dirs: string[] = [];
@@ -22,17 +23,30 @@ function fixture() {
     ? { pass: true, rule: '', issue: '', suggestion: '' }
     : { pass: false, rule: 'B27_HISTORY_SCOPE', issue: 'Historical denial exceeds the stated evidence.', suggestion: 'Check relevant history or qualify the sources searched.' }); }) };
   const sent: string[] = [];
+  const clearInjectionTracker = vi.fn();
   const app = express(); app.use(express.json());
   app.use(createRoutes({
     config: { authToken: 'fixture', stateDir, port: 0, projectName: 'fixture' },
     messagingToneGate: new MessagingToneGate(provider, { advisoryMigration: false }),
     telegram: { sendToTopic: async (_topic: number, text: string) => { sent.push(text); return { messageId: sent.length, topicId: 42 }; } },
-    sessionManager: { clearInjectionTracker: () => {} },
+    sessionManager: { clearInjectionTracker },
   } as any));
-  return { app, prompts, sent, qualify: () => { pass = true; } };
+  return { app, prompts, sent, clearInjectionTracker, qualify: () => { pass = true; } };
 }
 
 describe('historical scope through the delivery route (scripted verdict transport)', () => {
+  it('sends the limited-session startup notice without clearing the current injection', async () => {
+    const f = fixture();
+    const res = await request(f.app).post('/telegram/reply/42').send({
+      text: SESSION_LIMITED_ACCESS_NOTICE,
+      metadata: { provenance: 'automation', isProxy: true },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.messageId).toBe(1);
+    expect(f.sent).toEqual([SESSION_LIMITED_ACCESS_NOTICE]);
+    expect(f.clearInjectionTracker).not.toHaveBeenCalled();
+  });
+
   it('returns the denial for revision, then delivers the scoped correction', async () => {
     const f = fixture();
     const held = await request(f.app).post('/telegram/reply/42').send({ text: original });

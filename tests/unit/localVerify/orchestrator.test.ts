@@ -129,6 +129,8 @@ interface FakeOpts {
   preflightRunDurationMs?: number;
   /** Answer some git calls differently (null: the default answer). */
   gitOverride?: (args: string[]) => GitResult | null;
+  /** Extra files present in the run worktree (relative path → text), e.g. tests/rule-tests.json. */
+  runFiles?: Record<string, string>;
 }
 
 function fake(o: FakeOpts = {}) {
@@ -146,6 +148,7 @@ function fake(o: FakeOpts = {}) {
   const shardLists: Array<{ lane: string; files: string[] }> = [];
 
   files.set(path.join(P.runDir, 'package.json'), PKG);
+  for (const [rel, text] of Object.entries(o.runFiles ?? {})) files.set(path.join(P.runDir, rel), text);
   const shows: Record<string, string> = o.shows ?? {
     [`${HEAD}:package.json`]: PKG,
     [`${HEAD}:tests/unit/a.test.ts`]: UNIT_SRC,
@@ -314,9 +317,10 @@ function fake(o: FakeOpts = {}) {
     fs: {
       exists: (p) => files.has(p) || dirs.has(p) || (!!o.universe && p.endsWith('/node_modules/vite-node/vite-node.mjs')),
       mkdirp: (p) => { dirs.add(p); },
-      writeFile: (p, d) => { files.set(p, d); },
+      writeFile: (p, d) => { files.set(p, typeof d === 'string' ? d : Buffer.from(d).toString('utf-8')); },
       readFile: (p) => files.get(p) ?? (p.includes('/runs/') && p.endsWith('/package.json') ? PKG : null),
       size: (p) => (files.has(p) ? Buffer.byteLength(files.get(p)!) : null),
+      readRegularBounded: (p, max) => { const t = files.get(p); if (t === undefined) return { skipped: 'unreadable' }; const data = Buffer.from(t); return data.byteLength > max ? { skipped: 'over' } : { data, bytes: data.byteLength }; },
       mkdtemp: (prefix) => { const d = `/tmp/${prefix}${dirs.size}`; dirs.add(d); return d; },
       removeTree: async (p) => { removed.push(p); dirs.delete(p); for (const k of [...files.keys()]) if (k.startsWith(p + '/')) files.delete(k); },
     },
@@ -542,6 +546,80 @@ describe('runVerify — focused PR preflight', () => {
     expect(f.execCalls.filter((c) => c.args.includes('vitest.push.config.ts'))).toHaveLength(0);
     expect(f.execCalls.filter((c) => c.args.includes('vitest.config.ts'))).toHaveLength(1);
     expect(f.gitCalls.find((c) => c.args[0] === 'merge-base')?.timeoutMs).toBeLessThanOrEqual(80_000);
+  });
+});
+
+describe('runVerify — rule tests first (slice 1: observe only)', () => {
+  const RULE_LIST = JSON.stringify({ version: 1, tests: [{ file: 'tests/unit/a.test.ts', why: 'a repository rule' }] });
+  const withList = { 'tests/rule-tests.json': RULE_LIST, 'tests/unit/a.test.ts': UNIT_SRC };
+  const pushRuns = (f: ReturnType<typeof fake>) => f.execCalls.filter((c) => c.args.includes('vitest.push.config.ts'));
+  const unitLaneRuns = (f: ReturnType<typeof fake>) => f.execCalls.filter((c) => c.args.includes('vitest.config.ts'));
+
+  it('off (the default) changes nothing: no step, no field, no event', async () => {
+    for (const over of [{}, { ruleTestsFirst: 'off' as const }, { ruleTestsFirst: 'bogus' as never }]) {
+      const f = fake({ runFiles: withList });
+      const r = await runVerify(input(over), f.seams);
+      expect(r.kind === 'record' && r.record.outcome).toBe('success');
+      expect(r.kind === 'record' && 'ruleTests' in r.record).toBe(false);
+      expect(f.logs.some((l) => l.event === 'rule-tests-first')).toBe(false);
+      expect(pushRuns(f)).toHaveLength(0);
+    }
+  });
+  it('observe records a stable red and still runs every full lane, which decide the outcome', async () => {
+    const f = fake({ runFiles: withList, preflightStatuses: ['failed', 'failed'] });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({
+      outcome: 'success',
+      ruleTests: { mode: 'observe', enforced: false, outcome: 'red', repeatedFailedFile: 'tests/unit/a.test.ts',
+        filesRun: ['tests/unit/a.test.ts'], listLength: 1, truncated: false, listChanged: false, headSha: HEAD, baseSha: BASE },
+    });
+    expect(r.kind === 'record' && r.record.lanes.length).toBeGreaterThan(0);
+    expect(pushRuns(f)).toHaveLength(2);
+    expect(unitLaneRuns(f)).toHaveLength(1);
+    const ev = f.logs.find((l) => l.event === 'rule-tests-first');
+    expect(ev).toMatchObject({ mode: 'observe', outcome: 'red', files: ['tests/unit/a.test.ts'], headSha: HEAD, baseSha: BASE });
+    expect(typeof ev?.elapsedMs).toBe('number');
+  });
+  it('slice 1: enforce records its mode but never ends the run early', async () => {
+    const f = fake({ runFiles: withList, preflightStatuses: ['failed', 'failed'] });
+    const r = await runVerify(input({ ruleTestsFirst: 'enforce' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'success', ruleTests: { mode: 'enforce', enforced: false, outcome: 'red' } });
+    expect(unitLaneRuns(f)).toHaveLength(1);
+  });
+  it('records a pass, and a missing list as a skip, with the lanes still running', async () => {
+    const pass = fake({ runFiles: withList });
+    const r1 = await runVerify(input({ ruleTestsFirst: 'observe' }), pass.seams);
+    expect(r1.kind === 'record' && r1.record).toMatchObject({ outcome: 'success', ruleTests: { outcome: 'pass', reason: 'first-run-green' } });
+    const missing = fake();
+    const r2 = await runVerify(input({ ruleTestsFirst: 'observe' }), missing.seams);
+    expect(r2.kind === 'record' && r2.record).toMatchObject({ outcome: 'success', ruleTests: { outcome: 'skip', reason: 'list-missing', filesRun: [] } });
+    expect(pushRuns(missing)).toHaveLength(0);
+    expect(unitLaneRuns(missing)).toHaveLength(1);
+  });
+  it('marks a change that edits the list', async () => {
+    const f = fake({ runFiles: withList, diff: 'M\ttests/rule-tests.json\nM\tsrc/index.ts\n' });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record.ruleTests).toMatchObject({ listChanged: true });
+  });
+  it('a worktree left dirty after the step is an infrastructure error before the lanes', async () => {
+    const f = fake({ runFiles: withList, porcelain: '?? tests/unit/leftover.txt\n' });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'error', errorStep: 'rule-tests-dirty-tree', lanes: [] });
+    expect(r.kind === 'record' && 'ruleTests' in r.record).toBe(false);
+    expect(unitLaneRuns(f)).toHaveLength(0);
+  });
+  it('unconfirmed process cleanup is an infrastructure error before the lanes', async () => {
+    const f = fake({ runFiles: withList, preflightQuiescent: false });
+    const r = await runVerify(input({ ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'error', errorStep: 'rule-tests-cleanup', lanes: [] });
+  });
+  it('a main verify never runs it, even when the setting is on', async () => {
+    const f = fake({ runFiles: withList });
+    const r = await runVerify(input({ kind: 'main', pr: 0, baseSha: HEAD, isolation: undefined, ruleTestsFirst: 'observe' }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    expect(r.kind === 'record' && 'ruleTests' in r.record).toBe(false);
+    expect(pushRuns(f)).toHaveLength(0);
+    expect(f.logs.some((l) => l.event === 'rule-tests-first')).toBe(false);
   });
 });
 
@@ -1000,6 +1078,12 @@ describe('runVerify — retention of failed worktrees', () => {
     expect(JSON.parse(artifact!).failures).toContainEqual(expect.objectContaining({ file: 'tests/integration/b.test.ts', message: 'boom' }));
     expect(modes).toEqual([{ mode: 0o600, flag: 'wx' }]);
     expect(f.removed).toContain(P.reportsDir);
+    // The raw lane reports survive beside the record, outside the deleted reports folder (Studio main 1680e43f).
+    const rawDir = path.join(P.runDir, '.local-verify-reports');
+    const kept = [...f.files.keys()].filter((k) => k.startsWith(rawDir + path.sep));
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.some((k) => k.endsWith('.json') && f.files.get(k)!.includes('tests/integration/b.test.ts'))).toBe(true);
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'raw-reports-kept', path: rawDir, files: kept.length }));
   });
   it('retains unit process output when the report lists no failed tests', async () => {
     const f = fake();
@@ -1035,6 +1119,16 @@ describe('runVerify — retention of failed worktrees', () => {
     });
   });
 
+  it('keeps the failed verdict and the kept run when copying raw reports fails', async () => {
+    const f = fake({ laneStatuses: { unit: ['failed'] } });
+    const write = f.seams.fs.writeFile;
+    f.seams.fs.writeFile = (p, data, mode) => { if (p.includes('.local-verify-reports')) throw new Error('disk full'); write(p, data, mode); };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'raw-reports-write-failed', detail: 'disk full' }));
+    expect(f.files.has(path.join(P.runDir, '.local-verify-failures.json'))).toBe(true);
+    expect(JSON.parse(f.files.get(P.keptListFile)!)).toContain(P.runDir);
+  });
   it('keeps a failed verdict when diagnostic storage fails', async () => {
     const f = fake({ laneStatuses: { unit: ['failed'] } });
     const write = f.seams.fs.writeFile;
@@ -1047,6 +1141,8 @@ describe('runVerify — retention of failed worktrees', () => {
     const f = fake();
     await runVerify(input(), f.seams);
     expect(f.files.has(path.join(P.runDir, '.local-verify-failures.json'))).toBe(false);
+    expect([...f.files.keys()].some((k) => k.includes('.local-verify-reports'))).toBe(false);
+    expect(f.logs.some((l) => l.event === 'raw-reports-kept')).toBe(false);
   });
 
   it('keeps at most three failed-run worktrees', async () => {

@@ -131,6 +131,14 @@ export function agyTopicKey(input: AgyConversationTarget): string | null {
   return null;
 }
 
+/**
+ * The agy key for a topic-profile key: the orchestrator keys a Telegram topic by its bare
+ * id and Slack/app conversations as `slack:...` / `app:...`, which agy already uses.
+ */
+export function agyKeyOfProfileKey(profileKey: string): string {
+  return /^\d+$/.test(profileKey) ? `telegram:${profileKey}` : profileKey;
+}
+
 /** Persistent per-topic store (`<stateDir>/state/agy-topic-sessions.json`). */
 export class AgyTopicSessionStore {
   private readonly filePath: string;
@@ -186,6 +194,39 @@ export class AgyTopicSessionStore {
         // @silent-fallback-ok — a leftover log is harmless; nothing points at it any more.
       }
     }
+  }
+
+  /** True when the topic's next spawn has a conversation id to resume (recorded, or in its run log). */
+  hasConversation(key: string): boolean {
+    const entry = this.entries[key];
+    if (!entry) return false;
+    // The same test the spawn applies before it resumes (resolveKnown): a well-formed id
+    // whose files sit inside this entry's home. Anything else would promise a resume
+    // the spawn will not make.
+    const fromLog = entry.logFile ? captureAgyConversationId({ logFile: entry.logFile }).conversationId : null;
+    return agyConversationPathsContained(entry.home, fromLog ?? entry.conversationId);
+  }
+
+  /**
+   * Set a topic's entry aside for a forced-fresh respawn: removed so the next spawn
+   * starts fresh, but its log is NOT swept, so `restore` can put it back if the
+   * respawn is abandoned (the kill failed, or a circuit-breaker revert). Returns the
+   * entry, or null when the topic had none.
+   */
+  take(key: string): AgyTopicEntry | null {
+    const entry = this.entries[key];
+    if (!entry) return null;
+    delete this.entries[key];
+    this.flush();
+    return entry;
+  }
+
+  /** Put back an entry `take` set aside, only if the topic has had no newer spawn since. */
+  restore(key: string, entry: AgyTopicEntry): boolean {
+    if (this.entries[key]) return false;
+    this.entries[key] = entry;
+    this.flush();
+    return true;
   }
 
   /** Forget whichever topic the session `sessionName` was last spawned for (platform-agnostic). */

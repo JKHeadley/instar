@@ -268,11 +268,19 @@ describe('Feedback', () => {
     expect(feedback({ ...consumerProposal, localAction: undefined }).state).toBe('cant-tell');
   });
   it('the fix worker’s one-time OK and a held secret-shaped fix are plan to-dos with their attempt id', () => {
-    const f = buildFeedback(feedbackOk({ execute: ok({ reason: 'approver-not-independent', live: 0, openPrs: 0, attempts: [{ attemptId: 'at-1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['.env.example'] }] }) }), NOW);
+    const f = buildFeedback(feedbackOk({ execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance: true, live: 0, openPrs: 0, attempts: [{ attemptId: 'at-1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['.env.example'] }] }) }), NOW);
     expect(f.todos.map((t) => [t.kind, t.action])).toEqual([['plan', 'accept-approver-dependence'], ['plan', 'publish-secret-shape'], ['link', undefined]]);
     expect(f.todos[1].attemptId).toBe('at-1');
     expect(f.todos[1].detail).toContain('.env.example');
     expect(f.settings.executor).toContain('waiting for your one-time OK');
+  });
+
+  it.each([false, undefined])('keeps a non-actionable approval hold out of Development (signal: %s)', (needsApproverAcceptance) => {
+    const f = buildFeedback(feedbackOk({
+      execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance, attempts: [] }),
+    }), NOW);
+    expect(f.todos.some((todo) => todo.action === 'accept-approver-dependence')).toBe(false);
+    expect(f.settings.executor).toContain('paused while its approval settings are checked');
   });
   it('any failed read that feeds the to-do list makes the headline "can’t tell", never "Nothing needs you"', () => {
     const f = buildFeedback(feedbackOk({ triageSummary: fail('no answer within 5 seconds') }), NOW);

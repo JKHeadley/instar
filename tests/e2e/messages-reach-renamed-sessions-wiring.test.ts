@@ -46,6 +46,12 @@ describe('messages-reach-renamed-sessions wiring', () => {
     expect(src).toMatch(/senderNotifier\.recover\(envs\.filter\(\(e\) => e\.delivery\.noticePending && !e\.delivery\.noticeSentAt\)\)/);
   });
 
+  it('the production send entry point checks the destination before forwarding', () => {
+    const routes = fs.readFileSync(path.join(__dirname, '../../src/server/routes.ts'), 'utf8');
+    const sendRoute = routes.slice(routes.indexOf("router.post('/messages/send'"), routes.indexOf("router.post('/messages/ack'"));
+    expect(sendRoute).toMatch(/assertMessageDestinationMachine\(to\.machine\);[\s\S]*ctx\.messageRouter\.send\(/);
+  });
+
   it('the send route refuses caller-made notices and forces the sender fields', () => {
     const routes = fs.readFileSync(path.join(__dirname, '../../src/server/routes.ts'), 'utf8');
     expect(routes).toMatch(/if \(type === 'delivery-notice'\) \{/);

@@ -96,6 +96,25 @@ describe('messages-reach-renamed-sessions PR-A', () => {
     expect(env!.delivery.transitions.at(-1)!.reason).toContain('redirected from echo-machine-stewardship via topic');
   });
 
+  it.each([undefined, '', ' \t '])('rejects a direct send with destination %j before proof or persistence', async (machine) => {
+    const t = tmux();
+    const peerSessionGeneration = vi.fn();
+    const save = vi.spyOn(store, 'save');
+    const router = new MessageRouter(store, new MessageDelivery(new MessageFormatter(), t as any), {
+      localAgent: 'echo', localMachine: 'm1', serverUrl: 'fixture',
+      generationBindingEnabled: () => true, peerSessionGeneration,
+    });
+
+    await expect(router.send(
+      { agent: 'echo', session: 'sender', machine: 'm1' },
+      { agent: 'echo', session: 'echo-worker', machine: machine as string },
+      'info', 'low', 'Fixture', 'Body',
+    )).rejects.toThrow('to.machine is required');
+    expect(peerSessionGeneration).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    expect(t.sendKeys).not.toHaveBeenCalled();
+  });
+
   it('an unresolvable role fails without typing and calls onDeliveryFailure once', async () => {
     const t = tmux();
     const failures: string[] = [];
@@ -105,7 +124,11 @@ describe('messages-reach-renamed-sessions PR-A', () => {
       onDeliveryFailure: (_e, reason) => failures.push(reason),
     });
     const res = await r.send({ agent: 'echo', session: 's', machine: 'm1' }, { agent: 'echo', session: 'echo-nobody', machine: 'local' }, 'info', 'low', 'S', 'B');
-    expect(res.phase).toBe('failed');
+    expect(res).toMatchObject({
+      phase: 'failed',
+      failureReason: 'no-session-holds-this-role',
+      notice: expect.stringContaining('set to.machine to the destination machine ID'),
+    });
     expect(t.sendKeys).not.toHaveBeenCalled();
     // The sender hears plain words; the envelope keeps the code.
     expect(failures).toEqual(['no session holds "echo-nobody"']);

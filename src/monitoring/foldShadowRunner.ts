@@ -240,7 +240,7 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
       const check = checkSignals(handoff, sig.signals, sig.mergedNotMentioned);
       calls.FoldAudit++;
       const audit = await auditHandoff({ intelligence: d.intelligence }, { handoff, anchorText: inputs.anchorText, ledgerText: inputs.ledgerText, check });
-      if (audit.status === 'no-judge') return end('aborted', 'no-judge');
+      if (audit.status === 'no-judge') return end('aborted', audit.reason ? `no-judge: ${audit.reason}` : 'no-judge');
       if (audit.status === 'invalid') return end('aborted', `audit-invalid: ${audit.detail}`);
       const dropped = droppedDecisions(handoff, inputs.ledgerDecisions);
       const step = nextAuditStep(sendBacks, audit.verdict, check, { protectedDefect: dropped.keys.length > 0, droppedSpans: dropped.spans });
@@ -291,7 +291,7 @@ export async function runShadowFoldOnStop(d: ShadowRunnerDeps, s: LiveTopicSessi
     calls.FoldProbe++;
     const gen = await generateProbeQuestions({ intelligence: d.intelligence }, material, items, { foldId });
     calls.FoldProbe += gen.calls > 1 ? gen.calls - 1 : 0;
-    if (gen.status === 'no-judge') return end('aborted', 'no-judge', { packet: packetRow, handoff: handoffRow });
+    if (gen.status === 'no-judge') return end('aborted', gen.reason ? `no-judge: ${gen.reason}` : 'no-judge', { packet: packetRow, handoff: handoffRow });
     if (gen.status === 'error' || gen.status === 'unparseable') return end('aborted', `probe-${gen.status}`, { packet: packetRow, handoff: handoffRow });
     // A quiz that could not cover every required item must not count as a graded fold toward the exit.
     if (gen.status === 'floor-unmet') return end('aborted', 'probe-floor-unmet', { packet: packetRow, handoff: handoffRow });

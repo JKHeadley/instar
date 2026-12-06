@@ -207,7 +207,7 @@ describe('schema 2 grace for a failed source', () => {
     const FEEDBACK: Record<string, NeedsSelfRead> = {
       '/feedback-factory/readiness-authorities/proposal': { status: 200, body: {} },
       '/feedback-factory/triage/authority/proposal': { status: 200, body: {} },
-      '/feedback-factory/execute/status': { status: 200, body: { reason: 'approver-not-independent' } },
+      '/feedback-factory/execute/status': { status: 200, body: { reason: 'approver-not-independent', needsApproverAcceptance: true } },
       '/feedback-factory/triage/queue': { status: 200, body: { items: [] } },
     };
     const maintainer = () => ({ ...good(), '/green-pr-automerge': WATCHER, ...FEEDBACK });
@@ -227,6 +227,17 @@ describe('schema 2 grace for a failed source', () => {
       const started = new Promise<void>((r) => { begin = r; });
       return { started, release, read: async () => { begin(); await gate; return answer(); } };
     }
+
+    it('clears a previously actionable row when the executor reports an informational hold', async () => {
+      const over = maintainer();
+      const { c, advance } = held(over);
+      expect(feedbackRows(await c.owner(undefined, 'v2'))).toHaveLength(1);
+      over['/feedback-factory/execute/status'] = {
+        status: 200, body: { reason: 'approver-not-independent', needsApproverAcceptance: false },
+      };
+      advance(10_000);
+      expect(feedbackRows(await c.owner(undefined, 'v2'))).toEqual([]);
+    });
 
     it('a conditional source that stops being read loses its grace copy, and gets none back when it is read again and fails', async () => {
       const over = maintainer();

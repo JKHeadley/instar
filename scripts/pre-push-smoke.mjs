@@ -10,9 +10,11 @@ import {
   classifyVitestListRun,
   evaluateAffectedSmokeSelection,
   evaluateSmokeBreadth,
+  decideStaticSkip,
   failedTestFilesFromVitestJson,
   readSmokeLimits,
   resolvePrePushBase,
+  smokeListBase,
   summarizeVitestFilesOnlyJson,
   summarizeVitestListJson,
 } from './lib/pre-push-scope.mjs';
@@ -175,8 +177,17 @@ if (direct) {
   if (deferredE2e.length > 0) console.log(`Local smoke: ${deferredE2e.length} directly changed E2E files deferred to the CI E2E job.`);
   files = directTests.filter(file => fs.existsSync(file)).map(file => path.resolve(file));
 } else {
+  // A static import scan first: when it is far over the cap, the exact listing
+  // (minutes and GBs on a loaded machine) would only confirm a skip.
+  // A scan error never blocks: decideStaticSkip returns skip:false and the exact listing decides.
+  const staticBreadth = decideStaticSkip(changed, limits);
+  if (staticBreadth.error) console.warn(`pre-push smoke: static import scan failed (${staticBreadth.error}); using the exact listing.`);
+  if (staticBreadth.skip) {
+    printSkip(staticBreadth.reason);
+    process.exit(0);
+  }
   // Related discovery transforms imports. Do it once and reuse the file list.
-  const filenames = listSmokeTests(['--changed', base.ref], { filesOnly: true });
+  const filenames = listSmokeTests(['--changed', smokeListBase(base.ref)], { filesOnly: true });
   exitOnUnusableListing(filenames);
   files = filenames.selected.files;
 }
