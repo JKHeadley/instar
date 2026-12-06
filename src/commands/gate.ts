@@ -230,6 +230,7 @@ export async function gateLog(opts: { tail?: string; dir?: string }): Promise<vo
       decision: string | null;
       rule: string | null;
       invalidKind: string | null;
+      failOpen?: string | null;
       reasonPreview: string;
       latencyMs: number;
     }>;
@@ -240,7 +241,9 @@ export async function gateLog(opts: { tail?: string; dir?: string }): Promise<vo
   }
   for (const ev of body.events) {
     const when = new Date(ev.ts).toISOString().replace('T', ' ').slice(0, 19);
-    const outcome = ev.invalidKind ? pc.yellow(`FAIL:${ev.invalidKind}`) : pc.green(ev.decision ?? 'n/a');
+    // failOpen names the precise fail-open (e.g. probeLeased, routeError) when present.
+    const failKind = ev.failOpen ?? ev.invalidKind;
+    const outcome = failKind ? pc.yellow(`FAIL:${failKind}`) : pc.green(ev.decision ?? 'n/a');
     const rule = ev.rule ? pc.cyan(ev.rule) : pc.gray('—');
     console.log(`${pc.gray(when)}  ${pc.gray(ev.mode)}  ${outcome.padEnd(16)}  ${rule}  ${ev.latencyMs}ms`);
     if (ev.reasonPreview) {
