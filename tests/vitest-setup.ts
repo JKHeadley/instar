@@ -127,6 +127,22 @@ for (const key of Object.keys(process.env)) {
 // loudly. Callers of certifiedUnion often degrade errors to held/partial, so a divergence is also counted on
 // globalThis and asserted zero after every test. Set after the strip loop above, which would delete it.
 process.env.INSTAR_GRAPH_VERDICT_MEMO_CHECK = '1';
+
+// Codex version probe: ten times longer for every test file.
+//
+// codexModelForCliAsync reads `<codex> --version` with a 2 s deadline (versionProbeTimeoutMs in
+// src/core/codexCapabilities.ts). Tests stand a shell script in for codex. When the script
+// answers after the deadline, the probe caches the version as unreadable, and a session launch
+// falls back to the older-CLI model (gpt-6.2-sol becomes gpt-6-sol), so a model assertion fails
+// on a change that never touched codex. Observed: ProjectRoundExecution failed that way in the
+// 2026-12-06 group-08 screen, inside a 26-file batch, and passed 31/31 alone. Demonstrated: with
+// the fixture's --version answer delayed 3 s, a traced run read a 2000 ms deadline, a cached
+// null and gpt-6-sol. Five files already set the scale for themselves; this sets it once for
+// every file. It is set after the INSTAR_* strip loop above, which would delete it. A file that
+// sets the variable keeps its value, and a test that asserts the timeout itself sets the scale
+// back to 1 for its own run (see codexCapabilities.test.ts). A fake that really hangs still
+// fails, ten times later.
+if (process.env.INSTAR_CODEX_VERSION_PROBE_SCALE === undefined) process.env.INSTAR_CODEX_VERSION_PROBE_SCALE = '10';
 const assertNoGraphVerdictMemoDivergence = (where: string) => {
   const divergences = Number((globalThis as Record<string, unknown>).__instarGraphVerdictMemoDivergences ?? 0);
   if (divergences !== 0) {
