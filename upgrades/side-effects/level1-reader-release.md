@@ -143,3 +143,11 @@ Two pull-request checks failed on the pushed commit; this second commit fixes bo
 
 - **Secret Scan:** gitleaks' generic-api-key rule read four test-only values in `tests/fixtures/level1-endorsement-vectors.json` as keys: two `presenceKey` values (public P-256 keys made for the vectors) and their two `presenceKeyHash` values. None is a secret: a public key and its hash are meant to be shared, and no private key is in the fixture. Each exact value is added to `.gitleaks.toml` with `scripts/lint-gitleaks-allowlist-exact.mjs --entry`, the only form the scan accepts; no path, file or rule exception. A local gitleaks run over the pushed commit range then finds nothing.
 - **Docs Coverage:** the new `Level1EndorsementReplicatedStore` class had no mention in the site docs, which took class coverage from 55% to 54% under its 55% floor. One bullet in `site/src/content/docs/architecture/work-board.md` now says what the new proof kinds are, that nothing writes them yet, and where the endorsement is stored and verified. The check passes again at 55%.
+
+## Writer scope kept narrow (repair after the replay on current main)
+
+An isolated replay on current main failed `tests/unit/agy-internal-key-ask.test.ts:460`. That test checks that `WorkCardStore.ts` still names the proofs the app and the console actually write (`'pin' | 'presence'`). This release widened the read type `By.proof` to `ByProof` (adding `device` and `telegram`), which also removed the only place the narrow writer set was spelled out.
+
+The repair is type-only. `WorkCardStore.ts` gains `PersonWriteBy` (`proof: 'pin' | 'presence'`, `isOwner` required: the exact shape of the old inline arm), and the person arm of WorkBoardService's `WorkPrincipal` is now that type. Reads keep the wider `ByProof`; every new human write stays on the two proofs written today, and the first `device` or `telegram` writer has to widen `PersonWriteBy` on purpose, which this test will catch. No runtime behavior changes.
+
+A fresh reviewer checked that every person `by` written into a card goes through `WorkBoardService.byOf(WorkPrincipal)` (a `by` in a request body is overwritten), that every construction is `pin` or `presence`, and that a read `By` is reused only in fold projections and never written back. The reviewer concurred, and so did the identity and security reviewer.

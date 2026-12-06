@@ -179,6 +179,11 @@ export type By = { kind: 'person'; personKey: string; proof: ByProof; isOwner?: 
  */
 export type ByProof = 'pin' | 'presence' | 'device' | 'telegram';
 export const BY_PROOFS: ReadonlyArray<ByProof> = ['pin', 'presence', 'device', 'telegram'];
+/**
+ * What a person write is proven with today: the console PIN and the app's Face ID tap. Every writer stays on these two
+ * (WorkBoardService's `WorkPrincipal`); `ByProof` above is only the wider READ vocabulary for a later release's writers.
+ */
+export type PersonWriteBy = { kind: 'person'; personKey: string; proof: 'pin' | 'presence'; isOwner: boolean };
 /** Who asked for a gate-written card, read from the durable message row (§3); gate-only. */
 export interface CardRequester { personKey: string; isOwner: boolean }
 /** Why a gate-written card's pickup is held (§3 "Pickup hold"). */
