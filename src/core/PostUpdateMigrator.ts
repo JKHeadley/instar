@@ -1237,9 +1237,9 @@ export function EXTERNAL_HOG_CLAUDEMD_SECTION(port: number): string {
 
 A watcher that surfaces any sustained EXTERNAL CPU hog (broad observability) and AUTO-KILLS exactly one narrow class — orphaned Electron editor extension-host wrappers (the 2026-07-03 VS Code MongoDB-extension zombie that pinned ~2.2 cores for ~24h). Intelligence decides kill/leave/alert WITHIN a mechanical veto-only safety floor; a kill fires iff \`floor_pass && classifier==='kill'\` — the model can only ever SPARE, never widen the target set. Ships **dev-gated dark on the fleet, watch-only dryRun on a dev agent** (\`monitoring.externalHogSentinel.enabled\` OMITTED → resolveDevAgentGate; \`dryRun:true\` is the kill-safety canary). Nothing is killed until a deliberate **PIN-gated arm** — and even then only that one class.
 - **Status** (Registry First — read it, never guess): \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/external-hog\` → \`{ status: { effectiveState, samplerDead, recentOutcomes, ... }, arm: { armed, armEpoch, armedClasses, ... } }\`. 503 when dark (fleet).
-- **Arm the live kill (PIN-gated — a Bearer token CANNOT arm a real kill; Know Your Principal):** \`curl -X POST http://localhost:${port}/external-hog/arm -H 'Content-Type: application/json' -d '{"pin":"<dashboard PIN>"}'\`. Writes a durable armed marker binding the operator PIN to the CURRENT allowlist-class content-hashes; a matcher change forces a re-arm. NEVER ask the user to paste the PIN into chat — point them at the dashboard.
+- **Arm the live kill (PIN-gated — a Bearer token CANNOT arm a real kill; Know Your Principal):** \`curl -X POST http://localhost:${port}/external-hog/arm -H 'Content-Type: application/json' -d '{"pin":"<dashboard PIN>"}'\`. Writes a durable armed marker binding the operator PIN to the CURRENT allowlist-class content-hashes; a matcher change forces a re-arm. No dashboard screen arms it yet, so never send the user to one; NEVER ask the user to paste the PIN into chat.
 - **Disarm (return to watch-only, Bearer — the safe direction):** \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/external-hog/disarm\`. A disarm can NEVER be silently un-done (epoch monotonicity — returning to live-kill needs a fresh PIN arm).
-- **When to use** (PROACTIVE): user asks "what's pinning my CPU / is anything a runaway?" → \`GET /external-hog\` (\`recentOutcomes\` lists sustained hogs, killed or left-alive). "why did an editor helper get killed?" → it was an armed, orphaned (owner editor dead), sustained editor-exthost zombie the floor + the model both cleared. "why is it only watching?" → it ships watch-only; a real kill needs your PIN arm. On the fleet the routes 503 (dark) — say so honestly.
+- **When to use** (PROACTIVE): user asks "what's pinning my CPU / is anything a runaway?" → \`GET /external-hog\` (\`recentOutcomes\` lists sustained hogs, killed or left-alive). "why did an editor helper get killed?" → it was an armed, orphaned (owner editor dead), sustained editor-exthost zombie the floor + the model both cleared. "why is it only watching?" → it ships watch-only; a real kill needs a PIN arm and no screen offers that arm yet; read \`arm.armed\` from the status call before saying whether it is armed. On the fleet the routes 503 (dark) — say so honestly.
 - **Safety:** kill-SAFETY is carried entirely by the deterministic floor (same-uid non-root, orphaned-owner, launchctl-unmanaged, sustained N-window CPU, code-defined allowlist class, kill-time CPU re-confirm); the model carries EFFECTIVENESS. Spec: \`docs/specs/external-hog-zombie-autokill-sentinel.md\`.\n`;
 }
 
@@ -2246,7 +2246,7 @@ When a session is genuinely stuck at the context wall ("Context limit reached ·
  * inserts AND as the in-place replacement for the stale pre-flip paragraph
  * ("The attention queue spawns ONE Telegram forum topic per item…").
  */
-const SINGLE_ATTENTION_TOPIC_LEAD = `Attention items route into the single durable "🔔 Attention" hub topic by default (single-alerts-topic routing, 2026-07-09): EVERY priority — HIGH/URGENT included — lands as one message THERE, and alerts never spawn their own Telegram topic. The legacy per-item mode is opt-in via \`messaging[].config.attentionRouting = { "mode": "per-item" }\`; in THAT mode a per-source circuit breaker sits at the topic-creation chokepoint (\`TelegramAdapter.createAttentionItem\`): if a single attention \`sourceContext\` exceeds its topic budget within a rolling window, further NON-critical items from that source are COALESCED into ONE running "notices coalesced" topic and recorded in \`state/attention-suppressed.jsonl\` — never a wall of new topics. No item is ever dropped in either mode; every item is still in the attention store.`;
+const SINGLE_ATTENTION_TOPIC_LEAD = `Attention items route into the single durable "🔔 Attention" hub topic by default (single-alerts-topic routing, 2026-07-09): EVERY priority — HIGH/URGENT included — lands as one message THERE, and alerts never spawn their own Telegram topic. The legacy per-item mode is deprecated (a rollback lever for old installs only, never for new work) and stops working on 2027-03-01; while an install still uses it, a per-source circuit breaker sits at the topic-creation chokepoint (\`TelegramAdapter.createAttentionItem\`): if a single attention \`sourceContext\` exceeds its topic budget within a rolling window, further NON-critical items from that source are COALESCED into ONE running "notices coalesced" topic and recorded in \`state/attention-suppressed.jsonl\` — never a wall of new topics. No item is ever dropped in either mode; every item is still in the attention store.`;
 
 export interface MigrationResult {
   /** What was upgraded */
@@ -3394,6 +3394,28 @@ export class PostUpdateMigrator {
     return result;
   }
 
+  /**
+   * One Decision Card D-032: `.instar/context/safety.md` is written once by
+   * ContextHierarchy and never overwritten. Its level-1 line told the agent to
+   * ask the user before a blocked command, but no reply lifts that block.
+   * Replace the whole stock line in place (any line ending, or end of file);
+   * a quoted copy is left alone. Runs on its own, so an agent without a
+   * CLAUDE.md (Codex-only) still gets it, and the record is never lost.
+   */
+  private migrateSafetyContext(result: MigrationResult): void {
+    try {
+      const safetyCtx = path.join(this.config.stateDir, 'context', 'safety.md');
+      if (!fs.existsSync(safetyCtx)) return;
+      const staleAsk = /^At Safety Level 1 \(default\): ask user before running\.(?=\r?\n|$)/m;
+      const ctx = fs.readFileSync(safetyCtx, 'utf-8');
+      if (!staleAsk.test(ctx)) return;
+      fs.writeFileSync(safetyCtx, ctx.replace(staleAsk, 'At Safety Level 1 (default): blocked. No reply lifts the block, and the safety level and this guard are not yours to change; use a route that destroys nothing, or tell the user plainly what is blocked and why.'));
+      result.upgraded.push('context/safety.md: level-1 line no longer tells the agent to ask the user for a yes nothing reads');
+    } catch (err) {
+      result.errors.push(`context/safety.md level-1 wording: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   migrate(): MigrationResult {
     const result: MigrationResult = {
       upgraded: [],
@@ -3403,6 +3425,7 @@ export class PostUpdateMigrator {
 
     this.migrateHooks(result);
     this.migrateClaudeMd(result);
+    this.migrateSafetyContext(result);
     this.migrateAgentMdReportDelivery(result);
     this.migrateFrameworkShadowCapabilities(result);
     this.migrateScripts(result);
@@ -11388,6 +11411,25 @@ setTimeout(() => process.exit(0), 2000);
       patched = true;
       result.upgraded.push('CLAUDE.md: added External-Hog Zombie Auto-Kill Sentinel section');
     }
+    // One Decision Card D-099: the arm instruction pointed the user at a
+    // dashboard screen that does not exist. Each stale instruction is matched
+    // on its own, but only on the line that carries it (the arm-route line;
+    // the "only watching" line), so an edited neighbouring sentence does not
+    // stop the fix and the passkey section's own pointer (row D-100) is untouched.
+    {
+      const staleHogPointer = /^(.*\/external-hog\/arm.*?)NEVER ask the user to paste the PIN into chat — point them at the dashboard\./m;
+      if (staleHogPointer.test(content)) {
+        content = content.replace(staleHogPointer, (_m, lead: string) => `${lead}No dashboard screen arms it yet, so never send the user to one; NEVER ask the user to paste the PIN into chat.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: external-hog arm instruction no longer points at a dashboard screen that does not exist');
+      }
+      const staleHogWhen = /^(.*why is it only watching\?.*?)a real kill needs your PIN arm\./m;
+      if (staleHogWhen.test(content)) {
+        content = content.replace(staleHogWhen, (_m, lead: string) => `${lead}a real kill needs a PIN arm and no screen offers that arm yet; read \`arm.armed\` from the status call before saying whether it is armed.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: external-hog "only watching" answer no longer asks the user for an arm nothing offers');
+      }
+    }
 
     // Owned-Identities Registry (spec: correction-derived-hardening) — Agent
     // Awareness Standard + Migration Parity: existing agents learn that Rung 0 of
@@ -14875,6 +14917,17 @@ ${SINGLE_ATTENTION_TOPIC_LEAD}
       result.upgraded.push('CLAUDE.md: updated Topic-Flood Guard section for single-alerts-topic default');
     } else {
       result.skipped.push('CLAUDE.md: Topic-Flood Guard section already on single-alerts-topic wording');
+    }
+
+    // Per-item attention routing retirement (STD-SUBCOUNTDOWN-per-item-routing-retirement,
+    // 2026-11-28): the lead paragraph above used to tell agents how to switch the legacy per-item
+    // mode on. Rewrite that one clause in place so an existing agent is never told how to choose a
+    // mode that is deprecated and removed on 2027-03-01. Idempotent: keyed on the old clause.
+    const perItemOptInClause = 'The legacy per-item mode is opt-in via `messaging[].config.attentionRouting = { "mode": "per-item" }`; in THAT mode';
+    if (content.includes(perItemOptInClause)) {
+      content = content.replace(perItemOptInClause, 'The legacy per-item mode is deprecated (a rollback lever for old installs only, never for new work) and stops working on 2027-03-01; while an install still uses it,');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: per-item attention routing marked deprecated with its removal date');
     }
 
     // Bounded Notification Surface (2026-06-05, flood #3) — extends the
@@ -21919,6 +21972,37 @@ except Exception:
   fi
 fi
 
+# ORDERS injection — Orders come back (docs/specs/orders-come-back.md). Fetches
+# what this conversation owes and what its own orders say now, so a session that
+# was not running when the order pass sent its list still sees it. Fixed text
+# from the order pass, fenced as data. Fail-open: route 503 (feature off) /
+# unreachable / nothing listed -> silent skip.
+if [ -n "\$PORT" ] && [ -n "\$TOKEN" ]; then
+  ORDERS_QS=""
+  if [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then ORDERS_QS="conversation=telegram:\${INSTAR_TELEGRAM_TOPIC}";
+  elif [ -n "\$INSTAR_SESSION_ID" ]; then ORDERS_QS="session=\${INSTAR_SESSION_ID}"; fi
+  if [ -n "\$ORDERS_QS" ]; then
+    ORDERS_RESPONSE=\$(curl -sf --max-time 4 -H "Authorization: Bearer \$TOKEN" \\
+      "http://localhost:\${PORT}/follow-through/digest?\${ORDERS_QS}" 2>/dev/null)
+    if [ -n "\$ORDERS_RESPONSE" ]; then
+      ORDERS_BLOCK=\$(echo "\$ORDERS_RESPONSE" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    if d.get('present') and d.get('block'):
+        print(d['block'])
+except Exception:
+    pass
+" 2>/dev/null)
+      if [ -n "\$ORDERS_BLOCK" ]; then
+        echo ""
+        echo "\$ORDERS_BLOCK"
+        echo ""
+      fi
+    fi
+  fi
+fi
+
 # TOPIC OPERATOR injection — Know Your Principal (#898, increment 2c). Fetches the
 # VERIFIED operator binding for THIS topic from /topic-operator/session-context and
 # injects the <topic-operator> block so the agent reasons with its authenticated
@@ -22352,7 +22436,7 @@ echo "=== END SESSION START ==="
     return `#!/bin/bash
 # Dangerous command guard — safety infrastructure for autonomous agents.
 # Supports safety.level in .instar/config.json:
-#   Level 1 (default): Block and ask user. Level 2: Agent self-verifies.
+#   Level 1 (default): Block; no reply lifts it. Level 2: Agent self-verifies.
 # Input: Claude passes the command as arg \$1; Codex (stdin-only) delivers the
 # hook event as JSON on stdin. Claude uses tool_input.command; Codex's exec_command
 # tool uses tool_input.cmd — accept either (verified live 2026-05-24).
@@ -22448,8 +22532,8 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
     fi
     if [ "$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: $pattern" >&2
-      echo "Authorization required: Ask the user whether to proceed with this operation." >&2
-      echo "Once they confirm, YOU execute the command — never ask the user to run it themselves." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
@@ -22482,8 +22566,8 @@ for sql_spec in \\
     if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
-      echo "Authorization required: Ask the user whether to proceed with this operation." >&2
-      echo "Once they confirm, YOU execute the command — never ask the user to run it themselves." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""

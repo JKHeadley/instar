@@ -1242,6 +1242,24 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     },
   },
   {
+    key: 'orders',
+    prefixes: ['/orders', '/follow-through'],
+    description: 'Orders come back — dated tasks one conversation gives another, followed through by the order pass',
+    build: () => ({
+      enabled: true,
+      endpoints: [
+        'POST /orders — record an order {assignee, softDeadlineAt, expectedResult, kind, project?, retryId}',
+        'GET /orders — orders across machines (?issuer=&assignee=&state=open|overdue|closed|unconfirmed&ref=)',
+        'GET /orders/:id — one order, merged across machines',
+        'POST /orders/:id/{deliver,withdraw,reschedule,reassign,confirm,dismiss} — act on an order (reason or evidence required)',
+        'GET /follow-through/digest?conversation= — what that conversation\'s morning list says now, and what it owes',
+        'GET /follow-through/summary — counts for the Chief of Staff (open, overdue, closed, last pass)',
+        'POST /follow-through/pass — run the order pass now (single-flight with the timer)',
+        'GET /follow-through/status — the order pass timer and its last report',
+      ],
+    }),
+  },
+  {
     key: 'attentionQueue',
     prefixes: ['/attention'],
     description: 'User-attention queue (signal needs/reviews)',
@@ -1343,7 +1361,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       enabled: true,
       endpoints: [
         'GET /tokens/summary — aggregate token usage',
-        'GET /tokens/sessions — per-session token usage',
+        'GET /tokens/sessions — per-session token usage (?since=&until=&limit=, epoch ms; until reaches older windows)',
         'GET /tokens/by-project — usage grouped by project',
         'GET /tokens/orphans — sessions with no project binding',
       ],

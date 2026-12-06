@@ -161,6 +161,23 @@ function relativize(name: string, rootDir: string): string {
 }
 
 /**
+ * The message for a file that failed with no failed test and no reporter message: the file's
+ * status and how its tests ended, e.g. `file-level failure (status failed, no message from the
+ * reporter): 3 passed, 4 skipped`. Every part comes from the report; nothing is guessed.
+ */
+export function fileLevelFallbackMessage(status: unknown, assertionResults: readonly unknown[]): string {
+  const counts = new Map<string, number>();
+  for (const a of assertionResults) {
+    const s = a && typeof a === 'object' ? (a as { status?: unknown }).status : undefined;
+    const key = typeof s === 'string' && s ? s.slice(0, 40) : 'unknown';
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const tests = counts.size === 0 ? 'no test results' : [...counts].map(([s, n]) => `${n} ${s}`).join(', ');
+  const st = typeof status === 'string' && status ? status.slice(0, 40) : 'missing';
+  return `file-level failure (status ${st}, no message from the reporter): ${tests}`;
+}
+
+/**
  * Parse vitest JSON reporter output. Throws LaneReportParseError on anything
  * that is not the expected shape (an unreadable report fails the lane).
  *
@@ -191,7 +208,7 @@ export function parseVitestJson(text: string, rootDir: string, opts: { solo?: bo
   }
   const files = new Map<string, FileCounts>();
   /** Per path, only while parsing: the running name hash, how often each name occurs, the failed names, a file-level failure. */
-  const names = new Map<string, { hash: crypto.Hash; recoveredHash?: crypto.Hash; seen: Map<string, number>; failedNames: string[]; failed: FailedTest[]; fileLevel: boolean; passed: string[]; notPassed: Array<{ name: string; status: string }> }>();
+  const names = new Map<string, { hash: crypto.Hash; recoveredHash?: crypto.Hash; seen: Map<string, number>; failedNames: string[]; failed: FailedTest[]; fileLevel: boolean; passed: string[]; notPassed: Array<{ name: string; status: string }>; fallback?: string }>();
   /** Per path, only with `opts.outcomeDigest`: every test's name and outcome class. */
   const outcomes = new Map<string, Array<{ name: string; outcome: TestOutcome }>>();
   for (const tr of (doc as { testResults: unknown[] }).testResults) {
@@ -251,6 +268,13 @@ export function parseVitestJson(text: string, rootDir: string, opts: { solo?: bo
     // A file-level message is a file-level failure also when a named test failed beside it (S3).
     if (typeof r.message === 'string' && r.message) n.fileLevel = true;
     if (typeof r.message === 'string' && r.message && !c.message) c.message = r.message.slice(0, FAILURE_MESSAGE_MAX);
+    // A red file with no failed test and no message of its own (a worker that died, a hook or
+    // collection failure the reporter left without text) still says what is known, so a red record
+    // is never empty. Studio main 1680e43f, 2026-12-05: job-launch-lifecycle failed this way and the
+    // kept record said nothing, with the raw report already gone.
+    // Kept aside and applied after every entry for this path is read, so a later entry's real
+    // message (the same file can appear more than once) always wins over it.
+    if (r.status !== 'passed' && assertionFailures === 0) n.fallback ??= fileLevelFallbackMessage(r.status, r.assertionResults);
     if (typeof r.startTime === 'number' && typeof r.endTime === 'number' && r.endTime >= r.startTime) {
       c.ms = (c.ms ?? 0) + Math.round(r.endTime - r.startTime);
     }
@@ -258,6 +282,7 @@ export function parseVitestJson(text: string, rootDir: string, opts: { solo?: bo
   }
   for (const [path, c] of files) {
     const n = names.get(path)!;
+    if (c.failed > 0 && !c.message && n.fallback) c.message = n.fallback.slice(0, FAILURE_MESSAGE_MAX);
     if (c.failed > 0) {
       c.failedTests = n.failed;
       c.duplicateFailedName = n.failedNames.some((x) => (n.seen.get(x) ?? 0) > 1);
