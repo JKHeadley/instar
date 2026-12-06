@@ -1,0 +1,276 @@
+// safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
+/**
+ * Tier 1 — the order pass (docs/specs/orders-come-back.md, "One pass, unified"):
+ * only the lease holder acts; each notice and each list goes once; a stopped
+ * assignee is started once a day; refusals are listed, never retried in a loop;
+ * copies left on other machines are adopted.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { OrderStore } from '../../src/orders/OrderStore.js';
+import { OrderService } from '../../src/orders/OrderService.js';
+import { SentLedger, SENT_MAX_ATTEMPTS } from '../../src/orders/SentLedger.js';
+import { FollowThroughPass, type FollowThroughDeps, type SessionLocation, type PoolOrderCopy } from '../../src/orders/FollowThroughPass.js';
+import { FollowThroughTicker } from '../../src/orders/FollowThroughTicker.js';
+import { replayOrder, deriveOrderId } from '../../src/orders/orderModel.js';
+
+const H = 60 * 60_000;
+const T0 = Date.parse('2026-12-05T06:00:00Z'); // before the digest hour in UTC
+let tmpDir: string;
+let tracker: CommitmentTracker;
+let now: number;
+let sends: Array<{ to: { session: string; machineId: string }; subject: string; body: string }>;
+let starts: Array<{ key: string; brief: string }>;
+let live: Map<string, SessionLocation>;
+let peers: PoolOrderCopy[];
+let unreadable: string[];
+let holds: boolean;
+let startAnswer: { started: boolean; reason: string };
+let sendOk: boolean;
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orders-pass-'));
+  tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
+  now = T0;
+  sends = []; starts = []; live = new Map(); peers = []; unreadable = []; holds = true;
+  startAnswer = { started: true, reason: 'started its session' };
+  sendOk = true;
+});
+afterEach(() => { SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/orders-pass.test.ts' }); });
+
+function rig(over: Partial<FollowThroughDeps> = {}) {
+  const store = new OrderStore(tracker);
+  const svc = new OrderService({ store, selfMachineId: () => 'm_self', leaseHolder: () => 'm_self', conversationKnown: () => true, now: () => now });
+  const ledger = new SentLedger(tmpDir, () => now);
+  const deps: FollowThroughDeps = {
+    now: () => now,
+    holdsLease: () => holds,
+    selfMachineId: () => 'm_self',
+    store,
+    ledger,
+    stateDir: tmpDir,
+    readOrders: async () => ({
+      copies: [...store.listLocal().map((l) => ({ block: l.block, machineId: 'm_self', local: true })), ...peers],
+      unreadable,
+    }),
+    locateSession: async (key) => live.get(key) ?? { state: 'none' },
+    send: async (to, msg) => { if (!sendOk) return { ok: false, reason: 'down' }; sends.push({ to, ...msg }); return { ok: true }; },
+    startConversation: async (key, brief) => { starts.push({ key, brief }); return startAnswer; },
+    digestHour: 8,
+    timeZone: 'UTC',
+    ...over,
+  };
+  return { svc, store, ledger, pass: new FollowThroughPass(deps) };
+}
+
+const order = (over: Record<string, unknown> = {}) => ({
+  assignee: 'telegram:2', softDeadlineAt: new Date(T0 + 4 * H).toISOString(), expectedResult: 'filed', kind: 'routine', retryId: 'r1', ...over,
+});
+const issuer = { session: 'cos', conversationKey: 'telegram:1', verified: true };
+
+describe('FollowThroughPass', () => {
+  it('does nothing on a machine that does not hold the lease', async () => {
+    holds = false;
+    const { svc, pass } = rig();
+    await svc.create(order(), issuer);
+    live.set('telegram:2', { state: 'live', session: 'a2', machineId: 'local' });
+    const r = await pass.run();
+    expect(r.skipped).toBe('not-lease-holder');
+    expect(sends).toHaveLength(0);
+  });
+
+  it('sends the creation notice once, to the machine running the assignee, and marks the outbox', async () => {
+    const { svc, pass, store } = rig();
+    const { block } = await svc.create(order(), issuer);
+    live.set('telegram:2', { state: 'live', session: 'a2', machineId: 'm_peer' });
+    await pass.run();
+    await pass.run();
+    expect(sends).toHaveLength(1);
+    expect(sends[0].to).toEqual({ session: 'a2', machineId: 'm_peer' });
+    expect(sends[0].body).toContain(block.orderId);
+    expect(store.findLocal(block.orderId)!.block.creationNotice).toBe('sent');
+  });
+
+  it('holds the creation notice while the assignee is not running (the session-start fetch covers it)', async () => {
+    const { svc, pass, store } = rig();
+    const { block } = await svc.create(order(), issuer);
+    await pass.run();
+    expect(sends).toHaveLength(0);
+    expect(store.findLocal(block.orderId)!.block.creationNotice).toBe('pending');
+  });
+
+  it('sends due-soon once and overdue once to a running assignee', async () => {
+    const { svc, pass } = rig();
+    await svc.create(order(), issuer);
+    live.set('telegram:2', { state: 'live', session: 'a2', machineId: 'local' });
+    await pass.run(); // created
+    now = T0 + 4 * H - 10 * 60_000;
+    await pass.run(); await pass.run();
+    now = T0 + 4 * H + 60_000;
+    await pass.run(); await pass.run();
+    expect(sends.map((s) => s.subject)).toEqual([
+      expect.stringContaining('new'), expect.stringContaining('due-soon'), expect.stringContaining('overdue'),
+    ]);
+    expect(starts).toHaveLength(0);
+  });
+
+  it('starts a stopped assignee once per day for an overdue order, with the order as brief', async () => {
+    const { svc, pass } = rig();
+    const { block } = await svc.create(order(), issuer);
+    await svc.create(order({ retryId: 'r2' }), issuer);
+    now = T0 + 5 * H;
+    await pass.run(); await pass.run();
+    expect(starts).toHaveLength(1);
+    expect(starts[0].key).toBe('telegram:2');
+    expect(starts[0].brief).toContain('started because an order it owes is past its date');
+    expect(pass.pickupNoteMap().get(block.orderId)).toContain('started');
+    now = T0 + 29 * H; // next UTC day
+    await pass.run();
+    expect(starts).toHaveLength(2);
+  });
+
+  it('a refused start is listed with its reason and not retried that day', async () => {
+    startAnswer = { started: false, reason: 'no start path for this conversation kind' };
+    const { svc, pass } = rig();
+    const { block } = await svc.create(order({ assignee: 'app:abcdefgh1' }), issuer);
+    now = T0 + 5 * H;
+    await pass.run(); await pass.run();
+    expect(starts).toHaveLength(1);
+    expect(pass.pickupNoteMap().get(block.orderId)).toContain('no start path');
+  });
+
+  it('starts nothing while a start is blocked (quota, pause) or the session list cannot be read', async () => {
+    const { svc, pass } = rig({ startBlocked: () => 'quota: weekly at 96%' });
+    const { block } = await svc.create(order(), issuer);
+    now = T0 + 5 * H;
+    await pass.run();
+    expect(starts).toHaveLength(0);
+    expect(pass.pickupNoteMap().get(block.orderId)).toContain('quota');
+    const r2 = rig({ locateSession: async () => ({ state: 'unknown', reason: 'm_x could not be read' }) });
+    await r2.pass.run();
+    expect(starts).toHaveLength(0);
+  });
+
+  it('sends one morning list per issuer per day after the hour, and none when nothing needs the issuer', async () => {
+    const { svc, pass } = rig();
+    await svc.create(order({ softDeadlineAt: new Date(T0 + H).toISOString() }), issuer);
+    live.set('telegram:1', { state: 'live', session: 'cos', machineId: 'local' });
+    now = T0 + 2 * H + 30 * 60_000; // 08:30 UTC, overdue
+    await pass.run(); await pass.run();
+    const lists = sends.filter((s) => s.subject.includes('morning list'));
+    expect(lists).toHaveLength(1);
+    expect(lists[0].to.session).toBe('cos');
+    const other = rig();
+    sends = [];
+    live.set('telegram:9', { state: 'live', session: 'x9', machineId: 'local' });
+    await other.svc.create(order({ retryId: 'zz', assignee: 'telegram:3' }), { session: 'x9', conversationKey: 'telegram:9', verified: true });
+    now = T0 + 2 * H + 31 * 60_000;
+    // telegram:9's order is not overdue: no list for it
+    await other.pass.run();
+    expect(sends.filter((s) => s.subject.includes('morning list') && s.to.session === 'x9')).toHaveLength(0);
+  });
+
+  it('never pushes a list to a self-reported issuer', async () => {
+    const { svc, pass } = rig();
+    await svc.create(order({ softDeadlineAt: new Date(T0 + H).toISOString() }), { session: 's', conversationKey: 'telegram:1', verified: false });
+    live.set('telegram:1', { state: 'live', session: 's', machineId: 'local' });
+    now = T0 + 3 * H;
+    await pass.run();
+    expect(sends.filter((s) => s.subject.includes('morning list'))).toHaveLength(0);
+  });
+
+  it('expires an unconfirmed order after seven days and lists it once', async () => {
+    const { svc, pass, store } = rig();
+    const { block } = await svc.create(order({ expectedResult: '' }), issuer, { unconfirmed: true, localOnly: true });
+    now = T0 + 7 * 24 * H + 3 * H;
+    await pass.run();
+    expect(replayOrder(store.findLocal(block.orderId)!.block).state).toBe('expired-unconfirmed');
+    expect(starts).toHaveLength(0);
+  });
+
+  it('adopts an order held only on another machine and marks the peer copy', async () => {
+    const marks: string[] = [];
+    const { svc, pass, store } = rig({ markAdoptedOnPeer: async (m, id) => { marks.push(`${m}:${id}`); return true; } });
+    const remote = svc.buildBlock(order({ retryId: 'remote1' }), issuer);
+    peers = [{ block: remote, machineId: 'm_old', local: false }];
+    const r = await pass.run();
+    expect(r.adopted).toBe(1);
+    expect(store.findLocal(remote.orderId)).not.toBeNull();
+    expect(marks).toEqual([`m_old:${remote.orderId}`]);
+  });
+
+  it('a copy closed on another machine closes the order here, so nothing starts', async () => {
+    const { svc, pass } = rig({ markAdoptedOnPeer: async () => false });
+    const { block } = await svc.create(order(), issuer);
+    const delivered = { ...block, history: [...block.history, { eventId: 'ev_d', originMachineId: 'm_old', kind: 'deliver' as const, at: new Date(T0 + 4.5 * H).toISOString(), actor: { verified: false }, evidence: 'x' }] };
+    peers = [{ block: delivered, machineId: 'm_old', local: false }];
+    now = T0 + 5 * H;
+    await pass.run();
+    // merged copy is closed: nothing started
+    expect(starts).toHaveLength(0);
+    expect(deriveOrderId('telegram:1', 'r1')).toBe(block.orderId);
+  });
+
+  it('does not repeat a notice the previous lease holder already sent', async () => {
+    let peerRows: Array<{ key: string; state: 'sent'; attempts: number; at: string }> = [];
+    const { svc, pass } = rig({ readPeerLedgers: async () => peerRows });
+    const { block } = await svc.create(order(), issuer);
+    live.set('telegram:2', { state: 'live', session: 'a2', machineId: 'local' });
+    peerRows = [{ key: `n:${block.orderId}:created`, state: 'sent', attempts: 1, at: new Date(T0).toISOString() }];
+    await pass.run();
+    expect(sends).toHaveLength(0);
+  });
+
+  it('passes when the order was given, so an operator stop after it refuses the start', async () => {
+    const seen: Array<string | undefined> = [];
+    const { svc, pass } = rig({ startConversation: async (_k, _b, o) => { seen.push(o?.since); return startAnswer; } });
+    const { block } = await svc.create(order(), issuer);
+    now = T0 + 5 * H;
+    await pass.run();
+    expect(seen).toEqual([block.createdAt]);
+  });
+
+  it('gives up a key after three failed sends', async () => {
+    sendOk = false;
+    const { svc, pass, ledger } = rig();
+    const { block } = await svc.create(order(), issuer);
+    live.set('telegram:2', { state: 'live', session: 'a2', machineId: 'local' });
+    for (let i = 0; i < SENT_MAX_ATTEMPTS + 2; i++) await pass.run();
+    expect(ledger.get(`n:${block.orderId}:created`)?.state).toBe('gave-up');
+  });
+});
+
+describe('SentLedger', () => {
+  it('survives a reload and drops rows older than 30 days', () => {
+    let t = T0;
+    const a = new SentLedger(tmpDir, () => t);
+    a.beginAttempt('k1'); a.markSent('k1');
+    a.beginAttempt('k2');
+    const b = new SentLedger(tmpDir, () => t);
+    expect(b.get('k1')?.state).toBe('sent');
+    expect(b.shouldSend('k2')).toBe(true);
+    t = T0 + 31 * 24 * H;
+    const c = new SentLedger(tmpDir, () => t);
+    expect(c.get('k1')).toBeNull();
+  });
+});
+
+describe('FollowThroughTicker', () => {
+  it('shares one in-flight pass between the timer and the route, and skips when off', async () => {
+    let enabled = true;
+    const { svc, pass } = rig();
+    await svc.create(order(), issuer);
+    const ticker = new FollowThroughTicker({ pass, intervalMs: 300_000, skipReason: () => (enabled ? null : 'feature-off') });
+    const [a, b] = [ticker.pass(), ticker.pass()];
+    expect(a).toBe(b);
+    await a;
+    enabled = false;
+    expect(await ticker.tick()).toBeNull();
+    expect(ticker.status().lastSkip).toBe('feature-off');
+  });
+});
