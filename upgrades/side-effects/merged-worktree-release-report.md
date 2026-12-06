@@ -8,13 +8,13 @@
 
 ## Summary of the change
 
-Adds `scripts/report-merged-worktrees.mjs`, the first build of the approved spec `docs/specs/merged-worktree-release.md` (converged in 7 rounds, approved by the Chief of Staff for an offline report only). The script reads one JSON snapshot file named on the command line, takes an optional ISO evaluation time for replay, and prints JSON with one verdict per checkout: `would-release` only when every piece of evidence is present and fresh, otherwise `hold` with every reason. It does not fetch, schedule, write, archive, touch Git, or remove anything. The file ships in the npm package (the `scripts` folder is published), but no server code, hook, job, migration, or agent-installed file calls it; it runs only when a person invokes it. The pull request also carries the spec, its plain-language companion, the convergence report and the follow-up spec that gates any future removal.
+Adds `scripts/report-merged-worktrees.mjs`, the first build of the approved spec `docs/specs/merged-worktree-release.md` (converged in 7 rounds, approved by the Chief of Staff for an offline report only). The script reads one JSON snapshot file named on the command line, takes an optional evaluation time for replay (a full UTC ISO timestamp; anything else is refused with exit code 1 and no report), and prints JSON with one verdict per checkout: `would-release` only when every piece of evidence is present and fresh, otherwise `hold` with every reason. It does not fetch, schedule, write, archive, touch Git, or remove anything. The file ships in the npm package (the `scripts` folder is published), but no server code, hook, job, migration, or agent-installed file calls it; it runs only when a person invokes it. The pull request also carries the spec, its plain-language companion, the convergence report and the follow-up spec that gates any future removal.
 
-Tier 1 (small and fully undone by a revert; the gate's risk floor is 1): 1 code file, 43 lines. Effort: the spec converged in 7 rounds on 2026-11-25; this review took one second pass with one revision. The script was first committed without the commit hooks, so its decision record and release note were added afterwards by a repair commit. The spec was approved before the related-work stamp became a commit requirement, so the change is declared at Tier 1 rather than re-converging an approved spec.
+Tier 2, covering the whole pull request. Size: 1 code file (the report script, 57 lines), 1 test file, 5 fixtures, spec and plain-language companion. Effort: the spec converged in 7 rounds on 2026-11-25, and an eighth round on 2026-12-06 added its related-work section, the replay-time rule and a not-applicable ladder line; the repair commit (0b64f0c4) added the decision record and release note at Tier 1; this follow-up, at Stewardship's request (3e137486), adds strict ISO_TIME validation, fixture replay tests, and the spec's related-work section, which re-opened the spec's approval; the Chief of Staff re-approved it at digest 3b7083d0. The script was first committed without the commit hooks, which is why the repair commit exists.
 
 ## Related work
 
-The approved spec `docs/specs/merged-worktree-release.md` drives this build, and `docs/specs/merged-worktree-removal-followup.md` gates any later archive or removal behind its own converged design. The existing hourly worktree reaper keeps sole custody of removal today; this report neither reads nor changes it. The stewardship evidence collector that will produce the input snapshot is separate work owned by machine stewardship.
+The approved spec `docs/specs/merged-worktree-release.md` drives this build; its own `## Related work` section records the full search and a decision for each match. `docs/specs/merged-worktree-removal-followup.md` gates any later archive or removal behind its own converged design. The existing worktree reaper keeps sole custody of removal; this report neither reads nor changes it. Open PR #3452 adds a second reclaim measurement and merged-into-main rule, and open PR #3493 changes the reaper's rules for rebuildable installs; neither conflicts with an offline report, and the removal follow-up now names reconciling all three rule sets as a precondition. PR #3837 shares dependency sets at checkout creation and is unrelated to eligibility. The stewardship evidence collector that will produce the input snapshot is separate work owned by machine stewardship.
 
 ## Decision-point inventory
 
@@ -100,24 +100,31 @@ Delete the script. No persistent state, no migration, nothing on any agent to re
 
 ## Conclusion
 
-A report-only script with no caller and no write path. The review found no side effect. Two known gaps stay open for the spec owner (machine stewardship): the spec's fixture-replay tests (positive and negative snapshots, input file unchanged) are not in this pull request, and the optional time argument uses `Date.parse`, which accepts formats looser than ISO. Neither can cause an action, because nothing consumes the report. Clear to ship as an internal change with an internal-only release note.
+A report-only script with no caller and no write path. The review found no side effect. The two gaps the first review recorded are closed in the follow-up: `tests/unit/scripts/report-merged-worktrees.test.ts` replays the five fixtures in `tests/fixtures/merged-worktrees/` (eligible, recent, stale, mismatched, missing) through the real CLI, proves the input stays byte-identical and the working directory unchanged, pins the script's only import to `readFileSync`, and checks nine non-ISO times are refused (including one- and two-digit fractions). Clear to ship as an internal change with an internal-only release note.
 
 ---
 
 ## Second-pass review (if required)
 
-**Reviewer:** independent reviewer subagent (Claude, fresh context, read-only), 2026-12-06
-**Independent read of the artifact: concur** (after a first read raised concerns, resolved below)
+**Reviewer:** independent reviewer subagent (Claude, fresh context, read-only), Tier 2 pass, 2026-12-06
+**Independent read of the artifact: concur** (after the findings below were resolved)
 
-- The change class was wrong: the script ships in the package and adds a new command, so it is a capability with the ladder not applicable. Fixed in the header.
-- The artifact hid that the file ships in every install. Fixed in the Summary and section 6.
-- No fixture tests, and a loose time argument. Recorded under Conclusion as open gaps; deferred by the author to the spec owner. The reviewer accepts this because nothing consumes the report.
-- Confirmed by grep that nothing in src/, jobs, hooks or templates calls the script, and that it only reads its input file. Checked the script against the spec's hold rules: every missing, mismatched or stale piece of evidence, and every unconfirmed guard, produces a hold.
-- The internal-only release note is appropriate.
+Tier 2 pass over the whole pull request, including the follow-up:
+- Related work missed open PR #3493 and merged PR #4075, and set PR #3452 aside too lightly. Fixed: both added, the search widened to reaper and reclaim, the merged-PR source marked partial, and the removal follow-up spec now requires reconciling #3452 and #3493 with this report before any removal.
+- The spec's approval wording was inconsistent with its front matter. Resolved by re-running the convergence tag, which clears the old approval; the Chief of Staff re-approved at digest 3b7083d0 (3910cf65) after Stewardship read back the spec bytes (bf5229cc), and ruled no fresh cross-model review was needed for round 8.
+- Stale artifact and release-note text. Fixed here and in the release note.
+- The time check accepted one or two fraction digits. Tightened to exactly three, with two new refusal cases.
+- Confirmed by hand that all five fixtures give the expected verdicts; the tests cover the spec's Verification section; the plain-language companion is accurate and does not change the approved design; the change class is still right.
+
+Earlier Tier 1 pass (repair commit 0b64f0c4), same kind of reviewer: concurred after the change class was corrected to capability and the artifact stated that the file ships in the package; it raised the missing fixture tests and the loose time argument, both closed above.
 
 ---
 
 ## Evidence pointers
+
+Orphan-deferral override (INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1, logged in `.instar/instar-dev-traces/orphan-deferral-overrides.jsonl`): the pre-commit gate flags three uses of the word "follow-up" inside the spec's Related work block. Each one names the existing removal spec `docs/specs/merged-worktree-removal-followup.md`, owned by Machine Stewardship, so none is an untracked deferral. Rewording them would change the related-work digest (3b7083d0) that the Chief of Staff approved, and that approval does not carry to a new digest.
+
+Fixture replay: `tests/unit/scripts/report-merged-worktrees.test.ts` with `tests/fixtures/merged-worktrees/*.json`, evaluated at 2026-12-06T08:00:00Z.
 
 Spec: `docs/specs/merged-worktree-release.md`; convergence: `docs/specs/reports/merged-worktree-release-convergence.md`; removal gate: `docs/specs/merged-worktree-removal-followup.md`.
 

@@ -7,3 +7,4 @@ The first worktree release build reports only. Stewardship owns this follow-up. 
 - Verify clean tracked bytes, untracked status, links and dependency ownership. Preserve backups, bundles, holds and branch refs.
 - Define archive entry identity; exclude only exact generated digests proven reproducible. Verify contained paths and archive bytes against the source manifest, including mixed build trees and changed content. Preserve verified archives on retry or refusal. Use non-forced guarded Git removal only after all checks.
 - Validate on test and development agents, including crash and late-writer tests, before considering fleet rollout. Record measured disk change and retain archives.
+- Reconcile this report's eligibility rules with the reclaim measurement and merged-into-main rule in PR #3452, and with the rebuildable-install rules in PR #3493, so one rule set decides removal.

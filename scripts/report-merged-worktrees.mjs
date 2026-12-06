@@ -7,10 +7,24 @@ const GUARDS = [
   'noLiveUse', 'noDependencies', 'noNestedCheckout',
 ];
 
+// ISO_TIME is a full UTC timestamp, e.g. 2026-12-06T08:00:00Z or 2026-12-06T08:00:00.000Z.
+// Anything else (a bare date, an offset, epoch digits, a rolled-over date) is refused.
+function parseIsoTime(text) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d{3})?Z$/.exec(text);
+  const ms = m ? Date.parse(text) : NaN;
+  const d = new Date(ms);
+  if (!m || !Number.isFinite(ms) || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() + 1 !== +m[2] ||
+      d.getUTCDate() !== +m[3] || d.getUTCHours() !== +m[4] || d.getUTCMinutes() !== +m[5] ||
+      d.getUTCSeconds() !== +m[6]) {
+    throw new Error('ISO_TIME must be a UTC timestamp such as 2026-12-06T08:00:00Z');
+  }
+  return ms;
+}
+
 try {
   const [, , file, time, ...extra] = process.argv;
   if (!file || extra.length) throw new Error('Usage: node scripts/report-merged-worktrees.mjs SNAPSHOT.json [ISO_TIME]');
-  const now = time === undefined ? Date.now() : Date.parse(time);
+  const now = time === undefined ? Date.now() : parseIsoTime(time);
   const input = JSON.parse(readFileSync(file, 'utf8'));
   if (!Number.isFinite(now) || typeof input?.host !== 'string' || !input.host.trim() ||
       !Array.isArray(input.worktrees)) throw new Error('Expected host, worktrees and a valid evaluation time');

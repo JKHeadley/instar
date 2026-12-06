@@ -9,3 +9,5 @@ Before removing an eligible checkout, it saves local evidence such as logs, scre
 The first rollout will only report what it would remove. The report will explain each decision and later show how much disk space removal actually recovered.
 
 The first build is a command that reads a saved snapshot and prints what it would release and why. It cannot archive or delete anything. If the snapshot cannot prove that a checkout is clean, merged and idle, the report explains why it would keep it. Automatic cleanup is a separate proposal.
+
+The command can also be told which moment to judge the snapshot at, so an old snapshot can be replayed. That time must be written in one exact form, such as 2026-12-06T08:00:00Z. Anything vaguer, like a bare date, is refused instead of guessed. Saved example snapshots cover each kind of case: ready to release, merged too recently, out-of-date evidence, evidence for a different commit, and no evidence at all. Tests run the command on them and check that it never changes the snapshot file.
