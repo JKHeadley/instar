@@ -5,7 +5,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { realSeams } from '../../../src/localVerify/orchestratorSeams.js';
 import { describe, it, expect } from 'vitest';
-import { FailureEvidence, FAILURE_EVIDENCE_BYTES } from '../../../src/localVerify/failureEvidence.js';
+import { FailureEvidence, FAILURE_EVIDENCE_BYTES, keepRawReports, RAW_REPORTS_DIR, RAW_REPORT_MAX_BYTES, RAW_REPORTS_TOTAL_BYTES } from '../../../src/localVerify/failureEvidence.js';
 import { parseVitestJson } from '../../../src/localVerify/laneReport.js';
 
 function report(message: string, collection = false) {
@@ -94,5 +94,47 @@ describe('bounded failed verification evidence', () => {
       assertionResults: [{ status: 'passed', fullName: 'passes' }],
     }] }), '/run'));
     expect(JSON.parse(evidence.serialize()).failures).toEqual([]);
+  });
+});
+
+describe('raw lane reports kept beside a red run (Studio main 1680e43f, 2026-12-05)', () => {
+  function memFs(files: Record<string, string>) {
+    const store = new Map(Object.entries(files));
+    const writes: Array<{ p: string; mode?: number; flag?: string }> = [];
+    const removed: string[] = [];
+    return {
+      store, writes, removed,
+      exists: (p: string) => store.has(p),
+      mkdirp: () => {},
+      writeFile: (p: string, data: string, o?: { mode: number; flag: 'wx' }) => {
+        if (store.has(p)) throw new Error('exists');
+        store.set(p, data); writes.push({ p, mode: o?.mode, flag: o?.flag });
+      },
+      readFile: (p: string) => store.get(p) ?? null,
+      size: (p: string) => (store.has(p) ? Buffer.byteLength(store.get(p)!) : null),
+      removeTree: async (p: string) => { removed.push(p); for (const k of [...store.keys()]) if (k.startsWith(p + '/')) store.delete(k); },
+    };
+  }
+  it('copies the reports that exist, private and write-once, and skips absent ones', async () => {
+    const fsm = memFs({ '/r/e2e.json': '{"testResults":[]}', '/r/e2e.errors.json': '[]' });
+    const out = await keepRawReports(fsm, '/run', ['/r/e2e.json', '/r/e2e.errors.json', '/r/unit.json', '/r/e2e.json']);
+    expect(out).toMatchObject({ dir: `/run/${RAW_REPORTS_DIR}`, kept: 2, skipped: [] });
+    expect(fsm.store.get(`/run/${RAW_REPORTS_DIR}/e2e.json`)).toBe('{"testResults":[]}');
+    expect(fsm.writes.every((w) => w.mode === 0o600 && w.flag === 'wx')).toBe(true);
+    expect(fsm.removed).toEqual([`/run/${RAW_REPORTS_DIR}`]);
+  });
+  it('leaves out one report over the per-file limit and stops at the total limit, naming each', async () => {
+    const big = 'x'.repeat(RAW_REPORT_MAX_BYTES + 1);
+    const part = 'y'.repeat(7 * 1024 * 1024); // under the per-file limit; three fit the total, a fourth does not
+    expect(part.length).toBeLessThan(RAW_REPORT_MAX_BYTES);
+    expect(3 * part.length).toBeLessThanOrEqual(RAW_REPORTS_TOTAL_BYTES);
+    expect(4 * part.length).toBeGreaterThan(RAW_REPORTS_TOTAL_BYTES);
+    const fsm = memFs({ '/r/big.json': big, '/r/a.json': part, '/r/b.json': part, '/r/c.json': part, '/r/d.json': part });
+    const out = await keepRawReports(fsm, '/run', ['/r/big.json', '/r/a.json', '/r/b.json', '/r/c.json', '/r/d.json']);
+    expect(out.kept).toBe(3);
+    expect(out.bytes).toBeLessThanOrEqual(RAW_REPORTS_TOTAL_BYTES);
+    expect(out.skipped).toHaveLength(2);
+    expect(out.skipped[0]).toMatch(/^big\.json: \d+ bytes, over /);
+    expect(out.skipped[1]).toMatch(/^d\.json: total would pass /);
   });
 });

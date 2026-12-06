@@ -1,8 +1,64 @@
+import path from 'node:path';
 import type { ParsedLaneReport } from './laneReport.js';
 
 /** One private diagnostic per kept failed checkout; never used to decide a verdict. */
 export const FAILURE_EVIDENCE_BYTES = 64 * 1024;
 export const FAILURE_EVIDENCE_FILE = '.local-verify-failures.json';
+
+/**
+ * A red run keeps its raw lane reports (vitest JSON and the unhandled-error files) in this folder
+ * of the kept checkout, so a reader can see what the parsed record could not. Before this, the
+ * reports folder was always deleted at the end of a run: Studio main 1680e43f (2026-12-05) failed
+ * one e2e file, its parsed record had an empty message, and nothing else was left to read.
+ */
+export const RAW_REPORTS_DIR = '.local-verify-reports';
+/** One report larger than this is not kept (named in the log). Full unit-lane JSON is a few MB. */
+export const RAW_REPORT_MAX_BYTES = 8 * 1024 * 1024;
+/** All kept reports together stay under this; at most keepFailedWorktrees runs are kept at once. */
+export const RAW_REPORTS_TOTAL_BYTES = 24 * 1024 * 1024;
+
+interface RawReportFs {
+  exists(p: string): boolean;
+  mkdirp(p: string): void;
+  writeFile(p: string, data: string, options?: { mode: number; flag: 'wx' }): void;
+  readFile(p: string): string | null;
+  size?(p: string): number | null;
+  removeTree(p: string): Promise<void>;
+}
+
+/**
+ * Copies the run's raw reports that exist into `<runDir>/.local-verify-reports/`, each under
+ * RAW_REPORT_MAX_BYTES and all under RAW_REPORTS_TOTAL_BYTES, private (0600), never following a
+ * pre-existing file. Diagnostic only: it never decides a verdict, and the caller logs a failure.
+ */
+export async function keepRawReports(
+  fs: RawReportFs, runDir: string, files: readonly string[],
+): Promise<{ dir: string; kept: number; bytes: number; skipped: string[] }> {
+  const dir = path.join(runDir, RAW_REPORTS_DIR);
+  await fs.removeTree(dir);
+  let kept = 0;
+  let bytes = 0;
+  const skipped: string[] = [];
+  const seen = new Set<string>();
+  for (const f of files) {
+    const name = path.basename(f);
+    if (seen.has(name) || !fs.exists(f)) continue;
+    seen.add(name);
+    // Size first, so an oversized report is never read into memory.
+    const known = fs.size?.(f) ?? null;
+    if (known !== null && known > RAW_REPORT_MAX_BYTES) { skipped.push(`${name}: ${known} bytes, over ${RAW_REPORT_MAX_BYTES}`); continue; }
+    const text = fs.readFile(f);
+    if (text === null) { skipped.push(`${name}: unreadable`); continue; }
+    const size = known ?? Buffer.byteLength(text);
+    if (size > RAW_REPORT_MAX_BYTES) { skipped.push(`${name}: ${size} bytes, over ${RAW_REPORT_MAX_BYTES}`); continue; }
+    if (bytes + size > RAW_REPORTS_TOTAL_BYTES) { skipped.push(`${name}: total would pass ${RAW_REPORTS_TOTAL_BYTES}`); continue; }
+    if (kept === 0) fs.mkdirp(dir);
+    fs.writeFile(path.join(dir, name), text, { mode: 0o600, flag: 'wx' });
+    kept++;
+    bytes += size;
+  }
+  return { dir, kept, bytes, skipped };
+}
 
 interface ProcessExit {
   step: string;

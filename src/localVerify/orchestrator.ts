@@ -18,7 +18,7 @@
 
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { FailureEvidence, FAILURE_EVIDENCE_FILE } from './failureEvidence.js';
+import { FailureEvidence, FAILURE_EVIDENCE_FILE, keepRawReports } from './failureEvidence.js';
 import type { UnitProcessOutput } from './unitProcessOutput.js';
 
 export interface UnitProcessTranscript {
@@ -487,6 +487,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   const ourPids = new Set<number>();
   const laneRuns: LaneRunInput[] = [];
   const tempDirs: string[] = [];
+  /** Raw lane and re-run reports written this run; a red run keeps them (bounded) beside its record. */
+  const rawReportFiles: string[] = [];
   let mergeTree = '';
   let mergeCommit = '';
   let worktreeCreated = false;
@@ -931,6 +933,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const runPart = async (key: string, fileArgs: readonly string[], afterFirst: boolean): Promise<Part> => {
         const reportPath = path.join(p.reportsDir, `${key}.json`);
         const errorsPath = path.join(p.reportsDir, `${key}.errors.json`);
+        rawReportFiles.push(reportPath, errorsPath);
         const pTmp = seams.fs.mkdtemp('lv-tmp-');
         const pTmux = seams.fs.mkdtemp('lv-tmux-');
         tempDirs.push(pTmp, pTmux);
@@ -1591,6 +1594,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         }
         const out = path.join(p.reportsDir, `${namePrefix}-rerun-${k}-${n}.json`);
         const errs = path.join(p.reportsDir, `${namePrefix}-rerun-${k}-${n}.errors.json`);
+        rawReportFiles.push(out, errs);
         // A fresh TMPDIR and TMUX_TMPDIR for each re-run (nothing from the lane run, or an earlier solo run, leaks in).
         const rTmp = seams.fs.mkdtemp('lv-tmp-');
         const rTmux = seams.fs.mkdtemp('lv-tmux-');
@@ -1928,6 +1932,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             seams.log({ event: 'failure-evidence-kept', path: evidencePath, bytes: Buffer.byteLength(evidence) });
           } catch {
             seams.log({ event: 'failure-evidence-write-failed', path: evidencePath });
+          }
+          try {
+            const raw = await keepRawReports(seams.fs, p.runDir, rawReportFiles);
+            seams.log({ event: 'raw-reports-kept', path: raw.dir, files: raw.kept, bytes: raw.bytes, ...(raw.skipped.length > 0 ? { skipped: raw.skipped } : {}) });
+          } catch (e) {
+            seams.log({ event: 'raw-reports-write-failed', detail: e instanceof Error ? e.message : String(e) });
           }
           await keepFailed(seams, p);
         } else {
