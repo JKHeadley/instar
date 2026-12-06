@@ -4,7 +4,7 @@
 **Date:** `2026-12-06`
 **Author:** `echo`
 **Second-pass reviewer:** `independent reviewer subagent (see Second-pass review)`
-**Change class:** `Change class: capability — ladder: not applicable: manually run offline report with no runtime, scheduler or write path; remove the script to roll back`
+**Change class:** `Change class: capability — ladder: not applicable: manually run offline report with no runtime, scheduler or write path. Remove the script to roll back.`
 
 ## Summary of the change
 
@@ -115,6 +115,8 @@ Tier 2 pass over the whole pull request, including the follow-up:
 - Stale artifact and release-note text. Fixed here and in the release note.
 - The time check accepted one or two fraction digits. Tightened to exactly three, with two new refusal cases.
 - Confirmed by hand that all five fixtures give the expected verdicts; the tests cover the spec's Verification section; the plain-language companion is accurate and does not change the approved design; the change class is still right.
+
+Change-class punctuation repair (Stewardship a114bcdc, 2026-12-06): the merge runner's parser split the old ladder reason at its semicolon into a second, invalid route. The reason now ends in a full stop. A fresh independent reviewer (Claude, read-only) concurred: with both this branch's and current main's scripts/lib/change-class.mjs, the new line parses as exactly one not-applicable route and the old line is refused. Nothing else changed.
 
 Earlier Tier 1 pass (repair commit 0b64f0c4), same kind of reviewer: concurred after the change class was corrected to capability and the artifact stated that the file ships in the package; it raised the missing fixture tests and the loose time argument, both closed above.
 
