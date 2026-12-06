@@ -1,0 +1,81 @@
+{
+  "ts": "2026-12-06T11:11:13.663Z",
+  "slug": "ask-links-escalation",
+  "headCommit": "41c950a6bf9fe4f43658fe3f6caac273b8790347",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 12,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/data/feature-ladders.json"
+    ],
+    "addedLines": 12,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow repair to an off-by-default advisory trial: register its switch as a supported default-off with a dark-gate classification and its own maturation ladder entry, plus the earlier shutdown-cleanup and docs repair. Fully reversible by revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T11-10-00-310Z-ask-links-escalation-d49507f7.json",
+      "hash": "64d1bea1b8efd838fec8a5e268e742a884090c94",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/ask-links-escalation.md",
+      "hash": "d0e19636d5d117b1dd4ef3cf00c644649f55f0e5",
+      "stagedHash": "d0e19636d5d117b1dd4ef3cf00c644649f55f0e5"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1481
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "987d9843761cf24296df1e95f8085760de67280e",
+        "stagedBlob": "f6fd8b5df10d0a942bf6c2891a6c97974c94309e"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "51a3be53f9b98cc837c552705dea529e55481b60",
+        "stagedBlob": "4ffa0a37ff6f5d0b8aac04327f438a2f78e96469"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "36fd6f841cf0fc26cf30bbab8c931843c85a9461",
+        "stagedBlob": "5b00b421d024e97293955fdb50e4d35f96432abd"
+      }
+    ]
+  }
+}
