@@ -82,18 +82,28 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       const sha = out?.trim() ?? '';
       return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
     },
-    async commitInfo(sha: string): Promise<{ subject: string; parents: string[]; files: Array<{ filename: string; patch?: string | null }> | null } | null> {
+    async commitInfo(sha) {
       if (!/^[0-9a-f]{40}$/.test(sha)) return null;
-      const out = await gh(['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], files: [(.files // [])[] | {filename, patch}]}']);
+      const out = await gh(['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], tree: .commit.tree.sha, files: [(.files // [])[] | {filename, patch}]}']);
       if (!out) return null;
       try {
-        const o = JSON.parse(out) as { subject?: unknown; parents?: unknown; files?: unknown };
+        const o = JSON.parse(out) as { subject?: unknown; parents?: unknown; tree?: unknown; files?: unknown };
         if (typeof o.subject !== 'string' || !Array.isArray(o.parents) || !o.parents.every((x) => typeof x === 'string')) return null;
         const files = Array.isArray(o.files) && o.files.every((x) => !!x && typeof (x as { filename?: unknown }).filename === 'string')
           ? (o.files as Array<{ filename: string; patch?: unknown }>).map((x) => ({ filename: x.filename, patch: typeof x.patch === 'string' ? x.patch : null }))
           : null;
-        return { subject: o.subject, parents: o.parents as string[], files };
+        return { subject: o.subject, parents: o.parents as string[], tree: typeof o.tree === 'string' ? o.tree : undefined, files };
       } catch { return null; } // @silent-fallback-ok: unreadable ⇒ verify as usual
+    },
+    async mergedPr(pr, sha, headSha) {
+      if (!Number.isSafeInteger(pr) || pr < 1) return false;
+      const out = await gh(['api', `repos/${opts.repo}/pulls/${pr}`, '--jq',
+        '{merged, merge: .merge_commit_sha, head: .head.sha, base: .base.ref}']);
+      if (!out) return false;
+      try {
+        const result = JSON.parse(out) as { merged?: unknown; merge?: unknown; head?: unknown; base?: unknown };
+        return result.merged === true && result.merge === sha && result.head === headSha && result.base === 'main';
+      } catch { return false; } // @silent-fallback-ok: an unreadable landing earns no verification credit
     },
     async isPrOpen(pr: number): Promise<boolean | null> {
       const out = await gh(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'state']);

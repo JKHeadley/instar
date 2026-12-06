@@ -51,6 +51,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { exitSeenPath, MERGE_HANDOFF_RESTART_HOLD_MS, mergeHoldPath, peerEntryHoldBound, peerHoldPath, plannedRestartBypassesHolds, readPlannedRestartVerifyState, VERIFY_RESTART_HOLD_MS } from '../core/PlannedRestartVerifyGuard.js';
 import { carrierScale, isValidDeadlineScale, PEER_IMPORT_GRACE_MS, peerAttemptHoldUntil, sameEffectiveLimits, scaledPeerLimits } from './peerDeadlineScale.js';
+import { LANES } from './inventory.js';
 import { executionKey, recordKey, validateRecord, isValidPr, isValidSha, MAIN_VERIFY_PR, type FlakyRetry, type LocalVerifyRecord } from './record.js';
 import { PreflightReplayStore, replayKey, type PreflightReplay } from './preflightReplay.js';
 import { FailedFileDiagnosisCoordinator } from './FailedFileDiagnosisCoordinator.js';
@@ -381,6 +382,7 @@ export interface LocalVerifyServiceSeams {
   clearSignal?(key: string, resolution: string): void;
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string): Promise<CommitInfo | null>;
+  mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
   firstPartHistory?(green: string, red: string): Promise<Array<{ head: string; message: string }> | null>;
   now?(): number;
   setTimer?(fn: () => void, ms: number): void;
@@ -1783,9 +1785,14 @@ export class LocalVerifyService {
         const covered = new Set<string>(trusted);
         for (const pend of this.queue) if (pend.kind === 'main') covered.add(pend.headSha); // pending, or running on a peer
         if (this.inFlight?.entry.kind === 'main' && !this.inFlight.cancelled) covered.add(this.inFlight.entry.headSha);
-        const work = this.seams.commitInfo(sha).catch(() => null).then((info) => {
+        const work = this.seams.commitInfo(sha).catch(() => null).then(async (info) => {
+          if (this.mainObs.head !== sha || this.stopped) return;
           const parent = releaseCollapsesInto(info, covered);
-          if (parent === null) { this.enqueueMain(sha, 'head-changed'); return; }
+          if (parent === null) {
+            if (await this.maybeCreditEqualTreeMain(sha, info)) return;
+            if (this.mainObs.head === sha && !this.stopped) this.enqueueMain(sha, 'head-changed');
+            return;
+          }
           this.releaseAlias.set(sha, parent);
           if (this.releaseAlias.size > 50) this.releaseAlias.delete(this.releaseAlias.keys().next().value as string);
           if (parent === this.health.snapshot().lastGreenHead && this.mainObs.head === sha) { this.health.clearUnverifiedAge(); this.mainObs.oldestUnverifiedAt = null; }
@@ -1795,6 +1802,43 @@ export class LocalVerifyService {
         this.pendingMainWork.push(work);
       }
     }
+  }
+
+  private async maybeCreditEqualTreeMain(sha: string, info: CommitInfo | null): Promise<boolean> {
+    if (this.cfg.peerOnly || !this.health.isHealthy() || !info || !this.seams.mergedPr || !this.seams.baseHead
+      || info.parents.length !== 2 || !isValidSha(info.tree)) return false;
+    const match = /^Merge pull request #(\d+) from /.exec(info.subject);
+    const pr = Number(match?.[1]);
+    const [baseSha, headSha] = info.parents;
+    if (!isValidPr(pr) || !isValidSha(baseSha) || !isValidSha(headSha)) return false;
+
+    const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
+    if (!signed?.verdict.qualifies) return false;
+    const { record } = signed;
+    const gates = record.lanes.filter((lane) => lane.gating);
+    const requiredGates = LANES.filter((lane) => lane.gating);
+    if (record.outcome !== 'success' || record.mergeTree !== info.tree
+      || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
+      || record.nodeVersion !== this.cfg.nodeVersion || record.borrowed
+      || gates.length !== requiredGates.length
+      || !requiredGates.every(({ name }) => gates.some((lane) => lane.name === name))
+      || gates.some((lane) => lane.files <= 0 || lane.passed <= 0 || lane.failed !== 0)) return false;
+
+    if (!await this.seams.mergedPr(pr, sha, headSha).catch(() => false)) return false;
+    const current = await this.seams.baseHead('main').catch(() => null);
+    if (this.stopped || this.mainObs.head !== sha || !this.leaseState().holds || !this.health.isHealthy()) return false;
+    if (current !== sha) {
+      // Invalidate the pending observation. The next protected read owns dispatch.
+      this.mainObs.handled = null;
+      this.noteMainHead(current);
+      return false;
+    }
+
+    // The independent local-verification clock is deliberately not cleared by a peer proof.
+    await this.health.onVerify(sha, 'success', undefined, { oldestUnverifiedAt: null });
+    if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
+    this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree, attemptId: signed.verdict.proof.attemptId });
+    return true;
   }
 
   private noteMainHeadVerified(sha: string): void {
