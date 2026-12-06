@@ -1,0 +1,299 @@
+{
+  "ts": "2026-12-06T00:47:17.866Z",
+  "slug": "orders-come-back-p1",
+  "headCommit": "d3e63f8004d93f380eb95fc7ce28ab38b3dea835",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 23,
+  "loc": 2453,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/config/ConfigDefaults.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/MultiMachineCoordinator.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/data/awareness/orders-come-back.md",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/CommitmentTracker.ts",
+      "src/orders/FollowThroughPass.ts",
+      "src/orders/FollowThroughTicker.ts",
+      "src/orders/OrderService.ts",
+      "src/orders/OrderStore.ts",
+      "src/orders/SentLedger.ts",
+      "src/orders/orderBridge.ts",
+      "src/orders/orderModel.ts",
+      "src/orders/orderWiring.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/orderRoutes.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 2451,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The order pass is registered as order-follow-through-pass in src/testing/selfActionRegistry.ts. The ratchet drives its model under sustained send failure and fails if the per-key cap (SENT_MAX_ATTEMPTS = 3, counted in a ledger written before each send and reloaded on restart) or the one start per assignee conversation per day is removed."
+    },
+    "component": "FollowThroughPass"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 2: about 4,500 lines across 33 files, a new mesh verb, a new server timer that starts stopped sessions, and a config default added on update; driven by a converged and approved spec.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T00-42-04-190Z-orders-come-back-p1-16f2fb2a.json",
+      "hash": "84a615e8cbe9ee93580cea541e24eaa9f07c022e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/orders-come-back-p1.md",
+      "hash": "4379b9fd96ac34a5efea1f994851c012f2d96658",
+      "stagedHash": "4379b9fd96ac34a5efea1f994851c012f2d96658"
+    },
+    "spec": {
+      "path": "docs/specs/orders-come-back.md",
+      "hash": "064f4b3f1a4b8335e97b91f6ba07fc1a89a8e1ac",
+      "stagedHash": "064f4b3f1a4b8335e97b91f6ba07fc1a89a8e1ac",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/orders-come-back-convergence.md",
+        "stagedHash": "41f45a73b64d3821d150d72d680f5216edffa46c"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 713
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1177
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 696
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 454
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 296
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1144
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1052
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1535
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 520
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 126
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 7689
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 48,
+        "deleted": 1,
+        "baseBlob": "d49ff4b26a2c1e63a3d885c8a8274eee542fc3b2",
+        "stagedBlob": "19d9e4ee683572a8b6626938d13ac070e18e50ae"
+      },
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "987d9843761cf24296df1e95f8085760de67280e",
+        "stagedBlob": "2195d30fab96e761c46a06897f24569237d40a41"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "e09282047f6f93bdf28651285adfbee64bc123c7",
+        "stagedBlob": "1cd17282ba50f354a142f9a831d24d440fd606ff"
+      },
+      {
+        "path": "src/core/MultiMachineCoordinator.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "64c86c1a8c904402d01a926c81f8f2b803919248",
+        "stagedBlob": "f4628887fe405f50acd63424859350e4b00cfc6a"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 31,
+        "deleted": 0,
+        "baseBlob": "a0dece62f24e04efd312328b396fcb279b5891bc",
+        "stagedBlob": "49005bc34720ece405802bb5fba6953ede2e2816"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "f62cf229b6047b66cdbf832f4dd31cfe7c24af04",
+        "stagedBlob": "71b991ffb466ce111f67bd368f5bba54f0765273"
+      },
+      {
+        "path": "src/data/awareness/orders-come-back.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "73ce46d6a73996d036e64a7975dbd031fbf93d8b"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 35,
+        "deleted": 0,
+        "baseBlob": "3a20913670d241190e1cf9d37486d61c68bb622a",
+        "stagedBlob": "aefaec68ebc87939b948c623fe993cba9549036f"
+      },
+      {
+        "path": "src/monitoring/CommitmentTracker.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "20e2773d61a3dad2c9b85c0ac8bc29f064c004e4",
+        "stagedBlob": "b7bb18c2614ddafed3701c932af42cf9cdeae6d6"
+      },
+      {
+        "path": "src/orders/FollowThroughPass.ts",
+        "added": 321,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a6de95c1a10032c7c99abbaa40a4eb94caeae4ba"
+      },
+      {
+        "path": "src/orders/FollowThroughTicker.ts",
+        "added": 126,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3b287ab6401556e09a3bf2f92072599efa6d5997"
+      },
+      {
+        "path": "src/orders/OrderService.ts",
+        "added": 326,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a928b05d96d09494e804fc34bdfa48cc9dc614de"
+      },
+      {
+        "path": "src/orders/OrderStore.ts",
+        "added": 135,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d9d02e989c4bbca58ec73b5bdf558788fdf6ed7f"
+      },
+      {
+        "path": "src/orders/SentLedger.ts",
+        "added": 121,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c9f03dd7ab4543fd9bf9de8d2c231d16f8d71985"
+      },
+      {
+        "path": "src/orders/orderBridge.ts",
+        "added": 100,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b63dea4d0b3f028f5dec426fb66ddcd696fa7bdf"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 438,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8e9343185f123399ba5e3447a51699bea72b917d"
+      },
+      {
+        "path": "src/orders/orderWiring.ts",
+        "added": 231,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ee768e17aeccbfe5aaece82ab00d3f1d7e2ebd93"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5fe3e29f3cb46c2583b8c616f53e1aaef378acc7",
+        "stagedBlob": "2ca2430f0a8807fd55ce6a2eab3d9b877b0fb26d"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "2592cd0fe08472226aef89dd4419a702c484c4d1",
+        "stagedBlob": "03183309398a94b1f31da169c9b37f01640596b6"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "08c242fbe212be4a50d73f4e701660b13b1b20dd",
+        "stagedBlob": "70a45d4114ec100dde57c43eeadc916956fd0bab"
+      },
+      {
+        "path": "src/server/orderRoutes.ts",
+        "added": 167,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6beaa60af6836e19da5fbf4c485b01c276d1aef5"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 215,
+        "deleted": 1,
+        "baseBlob": "15d0ca4813e2c6cb252e8ff168da6258b494bb83",
+        "stagedBlob": "ff40d1e5fa705e26b55d8a5670aab59e48cd5b08"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 58,
+        "deleted": 0,
+        "baseBlob": "8f59f71b4a8bc510ffba4df20d33b1bab623c40b",
+        "stagedBlob": "f17650f8a305813f60c495a1c75d8116d2c65248"
+      }
+    ]
+  }
+}
