@@ -1,6 +1,8 @@
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
+import { mountIntentAlignmentRoutes } from './intentAlignmentRoutes.js';
+import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
@@ -3490,6 +3492,8 @@ export function createRoutes(ctx: RouteContext): Router {
   mountNotificationRoutes(router, ctx, headers => lifelineIngressGuard.evaluate(headers as import('node:http').IncomingHttpHeaders, 'telegram-forward').verified);
   mountDiskStewardRoutes(router, () => ctx.diskSteward?.() ?? null);
   mountOwnedRepoRoutes(router, () => ctx.ownedRepos?.() ?? null);
+  // docs/specs/user-intent-alignment.md: read-only request ledger routes (503 while the feature is off).
+  mountIntentAlignmentRoutes(router, getIntentAlignmentRuntime);
   mountOwnerRecordRoutes(router, () => ctx.ownerRecord?.() ?? null);
   // ── Work Board, phase 1 (docs/specs/work-board-asks.md §4/§7) ──
   const workBoardOwnerKey = (): string | null => {
@@ -3547,6 +3551,7 @@ export function createRoutes(ctx: RouteContext): Router {
     brokenAttachments: (v) => ctx.workBoard?.()?.brokenAttachments(v) ?? [],
     when: (iso) => ctx.workBoard?.()?.when(iso) ?? iso,
     afterPolicy: async (data, ids) => { await ctx.workBoard?.()?.notePolicyChange(data, ids); },
+    boundSuperseded: async () => { await ctx.trustAccountPath?.notifyOwner?.('Agent cards ask again: the setting was changed from the dashboard, so your earlier approval no longer starts cards by itself.'); },
     holdsLease: () => ctx.workBoard?.()?.holdsLease() ?? true,
     saveSettings: (patch) => ctx.workBoard?.()?.saveSettingsPatch(patch) ?? false,
     log: (event, detail) => console.log(`[work-board] ${event} ${JSON.stringify(detail)}`),
@@ -3560,7 +3565,12 @@ export function createRoutes(ctx: RouteContext): Router {
     // agent-work-cards-default §5: "Approve and widen" raises the board-policy request with the record it rests on.
     proposeBoardPolicy: async (record) => {
       if (!ctx.trustAccountPath) return { status: 'not-raised', message: 'request not raised: the trust path is not available on this machine' };
-      const r = await ctx.trustAccountPath.propose({ kind: 'board-policy', policy: 'outward-only' } as never);
+      // bound-board-policy-approval row 3: widening is proposed only as the exact list of cards it would start.
+      const port = ctx.trustAccountPath.boundPolicy;
+      if (!port) return { status: 'not-raised', message: 'request not raised: the work board approval is not available on this machine' };
+      const built = port.build({ countWhenAsked: record.waiting, record: { approvedUnchanged: record.approvedUnchanged, changed: record.changed, declined: record.declined }, ttlMinutes: 120 });
+      if (!built.ok) return { status: 'not-raised', message: built.message };
+      const r = await ctx.trustAccountPath.propose(built.change as never);
       const { code: _code, ...rest } = r as typeof r & { code?: string };
       const note = `Your own requests already start at once. You have approved ${record.approvedUnchanged} other internal cards unchanged, changed ${record.changed} and declined ${record.declined} so far; ${record.waiting} are waiting now.`;
       return { ...rest, message: (rest as { message?: string }).message ?? note };
@@ -7161,10 +7171,9 @@ export function createRoutes(ctx: RouteContext): Router {
       // before pairing; the agent's own rule is the protection).
       approverMark: 1,
       degradations: degradations.length,
-      ...(llmReliability ? { llmReliability } : {}),
-      ...(degradations.length > 0 && {
-        degradationSummary: degradations.map(e => DegradationReporter.narrativeFor(e)),
-      }),
+      // SEC-130: llmReliability and degradationSummary are authed-only (below). Their text is built
+      // from runtime values (local paths, account ids, session names, merge-conflict summaries), and
+      // /health is public. The status and the degradation COUNT stay public.
       // Stop-gate route contract (P0.7). Always present, unauthenticated:
       // hook-lib reads this on startup before sending the auth token.
       gateRouteVersion: GATE_ROUTE_VERSION,
@@ -7177,6 +7186,8 @@ export function createRoutes(ctx: RouteContext): Router {
     // (`bearerMatches`): byte-identical to the inline check it replaced.
     const isAuthed = bearerMatches(req, ctx.config.authToken);
     if (isAuthed) {
+      if (llmReliability) base.llmReliability = llmReliability;
+      if (degradations.length > 0) base.degradationSummary = degradations.map(e => DegradationReporter.narrativeFor(e));
       if (ctx.config.authToken && ctx.requestStartSnapshot && req.query?.requestStarts === '1') {
         base.requestStarts = ctx.requestStartSnapshot();
       }
@@ -40296,6 +40307,49 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (err instanceof TrustRaiseRefusedError) return res.status(403).json(err.refusal);
       throw err;
     }
+  });
+
+  // ── bound board-policy approval (docs/specs/bound-board-policy-approval.md row 2) ──
+  // The sender chooses only the owner's quoted reply and the window; the server builds the exact list, the card's
+  // words and the change from the live board. A caller can never supply the list or the words, so this kind is
+  // not in the generic change parser.
+  router.post('/trust/board-policy-bound', async (req, res) => {
+    const port = ctx.trustAccountPath?.boundPolicy;
+    if (!ctx.trustAccountPath || !port) return res.status(503).json({ error: 'bound-policy-unavailable', message: 'The work board approval is not available on this machine.' });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    // Spec row 2: the owner's quoted words are read by the server from the logged message, never taken from the caller.
+    // The caller names the message (Telegram topic and message id); only the owner's own, non-forwarded words qualify.
+    const ref = b.ownerQuote as { topicId?: unknown; messageId?: unknown } | undefined;
+    let quote: { text: string; when: string } | undefined;
+    if (ref !== undefined) {
+      const topicId = ref && typeof ref.topicId === 'number' && Number.isSafeInteger(ref.topicId) ? ref.topicId : null;
+      const messageId = ref && typeof ref.messageId === 'number' && Number.isSafeInteger(ref.messageId) && ref.messageId > 0 ? ref.messageId : null;
+      if (topicId === null || messageId === null) return res.status(400).json({ error: 'invalid-quote', message: 'ownerQuote names the owner\'s message: {"topicId": N, "messageId": M}.' });
+      const tg = ctx.telegram as unknown as { findTopicMessage?: (t: number, m: number, notBeforeMs: number) => { entry: { text?: unknown; fromUser?: boolean; teamPhone?: boolean; forwarded?: boolean; telegramUserId?: number; via?: string; timestamp?: string; rowOrigin?: unknown } | null; unreadable?: boolean; budgetExceeded?: boolean }; getOwnerUserId?: () => number | null } | undefined;
+      const found = tg?.findTopicMessage?.(topicId, messageId, Date.now() - 90 * 86_400_000);
+      const e = found?.entry ?? null;
+      const owner = tg?.getOwnerUserId?.() ?? null;
+      const text = typeof e?.text === 'string' ? e.text.trim() : '';
+      if (!e || !e.fromUser || e.teamPhone || e.rowOrigin || e.via === 'mobile-device' || e.forwarded !== false || owner === null || e.telegramUserId !== owner || !text || text.length > 200 || /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/.test(text)) {
+        return res.status(409).json({ error: 'quote-not-verified', message: 'That message could not be read as the owner\'s own words (at most 200 characters), so it cannot be quoted. Send without ownerQuote, or name the owner\'s exact message.' });
+      }
+      const when = e.timestamp ? new Date(e.timestamp).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) : '';
+      if (!when || when === 'Invalid Date') return res.status(409).json({ error: 'quote-not-verified', message: 'The message has no readable date, so it cannot be quoted.' });
+      quote = { text, when };
+    }
+    const n = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1_000_000 ? v : 0);
+    const rec = (b.record ?? {}) as Record<string, unknown>;
+    const built = port.build({
+      ...(quote ? { ownerQuote: quote } : {}),
+      countWhenAsked: n(b.countWhenAsked), record: { approvedUnchanged: n(rec.approvedUnchanged), changed: n(rec.changed), declined: n(rec.declined) },
+      ttlMinutes: n(b.ttlMinutes) || 120,
+    });
+    if (!built.ok) return res.status(409).json({ error: built.reason, message: built.message });
+    if (b.dryRun === true) return res.json({ preview: true, count: built.change.count, paused: built.change.pausedIds.length, cardText: built.change.cardText });
+    const r = await ctx.trustAccountPath.propose(built.change);
+    const { code: _code, ...body } = r as typeof r & { code?: string };
+    const status = r.status === 'sent' ? 202 : r.status === 'too-many-open' ? 429 : r.status === 'not-recorded' ? 503 : 409;
+    res.status(status).json({ ...body, count: built.change.count });
   });
 
   // ── Trust journey: the account path (docs/specs/trust-journey.md decision 5) ──

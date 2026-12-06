@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-12-03T14:37:46.025Z",
+  "slug": "bound-board-policy-approval",
+  "carriers": {
+    "CMT-2658": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "One Decision Card owns follow-ups A-G of CMT-2278 (docs/specs/bound-board-policy-approval-followups.md): A majority dispatch fence (lift: Identity finds a path where two writers start an unshown card under the version-one fold rule); B general serving gate and downgrade floor (lift: an incompatible peer is shown able to act on the bound record); C chunked manifest (lift: a real cohort exceeds the "
+    }
+  }
+}
