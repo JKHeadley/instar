@@ -10534,6 +10534,14 @@ setTimeout(() => process.exit(0), 2000);
       result.upgraded.push('CLAUDE.md: added Memory privacy recovery');
     }
 
+    // Registry First: the person's requests are a question with a place to look (user-intent-alignment §14).
+    if (!content.includes('| What has my person asked for?') && content.includes('| What jobs do I have?')) {
+      const row = `| What has my person asked for? / is it really done? | \`GET /intent/requests\` (open ones: \`?open=1\`); NEVER from memory |`;
+      content = content.replace(/^(\| What jobs do I have\?.*)$/m, `${row}\n$1`);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added the request ledger to Registry First');
+    }
+
     // Registry First: metered spend is a question with a place to look (gemini-payg §10).
     if (!content.includes('| How much have we spent on Gemini') && content.includes('| What jobs do I have?')) {
       const row = `| How much have we spent on Gemini / metered models? | \`GET /routing-spend/caps\` (answer in dollars from it; on any machine it reads the spending machine's figures). NEVER from memory |`;
@@ -19743,6 +19751,16 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       let added = false;
       for (const [k, v] of Object.entries(defaults)) { if (cos[k] === undefined) { cos[k] = v; added = true; } }
       if (added) { config.chiefOfStaff = cos; patched = true; result.upgraded.push('config.json: Chief of Staff defaults added (owner-tunable; enabled follows the dev-agent gate)'); }
+    }
+
+    // User Intent Alignment (docs/specs/user-intent-alignment.md §14): the owner-tunable defaults, added only when
+    // missing. `enabled` is deliberately NOT written: omitted follows the dev-agent gate.
+    {
+      const ua = (config.userIntentAlignment && typeof config.userIntentAlignment === 'object' && !Array.isArray(config.userIntentAlignment)) ? config.userIntentAlignment as Record<string, unknown> : {};
+      const defaults: Record<string, unknown> = {}; // every knob has a code default; the block marks the feature as known
+      let added = config.userIntentAlignment === undefined;
+      for (const [k, v] of Object.entries(defaults)) { if (ua[k] === undefined) { ua[k] = v; added = true; } }
+      if (added) { config.userIntentAlignment = ua; patched = true; result.upgraded.push('config.json: User Intent Alignment block added (enabled follows the dev-agent gate)'); }
     }
 
     // Work Board (docs/specs/work-board-asks.md, Migration and rollout): the owner-tunable defaults,
