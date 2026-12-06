@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-03T03:42:34.244Z",
+  "slug": "collector-drop-detection",
+  "headCommit": "cce376d2fe5438f4fc6bd34007a26d86ff344e10",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 162,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/collect-metrics.py",
+      "scripts/tests/test_collect_metrics_changes.py"
+    ],
+    "addedLines": 130,
+    "deletedLines": 32
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "maintainer-only telemetry script + tests; signal only; revert fully undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T03-40-11-738Z-collector-drop-detection-efb833b4.json",
+      "hash": "cf0b3a5207afa87968a7609192c9bdbd7ab9b6d2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/collector-drop-detection.md",
+      "hash": "b73d2d03adf03d57dd20bfa251378bb64f04c659",
+      "stagedHash": "b73d2d03adf03d57dd20bfa251378bb64f04c659"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 204
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 284
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 143
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 112
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 215
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 324
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 281
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 108
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 101
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "scripts/collect-metrics.py",
+        "added": 73,
+        "deleted": 30,
+        "baseBlob": "aa16357fef87ae4fb2713413b763551b5eefe6d3",
+        "stagedBlob": "d8698f077d94a3a1d8718c1a63db6abe7471a7cb"
+      },
+      {
+        "path": "scripts/tests/test_collect_metrics_changes.py",
+        "added": 57,
+        "deleted": 2,
+        "baseBlob": "70a36510ee3ab2531ff62748d2417baa070c690d",
+        "stagedBlob": "50c14eb5b2dd4216c6d44f47ae78da06885ebcb6"
+      }
+    ]
+  }
+}

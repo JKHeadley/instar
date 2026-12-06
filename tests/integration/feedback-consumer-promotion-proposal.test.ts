@@ -125,6 +125,9 @@ describe('consumer promotion proposal — owner, consumer configured live', () =
     expect(drain().promotion.isLive()).toBe(true);
     const live = (await request(app).get(ROUTE).set(H)).body;
     expect(live).toMatchObject({ state: 'already-live', localAction: false, promotionRecord: { present: true, revoked: false, approvedBatchBound: 2 } });
+    // The drain status must agree: an unrevoked record carries no revokedAt (undefined), so revoked is false (2026-11-28).
+    const liveStatus = (await request(app).get('/feedback-factory/drain/status').set(H)).body;
+    expect(liveStatus.consumerPromotion).toMatchObject({ live: true, approvedBatchBound: 2, revoked: false });
     const replay = await request(app).post('/feedback-factory/consumer/promote').set(HX)
       .send({ pin: PIN, approvedBatchBound: fresh.approvedBatchBound, evidenceHash: fresh.proposalSetHash, operatorDecisionId: 'replay' });
     expect(replay.status).toBe(409);
@@ -143,6 +146,8 @@ describe('consumer promotion proposal — owner, consumer configured live', () =
     expect(again.items.map((i: { workId: string }) => i.workId)).toEqual(approvedBefore.approvedWorkIds);
     expect(again.proposalSetHash).not.toBe(approvedBefore.evidenceHash);
     expect(again).toMatchObject({ state: 'pending', localAction: true, promotionRecord: { present: true, revoked: true, approvedBatchBound: 2 } });
+    const revokedStatus = (await request(app).get('/feedback-factory/drain/status').set(H)).body;
+    expect(revokedStatus.consumerPromotion).toMatchObject({ live: false, revoked: true });
   });
 
   it('a legacy record from the old syntax-only route needs re-approval and is not live', async () => {
