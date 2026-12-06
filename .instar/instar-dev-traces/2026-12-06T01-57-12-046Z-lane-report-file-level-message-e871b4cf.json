@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "lane-report-file-level-message",
+  "sessionId": "13482d16-4ae2-4bf9-a33e-0c5b3503eada",
+  "timestamp": "2026-12-06T01:57:12.046Z",
+  "artifactPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "artifactSha256": "2706a44a4185778c9a072a590f28ef7c590a5bde9f665789790b738510cdb8c5",
+  "coveredFiles": [
+    "upgrades/next/lane-report-file-level-message.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Release-note fragment only, so the PR 4328 fix ships; no code change.",
+  "eli16Path": "upgrades/eli16/lane-report-file-level-message.md",
+  "sideEffectsPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}

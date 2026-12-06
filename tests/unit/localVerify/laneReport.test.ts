@@ -55,6 +55,32 @@ describe('parseVitestJson', () => {
     expect(r.files.get('tests/unit/a.test.ts')).toMatchObject({ failed: 1, message: 'Cannot find module' });
     expect(r.files.get('tests/unit/a.test.ts')).toMatchObject({ assertionFailures: 0, nonAssertionFailure: true });
   });
+  it('a file-level failure with no reporter message still records why it is red (Studio main 1680e43f, 2026-12-05)', () => {
+    const r = parseVitestJson(report([file('tests/e2e/job-launch-lifecycle.test.ts', ['passed', 'passed', 'skipped'], 'failed')]), ROOT);
+    const c = r.files.get('tests/e2e/job-launch-lifecycle.test.ts')!;
+    expect(c).toMatchObject({ failed: 1, assertionFailures: 0, nonAssertionFailure: true });
+    expect(c.message).toBe('file-level failure (status failed, no message from the reporter): 2 passed, 1 skipped');
+  });
+  it('a file-level failure with no reporter message and no test results is still never empty', () => {
+    const r = parseVitestJson(report([file('tests/unit/a.test.ts', [], 'failed')]), ROOT);
+    expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('file-level failure (status failed, no message from the reporter): no test results');
+  });
+  it("the reporter's own file message beats the fallback", () => {
+    const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed', 'beforeAll hook timed out')]), ROOT);
+    expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('beforeAll hook timed out');
+  });
+  it('a later entry for the same file with a real failure message wins over an earlier silent red entry', () => {
+    const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'failed'), file('tests/unit/a.test.ts', ['failed'])]), ROOT);
+    expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('t0: boom');
+  });
+  it('names an unusual file status as given', () => {
+    const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'interrupted' as never)]), ROOT);
+    expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('file-level failure (status interrupted, no message from the reporter): 1 passed');
+  });
+  it('a passing file keeps an empty message (the fallback is for red files only)', () => {
+    const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'], 'passed')]), ROOT);
+    expect(r.files.get('tests/unit/a.test.ts')!.message).toBe('');
+  });
   it('a file-level failure with failed assertions is not double counted', () => {
     const r = parseVitestJson(report([file('tests/unit/a.test.ts', ['failed'])]), ROOT);
     expect(r.files.get('tests/unit/a.test.ts')!.failed).toBe(1);
