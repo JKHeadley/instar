@@ -15,6 +15,7 @@ export const notificationCategories = [
   ['pairing-outcome', 'Phone pairing results'],
   ['memory-limited-start', 'Limited session access'],
   ['owner-decision', 'Decisions only you can make'],
+  ['owner-secret', 'Private messages that carry your credentials'],
   ['promise-notice', 'Promises made to you'],
   // Project Momentum S11 (docs/specs/project-momentum-s11-purpose-review.md §10): the daily review's summary. Feed by
   // default; pushed only after the owner turns the category on with proof. Held-decision cards do not use it.
@@ -31,7 +32,7 @@ export const CONVERSATION_CATEGORIES = new Set<NotificationCategoryId>([
  * the conversation categories plus `pairing-outcome` (docs/specs/mobile-pairing-outcome-notice.md
  * §3.4), which answers the operator's own request in its topic and has its own delivery rule.
  */
-export const PROTECTED_DELIVERY_CATEGORIES = new Set<NotificationCategoryId>([...CONVERSATION_CATEGORIES, 'pairing-outcome', 'owner-decision', 'promise-notice', 'memory-limited-start']);
+export const PROTECTED_DELIVERY_CATEGORIES = new Set<NotificationCategoryId>([...CONVERSATION_CATEGORIES, 'pairing-outcome', 'owner-decision', 'owner-secret', 'promise-notice', 'memory-limited-start']);
 export const SIGNIFICANT_TABLE: Readonly<Partial<Record<NotificationCategoryId, readonly SignificantClass[]>>> = {
   // These classes require trusted wiring; arbitrary HTTP metadata cannot grant them.
   'attention-item': ['security-incident', 'data-loss', 'agent-cannot-operate'],
