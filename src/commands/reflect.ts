@@ -19,6 +19,7 @@ import { PatternAnalyzer } from '../core/PatternAnalyzer.js';
 import { ReflectionConsolidator } from '../core/ReflectionConsolidator.js';
 import type { IntelligenceProvider } from '../core/types.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
+import { CLAUDE_CODE_FRAMEWORK, PI_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import type { DetectedPattern, PatternReport } from '../core/PatternAnalyzer.js';
 import { createRequire } from 'node:module';
 
@@ -378,7 +379,13 @@ interface ReflectRunOptions {
  */
 function resolveIntelligence(
   claudePath?: string,
-  sessions?: { framework?: IntelligenceFramework; frameworkBinaryPaths?: Partial<Record<IntelligenceFramework, string>> },
+  sessions?: {
+    framework?: IntelligenceFramework;
+    frameworkBinaryPaths?: Partial<Record<IntelligenceFramework, string>>;
+    frameworkDefaultModels?: Partial<Record<IntelligenceFramework, string>>;
+  },
+  enabledFrameworks?: ReadonlyArray<string>,
+  agentFramework?: IntelligenceFramework,
 ): IntelligenceProvider | null {
   // Lazy require — keeps the unit-test surface focused.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -387,43 +394,45 @@ function resolveIntelligence(
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { resolveFrameworkBinaryPath } = require('../core/frameworkSessionLaunch.js');
   const framework = frameworkFromEnv() ?? sessions?.framework ?? 'claude-code';
-  const fencedBinary = resolveFrameworkBinaryPath({
-    framework,
+  // The framework asked first is built exactly as before, on its fenced binary.
+  // When it builds nothing (Antigravity by its terms, Grok by its pool, a missing
+  // binary) or is a forbidden Claude, the server's own fallback candidates serve,
+  // each built the way the server builds it (fallbackBinaryPath). The agent's OWN
+  // engine decides widening, never INSTAR_FRAMEWORK.
+  //
+  // Subscription-path note (june15-headless-spawn-reroute, Class 8): a Claude build
+  // here stays UNROUTED deliberately. `instar reflect` is a standalone CLI process:
+  // no server boot, no adapter registration, no interactive pool to route into.
+  // Every build goes THROUGH the factory (forkbomb-prevention-simple §P1), so it
+  // inherits the host-wide spawn cap and the circuit breaker. ROUND-22 still holds:
+  // Claude is only ever built on the fenced Claude binary, never another engine's path.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { resolveCliInternalProvider, internalFallbackNote, fallbackBinaryPath } = require('../core/internalCommandProvider.js');
+  const fenced = (fw: IntelligenceFramework): string | undefined => resolveFrameworkBinaryPath({
+    framework: fw,
     frameworkBinaryPaths: sessions?.frameworkBinaryPaths,
     claudePath,
+    // The engine claudePath was built from (the loaded one, shell override included):
+    // the fence trusts claudePath only when that engine is Claude.
     configuredFramework: sessions?.framework,
+  }) ?? undefined;
+  const result = resolveCliInternalProvider({
+    primary: framework,
+    agentFramework: agentFramework ?? sessions?.framework ?? CLAUDE_CODE_FRAMEWORK,
+    enabledFrameworks,
+    configuredPiModel: sessions?.frameworkDefaultModels?.[PI_CLI_FRAMEWORK] ?? null,
+    build: (fw: IntelligenceFramework, o: { fallback: boolean; piModel?: string }) => buildIntelligenceProvider({
+      framework: fw,
+      binaryPath: o.fallback ? fallbackBinaryPath(fw, fenced(CLAUDE_CODE_FRAMEWORK)) : fenced(fw),
+      // codex exec-json kill-switch — `instar reflect` runs in the project dir,
+      // so the resolver's default cwd-relative config path is correct here.
+      resolveExecJson: createCodexExecJsonConfigResolver(),
+      ...(o.piModel ? { piModel: o.piModel } : {}),
+    }),
   });
-  const built = buildIntelligenceProvider({
-    framework,
-    binaryPath: fencedBinary ?? undefined,
-    // codex exec-json kill-switch — `instar reflect` runs in the project dir,
-    // so the resolver's default cwd-relative config path is correct here.
-    resolveExecJson: createCodexExecJsonConfigResolver(),
-  });
-  if (built) return built;
-  // Subscription-path note (june15-headless-spawn-reroute, Class 8): this
-  // fallback stays UNROUTED deliberately. `instar reflect` is a standalone
-  // CLI process — there is no server boot, no adapter registration, and no
-  // interactive pool to route into, so the factory's subscriptionPath option
-  // can never apply here. Volume is operator-invoked (not background), so
-  // the post-June-15 SDK-pot exposure is negligible and visible to the
-  // human running it.
-  //
-  // Fork-bomb-prevention (forkbomb-prevention-simple §P1): route this raw
-  // fallback THROUGH the factory (binaryPath-pinned) so it inherits the
-  // host-wide spawn-cap funnel exactly like every other provider. The factory
-  // applies both the spawn cap and the circuit breaker, so no callsite can
-  // construct an un-capped ClaudeCliIntelligenceProvider directly.
-  // ROUND-22: this read `binaryPath: claudePath` under a hardcoded claude-code
-  // label, with no framework check whatsoever — so on a grok-primary agent it was
-  // the impersonation in its purest form. It now uses the same fenced binary as
-  // the primary path above, which is null unless a GENUINE claude-code binary
-  // resolves; when nothing qualifies, returning null is the honest answer rather
-  // than running another framework's program under Claude's name.
-  if (fencedBinary && framework === 'claude-code') {
-    return buildIntelligenceProvider({ framework: 'claude-code', binaryPath: fencedBinary });
-  }
-  return null;
+  const note = internalFallbackNote(framework, result);
+  if (note) console.log(pc.dim(`  ${note}`));
+  return result.provider;
 }
 
 export async function runReflection(slug: string | undefined, opts: ReflectRunOptions): Promise<void> {
@@ -431,11 +440,20 @@ export async function runReflection(slug: string | undefined, opts: ReflectRunOp
 
   // Resolve intelligence provider
   configureClaudeChildAuth(() => (config.sessions?.claudeChildAuth?.enabled === false ? undefined : config.sessions?.anthropicApiKey), () => config.sessions?.anthropicBaseUrl);
-  const intelligence = resolveIntelligence(config.sessions?.claudePath, config.sessions);
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { agentFrameworkAsServerSees } = require('../core/internalCommandProvider.js');
+  const agentFramework: IntelligenceFramework = agentFrameworkAsServerSees({ stateDir: config.stateDir, enabledFrameworks: config.enabledFrameworks, loaded: config.sessions?.framework });
+  const intelligence = resolveIntelligence(config.sessions?.claudePath, config.sessions, config.enabledFrameworks, agentFramework);
   if (!intelligence) {
     console.log();
     console.log(pc.red('No LLM provider available for reflection.'));
-    console.log(pc.dim('  Ensure the Claude CLI is installed and the path is set in config.sessions.claudePath.'));
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { noInternalProviderMessage, messageFramework } = require('../core/internalCommandProvider.js');
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { frameworkFromEnv } = require('../core/intelligenceProviderFactory.js');
+    // The same engine resolveIntelligence asked first, so the message names what was tried.
+    const asked = frameworkFromEnv() ?? config.sessions?.framework ?? CLAUDE_CODE_FRAMEWORK;
+    console.log(pc.dim(`  ${noInternalProviderMessage(messageFramework(asked, agentFramework, config.enabledFrameworks))}`));
     return;
   }
 

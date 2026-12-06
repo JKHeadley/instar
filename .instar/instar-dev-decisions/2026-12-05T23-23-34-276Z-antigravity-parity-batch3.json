@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-05T23:23:34.276Z",
+  "slug": "antigravity-parity-batch3",
+  "headCommit": "e2c90e49c8b9b5f5693ca47d37fc2363f4ab238b",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 438,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/framework-name-ratchet-baseline.json",
+      "src/commands/reflect.ts",
+      "src/commands/route.ts",
+      "src/core/internalCommandProvider.ts"
+    ],
+    "addedLines": 388,
+    "deletedLines": 50
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: these are operator-invoked commands choosing a provider for one call; nothing repeats or schedules itself."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes which AI engine two operator commands use for their internal checks, including the rule that never builds a Claude the agent forbids; the precommit risk floor rated it Tier 2, driven by a converged, approved spec.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T23-20-16-282Z-antigravity-parity-batch3-8eccece1.json",
+      "hash": "08c3eb70e852bf04bb4da2e12f857e5c808421a1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/antigravity-parity-batch3.md",
+      "hash": "dcd5ddf9ccf5ab454b74440a52d6e9688b84b8da",
+      "stagedHash": "dcd5ddf9ccf5ab454b74440a52d6e9688b84b8da"
+    },
+    "spec": {
+      "path": "docs/specs/antigravity-parity-batch3.md",
+      "hash": "d08e15d2b76741adcc3f87ecb3a737f7ff4ec6eb",
+      "stagedHash": "d08e15d2b76741adcc3f87ecb3a737f7ff4ec6eb",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/antigravity-parity-batch3-convergence.md",
+        "stagedHash": "8eb773909deb25af5ece453e4fef9b54f2edce5a"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/framework-name-ratchet-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "3bc7dc3da1c3324d3f13d1710d4a703e78743d87",
+        "stagedBlob": "aea0560dee7483aeaa9ad6af4574c91fd85f6830"
+      },
+      {
+        "path": "src/commands/reflect.ts",
+        "added": 54,
+        "deleted": 36,
+        "baseBlob": "78a8b04951a202a9d0d2dfdef97152dece3efcb8",
+        "stagedBlob": "2c75ba2c160588a44118fd088c3d5a6c3e1fec95"
+      },
+      {
+        "path": "src/commands/route.ts",
+        "added": 43,
+        "deleted": 12,
+        "baseBlob": "b33d66b59e40d8fe339f519045b57fa62396dc37",
+        "stagedBlob": "3aeb07ae2a5c0c1a0a46ea30a5528454f251ed8c"
+      },
+      {
+        "path": "src/core/internalCommandProvider.ts",
+        "added": 289,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "bcffa95d38c8f21da47bad755bc2dcd01e8d43fc"
+      }
+    ]
+  }
+}
