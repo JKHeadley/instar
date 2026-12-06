@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "internal-call-pool-login",
+  "sessionId": "c1620fde-7c14-440c-a47b-8b1a6c078f26",
+  "timestamp": "2026-12-04T05:18:27.878Z",
+  "artifactPath": "upgrades/side-effects/internal-call-pool-login.md",
+  "artifactSha256": "99a16195783a1e84575822fb155ff6c9823edda4b8824ec2c7e75a8c4abc9f1e",
+  "specPath": "docs/specs/internal-call-pool-login.md",
+  "coveredFiles": [
+    "scripts/lint-fold-call-marker-imports.mjs",
+    "tests/unit/lint-fold-call-marker-imports.test.ts",
+    "upgrades/side-effects/internal-call-pool-login.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Fixes the Chief-routed tooling review (echo-gemini-support, 21:22 3 Dec): the fold-call marker lint now checks per file so multi-line, dynamic, namespace and re-export imports are caught; new unit test; artifact records the review. Lint-only, no runtime change.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

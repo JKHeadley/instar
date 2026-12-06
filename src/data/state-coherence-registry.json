@@ -3543,6 +3543,7 @@
         "maxRecords": 50,
         "note": "One pending repair at a time (cleared after the post-boot re-check); the attempt log keeps the newest 50 entries. Machine-local justification: physical-credential-locality of the shadow install and the verifier role config bit."
       }
-    }
-  ]
+    },
+    {"category": "internal-call-login-readback", "description": "What login each of the fold's three Claude calls last used on this machine (docs/specs/internal-call-pool-login.md section 4): per call kind the last attempt, counts and successes by login source, and the pool accounts whose last managed attempt failed. Account ids only, never a config home. machine-local-justification: physical-credential-locality (a Claude login lives on one disk; the pool scope of GET /subscription-pool/internal-login reads each machine's own copy). Observability only: nothing reads it to act.", "scope": "machine-local", "freshness": "live", "conflictShape": "single-writer", "transport": "none", "paths": ["state/internal-call-login.json"], "grandfathered": false, "retention": {"class": "fixed-cardinality", "maxRecords": 3, "note": "One replace-in-place record per fold call kind (audit, probe, grade) with bounded per-source counters and at most one unresolved entry per pool account; rewritten whole through tmp+rename, no event rows accumulate."}}
+]
 }

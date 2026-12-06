@@ -19,6 +19,7 @@ import { resolveCliFlag } from './models.js';
 import { assertClaudeAllowed } from './claudeForbiddenGuard.js';
 import { guardChildStdin } from './pipeErrorGuard.js';
 import { applyClaudeChildAuth, applyClaudeReviewerLogin, classifyClaudeAuthFailure, isMaxTurnsOutput, isUsageLimitOutput, reportClaudeCallOutcome, reportClaudeUsageLimited } from './claudeChildAuth.js';
+import { AccountUsageLimitedError, foldCallKind, getInternalCallLoginResolver, NoEligibleLoginError, recordFoldCallLogin, type FoldCallKind, type FoldCallOutcome, type LoginResolution } from './internalCallLogin.js';
 
 const DEFAULT_MODEL = 'fast';
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -102,6 +103,49 @@ export function buildClaudeReviewerArgs(model: string, jsonSchema?: string, noTo
   ];
 }
 
+/**
+ * The fold call's environment (spec internal-call-pool-login §2.2): the hardened allowlist without
+ * its `ANTHROPIC_` prefix and without an inherited `CLAUDE_CONFIG_DIR`, plus the six proxy names
+ * where the server sets them. Everything else is dropped, including every never-inherited name
+ * (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
+ * `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, ambient AWS/GCP settings). Built here, not
+ * from PR B's allowlist, so the fold's calls never depend on that change or its switch.
+ */
+const FOLD_ENV_ALLOW_EXACT = new Set<string>([
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'TERM', 'TMPDIR', 'TZ',
+  'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+]);
+
+export function buildFoldCallChildEnv(parentEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(parentEnv)) {
+    if (v === undefined) continue;
+    if (FOLD_ENV_ALLOW_EXACT.has(k) || k.startsWith('LC_')) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * The fold call's locked-down argv (spec §2.2): no tools, strict MCP, no setting sources, hooks
+ * disabled, one turn, JSON out, prompt over stdin. Applied to every fold call whatever the login
+ * switch says.
+ */
+export function buildFoldCallArgs(model: string): string[] {
+  return [
+    '--print',
+    '--tools', '',
+    '--allowedTools', '',
+    '--strict-mcp-config',
+    '--model', model,
+    '--max-turns', '1',
+    '--output-format', 'json',
+    '--setting-sources', '',
+    '--settings', '{"disableAllHooks":true}',
+  ];
+}
+
 export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
   readonly frameworkId = CLAUDE_CODE_FRAMEWORK;
   private claudePath: string;
@@ -119,6 +163,8 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
   }
 
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
+    const foldKind = foldCallKind(options);
+    if (foldKind) return this.evaluateFoldCall(prompt, options, foldKind);
     // Reviewer inbound-safety hardening (REVIEWER-DOOR-REWIRING §1.4): the CONCRETE
     // resolved pin travels via reviewerHardening.model (never a tier word), and
     // the call runs locked down (empty allowed-tools, strict-mcp-config, neutral
@@ -207,6 +253,105 @@ export class ClaudeCliIntelligenceProvider implements IntelligenceProvider {
       child.stdin?.end();
     });
   }
+
+  /** One of the fold's three calls (spec internal-call-pool-login §2.2, §3). */
+  private evaluateFoldCall(prompt: string, options: IntelligenceOptions | undefined, kind: FoldCallKind): Promise<string> {
+    const model = resolveCliFlag(options?.model ?? DEFAULT_MODEL);
+    try { options?.onModel?.({ model, framework: CLAUDE_CODE_FRAMEWORK }); } catch { /* @silent-fallback-ok: onModel is pure observability */ }
+    let launch: FoldCallLaunch;
+    try {
+      launch = planFoldCallLaunch(model);
+    } catch (err) {
+      if (err instanceof NoEligibleLoginError) recordFoldCallLogin({ kind, source: 'none', accountId: null, outcome: null, skippedReason: null, refusedReason: err.reason });
+      return Promise.reject(err);
+    }
+    const { resolution } = launch;
+    const managed = resolution !== null && resolution.source !== 'key';
+    const launchedAt = Date.now();
+    const resolver = getInternalCallLoginResolver();
+    const callContext = { configHome: launch.env.CLAUDE_CONFIG_DIR || null, source: 'internal-call' as const };
+    const finish = (outcome: FoldCallOutcome): void => {
+      if (resolution && resolver) resolver.noteOutcome(resolution, outcome, launchedAt);
+      recordFoldCallLogin({
+        kind,
+        source: resolution ? resolution.source : 'inherited',
+        accountId: resolution?.accountId ?? null,
+        outcome,
+        skippedReason: resolution?.skippedReason ?? null,
+        refusedReason: null,
+      });
+    };
+
+    return new Promise((resolve, reject) => {
+      const child = execFile(this.claudePath, launch.args, {
+        timeout: options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        maxBuffer: 1024 * 1024,
+        env: launch.env,
+        cwd: resolveReviewerScratchDir(),
+      }, (error, stdout, stderr) => {
+        if (error) {
+          const authFailure = classifyClaudeAuthFailure(stdout);
+          const usageLimited = isUsageLimitOutput(stdout);
+          // A resolver-chosen pool login reports through the resolver (§3); a configured key or
+          // today's login reports exactly as before, so ClaudeKeyHealth and #4154 still hear it.
+          if (!managed) {
+            if (authFailure) reportClaudeCallOutcome(authFailure, callContext);
+            if (usageLimited) reportClaudeUsageLimited();
+          }
+          finish(authFailure ?? (usageLimited ? 'usage-limited' : 'other'));
+          if (managed && usageLimited) { reject(new AccountUsageLimitedError()); return; }
+          const turnLimit = !authFailure && isMaxTurnsOutput(stdout);
+          reject(new Error(`Claude CLI error: ${describeExecFailure(error)}${stderr ? ` — ${stderr.slice(0, 600)}` : ''}${authFailure ? ` — auth: ${authFailure}` : ''}${turnLimit ? ' — subtype: error_max_turns' : ''}`));
+          return;
+        }
+        reportClaudeCallOutcome('ok', callContext);
+        finish('ok');
+        resolve(parseJsonResult(stdout, options?.onUsage, false, options?.onServedModel));
+      });
+      guardChildStdin(child.stdin, 'claude-cli');
+      child.stdin?.write(prompt);
+      child.stdin?.end();
+    });
+  }
+}
+
+export interface FoldCallLaunch {
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  resolution: LoginResolution | null;
+}
+
+/**
+ * How one fold call launches. With the resolver on, its login comes from the resolver and the
+ * inherited login is never used; with it off (or absent) the login is today's choice. Either way
+ * the launch is locked down. Throws NoEligibleLoginError before any child starts.
+ */
+/** A metered-shaped credential in the parent environment and nothing else to sign a child in with. */
+function holdsOnlyMeteredKey(parentEnv: NodeJS.ProcessEnv): boolean {
+  const metered = (parentEnv.ANTHROPIC_API_KEY ?? '').trim() !== '' || (parentEnv.ANTHROPIC_AUTH_TOKEN ?? '').trim() !== '';
+  return metered && (parentEnv.CLAUDE_CODE_OAUTH_TOKEN ?? '').trim() === '';
+}
+
+export function planFoldCallLaunch(model: string, parentEnv: NodeJS.ProcessEnv = process.env): FoldCallLaunch {
+  const resolver = getInternalCallLoginResolver();
+  const resolution = resolver && resolver.enabled() ? resolver.resolve() : null;
+  const env = buildFoldCallChildEnv(parentEnv);
+  if (!resolution) {
+    // Today's login choice: an inherited config home if the server has one, else the default login.
+    if (parentEnv.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = parentEnv.CLAUDE_CONFIG_DIR;
+    applyClaudeChildAuth(env);
+    // Identity f72d6f36 (via the Chief, 3 Dec): an agent holding ONLY a metered key gets a refusal and
+    // no child, in the off state too. The allowlist already dropped the key; this names the case
+    // instead of starting a child with no login and letting the CLI's auth check fail it.
+    if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.CLAUDE_CONFIG_DIR && holdsOnlyMeteredKey(parentEnv)) {
+      throw new NoEligibleLoginError('metered-key-not-approved');
+    }
+  } else if (resolution.source === 'key') {
+    applyClaudeChildAuth(env);
+  } else if (resolution.configHome) {
+    env.CLAUDE_CONFIG_DIR = resolution.configHome;
+  }
+  return { args: buildFoldCallArgs(model), env, resolution };
 }
 
 /**
