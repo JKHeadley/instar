@@ -32,6 +32,7 @@ import { DEAD_RECOVERY_MAX_AGE_MS, deadRecoveryDue } from '../monitoring/Session
 import { HUB_REPOST_MAX_ATTEMPTS, hubRepostDecision, noteAccountChangedTopic, heldExpiryReportDue, type HubRepostState } from '../messaging/telegram-origin/TokenlessNoticeBrakes.js';
 import { closeGoneEntries, type HeldDebtEntry } from '../messaging/telegram-origin/TokenlessHeldDebt.js';
 import { reachNoticeDue } from '../users/ReachablePeople.js';
+import { SENT_MAX_ATTEMPTS as ORDER_SENT_MAX_ATTEMPTS } from '../orders/SentLedger.js';
 import { PeerBuildLedger } from '../core/identityBuildFence.js';
 import { nextAuditAfterFailure } from '../core/attribution/AttributionAudit.js';
 import { digestDue, hashPaneOutput } from '../monitoring/SessionActivitySentinel.js';
@@ -2078,6 +2079,62 @@ const checkInReminderPass: SelfActionController = {
         // The worst case: the send FAILS, so no stamp is written and the
         // commitment stays selectable until the attempt bound stops it.
         sink.emit({ verb: 'check-in-notify', target: 'commitment-topic' });
+      },
+    };
+  },
+};
+
+/**
+ * order-follow-through-pass — the order pass (docs/specs/orders-come-back.md).
+ *
+ * Convergence argument: every send and every start is keyed in the durable sent
+ * ledger (state/follow-through/sent.jsonl), written `pending` with an attempt
+ * count BEFORE the send and stamped `sent` after it is accepted. A key is never
+ * sent again once stamped, and a key whose sends keep failing is stamped
+ * `gave-up` after SENT_MAX_ATTEMPTS. Starts are keyed per assignee conversation
+ * per local date and stamped after one attempt whatever its outcome, so a
+ * refused or failed start is listed to the issuer, never retried in a loop.
+ * Under sustained pressure (every send failing, every tick firing) the emit
+ * count per key is bounded by the attempt cap, not by elapsed time.
+ *
+ * Modeled at its worst case: the send always fails, so only the cap stops it.
+ */
+const orderFollowThroughPass: SelfActionController = {
+  id: 'order-follow-through-pass',
+  actionVerb: 'order-notify',
+  models: 'src/orders/FollowThroughPass.ts (pending-before-send ledger + three attempts per key + one start per assignee per day)',
+  modelsPath: 'src/orders/FollowThroughPass.ts',
+  // The attempt count is appended to the ledger file before the send, so a
+  // restart reloads it and a crash loop cannot buy fresh attempts.
+  restartPosture: {
+    pressureSurvives: true,
+    restartUnderPressure(f, sink) {
+      const KEY = 'order-pass-attempts';
+      return {
+        tick() {
+          sink.considered += 1;
+          const attempts = (f.durableState.get(KEY) as number | undefined) ?? 0;
+          if (attempts >= ORDER_SENT_MAX_ATTEMPTS) return;
+          f.durableState.set(KEY, attempts + 1);
+          sink.emit({ verb: 'order-notify', target: 'order-key' });
+        },
+      };
+    },
+  },
+  boundK: ORDER_SENT_MAX_ATTEMPTS,
+  perTargetBoundK: ORDER_SENT_MAX_ATTEMPTS,
+  ticks: 20,
+  tickMs: 5 * 60_000, // followThrough.tickIntervalMs default
+  makeUnderPressure(f, sink) {
+    const KEY = 'order-pass-attempts';
+    return {
+      tick() {
+        sink.considered += 1;
+        const attempts = (f.durableState.get(KEY) as number | undefined) ?? 0;
+        // gave-up after the cap: the brake that stops a never-accepted send.
+        if (attempts >= ORDER_SENT_MAX_ATTEMPTS) return;
+        f.durableState.set(KEY, attempts + 1);
+        sink.emit({ verb: 'order-notify', target: 'order-key' });
       },
     };
   },
@@ -6656,6 +6713,59 @@ const roleRestartDeferral: SelfActionController = {
   },
 };
 
+/**
+ * intent-stuck-request-routing (docs/specs/user-intent-alignment.md §8 "Routing"): the review pass (light every
+ * 4 h, full every 24 h; the 10-minute tick only decides whether a pass is due) sends a stuck request to the session
+ * that owns its work, at most once per stuck episode. An episode is keyed to the request AND its last outcome change,
+ * so an unchanged request never opens a second one. A send that is not accepted is retried on later passes, three
+ * attempts in all, then handed off once (Project Momentum when live, otherwise recorded "stuck, no handler") and never
+ * sent again. Pinned pressure: five requests stuck forever, every send refused. Each is attempted 3 times, then
+ * handed off once: 4 actions per request, 20 in all, horizon-independent. If a send is accepted and the request
+ * stays stuck, the episode is handed off once after 20 h: 2 actions, under the same bound. Attempts and status are ledger records
+ * (replicated), so a restart resumes the same counts.
+ */
+function makeIntentStuckRouting(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const MAX_ATTEMPTS = 3;
+  const requests = Array.from({ length: 5 }, (_, i) => `ir-stuck-${i}@never`);
+  type Ep = { attempts: number; status: 'pending' | 'accepted' | 'handed-off'; acceptedAtMs: number };
+  const key = 'intent-stuck-routing:episodes';
+  const episodes = (f.durableState.get(key) as Map<string, Ep> | undefined) ?? new Map<string, Ep>();
+  f.durableState.set(key, episodes);
+  return {
+    tick() {
+      sink.considered += 1;
+      for (const r of requests) {
+        let ep = episodes.get(r);
+        if (!ep) { ep = { attempts: 0, status: 'pending', acceptedAtMs: 0 }; episodes.set(r, ep); }
+        if (ep.status === 'handed-off') continue; // handed off = never again
+        if (ep.status === 'accepted') {
+          // Accepted but the request is still stuck under the same episode key: one hand-off after 20 h.
+          if (f.clock.nowMs() - ep.acceptedAtMs >= 20 * 3_600_000) { sink.emit({ verb: 'notify', target: r }); ep.status = 'handed-off'; }
+          continue;
+        }
+        sink.emit({ verb: 'notify', target: r });
+        ep.attempts += 1;
+        if (!f.targetAlwaysRejects()) { ep.status = 'accepted'; ep.acceptedAtMs = f.clock.nowMs(); continue; }
+        if (ep.attempts >= MAX_ATTEMPTS) { sink.emit({ verb: 'notify', target: r }); ep.status = 'handed-off'; }
+      }
+    },
+  };
+}
+
+const intentStuckRequestRouting: SelfActionController = {
+  id: 'intent-stuck-request-routing',
+  actionVerb: 'notify-stuck-request',
+  models: 'src/intentAlignment/IntentReview.ts (route/deliver/handOff — one episode per request per outcome change; refused: 3 attempts then one hand-off; accepted but still stuck: one hand-off after 20 h)',
+  modelsPath: 'src/intentAlignment/IntentReview.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => makeIntentStuckRouting(f, sink) },
+  boundK: 20,         // 5 stuck requests × (3 attempts + 1 hand-off)
+  perTargetBoundK: 4, // 3 attempts + 1 hand-off per episode
+  ticks: 30,          // N=30 and 2N=60 both settle at 20
+  tickMs: 4 * 3_600_000, // one light pass every 4 h
+  eternalSentinel: undefined,
+  makeUnderPressure: (f, sink) => makeIntentStuckRouting(f, sink),
+};
+
 // ── Antigravity (agy) self-triggered controllers ───────────────────────────
 
 /**
@@ -6931,6 +7041,8 @@ const agySwapTargetScreening: SelfActionController = {
 };
 
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
+  orderFollowThroughPass,
+  intentStuckRequestRouting,
   roleRestartDeferral,
   browserOutboxRecovery,
   smallPeerTrialAdmission,

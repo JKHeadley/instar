@@ -108,6 +108,7 @@ import {
   agentConnectStep1,
   directJobSupervisionQualityAwareness,
   JEV_CORRECTION_CARD_V1_MARKER,
+  JEV_CIRCLES_CARD_V1_MARKER,
   jevCirclesShadowAwareness,
   jevCorrectionShadowAwareness,
   correctionMeaningGroupingAwareness,
@@ -10556,6 +10557,14 @@ setTimeout(() => process.exit(0), 2000);
       result.upgraded.push('CLAUDE.md: added Memory privacy recovery');
     }
 
+    // Registry First: the person's requests are a question with a place to look (user-intent-alignment §14).
+    if (!content.includes('| What has my person asked for?') && content.includes('| What jobs do I have?')) {
+      const row = `| What has my person asked for? / is it really done? | \`GET /intent/requests\` (open ones: \`?open=1\`); NEVER from memory |`;
+      content = content.replace(/^(\| What jobs do I have\?.*)$/m, `${row}\n$1`);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added the request ledger to Registry First');
+    }
+
     // Registry First: metered spend is a question with a place to look (gemini-payg §10).
     if (!content.includes('| How much have we spent on Gemini') && content.includes('| What jobs do I have?')) {
       const row = `| How much have we spent on Gemini / metered models? | \`GET /routing-spend/caps\` (answer in dollars from it; on any machine it reads the spending machine's figures). NEVER from memory |`;
@@ -10876,6 +10885,21 @@ setTimeout(() => process.exit(0), 2000);
       content += jevCirclesShadowAwareness(port);
       patched = true;
       result.upgraded.push('CLAUDE.md: added Jev circles-shadow awareness card');
+    } else if (content.includes(JEV_CIRCLES_CARD_V1_MARKER)) {
+      // CMT-2299: the card said the shadow reads Claude Code sessions only and
+      // "only writes a content-free row", no longer true once Codex sessions
+      // are read and would-nudge excerpts are kept. Replace the generated card
+      // (heading through the end of its paragraph); an edited copy without the
+      // marker is left alone.
+      const head = content.indexOf('### Jev Circles Shadow');
+      const markerAt = content.indexOf(JEV_CIRCLES_CARD_V1_MARKER, head);
+      if (head >= 0 && markerAt > head) {
+        const nextBreak = content.indexOf('\n\n', markerAt);
+        const end = nextBreak === -1 ? content.length : nextBreak;
+        content = content.slice(0, head) + jevCirclesShadowAwareness(port).trim() + content.slice(end);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: updated Jev circles card for Codex sessions and would-nudge excerpts');
+      }
     }
 
     // Retired Jev review-flag-shadow card (spec retire-staged-features-2026-10-25):
@@ -19782,6 +19806,16 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       if (added) { config.chiefOfStaff = cos; patched = true; result.upgraded.push('config.json: Chief of Staff defaults added (owner-tunable; enabled follows the dev-agent gate)'); }
     }
 
+    // User Intent Alignment (docs/specs/user-intent-alignment.md §14): the owner-tunable defaults, added only when
+    // missing. `enabled` is deliberately NOT written: omitted follows the dev-agent gate.
+    {
+      const ua = (config.userIntentAlignment && typeof config.userIntentAlignment === 'object' && !Array.isArray(config.userIntentAlignment)) ? config.userIntentAlignment as Record<string, unknown> : {};
+      const defaults: Record<string, unknown> = {}; // every knob has a code default; the block marks the feature as known
+      let added = config.userIntentAlignment === undefined;
+      for (const [k, v] of Object.entries(defaults)) { if (ua[k] === undefined) { ua[k] = v; added = true; } }
+      if (added) { config.userIntentAlignment = ua; patched = true; result.upgraded.push('config.json: User Intent Alignment block added (enabled follows the dev-agent gate)'); }
+    }
+
     // Work Board (docs/specs/work-board-asks.md, Migration and rollout): the owner-tunable defaults,
     // each added only when missing. `enabled` is deliberately NOT written: omitted follows the
     // dev-agent gate (live on a development agent, dark on the fleet).
@@ -21968,6 +22002,37 @@ except Exception:
       echo ""
       echo "\$PREFS_BLOCK"
       echo ""
+    fi
+  fi
+fi
+
+# ORDERS injection — Orders come back (docs/specs/orders-come-back.md). Fetches
+# what this conversation owes and what its own orders say now, so a session that
+# was not running when the order pass sent its list still sees it. Fixed text
+# from the order pass, fenced as data. Fail-open: route 503 (feature off) /
+# unreachable / nothing listed -> silent skip.
+if [ -n "\$PORT" ] && [ -n "\$TOKEN" ]; then
+  ORDERS_QS=""
+  if [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then ORDERS_QS="conversation=telegram:\${INSTAR_TELEGRAM_TOPIC}";
+  elif [ -n "\$INSTAR_SESSION_ID" ]; then ORDERS_QS="session=\${INSTAR_SESSION_ID}"; fi
+  if [ -n "\$ORDERS_QS" ]; then
+    ORDERS_RESPONSE=\$(curl -sf --max-time 4 -H "Authorization: Bearer \$TOKEN" \\
+      "http://localhost:\${PORT}/follow-through/digest?\${ORDERS_QS}" 2>/dev/null)
+    if [ -n "\$ORDERS_RESPONSE" ]; then
+      ORDERS_BLOCK=\$(echo "\$ORDERS_RESPONSE" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    if d.get('present') and d.get('block'):
+        print(d['block'])
+except Exception:
+    pass
+" 2>/dev/null)
+      if [ -n "\$ORDERS_BLOCK" ]; then
+        echo ""
+        echo "\$ORDERS_BLOCK"
+        echo ""
+      fi
     fi
   fi
 fi

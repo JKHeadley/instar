@@ -1,0 +1,39 @@
+{
+  "version": 3,
+  "slug": "user-intent-alignment",
+  "sessionId": "8e3796f6-610f-4468-9477-0704ddbe28af",
+  "timestamp": "2026-12-03T15:13:26.655Z",
+  "artifactPath": "upgrades/side-effects/user-intent-alignment.md",
+  "artifactSha256": "4403601cd64c1b837c2c785f79dbffda4bf45b77df93dea73c28e47457f5877c",
+  "specPath": "docs/specs/user-intent-alignment.md",
+  "coveredFiles": [
+    "src/data/llmBenchCoverage.ts",
+    "src/data/provenanceCoverage.ts",
+    "tests/unit/llm-bench-coverage-ratchet.test.ts",
+    "tests/unit/parser-contract-classification-ratchet.test.ts",
+    "tests/unit/provenance-coverage-ratchet.test.ts",
+    "upgrades/side-effects/user-intent-alignment.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Second fix-up to User Intent Alignment after Local Verify: classifies the intent-alignment LLM component in the six repository inventories (bench, untrusted input, injection exposure, judges claims, parser contract, provenance census); data entries and pinned baselines only, no behaviour change",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/user-intent-alignment-convergence.md",
+      "iterations": 8,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "controller intent-stuck-request-routing in src/testing/selfActionRegistry.ts: under five requests stuck forever with every send refused, routing settles at 3 attempts plus 1 hand-off per episode (20 in all), horizon-independent; an accepted but still-stuck episode is handed off once after 20 h; episodes are keyed to the request and its last outcome change, and attempts are ledger records that survive a restart"
+    },
+    "component": "IntentReview"
+  }
+}

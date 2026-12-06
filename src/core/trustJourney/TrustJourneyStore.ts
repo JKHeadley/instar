@@ -23,7 +23,11 @@ import type { AcceptanceRecord, AdapterKind, Receipt, RequestRecord } from './ac
 export const TRUST_GRANT_RECORD_KIND = 'trust-grant-record';
 export const TRUST_JOURNEY_STORE_KEY = 'trustJourney';
 /** The highest `minReader` this build understands. */
-export const TRUST_READER_VERSION = 1;
+/**
+ * 2: the `board-policy-bound` kind (docs/specs/bound-board-policy-approval.md row 7). Its request, consumption and
+ * outcome carry `minReader: 2`, so an older reader closes the request and can never consume it.
+ */
+export const TRUST_READER_VERSION = 2;
 
 export const TRUST_RECORD_TYPES = ['request', 'request-status', 'receipt', 'acceptance-sent', 'acceptance', 'acceptance-withdrawn', 'consumption', 'change', 'legacy-grant', 'action-approval', 'dispatch',
   // Approving from the Instar app (docs/specs/app-trust-approval.md): a device's acceptance, its
@@ -42,6 +46,11 @@ export type TrustChange =
   | { kind: 'config-patch'; patch: Record<string, unknown>; /** Hash of the settings it was written against (the expected revision). */ basedOn?: string }
   | { kind: 'slack-role'; slackUserId: string; displayName: string; role: string; mode: 'register' | 'approve' }
   | { kind: 'board-policy'; policy: string }
+  /**
+   * The owner's approval of an exact cohort of waiting agent-only cards (bound-board-policy-approval row 1). Built by
+   * the server only; everything here is inside `proposalHash`, which the Face ID proof signs.
+   */
+  | { kind: 'board-policy-bound'; basePolicyRecordId: string; cohort: string[]; cohortDigest: string; pausedIds: string[]; count: number; cardText: string; cardTextSha: string }
   | { kind: 'trust-recovery'; incidentId: string }
   /** One exact action, once (spec section 2, the ask): bound to its action identity. */
   | { kind: 'one-action'; actionIdentity: string; toolName: string; effectKind: string; input: string };
@@ -71,6 +80,9 @@ export interface ConsumptionRecord {
   /** Present on a device approval: `accepted-device`, with the approving device. Absent on the chat path. */
   kind?: 'accepted-device';
   deviceId?: string;
+  /** `board-policy-bound` only: the machine that wrote it (only it recovers it) and the recovery deadline (row 9). */
+  machine?: string;
+  recoverBy?: string;
 }
 
 /**
@@ -144,6 +156,8 @@ const KNOWN = new Set([
   // device acceptances, device approvals, apply outcomes (app-trust-approval)
   'deviceId', 'keyFingerprint', 'presenceKeyHash', 'keyPolicy', 'disclosureHash', 'via', 'approverDeviceId',
   'approverAcceptanceId', 'reason', 'outcome', 'detail', 'kind',
+  // bound board-policy approval (minReader 2)
+  'recoverBy',
 ]);
 
 const str = (v: unknown, max = 4000): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -394,6 +408,8 @@ export class TrustJourneyStore {
   requestConsumedOrPending(requestId: string) { return this.consumedRequestIds.has(requestId) || this.pendingKeys.has(`tj:consumption:${requestId}`); }
   /** The apply outcome recorded after a request's consumption, or null (with a consumption: `unknown`). */
   applyOutcome(requestId: string) { return this.outcomes.get(requestId) ?? null; }
+  /** Consumptions that have no outcome yet (bound-board-policy-approval row 9 recovery reads this). */
+  consumptionsWithoutOutcome(): ConsumptionRecord[] { return [...this.consumptions.values()].filter((c) => !this.outcomes.has(c.requestId)); }
 
   // ── device acceptances (app-trust-approval §A) ──
   private deviceAcceptanceCurrent(a: DeviceAcceptanceRecord): boolean { return !a.withdrawnAt && !this.withdrawnAcceptanceIds.has(a.acceptanceId); }

@@ -1,6 +1,8 @@
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
+import { mountIntentAlignmentRoutes } from './intentAlignmentRoutes.js';
+import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
@@ -90,6 +92,8 @@ import { mountMobilePhonesMessagesRoutes, MAX_PEERS as MAX_PHONE_PEERS } from '.
 import { mountMobilePermissionsRoutes, actionsState as mobileActionsState, isTrustApprovalEnabled } from './mobilePermissionsRoutes.js';
 import { createMobileTrustPort } from './mobileTrustApproval.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
+import { registerOrderRoutes } from './orderRoutes.js';
+import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
@@ -1399,6 +1403,13 @@ export interface RouteContext {
   windowLifecycleTick?: (() => void) | null;
   /** Check-in reminder driver installed by createRoutes; AgentServer owns its timer. */
   checkInReminderTicker?: import('../monitoring/CheckInReminderTicker.js').CheckInReminderTicker | null;
+  /** Orders come back (docs/specs/orders-come-back.md): installed by createRoutes; AgentServer owns the timer. */
+  orderRuntime?: import('../orders/orderWiring.js').OrderRuntime | null;
+  /**
+   * Late-bound order hooks from the server boot: the signed `order-write`
+   * sender, the topic start path, and the slot the mesh handler calls back into.
+   */
+  ordersBridge?: import('../orders/orderBridge.js').OrdersBridge | null;
   /** W32 authoritative five-predicate run-liveness state. Null means dark. */
   windowRunLivenessAuthority?: WindowRunLivenessAuthority | null;
   /** Durable 30-minute receipt and 3-hour synthesis executor. Null means dark. */
@@ -2275,6 +2286,10 @@ export interface RouteContext {
   projectMomentumJudge?: import('../core/MomentumJudgeService.js').MomentumJudgeService | null;
   projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService | null;
   projectMomentumApplyWake?: ((key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string }) | null;
+  /** Project Momentum S12b's pass (the acknowledgement routes); null unless built. */
+  projectMomentumOwnerFix?: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService | null;
+  /** Project Momentum S12b version gate (every pool machine on the S12b build); null: closed. */
+  projectMomentumS12bGateOpen?: (() => boolean) | null;
   ownerRecord?: (() => OwnerRecordRouteDeps | null) | null;
   /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off. Read lazily. */
   workBoard?: (() => import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null) | null;
@@ -3490,6 +3505,8 @@ export function createRoutes(ctx: RouteContext): Router {
   mountNotificationRoutes(router, ctx, headers => lifelineIngressGuard.evaluate(headers as import('node:http').IncomingHttpHeaders, 'telegram-forward').verified);
   mountDiskStewardRoutes(router, () => ctx.diskSteward?.() ?? null);
   mountOwnedRepoRoutes(router, () => ctx.ownedRepos?.() ?? null);
+  // docs/specs/user-intent-alignment.md: read-only request ledger routes (503 while the feature is off).
+  mountIntentAlignmentRoutes(router, getIntentAlignmentRuntime);
   mountOwnerRecordRoutes(router, () => ctx.ownerRecord?.() ?? null);
   // ── Work Board, phase 1 (docs/specs/work-board-asks.md §4/§7) ──
   const workBoardOwnerKey = (): string | null => {
@@ -3547,6 +3564,7 @@ export function createRoutes(ctx: RouteContext): Router {
     brokenAttachments: (v) => ctx.workBoard?.()?.brokenAttachments(v) ?? [],
     when: (iso) => ctx.workBoard?.()?.when(iso) ?? iso,
     afterPolicy: async (data, ids) => { await ctx.workBoard?.()?.notePolicyChange(data, ids); },
+    boundSuperseded: async () => { await ctx.trustAccountPath?.notifyOwner?.('Agent cards ask again: the setting was changed from the dashboard, so your earlier approval no longer starts cards by itself.'); },
     holdsLease: () => ctx.workBoard?.()?.holdsLease() ?? true,
     saveSettings: (patch) => ctx.workBoard?.()?.saveSettingsPatch(patch) ?? false,
     log: (event, detail) => console.log(`[work-board] ${event} ${JSON.stringify(detail)}`),
@@ -3560,7 +3578,12 @@ export function createRoutes(ctx: RouteContext): Router {
     // agent-work-cards-default §5: "Approve and widen" raises the board-policy request with the record it rests on.
     proposeBoardPolicy: async (record) => {
       if (!ctx.trustAccountPath) return { status: 'not-raised', message: 'request not raised: the trust path is not available on this machine' };
-      const r = await ctx.trustAccountPath.propose({ kind: 'board-policy', policy: 'outward-only' } as never);
+      // bound-board-policy-approval row 3: widening is proposed only as the exact list of cards it would start.
+      const port = ctx.trustAccountPath.boundPolicy;
+      if (!port) return { status: 'not-raised', message: 'request not raised: the work board approval is not available on this machine' };
+      const built = port.build({ countWhenAsked: record.waiting, record: { approvedUnchanged: record.approvedUnchanged, changed: record.changed, declined: record.declined }, ttlMinutes: 120 });
+      if (!built.ok) return { status: 'not-raised', message: built.message };
+      const r = await ctx.trustAccountPath.propose(built.change as never);
       const { code: _code, ...rest } = r as typeof r & { code?: string };
       const note = `Your own requests already start at once. You have approved ${record.approvedUnchanged} other internal cards unchanged, changed ${record.changed} and declined ${record.declined} so far; ${record.waiting} are waiting now.`;
       return { ...rest, message: (rest as { message?: string }).message ?? note };
@@ -3710,10 +3733,24 @@ export function createRoutes(ctx: RouteContext): Router {
     waitCheckStatus: () => ctx.projectMomentumWaitCheck?.getStatus() ?? null,
     // An agent with no auth token configured has no bearer: never hand every caller the neutral view.
     bearerOk: (req) => !!ctx.config.authToken && bearerMatches(req, ctx.config.authToken),
+    // s12 S12b: the acknowledgement routes and the fix view (absent unless the S12b pass is built).
+    ownerFix: () => ctx.projectMomentumOwnerFix ?? null,
+    s12bGateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),
+    // S1: an acknowledgement proves its session with the session's own bind token.
+    bindLookups: {
+      verifyBindToken: (token) => (ctx.conversationBindAuth ? ctx.conversationBindAuth.verify(token) : null),
+      runningSession: (tmux) => { const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux); return s ? { startedAt: s.startedAt } : null; },
+      conversationKeyForId: (id) => {
+        if (id > 0) return `telegram:${id}`;
+        try { const d = ctx.conversationRegistry?.resolve(id); return d && d.platform === 'app' ? d.key : null; } catch { return null; } // @silent-fallback-ok: an unresolved id is not this session's conversation
+      },
+    },
   });
   // Project Momentum write routes (spec §7 Write): the session's own server-minted bind token, bound to its project.
   mountProjectMomentumWriteRoutes(router, {
     enabled: () => projectMomentumEnabled(ctx.config),
+    // s12 §3: a session's `resource` evidence needs every pool machine on the S12b build (an S12a peer refuses it).
+    s12GateOpen: () => (ctx.projectMomentumS12bGateOpen ? ctx.projectMomentumS12bGateOpen() === true : false),
     // S11 §8: `purposeDeliverableId` on a node only while every pool machine runs the purpose review.
     purposeGateOpen: () => purposeReviewHub.gateOpen(),
     lookups: {
@@ -7161,10 +7198,9 @@ export function createRoutes(ctx: RouteContext): Router {
       // before pairing; the agent's own rule is the protection).
       approverMark: 1,
       degradations: degradations.length,
-      ...(llmReliability ? { llmReliability } : {}),
-      ...(degradations.length > 0 && {
-        degradationSummary: degradations.map(e => DegradationReporter.narrativeFor(e)),
-      }),
+      // SEC-130: llmReliability and degradationSummary are authed-only (below). Their text is built
+      // from runtime values (local paths, account ids, session names, merge-conflict summaries), and
+      // /health is public. The status and the degradation COUNT stay public.
       // Stop-gate route contract (P0.7). Always present, unauthenticated:
       // hook-lib reads this on startup before sending the auth token.
       gateRouteVersion: GATE_ROUTE_VERSION,
@@ -7177,6 +7213,8 @@ export function createRoutes(ctx: RouteContext): Router {
     // (`bearerMatches`): byte-identical to the inline check it replaced.
     const isAuthed = bearerMatches(req, ctx.config.authToken);
     if (isAuthed) {
+      if (llmReliability) base.llmReliability = llmReliability;
+      if (degradations.length > 0) base.degradationSummary = degradations.map(e => DegradationReporter.narrativeFor(e));
       if (ctx.config.authToken && ctx.requestStartSnapshot && req.query?.requestStarts === '1') {
         base.requestStarts = ctx.requestStartSnapshot();
       }
@@ -40298,6 +40336,49 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  // ── bound board-policy approval (docs/specs/bound-board-policy-approval.md row 2) ──
+  // The sender chooses only the owner's quoted reply and the window; the server builds the exact list, the card's
+  // words and the change from the live board. A caller can never supply the list or the words, so this kind is
+  // not in the generic change parser.
+  router.post('/trust/board-policy-bound', async (req, res) => {
+    const port = ctx.trustAccountPath?.boundPolicy;
+    if (!ctx.trustAccountPath || !port) return res.status(503).json({ error: 'bound-policy-unavailable', message: 'The work board approval is not available on this machine.' });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    // Spec row 2: the owner's quoted words are read by the server from the logged message, never taken from the caller.
+    // The caller names the message (Telegram topic and message id); only the owner's own, non-forwarded words qualify.
+    const ref = b.ownerQuote as { topicId?: unknown; messageId?: unknown } | undefined;
+    let quote: { text: string; when: string } | undefined;
+    if (ref !== undefined) {
+      const topicId = ref && typeof ref.topicId === 'number' && Number.isSafeInteger(ref.topicId) ? ref.topicId : null;
+      const messageId = ref && typeof ref.messageId === 'number' && Number.isSafeInteger(ref.messageId) && ref.messageId > 0 ? ref.messageId : null;
+      if (topicId === null || messageId === null) return res.status(400).json({ error: 'invalid-quote', message: 'ownerQuote names the owner\'s message: {"topicId": N, "messageId": M}.' });
+      const tg = ctx.telegram as unknown as { findTopicMessage?: (t: number, m: number, notBeforeMs: number) => { entry: { text?: unknown; fromUser?: boolean; teamPhone?: boolean; forwarded?: boolean; telegramUserId?: number; via?: string; timestamp?: string; rowOrigin?: unknown } | null; unreadable?: boolean; budgetExceeded?: boolean }; getOwnerUserId?: () => number | null } | undefined;
+      const found = tg?.findTopicMessage?.(topicId, messageId, Date.now() - 90 * 86_400_000);
+      const e = found?.entry ?? null;
+      const owner = tg?.getOwnerUserId?.() ?? null;
+      const text = typeof e?.text === 'string' ? e.text.trim() : '';
+      if (!e || !e.fromUser || e.teamPhone || e.rowOrigin || e.via === 'mobile-device' || e.forwarded !== false || owner === null || e.telegramUserId !== owner || !text || text.length > 200 || /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/.test(text)) {
+        return res.status(409).json({ error: 'quote-not-verified', message: 'That message could not be read as the owner\'s own words (at most 200 characters), so it cannot be quoted. Send without ownerQuote, or name the owner\'s exact message.' });
+      }
+      const when = e.timestamp ? new Date(e.timestamp).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) : '';
+      if (!when || when === 'Invalid Date') return res.status(409).json({ error: 'quote-not-verified', message: 'The message has no readable date, so it cannot be quoted.' });
+      quote = { text, when };
+    }
+    const n = (v: unknown): number => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 1_000_000 ? v : 0);
+    const rec = (b.record ?? {}) as Record<string, unknown>;
+    const built = port.build({
+      ...(quote ? { ownerQuote: quote } : {}),
+      countWhenAsked: n(b.countWhenAsked), record: { approvedUnchanged: n(rec.approvedUnchanged), changed: n(rec.changed), declined: n(rec.declined) },
+      ttlMinutes: n(b.ttlMinutes) || 120,
+    });
+    if (!built.ok) return res.status(409).json({ error: built.reason, message: built.message });
+    if (b.dryRun === true) return res.json({ preview: true, count: built.change.count, paused: built.change.pausedIds.length, cardText: built.change.cardText });
+    const r = await ctx.trustAccountPath.propose(built.change);
+    const { code: _code, ...body } = r as typeof r & { code?: string };
+    const status = r.status === 'sent' ? 202 : r.status === 'too-many-open' ? 429 : r.status === 'not-recorded' ? 503 : 409;
+    res.status(status).json({ ...body, count: built.change.count });
+  });
+
   // ── Trust journey: the account path (docs/specs/trust-journey.md decision 5) ──
   // The agent proposes an exact change; the server writes the card and sends it to the person's own
   // direct chat. Nothing here approves: only the person's `approve <code>` reply to that card does.
@@ -42201,6 +42282,208 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     },
   });
   ctx.checkInReminderTicker = ctx.commitmentTracker ? checkInReminderTicker : null;
+
+  /** Set below: records an unconfirmed order from a dated handoff/request message (spec, proposal 1 item 2). */
+  let orderCaptureFromSend: ((m: { messageId: string; type: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string }) => Promise<string | null>) | null = null;
+  // ── Orders come back (docs/specs/orders-come-back.md, proposal 1) ──
+  // Built whenever a commitment store exists; every route and the timer read
+  // `followThrough.enabled` live, so turning it off takes effect without a restart.
+  {
+    const ftCfg = <T,>(key: string, def: T): T => {
+      try { const live = ctx.liveConfig?.get<T | undefined>(`followThrough.${key}`, undefined); if (live !== undefined) return live; } catch { /* @silent-fallback-ok — boot value below */ }
+      const boot = (ctx.config as { followThrough?: Record<string, unknown> }).followThrough?.[key];
+      return (boot === undefined ? def : boot) as T;
+    };
+    const selfId = (): string => ctx.meshSelfId ?? ctx.coordinator?.identity?.machineId ?? 'local';
+    // Name the presentation sources explicitly and build the resolver per call, as the two older
+    // callers do inside their request handlers. Spreading the whole route context (`{ ...ctx }`) here,
+    // at route-registration time, ran every getter on it, including unrelated lazy ones such as
+    // `ropeHealthMonitor`, before their owners were ready (passkeys-pool-read-path-routes failed six
+    // times on #4326). Building per call also keeps the topic registry and job list current.
+    const orderPresent: ReturnType<typeof createSessionPresentationResolver> = (s) => createSessionPresentationResolver({
+      stateDir: ctx.config.stateDir,
+      telegram: ctx.telegram,
+      slack: ctx.slack,
+      topicMemory: ctx.topicMemory,
+      conversationRegistry: ctx.conversationRegistry,
+      appConversations: ctx.appConversations,
+      scheduler: ctx.scheduler,
+    })(s);
+    const conversationOfTmux = (tmux: string): string | null => {
+      const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux);
+      if (!s) return null;
+      return conversationRefForSession(tmux, orderPresent(s) as unknown as { platform: string; platformId?: number | string });
+    };
+    const poolListing = async (): Promise<unknown> => {
+      const r = await fetch(`http://127.0.0.1:${ctx.config.port}/sessions?scope=pool`, {
+        headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(10_000),
+      });
+      return r.ok ? r.json() : null;
+    };
+    const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+    const peerReaderDeps: PeerOrderReaderDeps | undefined = ctx.resolvePeerUrls ? {
+      peers: () => (ctx.resolvePeerUrls?.() ?? []).filter((p) => isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, extraAllowlist).ok),
+      fetchPeer: async (peer, pathAndQuery) => {
+        const full = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === peer.machineId);
+        if (!full) return null;
+        try {
+          const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, full, pathAndQuery, {
+            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(2_500),
+          });
+          return { status: r.status, json: () => r.json() };
+        } catch { return null; /* @silent-fallback-ok — named as unreadable by the reader */ }
+      },
+    } : undefined;
+    const readPeers = peerReaderDeps ? buildPeerOrderReader(peerReaderDeps) : undefined;
+    const readPeerLedgers = peerReaderDeps ? buildPeerLedgerReader(peerReaderDeps) : undefined;
+    const ordersBridge = ctx.ordersBridge ?? null;
+    if (ctx.commitmentTracker) {
+      const runtime = buildOrderRuntime({
+        tracker: ctx.commitmentTracker,
+        stateDir: ctx.config.stateDir,
+        selfMachineId: selfId,
+        holdsLease: () => ctx.coordinator?.holdsLease() ?? true,
+        leaseHolder: () => {
+          if (!ctx.coordinator || !ctx.coordinator.enabled) return selfId();
+          try { return ctx.coordinator.currentLeaseHolder(); } catch { return null; /* @silent-fallback-ok — unknown holder writes locally */ }
+        },
+        conversationKnown: (key) => {
+          if (key.startsWith('telegram:')) {
+            if (!/^telegram:[1-9]\d{0,15}$/.test(key)) return false;
+            // A standby machine may not run the Telegram adapter; the agent's Telegram config, or a
+            // session here serving the topic, is enough to know the conversation exists.
+            const tgConfigured = (ctx.config.messaging ?? []).some((m) => (m as { type?: string }).type === 'telegram');
+            return !!ctx.telegram || tgConfigured || ctx.sessionManager.listRunningSessions().some((x) => conversationOfTmux(x.tmuxSession) === key);
+          }
+          const reg = ctx.appConversations?.deps.registry;
+          if (key.startsWith('slack:')) return !!reg?.resolveByKey(key);
+          if (key.startsWith('app:')) return !!ctx.appConversations;
+          return false;
+        },
+        readPeers,
+        readPeerLedgers,
+        forward: ordersBridge?.forward ? (m, p) => ordersBridge.forward!(m, p) : undefined,
+        locateSession: async (key) => {
+          // The conversation's owner, when ownership is readable, is the machine that matters;
+          // with no readable owner every unread machine counts (spec: pickup reality checks).
+          let matters: string[] | undefined;
+          const topic = /^telegram:(\d+)$/.exec(key);
+          if (topic && ctx.sessionOwnershipRegistry && ctx.meshSelfId) {
+            try { const owner = ctx.sessionOwnershipRegistry.ownerOf(topic[1]); if (owner) matters = [owner]; } catch { /* @silent-fallback-ok — unknown owner: every unread machine counts */ }
+          }
+          try { return locateFromPoolListing(await poolListing(), key, matters); } catch (err) {
+            return { state: 'unknown', reason: err instanceof Error ? err.message : String(err) };
+          }
+        },
+        send: async (to, msg) => {
+          if (!ctx.messageRouter) return { ok: false, reason: 'messaging not available' };
+          try {
+            const r = await ctx.messageRouter.send(
+              ctx.messageRouter.forceLocalSender({ agent: ctx.config.projectName ?? 'self', session: 'order-pass', machine: 'local' } as never),
+              { agent: ctx.config.projectName ?? 'self', session: to.session, machine: to.machineId } as never,
+              'info' as MessageType, 'medium' as MessagePriority, msg.subject, msg.body, undefined,
+            ) as { phase?: string; delivered?: boolean; failureReason?: string };
+            if (r.phase === 'failed' && r.delivered === false) return { ok: false, reason: r.failureReason ?? 'delivery failed' };
+            return { ok: true };
+          } catch (err) { return { ok: false, reason: err instanceof Error ? err.message : String(err) }; }
+        },
+        startConversation: ordersBridge?.startConversation ? (k, brief, o) => ordersBridge.startConversation!(k, brief, o) : undefined,
+        startBlocked: (key) => {
+          const q = ctx.quotaTracker?.shouldSpawnSession('medium');
+          if (q && !q.allowed) return `quota: ${q.reason}`;
+          const sched = ctx.scheduler?.guardStatus?.();
+          if (sched && ctx.scheduler && sched.enabled === false && sched.jobCount > 0) return 'the scheduler is paused';
+          try { if (ctx.chiefOfStaffLoop?.isOwnerPaused(key)) return 'the owner paused this conversation'; } catch { /* @silent-fallback-ok — no pause read is no pause */ }
+          // Stay below maxSessions (spec: pickup floor), counted the way the session limit counts.
+          const maxSessions = ctx.config.sessions?.maxSessions;
+          if (typeof maxSessions === 'number' && maxSessions > 0) {
+            try { if (ctx.sessionManager.listRunningSessions().length >= maxSessions) return `the session limit (${maxSessions}) is reached`; } catch { /* @silent-fallback-ok — an unreadable count leaves the start function's own admission */ }
+          }
+          const topic = /^telegram:(\d+)$/.exec(key);
+          if (topic) {
+            try { if (ctx.standDownRegistry?.getByTopic(Number(topic[1]))) return 'the conversation is standing down'; } catch { /* @silent-fallback-ok */ }
+          }
+          return null;
+        },
+        chiefOfStaffKey: () => ftCfg<string | null>('chiefOfStaffConversation', null),
+        enabled: () => ftCfg<boolean>('enabled', true) !== false,
+        digestHour: () => { const h = ftCfg<number>('digestHour', 8); return Number.isInteger(h) && h >= 0 && h <= 23 ? h : 8; },
+        timeZone: () => ftCfg<string | undefined>('timeZone', undefined),
+        intervalMs: ftCfg<unknown>('tickIntervalMs', undefined),
+        redact: (t) => scrubCorrectionSecrets(t),
+        onFailureStreak: (streak, error) => {
+          DegradationReporter.getInstance().report({
+            feature: 'FollowThroughTicker.pass',
+            primary: 'Run the order pass on the server timer',
+            fallback: 'No order notices or lists go out until a pass succeeds; the next tick retries',
+            reason: `${streak} consecutive passes failed: ${error}`,
+            impact: 'Overdue orders may not come back to the session that gave them',
+          });
+        },
+      });
+      ctx.orderRuntime = runtime;
+      orderCaptureFromSend = async (m) => {
+        if (ftCfg<boolean>('enabled', true) === false) return null;
+        if (m.type !== 'handoff' && m.type !== 'request') return null;
+        if (!m.to.session || m.to.session === m.fromSession) return null;
+        if (/\bord_[0-9a-f]{20}\b/.test(`${m.subject}\n${m.body}`)) return null;
+        const found = detectPromisedTime(m.body, Date.now(), ftCfg<string | undefined>('timeZone', undefined));
+        if (!found || found.dueAtMs <= Date.now()) return null;
+        const issuer = conversationOfTmux(m.fromSession);
+        if (!issuer) return null;
+        let assignee: string | null = null;
+        if (!m.to.machine || m.to.machine === 'local' || m.to.machine === selfId()) assignee = conversationOfTmux(m.to.session);
+        if (!assignee) {
+          const listing = await poolListing().catch((err: unknown) => {
+            // The send itself is unaffected; only the order record is skipped. Reported so a lost order is visible.
+            DegradationReporter.getInstance().report({ feature: 'FollowThrough.capture', primary: 'Record a dated hand-off to a session on another machine as an order', fallback: 'The message was sent but no order was recorded for it', reason: `The pool session listing failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'One dated hand-off will not come back if it goes overdue.' });
+            return null;
+          }) as { sessions?: Array<Record<string, unknown>> } | null;
+          const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === m.to.session && (!m.to.machine || m.to.machine === 'local' || r.machineId === m.to.machine));
+          assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
+        }
+        if (!assignee) return null;
+        const out = await runtime.service.create(
+          { assignee, softDeadlineAt: new Date(found.dueAtMs).toISOString(), expectedResult: m.subject, kind: 'routine', retryId: m.messageId, body: found.sentence },
+          { session: m.fromSession, conversationKey: issuer, verified: false },
+          { unconfirmed: true, sourceMessageId: m.messageId, localOnly: true },
+        );
+        return out.block.orderId;
+      };
+      if (ordersBridge) {
+        ordersBridge.applyForwarded = async (p) => (ftCfg<boolean>('enabled', true) !== false
+          ? runtime.service.applyForwarded(p)
+          : { kind: 'unreachable', reason: 'disabled' });
+      }
+    } else {
+      ctx.orderRuntime = null;
+    }
+    registerOrderRoutes(router, {
+      enabled: () => ftCfg<boolean>('enabled', true) !== false,
+      sentRows: () => ctx.orderRuntime?.ledger.all() ?? null,
+      service: () => ctx.orderRuntime?.service ?? null,
+      ticker: () => ctx.orderRuntime?.ticker ?? null,
+      selfMachineId: selfId,
+      conversationOfSessionId: (id) => {
+        const s = ctx.sessionManager.getSessionById(id);
+        return s ? conversationOfTmux(s.tmuxSession) : null;
+      },
+      caller: (req) => {
+        const mem = (req.res?.locals as { memorySession?: { sessionId?: string } } | undefined)?.memorySession;
+        if (mem?.sessionId) {
+          const s = ctx.sessionManager.getSessionById(mem.sessionId);
+          const key = s ? conversationOfTmux(s.tmuxSession) : null;
+          if (s && key) return { session: s.tmuxSession, conversationKey: key, verified: true };
+        }
+        const named = String(req.get('X-Instar-Session') ?? '').trim().slice(0, 120); // bounded-input-reviewed: a session name matched against running sessions, never sent to a model
+        if (named) {
+          const key = conversationOfTmux(named);
+          if (key) return { session: named, conversationKey: key, verified: false };
+        }
+        return { verified: false };
+      },
+    });
+  }
 
   /**
    * POST /commitments/check-in-reminder/pass — run ONE check-in reminder pass
@@ -47437,7 +47720,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
       // S11 §5: purposeReplyOf on the stored session-to-session message (metadata only; after the send).
       stampPurposeReply('messages-send', null, typeof from?.session === 'string' ? from.session : null, (result as { messageId?: unknown }).messageId, req.body?.purposeReplyOf);
-      res.status(201).json(result);
+      // Orders come back: a dated handoff/request between two sessions is recorded as an
+      // unconfirmed order. Never fails or delays the send's answer beyond one local write.
+      let orderRecorded: string | undefined;
+      try {
+        const msgId = (result as { messageId?: unknown }).messageId;
+        const fromSession = (ctx.messageRouter.forceLocalSender(from) as { session?: unknown }).session;
+        if (orderCaptureFromSend && typeof msgId === 'string' && typeof fromSession === 'string' && typeof body === 'string' && typeof subject === 'string') {
+          // The send already happened; recording waits at most 1.5 s for the answer. A slower
+          // record (a remote recipient's lookup) finishes in the background without orderRecorded.
+          const capture = orderCaptureFromSend({ messageId: msgId, type: String(type), fromSession, to, subject, body });
+          capture.catch((err) => console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`)); // @silent-fallback-ok — the message itself was sent
+          orderRecorded = (await Promise.race([capture, new Promise<null>((r) => setTimeout(() => r(null), 1_500).unref?.())])) ?? undefined;
+        }
+      } catch (err) {
+        console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the message itself was sent
+      }
+      res.status(201).json(orderRecorded ? { ...result, orderRecorded } : result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Send failed' });
     }

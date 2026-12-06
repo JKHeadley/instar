@@ -58,6 +58,7 @@ const WAVE1_SEED = [
 // callsite — argue it in src/data/llmBenchCoverage.ts AND add it here (a visible,
 // reviewed act). ──
 const PENDING_BASELINE = [
+  'intent-alignment', // User Intent Alignment judges: closed ask-kind / request-state vocabularies, floors in IntentJudges.ts
   // wave-1
   'MessagingToneGate',
   'ExternalOperationGate',
