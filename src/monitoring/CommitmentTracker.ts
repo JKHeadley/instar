@@ -24,6 +24,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { LiveConfig } from '../config/LiveConfig.js';
 import type { AutoExpiryHold, ComponentHealth } from '../core/types.js';
+import type { OrderBlock } from '../orders/orderModel.js';
 import { DegradationReporter } from './DegradationReporter.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { AutoExpiryLedger } from '../core/AutoExpiryLedger.js';
@@ -187,6 +188,12 @@ export interface Commitment {
   supersededBy?: string;
   /** CMT-1132: exempts this row from both auto-expiry branches until cleared. */
   autoExpiryHold?: AutoExpiryHold;
+  /**
+   * Orders come back (docs/specs/orders-come-back.md): present only on rows
+   * created by the server's order paths. Such a row never carries `topicId`,
+   * so no person-facing path can see it.
+   */
+  order?: OrderBlock;
 
   // ── Promise review + priority (docs/specs/promise-review-and-priority.md) ──
   /** How much this promise matters. Absent = not assessed yet (never back-filled). */
@@ -364,7 +371,14 @@ export interface Commitment {
   dueSoonNudgeFor?: string;
   /** Soft deadline — past it, cadence doubles (no terminal transition). */
   softDeadlineAt?: string;
-  /** Hard deadline — past it, commitment transitions to `expired`. */
+  /**
+   * Hard deadline. Nothing expires a commitment when it passes: the original
+   * beacon design said it would, and that was never built. What reads it: the
+   * beacon's deadline-pressure line while the deadline is near; the age and
+   * operator-wait expiry sweeps, which hold off a row whose hard deadline is
+   * still in the future; and the mobile ops card's due time and overdue flag. `record()` often sets it itself from a duration ("back
+   * in an hour" → 3× the interval, capped at 24 h), so it is not a promised time.
+   */
   hardDeadlineAt?: string;
   /** Last heartbeat emission (ISO). */
   lastHeartbeatAt?: string;
@@ -804,6 +818,9 @@ export class CommitmentTracker extends EventEmitter {
     externalKey?: string;
     beaconCreatedBySource?: 'skill' | 'api-loopback' | 'sentinel' | 'manual';
     followThroughOptOutReason?: string;
+    /** Orders come back: the order block and its age-sweep hold, written in this one save. */
+    order?: OrderBlock;
+    autoExpiryHold?: AutoExpiryHold;
     // C1+C2 "The Agent Carries the Loop" state model (spec §4.1). Optional +
     // additive; default owner='agent', blockedOn='none'.
     owner?: 'agent' | 'user';
@@ -867,6 +884,11 @@ export class CommitmentTracker extends EventEmitter {
         && CommitmentTracker.normalizePromiseText(c.agentResponse) === norm
         && CommitmentTracker.normalizePromiseText(c.userRequest) === normReq) : undefined;
       if (dup) duplicateCandidateOf = dup.id;
+    }
+    // Orders come back: an order never carries a person's conversation, so no
+    // person-facing path (late notice, beacon, check-in reminder) can see it.
+    if (input.order && input.topicId !== undefined) {
+      throw new Error('an order must not carry topicId');
     }
     if (!CommitmentTracker.supportsVerificationMethod(input.verificationMethod)) {
       throw new Error('verificationMethod must be manual, config-value, file-exists, or threadline-reply');
@@ -1006,6 +1028,8 @@ export class CommitmentTracker extends EventEmitter {
       externalKey: input.externalKey,
       beaconCreatedBySource: input.beaconCreatedBySource,
       followThroughOptOutReason: input.followThroughOptOutReason,
+      ...(input.order ? { order: input.order } : {}),
+      ...(input.autoExpiryHold ? { autoExpiryHold: input.autoExpiryHold } : {}),
       heartbeatCount: 0,
       // P1.5 §3.1: the creator stamp — the composite (originMachineId, id) is
       // THE cross-machine identity (ids are per-machine sequential counters).

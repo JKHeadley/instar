@@ -20,7 +20,13 @@ import { TopicProfileOrchestrator, type TopicProfileOrchestratorDeps } from '../
 import type { ResolvedTopicProfile } from '../../src/core/TopicProfileResolver.js';
 import type { IntelligenceFramework } from '../../src/core/intelligenceProviderFactory.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK } from '../../src/core/frameworkFacts.js';
-import { makeOrchestratorDeps, newRecorder, type OrchestratorRecorder } from '../helpers/topicProfileOrchestratorDeps.js';
+import {
+  drainAndDispose,
+  makeOrchestratorDeps,
+  newRecorder,
+  trackStoreOperations,
+  type OrchestratorRecorder,
+} from '../helpers/topicProfileOrchestratorDeps.js';
 
 const AGY = ANTIGRAVITY_CLI_FRAMEWORK;
 const CONV = '0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0';
@@ -138,6 +144,7 @@ describe('TopicProfileOrchestrator with an Antigravity store', () => {
   let kill: { ok: boolean };
   let orch: TopicProfileOrchestrator;
   let store: TopicProfileStore;
+  let pendingStoreOperations: Set<Promise<unknown>>;
   const escalationHook: { fn: (() => void) | null } = { fn: null };
 
   beforeEach(() => {
@@ -147,6 +154,7 @@ describe('TopicProfileOrchestrator with an Antigravity store', () => {
     agy = { known: true, entry: { id: 'agy-entry' }, takes: [], restores: [] };
     kill = { ok: true };
     store = new TopicProfileStore({ stateFilePath: path.join(dir, 'topic-profiles.json') });
+    pendingStoreOperations = trackStoreOperations(store);
     const resolveProfile = (k: string): ResolvedTopicProfile => {
       const p = store.resolve(k);
       return {
@@ -173,7 +181,12 @@ describe('TopicProfileOrchestrator with an Antigravity store', () => {
     deps.sessions.killForResume = async (n) => { rec.kills.push(`resume:${n}`); return kill.ok; };
     orch = new TopicProfileOrchestrator(deps);
   });
-  afterEach(() => SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'test-cleanup' }));
+  // A failed kill bumps the breaker count in a write nobody awaits; it lands a
+  // temp file in `dir`. Wait for it before deleting, or the delete hits ENOTEMPTY.
+  afterEach(async () => {
+    await drainAndDispose(orch, pendingStoreOperations);
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'test-cleanup' });
+  });
 
   async function until(cond: () => boolean): Promise<void> {
     const start = Date.now();

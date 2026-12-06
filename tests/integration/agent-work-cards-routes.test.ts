@@ -12,6 +12,7 @@ import path from 'node:path';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { createBoundPolicyPort } from '../../src/core/trustJourney/boundBoardPolicyPort.js';
 import { FeedbackManager } from '../../src/core/FeedbackManager.js';
 import { WorkBoardRuntime, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
 import { workCardRecordStoreSchema, requestCardId, type UnionEntry } from '../../src/core/WorkCardStore.js';
@@ -70,6 +71,7 @@ describe('agent work cards over HTTP', () => {
       scheduler: { jobsFile: '', enabled: false, maxParallelJobs: 1 }, users: [], messaging: [], monitoring: {}, updates: {},
     } as unknown as InstarConfig;
     const trustAccountPath = {
+      boundPolicy: createBoundPolicyPort(() => rt.svc),
       service: {
         withdraw: async (id: string) => { withdrawn.push(id); return id === 'tr-aaaaaaaaaaaa-GONE' ? { ok: false, reason: 'not-found' } : id === 'tr-aaaaaaaaaaaa-POLICY' ? { ok: false, reason: 'board-policy-not-withdrawable' } : { ok: true, status: 'withdrawn', cardTold: true }; },
       },
@@ -196,11 +198,19 @@ describe('agent work cards over HTTP', () => {
     await tick();
     const cardId = requestCardId('m1', r.body.id);
     const c = await request(app).get(`/work-board/cards/${cardId}`).set(auth());
+    // Widening proposes the cards still waiting after the selected card is approved.
+    const waiting = rt.svc.createCard({ kind: 'agent' }, {
+      title: 'Tidy archive labels', need: 'Make labels consistent', outward: false,
+      doneWhen: [{ id: 'd1', text: 'Labels are consistent', certify: 'agent-may-certify' }],
+    });
+    if (!waiting.ok) throw new Error(JSON.stringify(waiting));
     const widen = await request(app).post('/work-board/not-started/approve-and-widen').set(auth()).send({ pin: PIN, cards: [{ id: cardId, materialHash: c.body.card.materialHash, titleHash: c.body.card.titleHash }] });
     expect(widen.status, JSON.stringify(widen.body)).toBe(200);
     expect(widen.body.results[0]).toMatchObject({ approved: true });
     expect(widen.body.request.status).toBe('sent');
-    expect(proposals).toEqual([{ kind: 'board-policy', policy: 'outward-only' }]);
+    const cohort = rt.svc.cardsReleasedUnder('outward-only');
+    expect(cohort).toContain(`${waiting.cardId}:${rt.svc.view(waiting.cardId)!.card.materialHash}`);
+    expect(proposals).toEqual([expect.objectContaining({ kind: 'board-policy-bound', cohort, count: cohort.length })]);
     expect(widen.body.message).toContain('answer it in your chat or on your phone');
   });
 

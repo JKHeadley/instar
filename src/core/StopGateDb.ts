@@ -80,6 +80,13 @@ export interface EvalEvent {
   surface?: string | null;
   /** Count of user turns fed to the judge (0 = judged context-blind). */
   contextTurns?: number | null;
+  // ── Fail-open trace (stop-gate time budget, CMT-2817) — NULLABLE. Every
+  // evaluate outcome that fails open writes a row; these say why precisely.
+  /** Precise fail-open kind (timeout, llmUnavailable, breakerOpen, probeLeased, routeError, ...). */
+  failOpen?: string | null;
+  /** JSON snapshot of the authority breaker when the row was written
+   *  ({open, consecutiveFailures, openUntil, firstOpenedAt, suppressedCount, coalesced}). */
+  breakerJson?: string | null;
 }
 
 export interface Annotation {
@@ -133,7 +140,9 @@ const SCHEMA = [
      allow_class_rule      TEXT,
      prompt_hash           TEXT,
      surface               TEXT,
-     context_turns         INTEGER
+     context_turns         INTEGER,
+     fail_open             TEXT,
+     breaker_json          TEXT
    )`,
   `CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, ts DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts DESC)`,
@@ -190,6 +199,8 @@ const EVENTS_MIGRATION_COLUMNS: ReadonlyArray<readonly [string, string]> = [
   ['prompt_hash', 'TEXT'],
   ['surface', 'TEXT'],
   ['context_turns', 'INTEGER'],
+  ['fail_open', 'TEXT'],
+  ['breaker_json', 'TEXT'],
 ];
 
 // Age-based retention: prune `events` rows older than this many days. There is
@@ -308,12 +319,14 @@ export class StopGateDb implements StopGateBreakerStateStore {
           (event_id, session_id, agent_id, ts, mode, decision, rule,
            invalid_kind, evidence_pointer_json, latency_ms, reason_preview,
            self_deferral, confidence, agent_ownable, turn_ending,
-           allow_class_rule, prompt_hash, surface, context_turns)
+           allow_class_rule, prompt_hash, surface, context_turns,
+           fail_open, breaker_json)
         VALUES
           (@eventId, @sessionId, @agentId, @ts, @mode, @decision, @rule,
            @invalidKind, @evidencePointerJson, @latencyMs, @reasonPreview,
            @selfDeferral, @confidence, @agentOwnable, @turnEnding,
-           @allowClassRule, @promptHash, @surface, @contextTurns)
+           @allowClassRule, @promptHash, @surface, @contextTurns,
+           @failOpen, @breakerJson)
       `),
       insertAnnotation: this.db.prepare(`
         INSERT INTO annotations
@@ -405,6 +418,8 @@ export class StopGateDb implements StopGateBreakerStateStore {
       promptHash: event.promptHash ?? null,
       surface: event.surface ?? null,
       contextTurns: event.contextTurns ?? null,
+      failOpen: event.failOpen ?? null,
+      breakerJson: event.breakerJson ?? null,
     });
   }
 
@@ -652,6 +667,8 @@ function toEvalEvent(row: Record<string, unknown>): EvalEvent {
     promptHash: (row.prompt_hash ?? null) as string | null,
     surface: (row.surface ?? null) as string | null,
     contextTurns: (row.context_turns ?? null) as number | null,
+    failOpen: (row.fail_open ?? null) as string | null,
+    breakerJson: (row.breaker_json ?? null) as string | null,
   };
 }
 
