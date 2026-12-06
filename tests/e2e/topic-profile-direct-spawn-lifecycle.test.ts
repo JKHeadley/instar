@@ -30,7 +30,7 @@ import { ProfileConfirmSlots } from '../../src/core/topicProfileIngress.js';
 import { TopicProfileOrchestrator } from '../../src/core/TopicProfileOrchestrator.js';
 import { TopicSpawnBriefStore } from '../../src/core/TopicSpawnBriefStore.js';
 import { createMockSessionManager, type MockSessionManager } from '../helpers/setup.js';
-import { makeOrchestratorDeps, newRecorder } from '../helpers/topicProfileOrchestratorDeps.js';
+import { drainAndDispose, makeOrchestratorDeps, newRecorder, trackStoreOperations } from '../helpers/topicProfileOrchestratorDeps.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
 const AUTH_TOKEN = 'test-direct-spawn-e2e';
@@ -42,6 +42,7 @@ describe('Topic profile × direct spawn E2E lifecycle', () => {
   let server: AgentServer;
   let sm: MockSessionManager;
   let store: TopicProfileStore;
+  let pendingStoreOperations: Set<Promise<unknown>> | undefined;
   let resolver: TopicProfileResolver;
   let orch: TopicProfileOrchestrator;
   let briefs: TopicSpawnBriefStore;
@@ -68,6 +69,7 @@ describe('Topic profile × direct spawn E2E lifecycle', () => {
       legacyFrameworksPath: path.join(stateDir, 'state', 'topic-frameworks.json'),
       isDryRun: () => false,
     });
+    pendingStoreOperations = trackStoreOperations(store);
     resolver = new TopicProfileResolver({
       store,
       defaultFramework: () => 'claude-code',
@@ -117,7 +119,8 @@ describe('Topic profile × direct spawn E2E lifecycle', () => {
   });
 
   afterAll(async () => {
-    orch?.dispose();
+    if (pendingStoreOperations) await drainAndDispose(orch, pendingStoreOperations);
+    else orch?.dispose();
     try { await (server as unknown as { stop?: () => Promise<void> }).stop?.(); } catch { /* ignore */ }
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'topic-profile-direct-spawn-lifecycle' });
   });
