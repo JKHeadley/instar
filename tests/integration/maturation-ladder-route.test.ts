@@ -109,3 +109,38 @@ describe('maturation ladder routes', () => {
     expect(out?.[0]).toMatchObject({ source: 'ladder', machine: 'peer', facts: { rung: 'dark' } });
   });
 });
+
+describe('GET /maturation/ladder tells the truth about gap fixes (gap-fix-ladder-truth)', () => {
+  it('shows silence and its counts for a seeded silent feature, and dark for an unset off switch', async () => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ladder-route-silent-'));
+    roots.push(projectDir);
+    fs.mkdirSync(path.join(projectDir, 'logs'));
+    fs.writeFileSync(path.join(projectDir, 'logs/x.jsonl'), '');
+    // The audit says the feature has read live for 30 days; nothing in its log since.
+    fs.writeFileSync(path.join(projectDir, 'logs/maturation-advances.jsonl'),
+      `${JSON.stringify({ at: new Date(Date.now() - 30 * DAY).toISOString(), action: 'rung-observed', id: 'monitoring.x', from: null, to: 'dev-agent-live' })}\n`);
+    const off = { ...entry, id: 'monitoring.y', flag: { path: 'monitoring.y', unset: 'off' } };
+    const svc = new MaturationLadderService({
+      projectDir, machine: 'm1',
+      readRegistry: () => JSON.stringify({ schema: 'feature-ladders/1', entries: [entry, off] }),
+      readLiveConfig: () => ({ developmentAgent: true }),
+      shippedDefaults: () => ({}),
+      d7: null, featureMetrics: null, guardEffective: null, commitments: null,
+      holdsLease: () => true, reviewTopic: () => null, isCoherenceCritical: () => false,
+      setConfig: () => undefined, isDevelopmentAgent: () => true,
+      stateFile: path.join(projectDir, 'state/maturation-ladder-state.json'),
+    });
+    await svc.refresh();
+    const a = express();
+    a.use(express.json());
+    a.use(createMaturationLadderRoutes({ enabled: () => true, ladder: () => svc, evidence: () => new FeatureEvidenceLog({ projectDir, machine: 'm1', instarVersion: '1.0.0' }) }));
+    const res = await request(a).get('/maturation/ladder');
+    expect(res.status).toBe(200);
+    expect(res.body.counts).toMatchObject({ silentPastWindow: 1, silentInPractice: 0, notStartedSensitive: 0 });
+    const x = res.body.features.find((f: { id: string }) => f.id === 'monitoring.x');
+    expect(x).toMatchObject({ state: 'no-data', silent: { kind: 'none-in-window', windowDays: 7, practice: false } });
+    const y = res.body.features.find((f: { id: string }) => f.id === 'monitoring.y');
+    expect(y).toMatchObject({ rung: 'dark', state: 'not-started', flagMissing: false });
+    expect(fs.existsSync(path.join(projectDir, 'state/maturation-ladder-state.json'))).toBe(true);
+  });
+});
