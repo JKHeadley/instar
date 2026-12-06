@@ -1,0 +1,177 @@
+{
+  "ts": "2026-12-04T06:49:38.016Z",
+  "slug": "approval-request-delivery",
+  "headCommit": "1c49a6c5c97f8da7a19c2d59db20544f8b0d1bc4",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 9,
+  "loc": 245,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/core/trustJourney/approvalPresentation.ts",
+      "src/data/awareness/approval-request-delivery.md",
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 198,
+    "deletedLines": 47
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop is added; the acceptance flush stays bounded by the three-request allowance and setup-state device requests gain their own bound of three."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Approval-delivery repair rebuilt on main: changes what the operations gate tells an asking session, how open approval requests are counted, and adds a replicated trust record type. Tier 2 as the original.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T06-38-27-177Z-approval-request-delivery-aae654b0.json",
+      "hash": "8c148357618462ff4f34bb379e33d1076062733b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/approval-request-delivery.md",
+      "hash": "1b9ecc8c913f50c3f4dac0b1b08ee6f0a26b5f06",
+      "stagedHash": "1b9ecc8c913f50c3f4dac0b1b08ee6f0a26b5f06"
+    },
+    "spec": {
+      "path": "docs/specs/approval-request-delivery.md",
+      "hash": "6f6f0b2442516608026219fbec2521868ba6a7d7",
+      "stagedHash": "6f6f0b2442516608026219fbec2521868ba6a7d7",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/approval-request-delivery-convergence.md",
+        "stagedHash": "fdec28592cdd35ea1ee2a7267fe3b9d193b6a105"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 460
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 419
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 402
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 457
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 226
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 720
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 411
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 400
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 311
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 781
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 683
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 9,
+        "deleted": 8,
+        "baseBlob": "260f23643712e48fadc2c1eaade1f1231b493e34",
+        "stagedBlob": "df22b0d8099721cb979c53f84b917b8acac906a0"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "65e11d5e43954c8927d95eb35a673c575ea9634c",
+        "stagedBlob": "253de91b5c54527f84231f84db65bba8597160eb"
+      },
+      {
+        "path": "src/core/trustJourney/AccountPathService.ts",
+        "added": 87,
+        "deleted": 24,
+        "baseBlob": "082eaf07a34b0ccea412101ba5cfe71054b749af",
+        "stagedBlob": "4cc22e0f7c40b8828ad879c2925b71f3d3a21815"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 13,
+        "deleted": 4,
+        "baseBlob": "eb4173c15e6bc0def2e7e1a77aa869faa8bc95a6",
+        "stagedBlob": "5aa749908b4cc39c9496219065c3678cd0de7f21"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyStore.ts",
+        "added": 17,
+        "deleted": 3,
+        "baseBlob": "a102ce6532082d21b7c01f71ca840751a546325b",
+        "stagedBlob": "ded8eb217354a502a2854abcf18f401b742be3da"
+      },
+      {
+        "path": "src/core/trustJourney/approvalPresentation.ts",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "12d542cd7f5b58339adbffebc4fe3bbb0e26d04e"
+      },
+      {
+        "path": "src/data/awareness/approval-request-delivery.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "afad5e38f4cbf8e0823a0f46a2bcc3689ee72a19",
+        "stagedBlob": "f213f3ac7b9e6f221a7b5df436b766bd24bbd5b9"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "462fe444fe996c8d93f0423afb471a6d9c232796",
+        "stagedBlob": "bc11701196325e77fa15d2b4da6f420b7ace2099"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 16,
+        "deleted": 5,
+        "baseBlob": "8794ee9f14e8f7b7850d4646b57b0928d4adb574",
+        "stagedBlob": "7a6f696824f5529d2699495dc54c6b8685106062"
+      }
+    ]
+  }
+}

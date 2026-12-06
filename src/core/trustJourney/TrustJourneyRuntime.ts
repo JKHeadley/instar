@@ -84,7 +84,7 @@ export interface TrustAccountPathRuntime {
   onPeerRecords(records: Array<{ recordKey: string; data: Record<string, unknown> }>): Promise<void>;
   checkAtLoad(): Promise<Narrowed[]>;
   /** Admission for one MCP tool call (decision 13): runs the ask when one is needed. */
-  admit(toolName: string, toolInput: unknown): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
+  admit(toolName: string, toolInput: unknown, context?: { raisedBy?: string }): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
   /** The one-time legacy import plus the hook's fallback file. */
   importLegacyAndWriteFallback(): Promise<{ imported: number; fileWritten: boolean; skipped?: string }>;
   /** Identity is checked separately at dispatch; this is the current operation policy revision. */
@@ -351,7 +351,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         d.log?.('trust-peer-receipt-ignored', { uniqueKey: r.uniqueKey, adapter: r.adapter, receivedBy: (data as { receivedBy?: unknown }).receivedBy ?? null });
       }
     },
-    async admit(toolName, toolInput) {
+    async admit(toolName, toolInput, context) {
       const effect = deriveEffect(toolName, toolInput);
       const rawInput = JSON.stringify(toolInput ?? {});
       const sentinel = !!toolInput && typeof toolInput === 'object' && ('_truncated' in (toolInput as object) || '_unserializable' in (toolInput as object));
@@ -408,7 +408,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       if (decision.verdict === 'proceed-once' && effect) {
         // One use: the dispatch is recorded before the call is admitted; a second identical call asks again.
         const w = await store.write('dispatch', { approvalId: decision.approvalId, actionIdentity: effect.actionIdentity }, `tj:dispatch:${decision.approvalId}`);
-        if (!w.ok) return { decision: { verdict: 'ask', why: 'no-grant' }, effect };
+        if (!w.ok) return { decision: { verdict: 'ask', why: 'no-grant' }, effect, ask: { status: 'not-recorded', message: 'The one-time dispatch could not be saved. The action remains refused; no new approval request was opened.' } };
       }
       if ((decision.verdict === 'proceed' || decision.verdict === 'proceed-once') && effect) {
         // Section 4: every governed effect the holder admits gets an outcome row, "not yet checked".
@@ -417,7 +417,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       }
       if (decision.verdict === 'ask' && effect) {
         if (uncardable) return { decision, effect, ask: { status: 'too-large', message: 'This call cannot be shown exactly on a card (too large, or not a plain set of fields), so it cannot be approved once; the person can set the kind instead.' } as ProposeResult };
-        const ask = await service.propose({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) });
+        const ask = await service.proposeForAdmission({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) }, 'owner', { raisedBy: context?.raisedBy });
         return { decision, effect, ask };
       }
       return { decision, effect };
@@ -511,4 +511,13 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
   };
   refreshFallback = () => { void runtime.importLegacyAndWriteFallback().catch(() => {}); };
   return runtime;
+}
+
+/** Shared production initialization: no lifecycle test may substitute an unwired runtime. */
+export async function initializeTrustJourneyRuntime(deps: TrustJourneyRuntimeDeps, bindIngress: (runtime: TrustAccountPathRuntime) => void) {
+  const runtime = createTrustJourneyRuntime(deps);
+  bindIngress(runtime);
+  const narrowed = await runtime.checkAtLoad();
+  const legacy = await runtime.importLegacyAndWriteFallback();
+  return { runtime, narrowed, legacy };
 }

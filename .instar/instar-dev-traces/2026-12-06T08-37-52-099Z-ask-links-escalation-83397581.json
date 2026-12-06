@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "ask-links-escalation",
+  "sessionId": "086b0180-0ae4-4817-a408-6e7f0440ad5e",
+  "timestamp": "2026-12-06T08:37:52.099Z",
+  "artifactPath": "upgrades/side-effects/ask-links-escalation.md",
+  "artifactSha256": "73153f62e8189390ba6b71b06ed79d5d844fcf109d65dba97b013558cf1a897e",
+  "coveredFiles": [
+    "docs/specs/ask-links-escalation.eli16.md",
+    "site/src/content/docs/features/ask-links-escalation.md",
+    "site/src/content/docs/reference/configuration.md",
+    "src/messaging/RuleResponseLedger.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "upgrades/side-effects/ask-links-escalation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow repair to an off-by-default advisory ledger: register its per-request SQLite handle for shutdown cleanup, close it when setup fails, and document the trial. Fully reversible by revert.",
+  "eli16Path": "docs/specs/ask-links-escalation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/ask-links-escalation.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
