@@ -1,5 +1,7 @@
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
+import { mountIntentAlignmentRoutes } from './intentAlignmentRoutes.js';
+import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
@@ -3465,6 +3467,8 @@ export function createRoutes(ctx: RouteContext): Router {
   mountNotificationRoutes(router, ctx, headers => lifelineIngressGuard.evaluate(headers as import('node:http').IncomingHttpHeaders, 'telegram-forward').verified);
   mountDiskStewardRoutes(router, () => ctx.diskSteward?.() ?? null);
   mountOwnedRepoRoutes(router, () => ctx.ownedRepos?.() ?? null);
+  // docs/specs/user-intent-alignment.md: read-only request ledger routes (503 while the feature is off).
+  mountIntentAlignmentRoutes(router, getIntentAlignmentRuntime);
   mountOwnerRecordRoutes(router, () => ctx.ownerRecord?.() ?? null);
   // ── Work Board, phase 1 (docs/specs/work-board-asks.md §4/§7) ──
   const workBoardOwnerKey = (): string | null => {

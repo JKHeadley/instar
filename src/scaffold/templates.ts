@@ -1434,6 +1434,7 @@ I maintain registries that are the source of truth for specific categories. Thes
 | Was a learned skill retired / locked? where did its rendering go? / can I bring it back? | \`GET /skills/learned\` → \`retired[]\`, \`lockLeftRendering[]\`, \`retireBlocked[]\`, \`retireAll\`. Retire archives first and never deletes; lock, retire and restore are the operator's taps (→ Lookup details) |
 | Who do I work with? | \`.instar/USER.md\` |
 | What have I learned? | \`.instar/MEMORY.md\` |
+| What has my person asked for? / is it really done? | \`GET /intent/requests\` (open ones: \`?open=1\`); NEVER from memory |
 | What jobs do I have? | \`.instar/jobs.json\` or \`GET /jobs\` |
 | How much have we spent on Gemini / metered models? | Read \`GET /routing-spend/caps\`. Never answer from memory (→ Lookup details) |
 ${jobCoverageGuide(port).registry.trimEnd()}
