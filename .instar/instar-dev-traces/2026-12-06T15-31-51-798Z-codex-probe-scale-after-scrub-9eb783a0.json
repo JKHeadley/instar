@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "slug": "codex-probe-scale-after-scrub",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-06T15:31:51.798Z",
+  "artifactPath": "upgrades/side-effects/codex-probe-scale-after-scrub.md",
+  "artifactSha256": "9eb783a010c5926e3dc3cf150c51fda338525970fdbbca8304feeaf355561027",
+  "coveredFiles": [
+    "tests/vitest-setup.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only harness change: one shared-setup line gives the Codex version probe a 10x deadline in test processes, placed after the INSTAR_* scrub. No product code, selection, threshold, runner or dependency change; timeout-asserting tests keep scale 1.",
+  "sideEffectsPath": "upgrades/side-effects/codex-probe-scale-after-scrub.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
