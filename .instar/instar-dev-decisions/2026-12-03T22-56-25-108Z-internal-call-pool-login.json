@@ -1,0 +1,264 @@
+{
+  "ts": "2026-12-03T22:56:25.108Z",
+  "slug": "internal-call-pool-login",
+  "headCommit": "7308c10316eea1589de6663723416837519520d4",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 20,
+  "loc": 1045,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-fold-call-marker-imports.mjs",
+      "src/commands/server.ts",
+      "src/core/CircuitBreakingIntelligenceProvider.ts",
+      "src/core/ClaudeCliIntelligenceProvider.ts",
+      "src/core/LlmCircuitBreaker.ts",
+      "src/core/claudeChildAuth.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/internalCallLogin.ts",
+      "src/core/types.ts",
+      "src/data/awareness/fold-calls-pool-login.md",
+      "src/data/feature-ladders.json",
+      "src/data/stageBCertifiedSet.ts",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/InternalCallLoginHealth.ts",
+      "src/monitoring/foldAudit.ts",
+      "src/monitoring/foldGrade.ts",
+      "src/monitoring/foldProbe.ts",
+      "src/monitoring/foldShadowRunner.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 1027,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Auth and credential path for three LLM call sites (subscription-pool login selection, metered-key refusal, child-environment allowlist), a new HTTP route and a readback store; a revert does not undo rows already written or notices already sent, and the fleet default is staged dark behind a switch. Full chain: converged (6 rounds) + approved spec, side-effects artifact, second-pass review (concur on pass 2), full suite.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T22-55-57-329Z-internal-call-pool-login-269fa390.json",
+      "hash": "5aae07fe97fc6c67457bfdf655885580063aee1e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/internal-call-pool-login.md",
+      "hash": "67bf5c4c4595e8842b7afe6dfc87ef71cd23297a",
+      "stagedHash": "67bf5c4c4595e8842b7afe6dfc87ef71cd23297a"
+    },
+    "spec": {
+      "path": "docs/specs/internal-call-pool-login.md",
+      "hash": "dd1136e850a7fc2c80601c81e87b87dee7b94fa2",
+      "stagedHash": "dd1136e850a7fc2c80601c81e87b87dee7b94fa2",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/internal-call-pool-login-convergence.md",
+        "stagedHash": "a236744c1d3837f977799adff465d612cd266087"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1359
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1378
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 561
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 745
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 447
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2292
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1135
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1003
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 734
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 161
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 56
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2825
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-fold-call-marker-imports.mjs",
+        "added": 89,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "dcdd1657ebd2dc23566f1629eeb3528b090d2cd0"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 67,
+        "deleted": 1,
+        "baseBlob": "260f23643712e48fadc2c1eaade1f1231b493e34",
+        "stagedBlob": "45d758e0997b04fc9e9130ba0cc480d3c684b372"
+      },
+      {
+        "path": "src/core/CircuitBreakingIntelligenceProvider.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "8461be5dbfdc6d57699fb6b5f6291b9c7cc8fad4",
+        "stagedBlob": "43306036d6247c24874897a3de91ce0358d8186b"
+      },
+      {
+        "path": "src/core/ClaudeCliIntelligenceProvider.ts",
+        "added": 145,
+        "deleted": 0,
+        "baseBlob": "c15578596a78bcc4111f9da590f059da70f8c0d0",
+        "stagedBlob": "e3d0c2607ec322e8663bb6d7964373ad7c04be08"
+      },
+      {
+        "path": "src/core/LlmCircuitBreaker.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "0043a23b7e8a19f7b868eac18936ab14e6192b67",
+        "stagedBlob": "2e1a8679ad3ffc911d183151175c2bf04f50b12c"
+      },
+      {
+        "path": "src/core/claudeChildAuth.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "44bdb3d9f5b9916f02bd6264e385f84380561785",
+        "stagedBlob": "ef761363ed7f9cb820accece187bf4dc18a05016"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "34b22f5b27f0b6a33baa9b1a431a6fc0881ad08d",
+        "stagedBlob": "929af907da8a32d67c06146fd27500e8ac1873af"
+      },
+      {
+        "path": "src/core/internalCallLogin.ts",
+        "added": 556,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3b8841e345d5787da04ac60378d9925d6eae06ad"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "a044fde58717ca540f09cfb0dfaacf694c53030f",
+        "stagedBlob": "795add4ad580803cb80f19bed34a74da931e74d9"
+      },
+      {
+        "path": "src/data/awareness/fold-calls-pool-login.md",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "914296ae19b5a3ffa01e7fc44dba84c8a4089bbb"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "23b991eea4dc0de65bff4ee969b7e4dc07cf5adb",
+        "stagedBlob": "41989e2afd1106fe7cca1afe24fb0a08ccb1a5fc"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "284e9d84a159fd69a60acd2d5cb281a4ce22443d",
+        "stagedBlob": "20ce964e3e00695b1bc7218adb5f34ab1163b147"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "3a20913670d241190e1cf9d37486d61c68bb622a",
+        "stagedBlob": "6ced2fc2e2c69ae218c89a07cba001cc486541a1"
+      },
+      {
+        "path": "src/monitoring/InternalCallLoginHealth.ts",
+        "added": 16,
+        "deleted": 5,
+        "baseBlob": "87f2f419b410c10673af5cd9bbef7faca3b00ba1",
+        "stagedBlob": "cda8295b7b1c62eea021fd6789f0615f5d2dd905"
+      },
+      {
+        "path": "src/monitoring/foldAudit.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "7c749695ccde2f5169b849d26fa411d9d9090df6",
+        "stagedBlob": "05d4801a5e65ea8ce278131568d31cd02b0de8c6"
+      },
+      {
+        "path": "src/monitoring/foldGrade.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "38fe84601281d76091879e9e1fe019e0b92b4fb6",
+        "stagedBlob": "f51fbe22b782029c7406ad7cd4a069fee8e6ecf1"
+      },
+      {
+        "path": "src/monitoring/foldProbe.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "d7d811642453f3a03d92b1dd2c8df6a5a69acde0",
+        "stagedBlob": "8a856aea1ba519b3cad919e85259c395a2cbd1ab"
+      },
+      {
+        "path": "src/monitoring/foldShadowRunner.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "d48e7de0d5c23d2084d2bc6808d15206b48af147",
+        "stagedBlob": "8ce792caa5238a73b608bf74d520b5cffe545073"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "0d746d803800465c128e67be7aa3defc201bec0d",
+        "stagedBlob": "48cfa802b0e38212f083abcfca5cc7415466fc09"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 61,
+        "deleted": 0,
+        "baseBlob": "8794ee9f14e8f7b7850d4646b57b0928d4adb574",
+        "stagedBlob": "7100a769b8481b1696503fce34720629a4bbf652"
+      }
+    ]
+  }
+}

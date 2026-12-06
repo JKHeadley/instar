@@ -555,6 +555,14 @@ export interface SessionManagerConfig {
   anthropicApiKey?: string;
   /** Off switch for handing the sign-in key to server-side `claude` children (spec cloud-key-internal-calls). */
   claudeChildAuth?: { enabled?: boolean };
+  /**
+   * Which login the fold's three Claude calls use (spec internal-call-pool-login). Omitted ⇒ the pool
+   * login resolver is live on a development agent and dark on the fleet (resolveDevAgentGate); the
+   * locked-down launch applies whatever this says. Off returns the calls to today's login choice.
+   */
+  internalCallLogin?: { enabled?: boolean };
+  /** The pool account the fold's calls use first, by id (operator-only: it chooses who pays). */
+  internalCallLoginAccount?: string;
   /** Off switch for dead-key detection and recovery (spec cloud-key-internal-calls). */
   claudeKeyHealth?: { enabled?: boolean };
   /**
