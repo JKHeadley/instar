@@ -4,7 +4,7 @@
 #
 # Supports two safety levels (configured in .instar/config.json → safety.level):
 #
-#   Level 1 (default): Block risky commands and tell the agent to ask the user.
+#   Level 1 (default): Block risky commands. No reply lifts the block.
 #     → Safe starting point. Human stays in the loop. Trust builds over time.
 #
 #   Level 2 (autonomous): Inject a self-verification prompt instead of blocking.
@@ -296,10 +296,10 @@ for pattern in "${RISKY_PATTERNS[@]}"; do
       continue
     fi
     if [ "$SAFETY_LEVEL" -eq 1 ]; then
-      # Level 1: Block and require authorization — agent executes after user confirms
+      # Level 1: Block. No reply lifts it; the agent finds a non-destructive route or reports the block
       echo "BLOCKED: Potentially destructive command detected: $pattern" >&2
-      echo "Authorization required: Ask the user whether to proceed with this operation." >&2
-      echo "Once they confirm, YOU execute the command — never ask the user to run it themselves." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       # Level 2: Inject self-verification prompt (don't block)

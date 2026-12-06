@@ -317,9 +317,10 @@ function fake(o: FakeOpts = {}) {
     fs: {
       exists: (p) => files.has(p) || dirs.has(p) || (!!o.universe && p.endsWith('/node_modules/vite-node/vite-node.mjs')),
       mkdirp: (p) => { dirs.add(p); },
-      writeFile: (p, d) => { files.set(p, d); },
+      writeFile: (p, d) => { files.set(p, typeof d === 'string' ? d : Buffer.from(d).toString('utf-8')); },
       readFile: (p) => files.get(p) ?? (p.includes('/runs/') && p.endsWith('/package.json') ? PKG : null),
       size: (p) => (files.has(p) ? Buffer.byteLength(files.get(p)!) : null),
+      readRegularBounded: (p, max) => { const t = files.get(p); if (t === undefined) return { skipped: 'unreadable' }; const data = Buffer.from(t); return data.byteLength > max ? { skipped: 'over' } : { data, bytes: data.byteLength }; },
       mkdtemp: (prefix) => { const d = `/tmp/${prefix}${dirs.size}`; dirs.add(d); return d; },
       removeTree: async (p) => { removed.push(p); dirs.delete(p); for (const k of [...files.keys()]) if (k.startsWith(p + '/')) files.delete(k); },
     },
@@ -1077,6 +1078,12 @@ describe('runVerify — retention of failed worktrees', () => {
     expect(JSON.parse(artifact!).failures).toContainEqual(expect.objectContaining({ file: 'tests/integration/b.test.ts', message: 'boom' }));
     expect(modes).toEqual([{ mode: 0o600, flag: 'wx' }]);
     expect(f.removed).toContain(P.reportsDir);
+    // The raw lane reports survive beside the record, outside the deleted reports folder (Studio main 1680e43f).
+    const rawDir = path.join(P.runDir, '.local-verify-reports');
+    const kept = [...f.files.keys()].filter((k) => k.startsWith(rawDir + path.sep));
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.some((k) => k.endsWith('.json') && f.files.get(k)!.includes('tests/integration/b.test.ts'))).toBe(true);
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'raw-reports-kept', path: rawDir, files: kept.length }));
   });
   it('retains unit process output when the report lists no failed tests', async () => {
     const f = fake();
@@ -1112,6 +1119,16 @@ describe('runVerify — retention of failed worktrees', () => {
     });
   });
 
+  it('keeps the failed verdict and the kept run when copying raw reports fails', async () => {
+    const f = fake({ laneStatuses: { unit: ['failed'] } });
+    const write = f.seams.fs.writeFile;
+    f.seams.fs.writeFile = (p, data, mode) => { if (p.includes('.local-verify-reports')) throw new Error('disk full'); write(p, data, mode); };
+    const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'raw-reports-write-failed', detail: 'disk full' }));
+    expect(f.files.has(path.join(P.runDir, '.local-verify-failures.json'))).toBe(true);
+    expect(JSON.parse(f.files.get(P.keptListFile)!)).toContain(P.runDir);
+  });
   it('keeps a failed verdict when diagnostic storage fails', async () => {
     const f = fake({ laneStatuses: { unit: ['failed'] } });
     const write = f.seams.fs.writeFile;
@@ -1124,6 +1141,8 @@ describe('runVerify — retention of failed worktrees', () => {
     const f = fake();
     await runVerify(input(), f.seams);
     expect(f.files.has(path.join(P.runDir, '.local-verify-failures.json'))).toBe(false);
+    expect([...f.files.keys()].some((k) => k.includes('.local-verify-reports'))).toBe(false);
+    expect(f.logs.some((l) => l.event === 'raw-reports-kept')).toBe(false);
   });
 
   it('keeps at most three failed-run worktrees', async () => {

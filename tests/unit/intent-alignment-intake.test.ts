@@ -1,0 +1,188 @@
+/**
+ * User Intent Alignment: identity, intake, promise capture and the ledger fold
+ * (docs/specs/user-intent-alignment.md §3, §4, §11). Real store and key store on a temp dir; only the model is faked.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
+import { SourceKeyStore } from '../../src/intentAlignment/SealedQuotes.js';
+import { IntentIntake } from '../../src/intentAlignment/IntentIntake.js';
+import { identifySource, type IdentifyDeps } from '../../src/intentAlignment/identifySource.js';
+import { fromTelegram, fromApp, fromSlack } from '../../src/intentAlignment/IntentCatchUp.js';
+import type { Tier } from '../../src/intentAlignment/IntentJudges.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+const OWNER_TG = 111;
+const MEMBER_TG = 222;
+const deps: IdentifyDeps = {
+  machineId: 'm1',
+  ownerPersonKey: () => 'owner-p',
+  deviceRecord: (id) => (id === 'dev-owner' ? { status: 'active', role: 'owner' } : id === 'dev-revoked' ? { status: 'active', role: 'owner', revokedAt: '2026-11-01T00:00:00Z' } : null),
+  telegramOwnerId: () => OWNER_TG,
+  teamPersonForTelegramId: (id) => (id === MEMBER_TG ? 'member-p' : null),
+  slackOwnerId: () => 'UOWNER',
+  teamPersonForSlackId: () => null,
+};
+
+const message = (p: string): string => /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p)?.[1] ?? '';
+const firstCandidate = (p: string): string | null => /<<<CANDIDATES\n(ir-[0-9a-f]+)/.exec(p)?.[1] ?? null;
+
+let dir: string; let store: IntentStore; let keys: SourceKeyStore; let intake: IntentIntake;
+let calls: Array<{ tier: Tier; component: string }>; let judge: (prompt: string, tier: Tier, component: string) => string;
+let now: number;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-intake-'));
+  store = new IntentStore({ stateDir: dir, machineId: 'm1', now: () => now });
+  keys = new SourceKeyStore(dir);
+  calls = []; now = Date.parse('2026-12-02T18:00:00.000Z');
+  judge = (p, _t, component) => {
+    const text = message(p);
+    if (component.startsWith('intent-intake')) {
+      if (/never mind/i.test(text)) return JSON.stringify({ asks: [{ kind: 'withdrawal', id: firstCandidate(p), quotes: [], reason: 'drops it' }] });
+      if (/thanks/i.test(text)) return JSON.stringify({ asks: [{ kind: 'conversation', quotes: [] }] });
+      return JSON.stringify({ asks: [{ kind: 'new-request', id: null, quotes: [text.split('.')[0]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] });
+    }
+    if (component === 'intent-capture') {
+      const reply = /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p)?.[1] ?? /<<<REPLY\n([\s\S]*?)\n>>>REPLY/.exec(p)?.[1] ?? '';
+      return JSON.stringify({ items: [{ id: firstCandidate(p), quote: reply.split('.')[0], claim: false, statedTime: null }] });
+    }
+    return '{}';
+  };
+  intake = new IntentIntake({
+    store, keys, identify: deps, scrub: (t) => t, now: () => now, timeZone: () => 'America/Los_Angeles', isConfined: (ck) => ck === 'telegram:99',
+    ask: async (p, tier, component) => { calls.push({ tier, component }); return judge(p, tier, component); },
+    defer: (fn) => fn(), enabled: () => true,
+  });
+});
+afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/intent-alignment-intake.test.ts' }); });
+
+const tg = (messageId: number, text: string, over: Record<string, unknown> = {}) => fromTelegram({ messageId, topicId: 42, text, fromUser: true, timestamp: new Date(now + messageId * 1000).toISOString(), telegramUserId: OWNER_TG, forwarded: false, ...over } as never)!;
+
+describe('identifySource', () => {
+  it('telegram: only the owner id with forwarded === false is the owner; a forwarded or unmarked row is not', () => {
+    expect(identifySource(tg(1, 'x').identifyRow, deps).person).toEqual({ personKey: 'owner-p', isOwner: true });
+    expect(identifySource(tg(1, 'x', { forwarded: true }).identifyRow, deps)).toMatchObject({ person: null, reason: 'forwarded' });
+    expect(identifySource(tg(1, 'x', { forwarded: undefined }).identifyRow, deps)).toMatchObject({ person: null, reason: 'unproven-provenance' });
+    expect(identifySource(tg(1, 'x', { telegramUserId: MEMBER_TG }).identifyRow, deps).person).toEqual({ personKey: 'member-p', isOwner: false });
+    expect(identifySource(tg(1, 'x', { telegramUserId: 333 }).identifyRow, deps)).toMatchObject({ person: null, reason: 'no-requester' });
+    expect(identifySource(tg(1, 'x', { fromUser: false }).identifyRow, deps)).toMatchObject({ reason: 'agent-row' });
+    expect(identifySource(tg(1, 'x', { rowOrigin: 'relay' }).identifyRow, deps)).toMatchObject({ reason: 'relay-row' });
+  });
+  it('app: an active device proves the sender; a revoked or unknown device does not', () => {
+    const app = (deviceId: string) => fromApp({ eventId: 'e1', kind: 'message', conversationKey: 'c-1', at: new Date(now).toISOString(), machineId: 'm1', role: 'operator', text: 'hi', origin: { deviceId } })!;
+    expect(identifySource(app('dev-owner').identifyRow, deps).person?.isOwner).toBe(true);
+    expect(identifySource(app('dev-revoked').identifyRow, deps)).toMatchObject({ reason: 'unproven-provenance' });
+    expect(identifySource(app('dev-nope').identifyRow, deps)).toMatchObject({ reason: 'unproven-provenance' });
+  });
+  it('slack: the configured owner id; a bot row is the agent', () => {
+    const sl = (user: string, fromUser = true) => fromSlack({ messageId: '1.000001', channelId: 'C1', text: 'x', fromUser, timestamp: new Date(now).toISOString(), platformUserId: user } as never)!;
+    expect(identifySource(sl('UOWNER').identifyRow, deps).person?.isOwner).toBe(true);
+    expect(identifySource(sl('UOTHER').identifyRow, deps)).toMatchObject({ reason: 'no-requester' });
+    expect(identifySource(sl('UOWNER', false).identifyRow, deps)).toMatchObject({ reason: 'agent-row' });
+  });
+});
+
+describe('intake', () => {
+  it('files the owner\'s request with his sealed words, once per message', async () => {
+    intake.receipt(tg(1, 'Rename the Phones page to Devices. Soon please'));
+    intake.receipt(tg(1, 'Rename the Phones page to Devices. Soon please')); // a retry of the same row
+    await intake.queue.drain();
+    const f = store.fold(false);
+    expect(f.receipts).toHaveLength(1);
+    expect(f.requests.size).toBe(1);
+    const r = [...f.requests.values()][0];
+    expect(r).toMatchObject({ requester: 'owner-p', role: 'owner', state: 'open', places: ['telegram:42'] });
+    expect(intake.summaryOf(r, f)).toBe('Rename the Phones page to Devices');
+    // The ledger on disk never holds the words in the clear.
+    expect(fs.readFileSync(path.join(dir, 'state', 'intent-alignment', 'ledger.jsonl'), 'utf8')).not.toContain('Phones page');
+    expect(calls[0]).toEqual({ tier: 'fast', component: 'intent-intake' });
+  });
+
+  it('an unproven sender gets a receipt for coverage but is never classified', async () => {
+    intake.receipt(tg(1, 'Delete everything', { telegramUserId: 333 }));
+    await intake.queue.drain();
+    const f = store.fold(false);
+    expect(f.receipts[0]).toMatchObject({ requester: null, identity: 'unproven', identityReason: 'no-requester' });
+    expect(f.requests.size).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('a member\'s words never touch the owner\'s request', async () => {
+    intake.receipt(tg(1, 'Rename the Phones page to Devices'));
+    await intake.queue.drain();
+    const ownerReq = [...store.fold(false).requests.values()][0];
+    // A member saying "never mind" has no candidates of his own, so it cannot withdraw the owner's request.
+    intake.receipt(tg(2, 'never mind', { telegramUserId: MEMBER_TG }));
+    await intake.queue.drain();
+    expect(store.fold(false).requests.get(ownerReq.id)?.state).toBe('open');
+  });
+
+  it('a withdrawal acts only after the frontier re-judge confirms it', async () => {
+    intake.receipt(tg(1, 'Rename the Phones page to Devices'));
+    await intake.queue.drain();
+    const id = [...store.fold(false).requests.keys()][0];
+    const w = intake.receipt(tg(2, 'never mind'))!;
+    await intake.queue.drain();
+    expect(store.fold(false).requests.get(id)?.state).toBe('open');
+    await intake.classify(w.sourceKey, true);
+    expect(store.fold(false).requests.get(id)?.state).toBe('withdrawn');
+    expect(calls.at(-1)).toEqual({ tier: 'frontier', component: 'intent-intake-rejudge' });
+  });
+
+  it('a judge that keeps failing goes to the frontier re-judge, then records an unknown request (never dropped)', async () => {
+    judge = () => 'not json';
+    intake.receipt(tg(1, 'Something important'));
+    await intake.queue.drain();
+    const f = store.fold(false);
+    expect(f.receipts[0].status).toBe('unknown');
+    expect([...f.requests.values()][0].state).toBe('unknown');
+    expect(calls.filter((c) => c.tier === 'frontier')).toHaveLength(1);
+  });
+
+  it('a model refusal (budget) defers: the receipt stays pending', async () => {
+    intake = new IntentIntake({ store, keys, identify: deps, scrub: (t) => t, now: () => now, timeZone: () => 'UTC', isConfined: () => false, ask: async () => { throw new Error('intent-budget-deferred'); }, defer: (fn) => fn(), enabled: () => true });
+    intake.receipt(tg(1, 'Rename the Phones page'));
+    await intake.queue.drain();
+    expect(store.fold(false).receipts[0]).toMatchObject({ status: 'pending', attempts: 0 });
+    expect(intake.stats.deferredBudget).toBe(1);
+  });
+
+  it('captures the agent\'s promise against the open request in that chat', async () => {
+    intake.receipt(tg(1, 'Rename the Phones page to Devices'));
+    await intake.queue.drain();
+    const id = [...store.fold(false).requests.keys()][0];
+    intake.receipt(tg(2, 'I will rename it in the next build. More soon', { fromUser: false }));
+    await intake.queue.drain();
+    const r = store.fold(false).requests.get(id)!;
+    expect(r.promises).toHaveLength(1);
+    expect(r.promises[0]).toMatchObject({ claim: false, dueAt: null });
+  });
+
+  it('an agent reply in a chat with nothing open is not receipted', () => {
+    expect(intake.receipt(tg(5, 'Hello there', { fromUser: false }))).toBeNull();
+  });
+
+  it('a confined conversation marks its request confined', async () => {
+    intake.receipt(fromTelegram({ messageId: 1, topicId: 99, text: 'Private ask here', fromUser: true, timestamp: new Date(now).toISOString(), telegramUserId: OWNER_TG, forwarded: false } as never)!);
+    await intake.queue.drain();
+    expect([...store.fold(false).requests.values()][0].confined).toBe(true);
+  });
+
+  it('a tombstoned source is never receipted again', () => {
+    const rc = intake.receipt(tg(1, 'Rename the Phones page'))!;
+    store.put({ t: 'tombstone', sourceKey: rc.sourceKey, at: new Date(now).toISOString() });
+    keys.revoke(rc.sourceKey);
+    const again = new IntentStore({ stateDir: dir, machineId: 'm1' });
+    const i2 = new IntentIntake({ store: again, keys, identify: deps, scrub: (t) => t, timeZone: () => 'UTC', isConfined: () => false, ask: async () => '{}', defer: (fn) => fn(), enabled: () => true });
+    expect(i2.receipt(tg(1, 'Rename the Phones page'))).toBeNull();
+  });
+
+  it('switched off, accept() writes nothing', () => {
+    const off = new IntentIntake({ store, keys, identify: deps, scrub: (t) => t, timeZone: () => 'UTC', isConfined: () => false, ask: async () => '{}', defer: (fn) => fn(), enabled: () => false });
+    off.accept(tg(1, 'Rename the Phones page'));
+    expect(store.fold(false).receipts).toHaveLength(0);
+  });
+});

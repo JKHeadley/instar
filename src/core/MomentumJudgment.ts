@@ -26,6 +26,11 @@ export interface WaitJudgmentInput {
   activeNodes: Array<{ nodeId: string; title: string; result: string }>;
   now: string;
   truncations: Truncation[];
+  /**
+   * s12 §0 (S12b): ask the structured answers in the same call, with the held-access inventory fenced as untrusted data.
+   * Absent: the prompt is exactly the parent's (no inventory, no answers asked).
+   */
+  s12?: { inventory: string; askOwner: boolean };
 }
 
 export interface WaitJudgment {
@@ -86,7 +91,22 @@ export function buildWaitJudgmentPrompt(i: WaitJudgmentInput): string {
     truncationNote(i.truncations),
     'Answer with exactly one JSON object and nothing else:',
     '{"dispositions":{"<nodeId>":"blocks"|"not-blocking"|"couldnt-check", ...one entry per held node},"category":"quota-throttle"|"external"|"internal-turn"|"other-evidenced"|"not-real","reason":"<one or two sentences>","recheckAt":"<ISO time or null>"}',
+    ...(i.s12 ? s12AnswerLines(i.s12) : []),
   ].filter(Boolean).join('\n');
+}
+
+/** s12 §0: the inventory and the structured answers, asked in the same call (never a second call). */
+function s12AnswerLines(o: { inventory: string; askOwner: boolean }): string[] {
+  return [
+    'Access the agent already holds, across its machines (names only, never secret values; a listing marked last-known is a lead from a machine that could not be read):',
+    fence('held-access inventory', o.inventory),
+    'Add these fields to the same JSON object:',
+    ...(o.askOwner ? [
+      '- "ownerConfirm": "confirmed" when the owner really has to act given that inventory; "not-confirmed" when an agent already holds the access or can do it itself, and then also "correctedAccountableParty": "owner"|"outside-party"|"other-project"|"shared-resource"|"token-pacing"; or "couldnt-check".',
+      '- "ownerAction" (only with "confirmed"): {"kind":"approval"|"credential"|"instruction","service":"<a service named in the inventory or the evidence>"}, plus for an instruction "instruction":"<the one direct step, one line, at most 200 characters>", and for an approval "operation":"spend"|"accept-terms"|"other" with "amountCents":<whole cents> for a spend or "termsRef":"<which terms>" for accepting terms. Never give a URL, a target or an account.',
+    ] : []),
+    '- "agentFixable": null, or, when an agent can remove the cause of this wait itself, {"fixKind":"book-through-queue"|"handoff-to-owning-session"|"safeguard-in-own-scope","fixStep":"<one line, at most 200 characters>","expectedMinutes":<number>,"securityCategory":"credentials"|"permissions-and-trust"|"gates-and-sentinels"|"network-exposure"|"none"}. Adding a safeguard for one\'s own run (an independent stop, a booking, a time limit) is "none".',
+  ];
 }
 
 function extractJson(raw: string): Record<string, unknown> | null {

@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s12b-cards",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T22:11:23.825Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s12b-cards.md",
+  "artifactSha256": "766082efc07de5e53dcb59163015016dc3307426b0548209c513fd534c204c14",
+  "specPath": "docs/specs/project-momentum-s12-states.md",
+  "coveredFiles": [
+    "site/src/content/docs/architecture/project-momentum-wait-pipeline.md",
+    "site/src/content/docs/architecture/project-momentum.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This documentation correction completes coverage for the reviewed S12b fleet capability; runtime behavior is unchanged and the parent approved spec and side-effects review remain the authority.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

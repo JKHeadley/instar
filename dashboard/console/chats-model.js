@@ -180,6 +180,7 @@ export function bubble(kind, row, opts = {}) {
   const id = String(row.eventId || row.messageId || '');
   if (!id) return null;
   const own = side === 'right' && typeof opts.own === 'function' ? Boolean(opts.own(row)) : false;
+  const agent = isAgentRow(kind, row);
   return {
     id,
     pos: positionOf(kind, row),
@@ -190,8 +191,62 @@ export function bubble(kind, row, opts = {}) {
     attachments: Array.isArray(row.attachments) ? row.attachments.filter((a) => a && typeof a.sha256 === 'string').map(attachmentView) : [],
     delivery: side === 'right' && kind !== 'telegram' ? deliveryLabel(row.deliveryState, row.deliveryDetail) : side === 'right' && row.deliveryState ? deliveryLabel(row.deliveryState, row.deliveryDetail) : null,
     mark: side === 'right' ? originMark(row, own) : null,
+    originLine: agent && row.origin?.recorded === true && row.origin.display?.enabled === true && originDisplayKey(row) !== 'off' ? originLineOf(row) : null,
+    originKeep: agent && !originIsDefinite(row),
+    originDisplay: agent ? originDisplayKey(row) : null,
+    originBlock: agent && Boolean(row.origin && typeof row.origin === 'object'),
     own,
   };
+}
+
+/** An agent message, by the same explicit checks the server uses before it attaches `origin`. */
+export function isAgentRow(kind, row) {
+  if (!row || typeof row !== 'object') return false;
+  return kind === 'telegram' ? row.fromUser === false : row.role === 'agent';
+}
+
+/**
+ * The display switches a reading was built under, as a comparable key: 'off' when it shows nothing (display
+ * off, or every part off), null when the row carries no switches. A kept line is only reused under the same key,
+ * and a page built under a new key clears lines kept under another one, including older loaded messages.
+ */
+export function originDisplayKey(row) {
+  const o = row && row.origin && typeof row.origin === 'object' ? row.origin : null;
+  const d = o && typeof o.line === 'string' ? o.display : null;
+  if (!d || typeof d !== 'object') return null;
+  if (d.enabled !== true) return 'off';
+  const parts = ['machine', 'harness', 'model'].map((k) => d[k] === true);
+  return parts.some(Boolean) ? parts.map((on) => (on ? '1' : '0')).join('') : 'off';
+}
+
+/**
+ * True when this reading settles the line: the origin was recorded here, or display is switched off.
+ * Otherwise (no origin row, or a machine that did not record the message) the reading has no evidence,
+ * and mergeBubbles keeps a line an earlier pool reading got from the machine that did record it.
+ */
+export function originIsDefinite(row) {
+  const o = row && row.origin;
+  // A block without a `line` string comes from a server older than the line: it settles nothing here.
+  if (!o || typeof o !== 'object' || typeof o.line !== 'string') return false;
+  // `false` is a claim (the writer holds no record) and `ambiguous` means two records match: neither may keep an
+  // older attribution. Other null reasons (another machine, not found, not retained, a lookup failure) are misses.
+  if (o.recorded === true || o.recorded === false || o.reason === 'ambiguous') return true;
+  return Boolean(o.display && typeof o.display === 'object' && o.display.enabled === false);
+}
+
+/**
+ * The ready-made origin line of an agent message (docs/specs/message-origin-all-platforms.md §4), shown as is,
+ * the same text Telegram puts under the message. Null when the row has none, the line is empty (display off,
+ * nothing recorded), or it is not one printable line: the server builds it, but a peer or an old build
+ * may send anything, so the browser shows only a plain single line.
+ */
+export function originLineOf(row) {
+  const o = row && row.origin;
+  const line = o && typeof o === 'object' && typeof o.line === 'string' ? o.line.trim() : '';
+  if (!line || line.length > 600) return null; // four parts of at most 128 characters each, plus separators
+  // C0/C1 controls, line and paragraph separators, direction marks and overrides.
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(line)) return null;
+  return line;
 }
 
 /**
@@ -272,8 +327,17 @@ export function rebuildQuickPage(previous, data) {
 
 /** Merges new bubbles over the ones shown (a newer reading of the same id wins). */
 export function mergeBubbles(prev, next) {
-  const m = new Map(prev.map((b) => [b.id, b]));
-  for (const b of next) m.set(b.id, b);
+  // The switches of this reading are the server's current ones (§4: display is always rebuilt locally). Lines
+  // built under other switches, on messages this page does not return (older loaded ones), are cleared.
+  const nowKey = next.reduce((k, b) => (b.originDisplay ? b.originDisplay : k), null);
+  const m = new Map(prev.map((b) => [b.id, nowKey && b.originLine && b.originDisplay !== nowKey ? { ...b, originLine: null, originDisplay: nowKey } : b]));
+  for (const b of next) {
+    const was = m.get(b.id);
+    // Reuse an earlier line only when this reading has no evidence and was built under the same display
+    // switches; a row without an origin block (an event, an older server) carries no switches to compare.
+    const sameSwitches = !b.originBlock || b.originDisplay === null || (b.originDisplay !== null && b.originDisplay !== 'off' && b.originDisplay === was?.originDisplay);
+    m.set(b.id, b.originKeep && !b.originLine && was && was.originLine && sameSwitches ? { ...b, originLine: was.originLine, originDisplay: was.originDisplay } : b);
+  }
   return sortBubbles([...m.values()]);
 }
 

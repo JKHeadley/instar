@@ -1122,7 +1122,7 @@ export class PromiseBeacon extends EventEmitter {
     const deadline = Date.parse(c.hardDeadlineAt);
     if (Number.isNaN(deadline)) return null;
     const remaining = deadline - this.now();
-    if (remaining <= 0) return null; // past the deadline — expiry is handled elsewhere
+    if (remaining <= 0) return null; // past the deadline: no pressure line; nothing expires the row at its hard deadline (see Commitment.hardDeadlineAt)
     const baseCadence = c.cadenceMs ?? 20 * 60_000;
     const effective = c.atRisk ? baseCadence * 2 : baseCadence;
     if (remaining > 2 * effective) return null;
