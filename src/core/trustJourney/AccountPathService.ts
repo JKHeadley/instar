@@ -36,6 +36,12 @@ export interface DeviceSnapshot {
    * (the iPhone the Mac app pairs during setup when the Mac has no Touch ID; app-trust-approval §A).
    */
   firstPairing?: boolean;
+  /**
+   * A phone the approver-mark migration kept as an approver (mobile-approver-mark §3.6). It may take the FIRST
+   * acceptance, only while no acceptance is current, signed by its own presence key: an owner whose phones were
+   * paired remotely before local pairing existed otherwise has no device that can ever accept.
+   */
+  keptApprover?: boolean;
 }
 
 /** The device registry, seen from the trust journey. */
@@ -204,7 +210,7 @@ export class AccountPathService {
       if (accepted.length > 0) return { state: 'accepted', message: 'Review this in the Instar app under Changes to approve. Confirm the exact change with Face ID or Touch ID.' };
       const paired = principal === 'owner' ? (this.devices.list?.() ?? []).filter((d) => d.active && !!d.keyFingerprint) : [];
       if (!paired.length) return { state: 'none', message: 'No eligible owner app device is available. Pair an iPhone through the app on the agent’s computer, or use a locally paired Mac with Touch ID. A reconnected remote phone alone does not restore approval consent.' };
-      const firstPhone = paired.some((d) => d.deviceKind === 'phone' && (d.firstPairing || d.localInstall));
+      const firstPhone = paired.some((d) => d.deviceKind === 'phone' && (d.firstPairing || d.localInstall || d.keptApprover));
       return { state: 'setup', message: firstPhone
         ? 'Open Changes to approve in the Instar iPhone app and turn on approvals before approving this request. Telegram is not required.'
         : 'Open Changes to approve on an already accepted device to allow this one. With no accepted device, pair an iPhone through the local Instar app first. A locally paired Mac with Touch ID can set up or replace its approval key; a Mac without Touch ID needs the iPhone.' };
@@ -767,11 +773,11 @@ export class AccountPathService {
         break;
       }
       if (approval) { via = 'accept-device'; approvalId = approval.approvalId; }
-      else if (snap.localInstall || snap.firstPairing) {
+      else if (snap.localInstall || snap.firstPairing || (snap.keptApprover && snap.deviceKind === 'phone')) {
         if ((await this.sweepDeviceAcceptances()).length > 0) {
           return refuse('approval-needed', 'Another device already approves for this agent. Approve this device from that one first.');
         }
-        via = 'local-install';
+        via = snap.localInstall || snap.firstPairing ? 'local-install' : 'kept-approver';
       } else {
         return refuse('approval-needed', 'This device needs an approval from a device that already approves for this agent.');
       }
@@ -787,10 +793,10 @@ export class AccountPathService {
     }, approvalId ? `tj:device-acceptance:approval:${approvalId}`
       // A first acceptance takes the next generation's fixed key: of two eligible devices accepting at
       // the same moment, the store's key reservation lets exactly one win (second-pass review).
-      : via === 'local-install' ? `tj:device-acceptance:first:${this.d.store.deviceAcceptanceHistory().filter((h) => h.via === 'local-install').length}`
+      : via === 'local-install' || via === 'kept-approver' ? `tj:device-acceptance:first:${this.d.store.deviceAcceptanceHistory().filter((h) => h.via === 'local-install' || h.via === 'kept-approver').length}`
       : `tj:device-acceptance:${acceptanceId}`);
     if (!w.ok) {
-      if (via === 'local-install') return refuse('approval-needed', 'Another device already approves for this agent. Approve this device from that one first.');
+      if (via === 'local-install' || via === 'kept-approver') return refuse('approval-needed', 'Another device already approves for this agent. Approve this device from that one first.');
       return approvalId && this.d.store.unusedDeviceApprovals(input.deviceId, input.keyFingerprint, input.disclosureHash).every((a) => a.approvalId !== approvalId)
         ? refuse('approval-used', 'That approval was already used.')
         : { status: 'not-recorded', reason: 'not-recorded', message: 'The acceptance could not be recorded durably. Try again.' };

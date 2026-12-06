@@ -105,8 +105,11 @@ export interface DeviceAcceptanceRecord {
   keyPolicy: 'biometryCurrentSet' | 'userPresence';
   /** SHA-256 hex of the disclosure text the app showed. */
   disclosureHash: string;
-  /** How it was allowed: the first local pairing, another accepted device's approval, or the local key replacement. */
-  via: 'local-install' | 'accept-device' | 'local-override';
+  /**
+   * How it was allowed: the first local pairing, a phone the approver-mark migration kept (first acceptance only),
+   * another accepted device's approval, or the local key replacement.
+   */
+  via: 'local-install' | 'kept-approver' | 'accept-device' | 'local-override';
   /** For `accept-device`: the approval it used (single use). */
   approvalId?: string;
   acceptedAt: string;
