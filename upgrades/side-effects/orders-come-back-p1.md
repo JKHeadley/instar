@@ -4,7 +4,7 @@
 **Date:** `2026-12-05`
 **Author:** `echo`
 **Second-pass reviewer:** `independent reviewer subagent (see the section below)`
-**Change class:** `Change class: capability — ladder: not applicable: ships live on every agent through the followThrough.enabled default (true, added on update); the spec's maturation plan has no dark rung (the operator's no-dark-ship rule); the pass itself sends only inter-session messages, and a session it restarts is restarted silently and then speaks in its own conversation as any session does`
+**Change class:** `Change class: capability — ladder: not applicable: ships live on every agent through the followThrough.enabled default (true, added on update), because the spec's maturation plan has no dark rung (the operator's no-dark-ship rule), and the pass itself sends only inter-session messages, while a session it restarts is restarted silently and then speaks in its own conversation as any session does`
 
 ## Summary of the change
 
@@ -195,3 +195,5 @@ The remaining limits are the spec's own stated gaps: the self-reported issuer li
   - enforcementType: `ratchet`;
   - citation: `tests/unit/self-action-convergence.test.ts`, over `src/testing/selfActionRegistry.ts#order-follow-through-pass`;
   - howCaught: the control-loop edge is tick → per-key send. The steady-state bound is SENT_MAX_ATTEMPTS (3) emits per key, plus one start per assignee conversation per local day, counted in a ledger written before the send and reloaded on restart. The settling brake is the `gave-up` stamp. The ratchet drives the model under sustained failure and fails if the cap is removed.
+
+**Author, at PR open (2026-12-05):** the Change class line's two semicolons were replaced with commas and joining words. The change-class parser splits a ladder on `;` into separate routes, so the reviewed wording failed to parse. The meaning is unchanged: one `not applicable:` route with the same reason.
