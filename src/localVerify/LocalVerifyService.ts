@@ -73,8 +73,9 @@ import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
+import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSignedImportProof, qualifySignedImport, type SignedImportVerdict } from './signedImportProof.js';
 import { holdingDecision, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, writePeerTrust, type PeerTrustState } from './peerTrust.js';
-import type { MachineKeyLookup, MachineSigner } from '../core/AppRecordSignatures.js';
+import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
 import {
@@ -1040,6 +1041,8 @@ export class LocalVerifyService {
   /** Coordinator: the live switch for handing `main` verifies to peers (absent or false ⇒ `main` stays here). */
   private mainOnPeersEnabled: (() => boolean) | null = null;
   private peerSigner: MachineSigner | null = null;
+  /** Signed-import provenance: one proof line per verified peer import that reached the journal unchanged. */
+  private readonly signedImportProofs: SignedImportProofStore;
   private peerKeyLookupFactory: (() => MachineKeyLookup) | null = null;
   /** Peers whose last answer failed its signature or request check (an open item to close on the next verified one). */
   private readonly peerResultTampered = new Set<string>();
@@ -1190,6 +1193,7 @@ export class LocalVerifyService {
     this.mainObs.oldestUnverifiedAt = this.health.unverifiedAge().oldestUnverifiedAt;
     this.waiting = new WaitingList(path.join(this.lvStateDir, 'waiting.json'), this.now, (e) => this.audit(e));
     this.likelyFailing = new LikelyFailingStore(path.join(this.lvStateDir, 'likely-failing.json'), this.now, (e) => this.audit(e));
+    this.signedImportProofs = new SignedImportProofStore(path.join(this.lvStateDir, 'signed-import-proofs.jsonl'));
     this.firstPartGroups = new FirstPartGroups(path.join(this.lvStateDir, 'first-part-groups.json'), this.now, (e) => this.audit(e), () => (seams.random ? seams.random() : Math.random()));
     this.firstPartReport = new FirstPartReport(this.cfg.stateDir, this.now, (e) => this.audit(e));
     this.operator = new OperatorQueueStore(path.join(this.lvStateDir, 'operator-queue.json'), this.now, (e) => this.audit(e));
@@ -1912,6 +1916,7 @@ export class LocalVerifyService {
     const capped = [...(ordinaryRoom > 0 ? ordinary.slice(-ordinaryRoom) : []), ...essential]
       .sort((a, b) => (a.writtenAt < b.writtenAt ? -1 : a.writtenAt > b.writtenAt ? 1 : 0));
     this.rewriteJournal(capped);
+    this.compactSignedImportProofs(capped);
     for (const pr of Object.keys(closedSeen)) {
       if (nowMs - closedSeen[Number(pr)] >= LOCAL_VERIFY_LIMITS.retentionAfterCloseMs) delete closedSeen[Number(pr)];
     }
@@ -1922,6 +1927,73 @@ export class LocalVerifyService {
     catch { /* @silent-fallback-ok: the marker's own short bound releases the restart */ }
     return { loaded: this.index.size, skippedVersion, skippedClosed, kept: capped.length };
   }
+
+  // ---- signed-import provenance ----
+
+  /**
+   * Write the durable proof for one signed peer import. Called only after every import check, the
+   * signature check and the journal write passed. A failure is audited; the import stands and the
+   * record simply does not qualify (the safe direction).
+   */
+  private recordSignedImportProof(record: LocalVerifyRecord, res: Extract<PeerResult, { state: 'done' }>, m: RemoteMarker): void {
+    try {
+      const sig = (res.raw?.sig ?? res.sig) as MachineSignature | undefined;
+      const proof = sig && m.requestDigest
+        ? buildSignedImportProof(record, { requestDigest: m.requestDigest, sig, signedRecord: res.raw ? res.raw.record : res.record, coordinatorMachineId: this.cfg.machineId, writtenAt: new Date(this.now()).toISOString() })
+        : null;
+      if (!proof) {
+        this.audit({ event: 'signed-import-proof-unbindable', pr: record.pr, headSha: record.headSha, attemptId: record.attempt?.id ?? null });
+        return;
+      }
+      this.signedImportProofs.append(proof);
+      this.audit({ event: 'signed-import-proof', pr: record.pr, headSha: record.headSha, baseSha: record.baseSha, attemptId: proof.attemptId, peer: proof.peerMachineId });
+      if (this.signedImportProofs.sizeBytes() > SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES) this.compactSignedImportProofs(this.readJournal());
+    } catch (e) {
+      this.audit({ event: 'signed-import-proof-persist-failed', pr: record.pr, headSha: record.headSha, detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** Keep proofs only for the attempts in the given (retained) journal lines. */
+  private compactSignedImportProofs(lines: JournalLine[]): void {
+    try {
+      const keep = new Set<string>();
+      for (const l of lines) if (l.record.attempt) keep.add(l.record.attempt.id);
+      const r = this.signedImportProofs.compact(keep);
+      if (r.dropped !== 0) this.audit({ event: 'signed-import-proofs-compacted', kept: r.kept, dropped: r.dropped });
+    } catch (e) {
+      this.audit({ event: 'signed-import-proofs-compact-failed', detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /**
+   * Reader: whether a journal record is a signed peer import this coordinator verified. Reads the
+   * proof file every call (bounded), so the answer after a restart is the answer before it.
+   */
+  signedImportProvenance(record: LocalVerifyRecord): SignedImportVerdict {
+    return qualifySignedImport(record, this.signedImportProofs.load(), { selfMachineId: this.cfg.machineId, repo: this.cfg.repo });
+  }
+
+  /**
+   * The latest RETAINED journal record for an exact repo, PR, head, base and target branch, whether
+   * or not the active index holds it (a just-merged PR is left out of the index after a restart but
+   * kept in the journal for the retention window). Null when none. Bounded by the journal's own cap.
+   */
+  retainedRecord(q: { repo: string; pr: number; headSha: string; baseSha: string; baseRefName: string }): LocalVerifyRecord | null {
+    let found: LocalVerifyRecord | null = null;
+    for (const l of this.readJournal()) {
+      const r = l.record;
+      if (r.repo === q.repo && r.pr === q.pr && r.headSha === q.headSha && r.baseSha === q.baseSha && r.baseRefName === q.baseRefName) found = r;
+    }
+    return found;
+  }
+
+  /** `retainedRecord` plus its provenance verdict, in one call. */
+  retainedSignedImport(q: { repo: string; pr: number; headSha: string; baseSha: string; baseRefName: string }): { record: LocalVerifyRecord; verdict: SignedImportVerdict } | null {
+    const record = this.retainedRecord(q);
+    return record ? { record, verdict: this.signedImportProvenance(record) } : null;
+  }
+
+  get signedImportProofsPath(): string { return this.signedImportProofs.path; }
 
   /** Repair both crash windows around red-record publication and replay-marker persistence. */
   private async reconcilePreflightReplays(): Promise<void> {
@@ -3867,7 +3939,9 @@ export class LocalVerifyService {
           this.completeMain(res.record, entry, res.run, m.sentAt, 'peer');
         } else {
           // SEC-113 D2.1: a peer record is imported, but its flaky list is not taken into flaky history.
-          this.complete(res.record, 'peer');
+          // The signed-import proof is written inside complete(), right after the journal line and
+          // before any listener or merge handoff reads the record.
+          this.complete(res.record, 'peer', null, { res, m });
         }
         this.persistQueue();
         this.writePeerHold(); // the restart this attempt held need not wait for the next tick
@@ -5525,7 +5599,9 @@ export class LocalVerifyService {
    * Validates, appends, indexes, then derives records for queued PRs that share
    * the execution key (dedupe by merge-tree inputs).
    */
-  private complete(record: LocalVerifyRecord, source: 'run' | 'derived' | 'peer', startHelper: string | null = null): LocalVerifyRecord | null {
+  private complete(record: LocalVerifyRecord, source: 'run' | 'derived' | 'peer', startHelper: string | null = null,
+    signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker }): LocalVerifyRecord | null {
+    const asSigned = record;
     const v = validateRecord(record);
     if (!v.ok || record.repo !== this.cfg.repo) {
       this.audit({ event: 'record-rejected', pr: record.pr, errors: v.ok ? ['repo'] : v.errors });
@@ -5553,6 +5629,9 @@ export class LocalVerifyService {
     fs.appendFileSync(this.journalPath, JSON.stringify(line) + '\n'); /* state-registry: local-verify-journal */
     const key = recordKey(record.repo, record.pr, record.headSha, record.baseRefName);
     this.index.set(key, record);
+    // Provenance only for a verified peer import whose journal line is the exact signed record
+    // (a rewrite to an error is a new object and gets none). Before every reader below.
+    if (signedImport && source === 'peer' && record === asSigned) this.recordSignedImportProof(record, signedImport.res, signedImport.m);
     if (!enforcedRed) {
       const replay = this.preflightReplays?.get(replayKey(record));
       if (replay?.state === 'running') {
