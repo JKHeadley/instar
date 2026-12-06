@@ -1,0 +1,326 @@
+/**
+ * OrderService — what the order routes do (docs/specs/orders-come-back.md,
+ * "Routes", "Who may act", "Where orders live").
+ *
+ * One writer: every order write goes to the machine holding the agent's writer
+ * lease through the signed `order-write` verb. When the holder is unknown,
+ * unreachable, or answers without the verb (an older version), the write is
+ * stored here instead and the holder adopts it later; a create is never refused
+ * for that reason. A forwarded write carries `hop: 1` and is never forwarded
+ * again. Reads fan out to every peer.
+ *
+ * Identity decides who is told, never what is allowed: every action records
+ * its actor with `verified`, and nothing is refused on identity.
+ */
+import {
+  deriveOrderId, newEventId, normalizeConversationKey, cleanOrderText, normalizeRefs, replayOrder, isClosed,
+  mergeOrderCopies, buildIssuerDigest, renderIssuerDigest,
+  ORDER_KINDS, type OrderBlock, type OrderEvent, type OrderEventKind, type OrderActor, type OrderKind, type OrderView,
+} from './orderModel.js';
+import { OrderStore, OrderError, type LocalOrder } from './OrderStore.js';
+import type { PoolOrderCopy } from './FollowThroughPass.js';
+
+export interface OrderCaller {
+  session?: string;
+  conversationKey?: string;
+  verified: boolean;
+}
+
+/** Payload of the signed `order-write` machine-to-machine verb. */
+export interface OrderWritePayload {
+  op: 'create' | 'events' | 'adopt-mark';
+  orderId: string;
+  block?: OrderBlock;
+  events?: OrderEvent[];
+  patch?: { creationNotice?: OrderBlock['creationNotice'] };
+  userRequest?: string;
+  /** Always 1: a forwarded write is never forwarded again. */
+  hop: 1;
+  /** The machine where the write originated and the caller was resolved. */
+  origin: string;
+  /** Set by the receiving handler from the verified envelope; a body value is ignored. */
+  verifiedSender?: string;
+  adoptedBy?: string;
+}
+
+export type ForwardOutcome =
+  | { kind: 'applied'; block: OrderBlock }
+  | { kind: 'refused'; code: string; message: string; status: number }
+  | { kind: 'unreachable'; reason: string };
+
+export interface OrderServiceDeps {
+  store: OrderStore;
+  selfMachineId: () => string;
+  /** The machine holding the writer lease, or null when unknown. */
+  leaseHolder: () => string | null;
+  /** Send one order-write to a peer. */
+  forward?: (machineId: string, payload: OrderWritePayload) => Promise<ForwardOutcome>;
+  /** Every peer's order rows (empty when single-machine). */
+  readPeers?: (opts: { ref?: string }) => Promise<{ copies: PoolOrderCopy[]; unreadable: string[] }>;
+  /** Is this a conversation this agent knows (or could know)? */
+  conversationKnown: (key: string) => boolean;
+  /** Ask the lease holder's pass to run now (best effort). */
+  triggerPass?: () => void;
+  redact?: (text: string) => string;
+  now?: () => number;
+}
+
+export interface CreateOrderInput {
+  assignee?: unknown;
+  softDeadlineAt?: unknown;
+  expectedResult?: unknown;
+  doneCheck?: unknown;
+  kind?: unknown;
+  project?: unknown;
+  subject?: unknown;
+  body?: unknown;
+  retryId?: unknown;
+  requestId?: unknown;
+}
+
+const CONV_KEY_RE = /^(telegram:[1-9][0-9]{0,15}|slack:[^\s]{1,120}|app:[A-Za-z0-9_-]{1,120}|[A-Za-z0-9_-]{8,120})$/;
+const DONE_CHECK_RE = /^(PR [\w.-]+\/[\w.-]+#\d+ merged|page https?:\/\/\S+ contains ".{1,200}")$/;
+
+export class OrderService {
+  constructor(private readonly d: OrderServiceDeps) {}
+
+  private nowMs(): number { return (this.d.now ?? Date.now)(); }
+  private text(raw: unknown): string {
+    const t = cleanOrderText(raw);
+    return this.d.redact ? this.d.redact(t) : t;
+  }
+
+  actorOf(caller: OrderCaller): OrderActor {
+    return { session: caller.session, conversationKey: caller.conversationKey, verified: caller.verified };
+  }
+
+  /** Build and validate a new order block. Refuses only incomplete records. */
+  buildBlock(input: CreateOrderInput, caller: OrderCaller, opts: { unconfirmed?: boolean; sourceMessageId?: string; author?: 'frame-review' } = {}): OrderBlock {
+    if (!caller.conversationKey) throw new OrderError('order-unknown-issuer', 'the caller could not be resolved to a conversation', 400);
+    const rawAssignee = typeof input.assignee === 'string' ? input.assignee.trim() : '';
+    const assignee = CONV_KEY_RE.test(rawAssignee) ? normalizeConversationKey(rawAssignee) : '';
+    if (!assignee || !this.d.conversationKnown(assignee)) {
+      throw new OrderError('order-unknown-assignee', 'assignee must be a known conversation key (telegram:<topic>, slack:<id>, or an app conversation key)', 400);
+    }
+    const due = typeof input.softDeadlineAt === 'string' ? Date.parse(input.softDeadlineAt) : NaN;
+    if (!Number.isFinite(due)) throw new OrderError('order-missing-date', 'softDeadlineAt must be an ISO date', 400);
+    const expectedResult = this.text(input.expectedResult);
+    if (!opts.unconfirmed && !expectedResult) throw new OrderError('order-missing-result', 'expectedResult is required', 400);
+    const kind = input.kind as OrderKind;
+    if (!opts.unconfirmed && !ORDER_KINDS.includes(kind)) throw new OrderError('order-missing-kind', 'kind must be lever, emergency or routine', 400);
+    const project = typeof input.project === 'string' && /^[a-z0-9][a-z0-9-]{0,80}$/.test(input.project) ? input.project : undefined;
+    if (kind === 'lever' && !project) throw new OrderError('order-missing-project', 'a lever order needs a project key', 400);
+    let doneCheck: string | undefined;
+    if (input.doneCheck !== undefined) {
+      const dc = this.text(input.doneCheck);
+      if (!DONE_CHECK_RE.test(dc)) throw new OrderError('order-bad-done-check', 'doneCheck must be `PR owner/repo#N merged` or `page URL contains "text"`', 400);
+      doneCheck = dc;
+    }
+    const retryId = typeof input.retryId === 'string' && input.retryId.trim() ? input.retryId.trim().slice(0, 200) : newEventId();
+    const subjectRaw = (input.subject && typeof input.subject === 'object') ? input.subject as { text?: unknown; refs?: unknown } : undefined;
+    const createdAt = new Date(this.nowMs()).toISOString();
+    const issuerKey = normalizeConversationKey(caller.conversationKey);
+    const orderId = deriveOrderId(issuerKey, retryId);
+    const block: OrderBlock = {
+      orderId,
+      issuer: { conversationKey: issuerKey, ...(caller.session ? { session: caller.session } : {}), verified: caller.verified },
+      ...(opts.author ? { author: opts.author } : {}),
+      assignee: { conversationKey: assignee },
+      expectedResult,
+      ...(doneCheck ? { doneCheck } : {}),
+      kind: ORDER_KINDS.includes(kind) ? kind : 'routine',
+      ...(project ? { project } : {}),
+      ...(subjectRaw ? { subject: { ...(subjectRaw.text ? { text: this.text(subjectRaw.text) } : {}), refs: normalizeRefs(subjectRaw.refs) } } : {}),
+      ...(input.body !== undefined ? { body: this.text(input.body) } : {}),
+      dueAt: new Date(due).toISOString(),
+      createdAt,
+      ...(opts.unconfirmed ? { unconfirmed: true } : {}),
+      ...(opts.sourceMessageId ? { sourceMessageId: opts.sourceMessageId } : {}),
+      ...(typeof input.requestId === 'string' ? { requestId: input.requestId.slice(0, 120) } : {}),
+      history: [{
+        eventId: newEventId(), originMachineId: this.d.selfMachineId(), kind: 'create', at: createdAt, actor: this.actorOf(caller),
+      }],
+      ...(opts.unconfirmed ? {} : { creationNotice: 'pending' as const }),
+    };
+    return block;
+  }
+
+  /** Record an order on the lease holder (or here, when the holder cannot take it). */
+  async create(input: CreateOrderInput, caller: OrderCaller, opts: { unconfirmed?: boolean; sourceMessageId?: string; localOnly?: boolean } = {}): Promise<{ block: OrderBlock; view: OrderView; storedOn: string; forwarded: boolean }> {
+    const block = this.buildBlock(input, caller, opts);
+    const userRequest = `Order to ${block.assignee.conversationKey}: ${block.expectedResult.slice(0, 200)}`;
+    const holder = this.d.leaseHolder();
+    const self = this.d.selfMachineId();
+    if (!opts.localOnly && holder && holder !== self && this.d.forward) {
+      const out = await this.d.forward(holder, { op: 'create', orderId: block.orderId, block, userRequest, hop: 1, origin: self });
+      if (out.kind === 'applied') return { block: out.block, view: replayOrder(out.block), storedOn: holder, forwarded: true };
+      if (out.kind === 'refused') throw new OrderError(out.code, out.message, out.status);
+      // Unreachable or older holder: store here; the holder adopts it later.
+    }
+    const local = this.d.store.create(block, { userRequest });
+    if (self === holder || holder === null) this.d.triggerPass?.();
+    return { block: local.block, view: local.view, storedOn: self, forwarded: false };
+  }
+
+  /** Apply an order-write arriving from another machine. Never forwards again. */
+  async applyForwarded(p: OrderWritePayload): Promise<ForwardOutcome> {
+    try {
+      if (p.hop !== 1) return { kind: 'refused', code: 'order-write-bad-hop', message: 'hop must be 1', status: 400 };
+      if (p.op === 'create') {
+        if (!p.block || p.block.orderId !== p.orderId) return { kind: 'refused', code: 'order-write-bad-block', message: 'block missing', status: 400 };
+        // The issuer's verified flag is the origin's word only when the envelope proved that origin.
+        const block: OrderBlock = { ...p.block, issuer: { ...p.block.issuer, verified: p.block.issuer.verified && p.verifiedSender === p.origin } };
+        const local = this.d.store.create(block, { userRequest: p.userRequest ?? `Order ${p.orderId}` });
+        this.d.triggerPass?.();
+        return { kind: 'applied', block: local.block };
+      }
+      if (p.op === 'events') {
+        // An event's verified actor is the origin's word only when the envelope proved that origin.
+        const proven = p.verifiedSender === p.origin;
+        const events = (p.events ?? []).map((e) => (e.actor?.verified && !proven ? { ...e, actor: { ...e.actor, verified: false } } : e));
+        const r = await this.d.store.appendEvents(p.orderId, events, p.patch);
+        return { kind: 'applied', block: r.block };
+      }
+      if (p.op === 'adopt-mark') {
+        const found = this.d.store.findLocal(p.orderId);
+        if (!found) return { kind: 'applied', block: { orderId: p.orderId } as OrderBlock };
+        const r = await this.d.store.appendEvents(p.orderId, [{
+          eventId: `adopt:${p.orderId}:${p.adoptedBy ?? p.origin}`, originMachineId: p.origin, kind: 'adopt',
+          at: new Date(this.nowMs()).toISOString(), actor: { verified: true, server: 'order-pass' },
+        }], { adoptedBy: p.adoptedBy ?? p.origin });
+        return { kind: 'applied', block: r.block };
+      }
+      return { kind: 'refused', code: 'order-write-bad-op', message: 'unknown op', status: 400 };
+    } catch (err) {
+      if (err instanceof OrderError) return { kind: 'refused', code: err.code, message: err.message, status: err.status };
+      return { kind: 'refused', code: 'order-write-failed', message: err instanceof Error ? err.message : String(err), status: 500 };
+    }
+  }
+
+  /**
+   * One action on an order (deliver, withdraw, reschedule, reassign, confirm,
+   * dismiss). Applied where the order lives: here if held here, else the lease
+   * holder, else every reachable copy.
+   */
+  async act(orderId: string, kind: Exclude<OrderEventKind, 'create' | 'adopt' | 'expire-unconfirmed'>, body: Record<string, unknown>, caller: OrderCaller): Promise<{ block: OrderBlock; view: OrderView }> {
+    const ev: OrderEvent = {
+      eventId: typeof body.eventId === 'string' && /^[\w:-]{4,120}$/.test(body.eventId) ? body.eventId : newEventId(),
+      originMachineId: this.d.selfMachineId(),
+      kind,
+      at: new Date(this.nowMs()).toISOString(),
+      actor: this.actorOf(caller),
+    };
+    const reason = this.text(body.reason);
+    if (kind === 'deliver') {
+      const evidence = this.text(body.evidence);
+      if (!evidence) throw new OrderError('order-missing-evidence', 'deliver requires evidence', 400);
+      ev.evidence = evidence;
+    } else if (kind !== 'confirm') {
+      if (!reason) throw new OrderError('order-missing-reason', `${kind} requires a reason`, 400);
+      ev.reason = reason;
+    }
+    if (kind === 'reschedule') {
+      const t = typeof body.newTime === 'string' ? Date.parse(body.newTime) : NaN;
+      if (!Number.isFinite(t)) throw new OrderError('order-missing-date', 'reschedule requires newTime (ISO date)', 400);
+      ev.to = new Date(t).toISOString();
+    }
+    if (kind === 'reassign') {
+      const rawTo = typeof body.assignee === 'string' ? body.assignee.trim() : '';
+      const to = CONV_KEY_RE.test(rawTo) ? normalizeConversationKey(rawTo) : '';
+      if (!to || !this.d.conversationKnown(to)) throw new OrderError('order-unknown-assignee', 'assignee must be a known conversation key', 400);
+      ev.to = to;
+    }
+    const patch: { expectedResult?: string; kind?: OrderKind } = {};
+    if (kind === 'confirm') {
+      const er = this.text(body.expectedResult);
+      if (!er) throw new OrderError('order-missing-result', 'confirm requires expectedResult', 400);
+      if (!ORDER_KINDS.includes(body.kind as OrderKind)) throw new OrderError('order-missing-kind', 'confirm requires kind', 400);
+      patch.expectedResult = er; patch.kind = body.kind as OrderKind;
+    }
+
+    const current = await this.read(orderId);
+    if (!current) throw new OrderError('order-not-found', `no order ${orderId}`, 404);
+    if (isClosed(current.view)) throw new OrderError('order-closed', `order ${orderId} is ${current.view.state}`, 409);
+    if ((kind === 'confirm' || kind === 'dismiss') && !current.view.unconfirmed) {
+      throw new OrderError('order-not-unconfirmed', 'only an order recorded from a message can be confirmed or dismissed', 409);
+    }
+
+    const local = this.d.store.findLocal(orderId);
+    const extra = kind === 'confirm' ? { ...patch, creationNotice: 'pending' as const } : undefined;
+    if (local && !local.block.adoptedBy) {
+      const r = await this.d.store.appendEvents(orderId, [ev], extra as never);
+      this.d.triggerPass?.();
+      return { block: r.block, view: r.view };
+    }
+    // Held elsewhere: forward to the holding machine(s).
+    const targets = current.holders.filter((m) => m !== this.d.selfMachineId());
+    if (!targets.length || !this.d.forward) throw new OrderError('order-holder-unreachable', `order ${orderId} is held on a machine that cannot be reached`, 503);
+    let last: OrderBlock | null = null; const unreachable: string[] = [];
+    for (const m of targets) {
+      const out = await this.d.forward(m, { op: 'events', orderId, events: [ev], ...(extra ? { patch: extra as never } : {}), hop: 1, origin: this.d.selfMachineId() });
+      if (out.kind === 'applied') last = out.block;
+      else if (out.kind === 'refused') throw new OrderError(out.code, out.message, out.status);
+      else unreachable.push(m);
+    }
+    if (!last) throw new OrderError('order-holder-unreachable', `order ${orderId} is held on ${unreachable.join(', ')}, which cannot be reached right now`, 503);
+    return { block: last, view: replayOrder(last) };
+  }
+
+  /** The merged view of one order across machines, with the machines that hold a live copy. */
+  async read(orderId: string): Promise<{ block: OrderBlock; view: OrderView; holders: string[] } | null> {
+    const copies: PoolOrderCopy[] = [];
+    const local = this.d.store.findLocal(orderId);
+    if (local) copies.push({ block: local.block, machineId: this.d.selfMachineId(), local: true });
+    if (!local || local.block.adoptedBy) {
+      const peers = await this.d.readPeers?.({}) ?? { copies: [], unreadable: [] };
+      copies.push(...peers.copies.filter((c) => c.block.orderId === orderId));
+    }
+    const live = copies.filter((c) => !c.block.adoptedBy);
+    if (!live.length) return null;
+    const block = live.length > 1 ? mergeOrderCopies(live.map((c) => c.block)) : live[0].block;
+    return { block, view: replayOrder(block), holders: live.map((c) => c.machineId) };
+  }
+
+  /**
+   * This machine's rows for a peer's fan-out read: open orders and orders closed
+   * in the last 30 days; a ref lookup has no window. Adoption markers included,
+   * so the reader can see a copy was adopted.
+   */
+  localForPeers(ref?: string): OrderBlock[] {
+    const cutoff = this.nowMs() - 30 * 24 * 60 * 60_000;
+    return this.d.store.listLocal()
+      .filter((o) => ref ? !!o.block.subject?.refs.includes(ref) : (o.view.state === 'open' || !o.view.closedAt || Date.parse(o.view.closedAt) >= cutoff))
+      .map((o) => o.block);
+  }
+
+  /** Every order across machines (local + fan-out), merged by id; adoption markers left out. */
+  async list(): Promise<{ orders: Array<{ block: OrderBlock; view: OrderView }>; unreadable: string[] }> {
+    const copies: PoolOrderCopy[] = this.d.store.listLocal().map((l: LocalOrder) => ({ block: l.block, machineId: this.d.selfMachineId(), local: true }));
+    const peers = await this.d.readPeers?.({}) ?? { copies: [], unreadable: [] };
+    copies.push(...peers.copies);
+    const byId = new Map<string, OrderBlock[]>();
+    for (const c of copies) {
+      if (c.block.adoptedBy) continue;
+      byId.set(c.block.orderId, [...(byId.get(c.block.orderId) ?? []), c.block]);
+    }
+    const orders = [...byId.values()].map((bs) => {
+      const block = bs.length > 1 ? mergeOrderCopies(bs) : bs[0];
+      return { block, view: replayOrder(block) };
+    });
+    return { orders, unreadable: peers.unreadable };
+  }
+
+  /** What one conversation's list says right now (issued by it, and owed by it). */
+  async digestFor(conversationKey: string, pickupNotes?: Map<string, string>): Promise<{ text: string | null; issued: number; owed: Array<{ orderId: string; dueAt: string; state: string }>; coverage: { complete: boolean; unreadable: string[] } }> {
+    conversationKey = normalizeConversationKey(conversationKey);
+    const nowMs = this.nowMs();
+    const { orders, unreadable } = await this.list();
+    const digest = buildIssuerDigest({ conversationKey, orders, nowMs, sinceMs: nowMs - 24 * 60 * 60_000, pickupNotes, unreadable });
+    const owed = orders
+      .filter((o) => o.view.state === 'open' && !o.view.unconfirmed && o.view.assigneeKey === conversationKey)
+      .map((o) => ({ orderId: o.block.orderId, dueAt: o.view.dueAt, state: Date.parse(o.view.dueAt) <= nowMs ? 'overdue' : 'open' }));
+    const issued = orders.filter((o) => o.block.issuer.conversationKey === conversationKey).length;
+    const hasLines = digest.overdue.length + digest.movedOften.length + digest.actedOnByOthers.length + digest.unrecorded.length + digest.expiredUnconfirmed.length + digest.pickupNotes.length > 0;
+    return { text: hasLines ? renderIssuerDigest(digest) : null, issued, owed, coverage: digest.coverage };
+  }
+}
