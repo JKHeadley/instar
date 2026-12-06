@@ -1,0 +1,39 @@
+{
+  "version": 3,
+  "slug": "one-decision-card-migrator-wording",
+  "sessionId": "6e454829-e70d-42ea-99de-444bc2890c69",
+  "timestamp": "2026-12-03T03:12:08.077Z",
+  "artifactPath": "upgrades/side-effects/one-decision-card-migrator-wording.md",
+  "artifactSha256": "df92b9478b725e1ab108d4aa3a0f9032422e0555585c448ba08d014651cd29ca",
+  "specPath": "docs/specs/one-decision-card-migrator-wording.md",
+  "coveredFiles": [
+    "docs/specs/one-decision-card-migrator-wording.eli16.md",
+    "docs/specs/one-decision-card-migrator-wording.md",
+    "docs/specs/reports/one-decision-card-migrator-wording-convergence.md",
+    "src/commands/init.ts",
+    "src/core/ContextHierarchy.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/types.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/unit/one-decision-card-migrator-wording.test.ts",
+    "upgrades/next/one-decision-card-migrator-wording.md",
+    "upgrades/side-effects/one-decision-card-migrator-wording.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Wording-sized change, but it edits PostUpdateMigrator (fleet-wide migration surface: two new idempotent migration steps and the hook generator) and the dangerous-command guard text; the gate's risk floor and the Chief of Staff ruling of 2026-12-02 16:15 put it at Tier 2 with full review",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/one-decision-card-migrator-wording-convergence.md",
+      "iterations": 4,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action added or modified: the guard still fires once per tool call; the two migration steps run once per update and are idempotent"
+  }
+}

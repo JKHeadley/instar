@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "tmux-sweep-no-tab-separator",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T09:32:22.749Z",
+  "artifactPath": "upgrades/side-effects/tmux-sweep-no-tab-separator.md",
+  "artifactSha256": "bc9146d50b758a69d69d3ee552e8c142dc11651258d6bbebd6f2b0d5fef19564",
+  "coveredFiles": [
+    "docs/specs/tmux-sweep-no-tab-separator.eli16.md",
+    "src/core/SessionManager.ts",
+    "tests/unit/tmux-format-no-control-chars.test.ts",
+    "upgrades/next/tmux-sweep-no-tab-separator.md",
+    "upgrades/side-effects/tmux-sweep-no-tab-separator.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Follow-up on the same change: comment and documents corrected to the real cause (locale, not tmux version) and the release note added; the code path is unchanged from the verified commit.",
+  "eli16Path": "docs/specs/tmux-sweep-no-tab-separator.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/tmux-sweep-no-tab-separator.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

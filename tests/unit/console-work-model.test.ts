@@ -109,11 +109,11 @@ describe('which buttons each status offers', () => {
     expect(acts(card({ status: 'archived', archives: ['ra1'] }), { inSheet: true })).toEqual(['unarchive', 'redact']);
     expect(acts({ id: 'wc_1', status: 'removed', removed: { note: 'x' } }, { inSheet: true })).toEqual([]);
   });
-  it('a phone-only card (a project app version): no Approve, "Approve this on your phone"; once approved only "Stop this app"', () => {
+  it('a phone-only card (a project app version): no Approve, "In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode"; once approved only "Stop this app"', () => {
     const pending = card({ phoneOnly: true, outward: false });
     expect(cardActions(pending)).toEqual([]);
     expect(cardActions(pending, { inSheet: true })).toEqual([]);
-    expect(phoneOnlyLine(pending)).toBe('Approve this on your phone');
+    expect(phoneOnlyLine(pending)).toBe('In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode');
     const running = card({ phoneOnly: true, status: 'with-agent', approved: true });
     expect(cardActions(running, { inSheet: true })).toEqual([{ action: 'withdraw-approval', label: 'Stop this app', tone: 'quiet' }]);
     expect(phoneOnlyLine(running)).toBeNull();
@@ -123,7 +123,7 @@ describe('which buttons each status offers', () => {
     expect(phoneOnlyLine(card())).toBeNull(); // an ordinary card keeps its Approve
     expect(acts(card())).toContain('approve');
   });
-  it('a stopped app\'s card (appStopped): no buttons, no "Approve this on your phone", and Stop says turning it back on comes later', () => {
+  it('a stopped app\'s card (appStopped): no buttons, no "In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode", and Stop says turning it back on comes later', () => {
     const stopped = card({ phoneOnly: true, appStopped: true, status: 'needs-approval', approved: false, needLine: 'Stopped by you. Turning it back on comes in a later update.' });
     expect(cardActions(stopped, { inSheet: true })).toEqual([]);
     expect(phoneOnlyLine(stopped)).toBeNull();

@@ -131,6 +131,12 @@ export type ClaudeCallOutcome = 'ok' | ClaudeAuthFailure | 'signed-out';
 export interface ClaudeCallContext {
   configHome: string | null;
   source: 'internal-call' | 'pool-poller';
+  /**
+   * What stops when this login fails, when it is narrower than "every internal call": a reporter
+   * whose calls are the only ones on that login (the fold's pool account) names it, so the
+   * operator's notice says what it is instead of "the server's safety checks are not running".
+   */
+  impact?: { scope: string; fallback: string; advice: string };
 }
 
 type OutcomeListener = (outcome: ClaudeCallOutcome, context: ClaudeCallContext | null) => void;

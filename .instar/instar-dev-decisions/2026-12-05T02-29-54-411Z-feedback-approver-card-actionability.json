@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-05T02:29:54.411Z",
+  "slug": "feedback-approver-card-actionability",
+  "headCommit": "e7e9ef0fe4e21ca3ba45587d40ca0cf444e55d9f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 37,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/development-model.js",
+      "dashboard/feedback-drain-headline.js",
+      "dashboard/feedback-triage.js",
+      "src/feedback-factory/execute/FeedbackExecutorService.ts"
+    ],
+    "addedLines": 29,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The new field only describes whether the existing approval refusal represents a decision for the owner. It creates no self-triggered loop and leaves start and approval authority intact."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This reversible presentation correction does not change executor admission or approval records.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T02-28-05-406Z-feedback-approver-card-actionability-d3e5a804.json",
+      "hash": "36ef361e25a9fd2c436a10d111440a3b43fa8c93",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-approver-card-actionability.md",
+      "hash": "7ae556ad9c08e64734f277c8ee920888486eaac8",
+      "stagedHash": "7ae556ad9c08e64734f277c8ee920888486eaac8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 1352
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 2716
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 683
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/development-model.js",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "30ad60c6819b276166a602ae534b424485d21e1a",
+        "stagedBlob": "283ddb5c8893c303cb86ac37385c73aa3e3044f9"
+      },
+      {
+        "path": "dashboard/feedback-drain-headline.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "9c066d6036535cf4e7c83efab987e9417ccb0670",
+        "stagedBlob": "d6ed6c3a8a8ada459760361a939630f876245803"
+      },
+      {
+        "path": "dashboard/feedback-triage.js",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "466b5779ef5f6495511f497ecd2d7fbad5c107e9",
+        "stagedBlob": "3833376f56fe716b2b0ec3fed780a568ee68e5c0"
+      },
+      {
+        "path": "src/feedback-factory/execute/FeedbackExecutorService.ts",
+        "added": 17,
+        "deleted": 1,
+        "baseBlob": "f724a2473d5a82c43270cdc7616389003a54f809",
+        "stagedBlob": "ff0becc97b185888cee1d572b3754a1bab5225cd"
+      }
+    ]
+  }
+}

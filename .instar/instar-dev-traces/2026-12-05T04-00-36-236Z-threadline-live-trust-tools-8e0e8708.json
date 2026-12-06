@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "threadline-live-trust-tools",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T04:00:36.236Z",
+  "artifactPath": "upgrades/side-effects/threadline-live-trust-tools.md",
+  "artifactSha256": "ee23e6ecee6cf99174654bc41f521556d209d4759fc9cd1b71a6ed406c126f37",
+  "specPath": "docs/specs/threadline-mcp-local-http.md",
+  "coveredFiles": [
+    "docs/specs/reports/threadline-mcp-local-http-convergence.md",
+    "docs/specs/threadline-live-trust-tools.eli16.md",
+    "docs/specs/threadline-mcp-local-http.eli16.md",
+    "docs/specs/threadline-mcp-local-http.md",
+    "src/threadline/ThreadlineMCPServer.ts",
+    "src/threadline/mcp-stdio-entry.ts",
+    "src/threadline/mcpAuthToken.ts",
+    "src/threadline/serverOwnedTrustClient.ts",
+    "tests/e2e/threadline/stdio-server-owned-trust.test.ts",
+    "tests/integration/threadline/_mcp-http-harness.ts",
+    "tests/integration/threadline/server-owned-trust.test.ts",
+    "tests/unit/threadline-mcp-auth-token.test.ts",
+    "upgrades/next/threadline-live-trust-tools.md",
+    "upgrades/side-effects/threadline-live-trust-tools.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This uses the existing authenticated MCP service for a trust operation, with focused verification and independent review.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -89,6 +89,8 @@ Job gates (preconditions evaluated before the job body runs) can fail transientl
 
 Instar ships fourteen built-in jobs that install on `instar init` and refresh on every update. See the [default jobs reference](/reference/default-jobs) for the complete list with schedules and supervision tiers.
 
+When enabled, `guardian-activity-report-script` writes a plain-text report to `.instar/reports/guardian/`. The report shows whether each guardian job is enabled and separates unavailable run counts from zero runs. The script runs without a model and leaves interpretation of the findings to the guardian review.
+
 ## Legacy quota helper
 
 Older agents may have enabled quota tracking via `instar add quota`. The new path is automatic — quota awareness is built into the scheduler and consults the `QuotaTracker` directly, no opt-in required.

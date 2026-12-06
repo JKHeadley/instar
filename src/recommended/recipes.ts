@@ -11,12 +11,21 @@ import { execFile } from 'node:child_process';
 import { parseCloudflareSecret, tunnelNameFor, withoutToken, type CloudflareSurface, type CloudflareWork } from './cloudflareDomain.js';
 import type { TelegramSetupSurface } from './telegramSetup.js';
 import { DOOR_NAMES, mainDoor, secondDoorCandidates, type AiDoorSurface } from './aiDoors.js';
+import { FRAMEWORK_DISPLAY_NAMES } from '../core/frameworkFacts.js';
 import { VOICE_TRANSCRIPTION_SECRET, resolveTranscriptionProvider } from '../core/VoiceTranscription.js';
 import type { CatalogRow } from './catalog.js';
 import { RECOMMENDED_SERVICE_CATALOG } from './catalog.js';
 import { VAULT_CHECK_ITEM, type BitwardenSurface } from './bitwardenVault.js';
 import { backupRepoName, parseGitHubRepo, type GitHubBackupSurface } from './githubBackup.js';
 import { EMAIL_PROVIDER_ACCOUNT_SECRET, EMAIL_RECIPIENT_SECRET, EMAIL_SECRET, parseEmailCredential } from '../email/emailCore.js';
+
+/** The display name of the agent's main framework, door or not. */
+function mainDoorName(enabled: readonly string[]): string {
+  const door = mainDoor(enabled);
+  if (door) return DOOR_NAMES[door];
+  const first = enabled[0] ?? '';
+  return (FRAMEWORK_DISPLAY_NAMES as Record<string, string>)[first] ?? first;
+}
 
 export interface VerifyResult {
   result: 'pass' | 'fail' | 'unknown';
@@ -275,7 +284,7 @@ ${RULES('second-ai-door', port)}`,
       }
       return unknown
         ? { result: 'unknown', detail: "The second provider's sign-in could not be read." }
-        : { result: 'fail', absent: true, detail: `No second AI provider is signed in on this machine (this agent's main one is ${DOOR_NAMES[mainDoor(aiDoors.enabled())]}).` };
+        : { result: 'fail', absent: true, detail: `No second AI provider is signed in on this machine (this agent's main one is ${mainDoorName(aiDoors.enabled())}).` };
     },
     // The server's part: list a signed-in second door in this agent's settings, so the dashboard's provider
     // choice and the internal fallback chain (read at boot) include it. Nothing to do when the agent lists no

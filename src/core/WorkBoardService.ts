@@ -402,7 +402,42 @@ export class WorkBoardService {
    * such a card reads as settled (the Done lane, never Needs-you) and an approve on it is refused.
    * Set once by the server when custom apps are wired; absent ⇒ no card is one.
    */
-  setStoppedAppCardCheck(fn: ((cardId: string) => boolean) | null): void { this.stoppedAppCheck = fn; }
+  setStoppedAppCardCheck(fn: ((cardId: string) => boolean) | null, opts?: { ready?: () => boolean; warm?: () => void }): void {
+    this.stoppedAppCheck = fn;
+    this.stoppedAppReady = opts?.ready ?? null;
+    this.stoppedAppWarm = opts?.warm ?? null;
+  }
+
+  private stoppedAppReady: (() => boolean) | null = null;
+  private stoppedAppWarm: (() => void) | null = null;
+
+  /**
+   * Whether `lane()` can answer from memory (docs/specs/waiting-in-app-checked-links.md §2): true when no
+   * stopped-app check is wired (it then reads nothing) or the check's source reports its index is built.
+   * A cold index would be rebuilt from disk inside `lane()`, which an outbound review must never wait on.
+   */
+  stoppedAppCheckReady(): boolean {
+    if (!this.stoppedAppCheck || !this.stoppedAppReady) return true;
+    try { return this.stoppedAppReady() === true; } catch { return false; } // @silent-fallback-ok — unknown readiness reads as cold: the review shows UNCONFIRMED, never a slow read
+  }
+
+  /** Ask the stopped-app source to rebuild its index soon (coalesced by the source). Never throws. */
+  warmStoppedAppCheck(): void {
+    try { this.stoppedAppWarm?.(); } catch { /* @silent-fallback-ok — the next commit or review warms it again */ }
+  }
+
+  /**
+   * Who a card is waiting on, from the owner's board lane (docs/specs/waiting-in-app-checked-links.md §2).
+   * 'nobody' for a removed or agent-internal card (never on the owner's list) and for the done, archived and
+   * with-agent lanes; 'owner' for waiting-on-you; 'someone-else' for waiting-on-others; null for a card that is
+   * not created yet (the console's card route serves no such card). Read-only; takes the view the caller holds.
+   */
+  ownerWaitingState(v: CardView, ownerStartDecision?: 'current' | 'absent'): 'owner' | 'someone-else' | 'nobody' | null {
+    if (!v.card.created) return null;
+    if (v.card.redacted || isAgentInternalCard(v.card)) return 'nobody';
+    const lane = this.lane(v, { isOwner: true, personKey: this.deps.ownerPersonKey() }, ownerStartDecision);
+    return lane === 'waiting-on-you' ? 'owner' : lane === 'waiting-on-others' ? 'someone-else' : 'nobody';
+  }
 
   isStoppedAppCard(cardId: string): boolean {
     if (!this.stoppedAppCheck) return false;

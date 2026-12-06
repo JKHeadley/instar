@@ -281,6 +281,37 @@ export function realExec(
   });
 }
 
+/**
+ * Reads at most `maxBytes` of a regular file. Opened with O_NOFOLLOW (a symlink is refused) and
+ * O_NONBLOCK (a FIFO or device never stalls the open), then checked on the open descriptor, so
+ * what is read is what was checked. Reads up to `maxBytes + 1` bytes: one more byte means the file
+ * is over the limit, however its size changed since it was written. Returns the raw bytes (not
+ * decoded text), so what is kept is byte-identical to the source.
+ */
+export function readRegularBounded(p: string, maxBytes: number): { data: Uint8Array; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' } {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK | fs.constants.O_NOCTTY);
+    if (!fs.fstatSync(fd).isFile()) return { skipped: 'not-regular' };
+    const limit = Math.max(0, Math.floor(maxBytes));
+    const buf = Buffer.alloc(limit + 1);
+    let total = 0;
+    while (total < buf.length) {
+      const n = fs.readSync(fd, buf, total, buf.length - total, null);
+      if (n === 0) break;
+      total += n;
+    }
+    if (total > limit) return { skipped: 'over' };
+    // The bytes exactly as read: never decoded, so a cut-off character or binary content is kept byte for byte.
+    const data = Buffer.from(buf.subarray(0, total));
+    return { data, bytes: data.byteLength };
+  } catch {
+    return { skipped: 'unreadable' }; // @silent-fallback-ok: the caller names every skipped report in its log event
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch { /* @silent-fallback-ok: closing a read-only descriptor */ } }
+  }
+}
+
 /** `verifyRoot` is `<agentHome>/.worktrees/.verify` of the agent running the verify. */
 export function realSeams(log: (event: Record<string, unknown>) => void, verifyRoot: string, opts?: { onDegrade?: (event: RunDegradation) => void }): OrchestratorSeams {
   return {
@@ -315,6 +346,7 @@ export function realSeams(log: (event: Record<string, unknown>) => void, verifyR
       readFile: (p) => { try { return fs.readFileSync(p, 'utf-8'); } catch { return null; } },
       size: (p) => { try { const st = fs.statSync(p); return st.isFile() ? st.size : null; } catch { return null; } }, // @silent-fallback-ok: absent or unreadable ⇒ no history
       mkdtemp: (prefix) => fs.mkdtempSync(path.join(localVerifyTempRoot(), prefix.startsWith(TEMP_PREFIX) ? prefix : TEMP_PREFIX + prefix)),
+      readRegularBounded: (p, maxBytes) => readRegularBounded(p, maxBytes),
       removeTree: (p) => removeScopedTree(p, verifyRoot),
       // Directories only: a stray file in runs/ (a .DS_Store) is not a checkout to keep and list.
       list: (p) => { try { return fs.readdirSync(p, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return null; } }, // @silent-fallback-ok: unreadable ⇒ nothing to sweep

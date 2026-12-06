@@ -37,7 +37,7 @@ import { agyWallUntilMs, classifyAgyJobOutput, extractAgyResultJson } from '../p
 import { pruneAgyToolsHome } from '../providers/adapters/antigravity-cli/toolsHomeRetention.js';
 import { agyJobOutputPath, isAgyJobWrapperScript } from '../providers/adapters/antigravity-cli/transport/agyHeadless.js';
 import { type AgyInteractivePlan, agyModelWithdrawnNotice, agyOtherGroupDefaultModel, agyRenewalDue, noteAgySessionLog, checkAgyRunCreditOverflow, AGY_CREDIT_OVERFLOW_REASON, releaseAgySessionPlacement, renewAgySessionPlacement, resolveAgySpawnModel } from '../providers/adapters/antigravity-cli/transport/agySessionPlacement.js';
-import { AgyTopicSessionStore, agyTopicKey, agyConversationTargetOf, type AgyConversationTarget, captureAgyTopicConversation, planAgyTopicResumeAsync, recordAgyTopicSpawn, settleAgyMove } from './AgyTopicSessions.js';
+import { AgyTopicSessionStore, agyKeyOfProfileKey, type AgyTopicEntry, agyTopicKey, agyConversationTargetOf, type AgyConversationTarget, captureAgyTopicConversation, planAgyTopicResumeAsync, recordAgyTopicSpawn, settleAgyMove } from './AgyTopicSessions.js';
 import { AdmissionRefusedError, type AdmissionDecision, type AdmissionKind } from './workAdmission.js';
 import { agentSessionsStatus, decidePeerAdmission, type AgentSessionsStatus, type PeerAdmission } from '../users/peerPlaceAdmission.js';
 import { promisify } from 'node:util';
@@ -1357,6 +1357,25 @@ export class SessionManager extends EventEmitter {
     /** Finds the Slack channel of a session started before places were recorded. */
     slackChannelForSession?: (sessionName: string) => string | null;
   };
+  private telegramPrivacyLaunch?: {
+    placeKey: (topicId: number) => string | null;
+    refresh: (topicId: number, placeKey: string) => Promise<void>;
+    announceLimited: (topicId: number, sessionId: string) => Promise<void>;
+  };
+
+  setTelegramPrivacyLaunch(hooks: NonNullable<SessionManager['telegramPrivacyLaunch']>): void {
+    this.telegramPrivacyLaunch = hooks;
+  }
+
+  async refreshTelegramPrivacyForLaunch(topicId: number): Promise<string | null> {
+    const hooks = this.telegramPrivacyLaunch;
+    if (!hooks || !this.memoryPrivacyWiring?.privacy.enabled) return null;
+    const placeKey = hooks.placeKey(topicId);
+    if (!placeKey) throw new MemoryPrivacyUnavailableError('unconfigured Telegram forum');
+    await hooks.refresh(topicId, placeKey);
+    return placeKey;
+  }
+
   private readonly conversationLocks = new Map<string, Promise<void>>();
   /** Forgets a conversation's resume binding. Wired at boot, where the binding store lives. */
   conversationResumeDropper: ((ref: string) => void) | null = null;
@@ -1690,20 +1709,16 @@ export class SessionManager extends EventEmitter {
       : path.join(config.projectDir, '.instar');
     this.vaultStateDir = stateBase;
     this.pendingInjects = new PendingInjectStore(path.join(stateBase, 'state'));
-    const projectCompatibility = (ledger: InboundDeliveryStore) => {
-      const rows = ledger.compatibilityTombstones();
-      for (const row of rows) this.pendingInjects.projectTombstone(row);
-      const floorPath = path.join(stateBase, 'state', 'codex-lifecycle-downgrade-floor.json');
-      if (rows.length > 0) fs.writeFileSync(floorPath, JSON.stringify({ schemaVersion: 1, liveEvidence: rows.length, projectedAt: Date.now() }));
-      else { try { SafeFsExecutor.safeUnlinkSync(floorPath, { operation: 'SessionManager.clearLifecycleDowngradeFloor' }); } catch { /* absent */ } }
-    };
     // The projector is deliberately independent of Stage-B actuation. Turning
     // the feature dark must not make a legacy injector blind to live evidence.
     if (!this.stageBActivation.active && fs.existsSync(path.join(stateBase, 'state', 'inbound-delivery.sqlite'))) {
       try {
         const compatibilityLedger = InboundDeliveryStore.open(stateBase);
-        projectCompatibility(compatibilityLedger);
-        compatibilityLedger.close();
+        try {
+          this.pendingInjects.projectLifecycleCompatibility(compatibilityLedger.compatibilityTombstones(), { strictFloor: true });
+        } finally {
+          compatibilityLedger.close();
+        }
       } catch (err) {
         console.error(`[SessionManager] Downgrade compatibility projection failed; rollback remains fenced: ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -1715,7 +1730,7 @@ export class SessionManager extends EventEmitter {
       : InboundDeliveryStore.open(stateBase, opts.inboundDeliveryStoreOptions);
     // Downgrade projector: old pending-inject readers see non-actionable empty
     // tombstones instead of losing delivery IDs or replaying an uncertain body.
-    projectCompatibility(this.inboundDeliveries);
+    this.pendingInjects.projectLifecycleCompatibility(this.inboundDeliveries.compatibilityTombstones(), { strictFloor: true });
       this.inboundDeliveryHmacKey = loadOrCreateDeliveryHmacKey(stateBase);
       this.trackedPhysicalEffects = new TrackedPhysicalEffectDispatcher(
         createPhysicalEffectLock(stateBase), this.inboundDeliveries,
@@ -3085,6 +3100,24 @@ rm()  { "${shimRunner}" rm  "$@"; }
   forgetAgyTopicConversation(input: AgyConversationTarget): void {
     const key = agyTopicKey(input);
     if (key) this.agyTopics().forget(key);
+  }
+
+  /**
+   * The profile orchestrator's forced-fresh respawn: set the conversation's agy entry
+   * aside (see AgyTopicSessionStore.take). `profileKey` is the orchestrator's key: a
+   * bare Telegram topic id, or a `slack:` / `app:` key, which agy keys the same way.
+   */
+  hasAgyConversationForProfile(profileKey: string): boolean {
+    return this.agyTopics().hasConversation(agyKeyOfProfileKey(profileKey));
+  }
+
+  takeAgyConversationForProfile(profileKey: string): AgyTopicEntry | null {
+    return this.agyTopics().take(agyKeyOfProfileKey(profileKey));
+  }
+
+  /** Put back an entry set aside by takeAgyConversationForProfile, when nothing newer replaced it. */
+  restoreAgyConversationForProfile(profileKey: string, entry: AgyTopicEntry): boolean {
+    return this.agyTopics().restore(agyKeyOfProfileKey(profileKey), entry);
   }
 
   /** Forget the agy conversation of the topic `sessionName` serves (a fresh refresh). */
@@ -5085,38 +5118,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
             // session animates its spinner) proves the turn genuinely ended on the throttle.
             // Strictly more conservative than the legacy single-glance emit.
             if (this.idleThrottleSettleGate) {
-              const settledSnapshot = await this.captureOutputMaybeAsync(session.tmuxSession, RATE_LIMIT_SETTLED_CAPTURE_LINES);
-              const { action, nextState } = nextIdleThrottleAction(
-                settledSnapshot,
-                this.idleThrottleSettle.get(session.tmuxSession),
-                now,
-              );
-              if (action === 'emit') {
-                featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'fired', reason: 'settled-handed-to-rate-limit-sentinel', context: { session: session.tmuxSession, snapshotRead: settledSnapshot != null } });
-                this.idleThrottleSettle.delete(session.tmuxSession);
-                this.emit('rateLimitedAtIdle', session.tmuxSession);
-                continue; // Settled → sentinel owns recovery.
+              // Reads the tick's own 80-row capture (rawTail) — no second tmux call.
+              // A separate 45-row capture here failed whenever tmux was saturated
+              // (every pane-read-failed row on the dev agent landed inside a burst of
+              // indeterminate probes), and the decision only ever inspects the last
+              // RATE_LIMIT_SETTLED_CAPTURE_LINES rows, which the 80-row capture holds.
+              if (this.idleThrottleSettleTick(session.tmuxSession, rawTail, now) === 'handled') {
+                continue; // emit (sentinel owns recovery) or wait (re-sample next tick;
+                          // like the watchdog's 'waiting', no error nudge or idle-kill
+                          // while a throttle is present-but-unsettled).
               }
-              if (action === 'wait') {
-                if (!this.idleThrottleSettle.has(session.tmuxSession)) {
-                  featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'held', reason: 'throttle-seen-waiting-to-settle', context: { session: session.tmuxSession } });
-                }
-                if (nextState) this.idleThrottleSettle.set(session.tmuxSession, nextState);
-                continue; // Not settled yet — re-sample next idle tick; do NOT emit, and
-                          // (like the watchdog's 'waiting') do not run the generic-error
-                          // nudge or idle-kill while a throttle is present-but-unsettled.
-              }
-              // 'fall-through': no current throttle in the settled window (a stale buffer
-              // line) → clear tracking and proceed to the normal idle machinery below.
-              if (this.idleThrottleSettle.has(session.tmuxSession) || settledSnapshot == null) {
-                // The row the gate exists for: a throttle string that never settled gets no hand-off.
-                if (settledSnapshot == null) {
-                  featureEvidence.recordAtMostEvery('monitoring.idleThrottleSettleGate', `read-failed:${session.tmuxSession}`, 3_600_000, { kind: 'error', reason: 'pane-read-failed', context: { session: session.tmuxSession } });
-                } else {
-                  featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'held', reason: 'throttle-gone-before-settle-no-handoff', context: { session: session.tmuxSession } });
-                }
-              }
-              this.idleThrottleSettle.delete(session.tmuxSession);
             }
             if (!this.idlePromptSince.has(session.id)) {
               // Seed from the DURABLE idle-start instant when the record carries a
@@ -7378,7 +7389,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * stretch one monitor tick; the rest waits for the next pass.
    */
   async sweepDeadJobPanes(maxAttempts = 50): Promise<number> {
-    const listed = await this.tmuxExecAsync(['list-sessions', '-F', '#{session_name}\t#{pane_dead}']);
+    // `#{pane_dead} #{session_name}`, never a tab: without a UTF-8 locale tmux
+    // prints a control character in -F output as `_` (any version), so a
+    // tab-separated line never split and the sweep never saw a dead pane on a
+    // server started without a locale. pane_dead is one character; the rest of
+    // the line is the name (which may hold spaces).
+    const listed = await this.tmuxExecAsync(['list-sessions', '-F', '#{pane_dead} #{session_name}']);
     if (listed.state !== 'success') return 0;
     const prefix = `${path.basename(this.config.projectDir)}-job-`;
     const running = new Set(this.state.listSessions({ status: 'running' }).map(s => s.tmuxSession));
@@ -7386,7 +7402,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     let attempts = 0;
     for (const line of listed.stdout.split('\n')) {
       if (attempts >= maxAttempts) break;
-      const [name, dead] = line.split('\t');
+      const gap = line.indexOf(' ');
+      const dead = gap > 0 ? line.slice(0, gap) : '';
+      const name = gap > 0 ? line.slice(gap + 1) : '';
       if (!name?.startsWith(prefix) || dead !== '1' || running.has(name)) continue;
       attempts++;
       const env = await this.tmuxExecAsync(['show-environment', '-t', `=${name}`]);
@@ -7675,6 +7693,46 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // If we can't check processes, assume active (fail-safe: don't kill)
       return true;
     }
+  }
+
+  /**
+   * One idle tick of the settle-gate (monitoring.idleThrottleSettleGate), fed the
+   * tick's existing pane capture — it never calls tmux itself. Returns 'handled'
+   * when the caller must stop this session's idle handling for the tick (emitted
+   * to the RateLimitSentinel, or a throttle is present-but-unsettled), and
+   * 'continue' to proceed to the normal idle machinery. A null pane cannot come
+   * from the monitor tick today (a null capture is never idle-at-prompt); if a
+   * future caller passes one, the error row says so instead of a bare failure.
+   */
+  private idleThrottleSettleTick(tmuxSession: string, pane: string | null, now: number): 'handled' | 'continue' {
+    const { action, nextState } = nextIdleThrottleAction(pane, this.idleThrottleSettle.get(tmuxSession), now);
+    if (action === 'emit') {
+      featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'fired', reason: 'settled-handed-to-rate-limit-sentinel', context: { session: tmuxSession } });
+      this.idleThrottleSettle.delete(tmuxSession);
+      this.emit('rateLimitedAtIdle', tmuxSession);
+      return 'handled';
+    }
+    if (action === 'wait') {
+      if (!this.idleThrottleSettle.has(tmuxSession)) {
+        featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'held', reason: 'throttle-seen-waiting-to-settle', context: { session: tmuxSession } });
+      }
+      if (nextState) this.idleThrottleSettle.set(tmuxSession, nextState);
+      return 'handled';
+    }
+    // 'fall-through': no current throttle in the settled window (a stale buffer
+    // line) → clear tracking and proceed to the normal idle machinery.
+    if (pane == null) {
+      featureEvidence.recordAtMostEvery('monitoring.idleThrottleSettleGate', `read-failed:${tmuxSession}`, 3_600_000, {
+        kind: 'error',
+        reason: 'pane-read-failed',
+        context: { session: tmuxSession, cause: 'no-tick-capture' },
+      });
+    } else if (this.idleThrottleSettle.has(tmuxSession)) {
+      // The row the gate exists for: a throttle string that never settled gets no hand-off.
+      featureEvidence.record('monitoring.idleThrottleSettleGate', { kind: 'held', reason: 'throttle-gone-before-settle-no-handoff', context: { session: tmuxSession } });
+    }
+    this.idleThrottleSettle.delete(tmuxSession);
+    return 'continue';
   }
 
   // ── (§A) hot-path dispatchers: monitorTick awaits these. When
@@ -8543,13 +8601,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
   /**
    * Send input to a running tmux session.
    */
-  sendInput(tmuxSession: string, input: string): boolean {
+  sendInput(tmuxSession: string, input: string, onSubmitted?: () => void): boolean {
     // One production injection funnel. Historically this method duplicated a
     // raw `tmux send-keys` implementation and silently bypassed the Stage-B
     // journal/lock used by injectMessage(). Every in-process caller now reaches
     // the same rawInject authority; InputGuard remains the responsibility of
     // the external injectMessage boundary.
-    return this.rawInject(tmuxSession, input);
+    return this.rawInject(tmuxSession, input, undefined, undefined, onSubmitted);
   }
 
   /** Privacy-safe lifecycle counts for authenticated diagnostics. */
@@ -9560,7 +9618,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return this.withConversationLock(ref, () => this.spawnInteractiveSessionUnlocked(...args));
   }
 
-  async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { conversationLockHeld?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string; /** D47: the server confirmed this is the owner's bound topic session, started/resumed by an inbound OWNER message (only then lane 'session'). */ agyOwnerInbound?: boolean; /** D106: this spawn replays held messages (a re-wall keeps them held, never re-holds). */ agyReplay?: boolean;
+  async spawnInteractiveSessionUnlocked(initialMessage?: string, name?: string, options?: { conversationLockHeld?: boolean; telegramPrivacyChecked?: boolean; shapedForAudience?: string; reshapeForAudience?: (kind: string, message: string) => string; telegramTopicId?: number; slackChannelId?: string; slackThreadTs?: string; resumeSessionId?: string; framework?: IntelligenceFramework; codexLocalProvider?: 'ollama' | 'lmstudio'; defaultModel?: string; /** D47: the server confirmed this is the owner's bound topic session, started/resumed by an inbound OWNER message (only then lane 'session'). */ agyOwnerInbound?: boolean; /** D106: this spawn replays held messages (a re-wall keeps them held, never re-holds). */ agyReplay?: boolean;
     /** durable-conversation-identity §7: the authenticated bootstrap
      *  conversation ids this session may open durable state on (a Slack spawn
      *  passes its minted conversation id). Falls back to [telegramTopicId]. */
@@ -9644,6 +9702,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
         withSyncOp(() => execFileSync(this.config.tmuxPath, ['kill-session', '-t', `=${tmuxSession}`], { stdio: 'ignore', timeout: 5000 }));
       } catch { /* @silent-fallback-ok — already gone */ }
     }
+    // Resolve and recheck before reusing a same-name session or planning a new one.
+    const topicId = options?.telegramTopicId;
+    if (topicId !== undefined && !options?.memoryPlace && !options?.telegramPrivacyChecked) {
+      const forumKey = this.telegramPrivacyLaunch?.placeKey(topicId);
+      if (!options?.memoryPlaceKey || options.memoryPlaceKey === forumKey) {
+        const memoryPlaceKey = await this.refreshTelegramPrivacyForLaunch(topicId);
+        if (memoryPlaceKey) options = { ...options, memoryPlaceKey };
+      }
+    }
     // Memory privacy: a same-name session is reused only if it serves this audience.
     if (this.memoryPrivacyWiring?.privacy.enabled && this.tmuxSessionExists(tmuxSession)) {
       const wiring = this.memoryPrivacyWiring;
@@ -9661,6 +9728,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // instar-composed bootstrap content (F7) — mark it first-party so the
       // InputGuard doesn't flag instar's own boot template as an injection.
       if (initialMessage) {
+        const reused = this.listRunningSessions().find(session => session.tmuxSession === tmuxSession);
+        if (topicId !== undefined && this.memoryPrivacyWiring?.privacy.enabled) {
+          this.assertTelegramBootstrapAudience(reused, tmuxSession, topicId, {
+            telegramTopicId: topicId, memoryPlaceKey: options?.memoryPlaceKey, memoryPlace: options?.memoryPlace,
+          });
+        }
         const conversationId = options?.bootstrapConversationIds?.[0];
         if (options?.awaitInitialInjection) {
           await this.injectBootstrap(tmuxSession, initialMessage, conversationId, { wait: true });
@@ -9866,18 +9939,28 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
     // Memory privacy: decide the audience before anything else, and drop a resume
     // whose transcript was read by a different audience.
-    const memoryPlan = this.planMemorySession(framework, tmuxSession, {
+    const memoryPlaceInput = {
       telegramTopicId: options?.telegramTopicId,
       slackChannelId: options?.slackChannelId,
       memoryPlaceKey: options?.memoryPlaceKey,
       memoryPlace: options?.memoryPlace,
-    });
+    };
+    const memoryPlan = this.planMemorySession(framework, tmuxSession, memoryPlaceInput);
+    const telegramAudienceStillCurrent = (): boolean => {
+      const wiring = this.memoryPrivacyWiring;
+      if (!memoryPlan || !wiring || memoryPlaceInput.telegramTopicId === undefined) return true;
+      const current = wiring.privacy.audienceFor(wiring.privacy.placeFor(memoryPlaceInput, wiring.telegramGroupKey()));
+      return audienceKey(current) === audienceKey(memoryPlan.audience);
+    };
     // A caller that shaped its message for one audience gets it reshaped if a grant changed that.
     const actualAudience = memoryPlan?.audience.kind ?? 'open';
     if (initialMessage && options?.reshapeForAudience && options.shapedForAudience !== undefined && options.shapedForAudience !== actualAudience) {
-      initialMessage = options.reshapeForAudience(actualAudience, initialMessage);
+      effectiveInitialMessage = options.reshapeForAudience(actualAudience, effectiveInitialMessage ?? initialMessage);
     }
-    if (memoryPlan?.dropResume && options?.resumeSessionId) {
+    // Without per-transcript proof, a limited Telegram launch starts a fresh
+    // engine conversation. The topic bootstrap still carries its conversation.
+    const scopedTelegram = memoryPlaceInput.telegramTopicId !== undefined && !!memoryPlan?.scopeDir;
+    if ((memoryPlan?.dropResume || scopedTelegram) && options?.resumeSessionId) {
       options = { ...options, resumeSessionId: undefined };
     }
 
@@ -10340,6 +10423,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.log(`[SessionManager] Spawning interactive session "${tmuxSession}" (framework: ${framework})`);
       }
 
+      if (!telegramAudienceStillCurrent()) throw new MemoryPrivacyUnavailableError('Telegram privacy changed during startup');
       this.runBoundedNewSession(tmuxArgs, tmuxSession, interactiveSessionId);
       interactiveTmuxCreated = true;
       this.retainFailedExitStatus(tmuxSession);
@@ -10426,6 +10510,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Fresh sessions also get a generous timeout (90s) to handle slow API auth,
     // large CLAUDE.md loading, and session-start hook execution.
     const readyTimeout = options?.resumeSessionId ? 120_000 : 90_000;
+    // Write the durable pending injection before trying to deliver a notice that
+    // can wait on Telegram. A service restart must not lose the user's message.
     if (effectiveInitialMessage) {
       // DURABILITY (finding 8d300555): the inject below happens after an async
       // readiness wait — codex can take tens of seconds to boot, and a server
@@ -10440,16 +10526,35 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // Stage-B first-message match compares like with like.
         initialMessage: sanitizeTypedText(effectiveInitialMessage),
         telegramTopicId: options?.telegramTopicId,
+        ...(session.telegramTopicId !== undefined ? { telegramSessionId: session.id } : {}),
         conversationId: options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
         // Only a genuinely fresh Codex spawn may use the narrow offset-zero
         // bootstrap lane. Resume/recovery records and records written by old
         // binaries remain fail-closed even if session state is incomplete.
         freshPreRolloutBootstrap: framework === 'codex-cli' && !options?.resumeSessionId,
       });
+    }
+    if (session.memoryScopeDir && session.telegramTopicId !== undefined) {
+      try {
+        await this.telegramPrivacyLaunch?.announceLimited(session.telegramTopicId, session.id);
+      } catch (err) {
+        // @silent-fallback-ok — a delivery failure cannot roll back the already running session.
+        console.warn('[memory-privacy] limited-session notice failed', err instanceof Error ? err.name : 'unknown error');
+      }
+    }
+    if (!telegramAudienceStillCurrent()) {
+      await this.retireMemorySession(session);
+      throw new MemoryPrivacyUnavailableError('Telegram privacy changed before the initial message');
+    }
+    if (effectiveInitialMessage) {
+      const assertBootstrapAudience = memoryPlan && memoryPlaceInput.telegramTopicId !== undefined
+        ? () => this.assertTelegramBootstrapAudience(session, tmuxSession, memoryPlaceInput.telegramTopicId!, memoryPlaceInput)
+        : undefined;
+      const injectOptions = assertBootstrapAudience ? { ...options, assertBootstrapAudience } : options;
       const injection = this.handleReadyAndInject(tmuxSession, name, effectiveInitialMessage, readyTimeout,
         framework === CODEX_CLI_FRAMEWORK && pinnedAccount && options?.resumeSessionId
-          ? { ...options, strictCodexResume: true }
-          : options);
+          ? { ...injectOptions, strictCodexResume: true }
+          : injectOptions);
       if (options?.awaitInitialInjection) {
         await injection;
       } else injection.catch((err) => {
@@ -10512,9 +10617,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
       framework?: IntelligenceFramework; cwd?: string; defaultModel?: string; thinkingMode?: import('./topicProfileValidation.js').ThinkingMode; effort?: import('./topicProfileValidation.js').EffortLevel; configHome?: string; subscriptionAccountId?: string;
       /** An automatic account move must not discard its saved conversation. */
       strictCodexResume?: boolean;
+      assertBootstrapAudience?: () => void;
     },
   ): Promise<void> {
     const ready = await this.waitForClaudeReadyWithRetry(tmuxSession, readyTimeout);
+    options?.assertBootstrapAudience?.();
     if (ready) {
       const stabilizationMs = options?.resumeSessionId ? 5000 : 1000;
       await new Promise(r => setTimeout(r, stabilizationMs));
@@ -10524,6 +10631,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // through ready-and-inject — cold spawns, moved-topic respawns, and the
       // pending-inject boot recovery — so the InputGuard never flags instar's
       // own boot template as a suspected prompt injection (audit F7).
+      options?.assertBootstrapAudience?.();
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
         { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
@@ -10672,6 +10780,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       console.error(`[SessionManager] Session not ready in "${tmuxSession}" — message NOT injected. Session may need manual intervention.`);
       console.log(`[SessionManager] Session "${tmuxSession}" still alive — attempting injection anyway`);
       // Same instar-composed bootstrap as the ready path above — first-party (F7).
+      options?.assertBootstrapAudience?.();
       await this.injectBootstrap(tmuxSession, initialMessage,
         options?.bootstrapConversationIds?.[0] ?? options?.telegramTopicId,
         { wait: options?.awaitInitialInjection === true, onHandedOff: () => this.pendingInjects.clear(tmuxSession) });
@@ -10700,6 +10809,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
     });
   }
 
+  private assertTelegramBootstrapAudience(
+    session: Session | null | undefined, tmuxSession: string, topicId: number, input: SessionPlaceInput,
+  ): void {
+    const wiring = this.memoryPrivacyWiring;
+    if (!wiring?.privacy.enabled) return;
+    const live = this.state.findSessionByTmux(tmuxSession);
+    const forum = this.telegramPrivacyLaunch?.placeKey(topicId);
+    const expected = audienceKey(wiring.privacy.audienceFor(wiring.privacy.placeFor(input, forum ?? wiring.telegramGroupKey())));
+    if (!session || live?.id !== session.id || live.status !== 'running' || live.telegramTopicId !== topicId
+      || (live.memoryAudience ?? 'open') !== expected) {
+      throw new MemoryPrivacyUnavailableError('Telegram privacy changed before initial injection');
+    }
+  }
+
   /**
    * Boot-time recovery for injects orphaned by a server restart (finding
    * 8d300555). Sweeps the durable pending-inject records: a still-alive
@@ -10718,8 +10841,22 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // Reuse the normal readiness machinery; no resume options — the target
         // session is already running, we only need ready + inject. The inject
         // path clears the record on success.
+        const topicId = record.telegramTopicId;
+        let assertBootstrapAudience: (() => void) | undefined;
+        if (topicId !== undefined && this.memoryPrivacyWiring?.privacy.enabled) {
+          const saved = record.telegramSessionId ? this.state.getSession(record.telegramSessionId) : null;
+          const forum = await this.refreshTelegramPrivacyForLaunch(topicId);
+          const input = saved?.memoryPlaceInput ?? { telegramTopicId: topicId };
+          if (!forum || (input.memoryPlaceKey && input.memoryPlaceKey !== forum && !input.memoryPlace)) {
+            throw new MemoryPrivacyUnavailableError('Telegram forum could not be verified for recovery');
+          }
+          const currentInput = { ...input, memoryPlaceKey: forum };
+          assertBootstrapAudience = () => this.assertTelegramBootstrapAudience(saved, record.tmuxSession, topicId, currentInput);
+          assertBootstrapAudience();
+        }
         await this.handleReadyAndInject(record.tmuxSession, undefined, record.initialMessage, 90_000, {
-          telegramTopicId: record.telegramTopicId,
+          telegramTopicId: topicId,
+          assertBootstrapAudience,
           bootstrapConversationIds: record.conversationId !== undefined ? [record.conversationId] : undefined,
         });
       },
@@ -10859,22 +10996,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   private refreshLifecycleCompatibilityProjection(): void {
-    if (!this.inboundDeliveries) return;
-    const rows = this.inboundDeliveries.compatibilityTombstones();
-    for (const row of rows) this.pendingInjects.projectTombstone(row);
-    const floorPath = path.join(this.vaultStateDir, 'state', 'codex-lifecycle-downgrade-floor.json');
-    try {
-      if (rows.length > 0) {
-        fs.mkdirSync(path.dirname(floorPath), { recursive: true, mode: 0o700 });
-        fs.writeFileSync(floorPath, JSON.stringify({ schemaVersion: 1, liveEvidence: rows.length, projectedAt: Date.now() }), { mode: 0o600 });
-      } else {
-        SafeFsExecutor.safeUnlinkSync(floorPath, { operation: 'SessionManager.refreshLifecycleCompatibilityProjection' });
-      }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        console.error(`[SessionManager] Lifecycle downgrade-floor refresh failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
+    if (this.inboundDeliveries) this.pendingInjects.projectLifecycleCompatibility(this.inboundDeliveries.compatibilityTombstones());
   }
 
   /**
@@ -11258,6 +11380,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
        * name the signing agent and the account that carried the message.
        */
       signedByAgent?: string;
+      onSubmitted?: () => void;
     },
   ): boolean {
     // Structural dedup at the delivery chokepoint: a given Telegram messageId
@@ -11328,8 +11451,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const topicTag = buildInjectionTag(topicId, safeTopic, safeName, telegramUserId, opts?.reDelivered, opts?.signedByAgent);
     const taggedText = `${topicTag} ${transformed}`;
 
+    const onSubmitted = () => {
+      this.emitTelegramDelivered(tmuxSession, topicId, messageId, telegramUserId);
+      opts?.onSubmitted?.();
+    };
     if (taggedText.length <= FILE_THRESHOLD) {
-      return this.injectMessage(tmuxSession, taggedText) !== false;
+      return this.injectMessage(tmuxSession, taggedText, { onSubmitted }) !== false;
     }
 
     // Write full message to a project-local inbound file readable by sandboxed agents.
@@ -11346,7 +11473,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // falsy flag returns `[telegram:N]`, byte-identical to the previous literal.
     const refTag = buildInjectionTag(topicId, safeTopic, undefined, undefined, opts?.reDelivered, opts?.signedByAgent);
     const ref = `${refTag} [Long message saved to ${filepath} — read it to see the full message]`;
-    return this.injectMessage(tmuxSession, ref) !== false;
+    return this.injectMessage(tmuxSession, ref, { onSubmitted }) !== false;
+  }
+
+  /**
+   * Project Momentum S11 §5: a Telegram message with a real id reached a session. Listeners (the `purposeReplyOf`
+   * reply-link tracker) add it to the session's current turn. Metadata only: a listener can never change the inject.
+   */
+  private emitTelegramDelivered(tmuxSession: string, topicId: number, messageId: number | undefined, telegramUserId: number | undefined): void {
+    if (typeof messageId !== 'number' || messageId <= 0) return;
+    try { this.emit('telegramMessageDelivered', { tmuxSession, topicId, messageId, telegramUserId: telegramUserId ?? null }); }
+    catch { /* @silent-fallback-ok: a listener error must not change a delivered inject; the reply link is metadata */ }
   }
 
   /**
@@ -11492,6 +11629,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
        *  landed, not merely pasted), or it was durably handed to the delivery journal, which
        *  delivers it from there. The bootstrap clears its pending-inject record here (CMT-2537). */
       onHandedOff?: () => void;
+      /** Observes a successful pane submit in this process. Durable custody alone does not fire it. */
+      onSubmitted?: () => void;
     },
   ): boolean {
     text = this.withInboundFilesInScope(tmuxSession, text);
@@ -11510,7 +11649,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           });
         } catch { /* logging must never block a bootstrap injection */ }
       }
-      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff);
+      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff, opts.onSubmitted);
     }
 
     // ── Input Guard: Layer 1 + 1.5 (deterministic, synchronous) ──
@@ -11562,7 +11701,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             }
             if (action === 'warn') {
               // Inject the message, then inject warning afterward
-              const result = this.rawInject(tmuxSession, text, opts?.conversationId);
+              const result = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted);
               // Small delay so warning arrives after message
               setTimeout(() => {
                 const warning = this.inputGuard!.buildWarning(binding, `Matched injection pattern: ${pattern}`);
@@ -11575,7 +11714,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
           // Layer 2: Async LLM topic coherence review (non-blocking)
           // Inject immediately, review in background
-          const injected = this.rawInject(tmuxSession, text, opts?.conversationId);
+          const injected = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted);
           this.inputGuard.reviewTopicCoherence(text, binding).then(result => {
             if (result.verdict === 'suspicious') {
               const action = this.inputGuard!['config'].action ?? 'warn';
@@ -11607,7 +11746,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // ── Normal injection (verified provenance or no InputGuard) ──
-    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff);
+    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff, opts?.onSubmitted);
   }
 
   /**
@@ -11781,7 +11920,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void): boolean {
     if (this.confinedWriteRefused(tmuxSession, 'text')) return false;
     // Shutting down (CMT-2537): refuse before anything is journaled, so the sender keeps sole
     // custody and a retry after restart can never race a journal row delivering the same text.
@@ -11941,6 +12080,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       } catch (err) {
         console.error(`[SessionManager] Post-submit bookkeeping failed for ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
       }
+      try { onSubmitted?.(); } catch { /* @silent-fallback-ok: submission observers cannot change delivery */ }
     };
     const paneReplaced = new Error('the session ended or was respawned while this message waited for the pane');
     const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
@@ -11954,6 +12094,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
           this.refreshLifecycleCompatibilityProjection();
         }
         throw paneReplaced;
+      }
+      if (this.confinedWriteRefused(tmuxSession, 'text')) {
+        if (trackedDelivery) {
+          this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
+          this.refreshLifecycleCompatibilityProjection();
+        }
+        return { value: false };
       }
       if (trackedDelivery) {
         const ownerMachineId = trackedDelivery.ownerMachineId;

@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-05T04:01:06.628Z",
+  "slug": "threadline-live-trust-tools",
+  "headCommit": "9c2951f0d8f1c1d9d87f43289aea9e9c90fdffcc",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/threadline/mcpAuthToken.ts matches token handling"
+  ],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 143,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/threadline/ThreadlineMCPServer.ts",
+      "src/threadline/mcp-stdio-entry.ts",
+      "src/threadline/mcpAuthToken.ts",
+      "src/threadline/serverOwnedTrustClient.ts"
+    ],
+    "addedLines": 123,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This uses the existing authenticated MCP service for a trust operation, with focused verification and independent review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T04-00-36-236Z-threadline-live-trust-tools-8e0e8708.json",
+      "hash": "7fdc9e304a9ad9ca82d7ccb8a8dc049f5368a54c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/threadline-live-trust-tools.md",
+      "hash": "d6fc23aa884132bc56c12abb0abef6366f88e921",
+      "stagedHash": "d6fc23aa884132bc56c12abb0abef6366f88e921"
+    },
+    "spec": {
+      "path": "docs/specs/threadline-mcp-local-http.md",
+      "hash": "65dd2fc76cf5eddb527077a8e05ede4725a995f4",
+      "stagedHash": "65dd2fc76cf5eddb527077a8e05ede4725a995f4",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/threadline-mcp-local-http-convergence.md",
+        "stagedHash": "6968e17a4e954b72a76e444b8c4c487d9d02ec18"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 274
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/threadline/ThreadlineMCPServer.ts",
+        "added": 38,
+        "deleted": 10,
+        "baseBlob": "14b962304de63691cdf208c539b1b7edc67a2d7c",
+        "stagedBlob": "3e50feac78cc3af16c6228a7a120f6c092b1e76f"
+      },
+      {
+        "path": "src/threadline/mcp-stdio-entry.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "2d3ebdd11262c6380ac7d38d8e88d4a4a7d3d35a",
+        "stagedBlob": "c223f541ade275d2ecc5df8f8d0a826a9828634b"
+      },
+      {
+        "path": "src/threadline/mcpAuthToken.ts",
+        "added": 20,
+        "deleted": 5,
+        "baseBlob": "1b2cd835cb8b5ebb5a5b2eba9eb15a9355b6c20e",
+        "stagedBlob": "a7c24f389a68fa549e5ac3d97f8acf9ed8b2b299"
+      },
+      {
+        "path": "src/threadline/serverOwnedTrustClient.ts",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8f21bf2535e187a7606ac18b0e8f90924aad71e3"
+      }
+    ]
+  }
+}

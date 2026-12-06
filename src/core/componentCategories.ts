@@ -157,6 +157,10 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   'momentum-judge': 'sentinel',          // Project Momentum judge: wait real?, check proves result?, node done? (signal records; docs/specs/project-momentum-registry-additions.md §5)
   'momentum-priority': 'sentinel',       // Project Momentum daily priority suggestions for the owner (signal only; docs/specs/project-momentum-registry-additions.md §2)
   'momentum-wait-check': 'sentinel',     // Project Momentum: has a referenced exchange changed? (signal only; docs/specs/project-momentum-registry-additions.md §4.2)
+  'purpose-records': 'sentinel', // Project Momentum S11 daily purpose review (signal records; docs/specs/project-momentum-s11-purpose-review.md §12)
+  'purpose-daily': 'sentinel', // Project Momentum S11 daily purpose review (signal records; docs/specs/project-momentum-s11-purpose-review.md §12)
+  'purpose-window': 'sentinel', // Project Momentum S11 daily purpose review (signal records; docs/specs/project-momentum-s11-purpose-review.md §12)
+  'purpose-self-review': 'sentinel', // Project Momentum S11 daily purpose review (signal records; docs/specs/project-momentum-s11-purpose-review.md §12)
   'mentor-stage-b': 'reflector',         // classify mentor signals → forensic findings
   'skillLearning.drafter': 'sentinel',   // skill-learning arbiter + drafter (capable tier; docs/specs/skill-learning-sentinel.md §3.3-3.5)
   'skillLearning.reviewer': 'sentinel',  // skill-learning cross-family v1 reviewer (§3.5 table)

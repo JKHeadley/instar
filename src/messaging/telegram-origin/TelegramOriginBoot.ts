@@ -1,3 +1,4 @@
+import { unixSocketPath } from '../../core/unixSocketPath.js';
 import { inboundTopicId } from '../telegramTopicSpace.js';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -247,7 +248,7 @@ export async function bootTelegramOrigin(options: {
     ownsCapacityLease: options.holdsLease,
     leaseFreshness: options.leaseFreshness,
     holdsLease: options.holdsLease,
-    noticeProcess: { role: options.noticeOwner ? 'owner' : 'client', socketPath: path.join(config.stateDir, 'origin-notice.sock') },
+    noticeProcess: { role: options.noticeOwner ? 'owner' : 'client', socketPath: unixSocketPath(config.stateDir, 'origin-notice.sock') },
   }).catch(error => { noticePolicyObserver?.close(); configReader.close(); throw error; });
   runtime.service.notificationGate = options.notificationGate ?? null;
   runtime.service.notificationTopicId = (chatId, topicId) => inboundTopicId(conversationChatId(chatId), topicId === null ? 1 : Number(topicId), { mainChatId: snapshot?.chatId, issuesChatId: snapshot?.issuesChatId });

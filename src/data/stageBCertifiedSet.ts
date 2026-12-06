@@ -124,6 +124,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Stream error listener reached through the excluded ClaudeCliIntelligenceProvider; it only stops a closed pipe becoming an uncaught exception, and has no part in the certified Codex Stage-B delivery path."
     },
     {
+      "file": "src/core/internalCallLogin.ts",
+      "reason": "Claude-only login choice and readback for the fold's three claude children (docs/specs/internal-call-pool-login.md), reached through the excluded ClaudeCliIntelligenceProvider; a Codex launch never reads it, so it cannot change the behaviour the Stage-B evidence certifies; certified by tests/unit/internalCallLogin.test.ts and tests/e2e/fold-calls-pool-login-alive.test.ts."
+    },
+    {
       "file": "src/core/claudeChildAuth.ts",
       "reason": "Claude-only helper that passes the sign-in key to claude children; a Codex launch never reads it, so it cannot change the behaviour the Stage-B evidence certifies."
     },
@@ -306,6 +310,10 @@ export const STAGE_B_CERTIFIED_SET = {
     {
       "file": "src/core/SecretMigrator.ts",
       "reason": "LLM-provider plumbing reached through a dynamic import in a certified module; shared across every internal LLM feature and certified by its own suites — binding it would re-freeze releases on unrelated provider churn"
+    },
+    {
+      "file": "src/core/macKeychainWrite.ts",
+      "reason": "macOS keychain write helper reached only through the excluded SecretStore and GlobalSecretStore. It passes the master key on private stdin; no inbound-delivery or lifecycle logic, outside the Stage-B canaried path."
     },
     {
       "file": "src/core/SecretStore.ts",

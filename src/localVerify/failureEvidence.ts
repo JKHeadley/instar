@@ -1,8 +1,67 @@
+import path from 'node:path';
 import type { ParsedLaneReport } from './laneReport.js';
 
 /** One private diagnostic per kept failed checkout; never used to decide a verdict. */
 export const FAILURE_EVIDENCE_BYTES = 64 * 1024;
 export const FAILURE_EVIDENCE_FILE = '.local-verify-failures.json';
+
+/**
+ * A red run keeps its raw lane reports (vitest JSON and the unhandled-error files) in this folder
+ * of the kept checkout, so a reader can see what the parsed record could not. Before this, the
+ * reports folder was always deleted at the end of a run: Studio main 1680e43f (2026-12-05) failed
+ * one e2e file, its parsed record had an empty message, and nothing else was left to read.
+ */
+export const RAW_REPORTS_DIR = '.local-verify-reports';
+/** One report larger than this is not kept (named in the log). Full unit-lane JSON is a few MB. */
+export const RAW_REPORT_MAX_BYTES = 8 * 1024 * 1024;
+/** All kept reports together stay under this; at most keepFailedWorktrees runs are kept at once. */
+export const RAW_REPORTS_TOTAL_BYTES = 24 * 1024 * 1024;
+
+interface RawReportFs {
+  exists(p: string): boolean;
+  mkdirp(p: string): void;
+  writeFile(p: string, data: string | Uint8Array, options?: { mode: number; flag: 'wx' }): void;
+  removeTree(p: string): Promise<void>;
+  readRegularBounded?(p: string, maxBytes: number): { data: Uint8Array; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' };
+}
+
+/**
+ * Copies the run's raw reports that exist into `<runDir>/.local-verify-reports/`, each at most
+ * RAW_REPORT_MAX_BYTES and all together at most RAW_REPORTS_TOTAL_BYTES, judged on the bytes
+ * actually read, and copied byte for byte. Only regular files are read, through a bounded reader that never blocks on a
+ * FIFO or follows a symlink; without that reader nothing is read. Copies are private (0600) and
+ * write-once. Diagnostic only: it never decides a verdict, and the caller logs a failure.
+ */
+export async function keepRawReports(
+  fs: RawReportFs, runDir: string, files: readonly string[],
+): Promise<{ dir: string; kept: number; bytes: number; skipped: string[] }> {
+  const dir = path.join(runDir, RAW_REPORTS_DIR);
+  await fs.removeTree(dir);
+  let kept = 0;
+  let bytes = 0;
+  const skipped: string[] = [];
+  const seen = new Set<string>();
+  for (const f of files) {
+    const name = path.basename(f);
+    if (seen.has(name) || !fs.exists(f)) continue;
+    seen.add(name);
+    if (!fs.readRegularBounded) { skipped.push(`${name}: no bounded reader`); continue; }
+    const room = RAW_REPORTS_TOTAL_BYTES - bytes;
+    const limit = Math.min(RAW_REPORT_MAX_BYTES, room);
+    const r = fs.readRegularBounded(f, limit);
+    if ('skipped' in r) {
+      if (r.skipped === 'over') skipped.push(limit < RAW_REPORT_MAX_BYTES ? `${name}: total would pass ${RAW_REPORTS_TOTAL_BYTES}` : `${name}: over ${RAW_REPORT_MAX_BYTES} bytes`);
+      else skipped.push(`${name}: ${r.skipped}`);
+      continue;
+    }
+    if (kept === 0) fs.mkdirp(dir);
+    // Written as the raw bytes read, and counted by their real length: never re-encoded.
+    fs.writeFile(path.join(dir, name), r.data, { mode: 0o600, flag: 'wx' });
+    kept++;
+    bytes += r.data.byteLength;
+  }
+  return { dir, kept, bytes, skipped };
+}
 
 interface ProcessExit {
   step: string;

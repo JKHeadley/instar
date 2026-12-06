@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-04T22:35:11.450Z",
+  "slug": "machine-coherence-reopen-bar",
+  "headCommit": "41df458a4960c947eb4f2da8b844fa51a3b95c25",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 104,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/feature-ladders.json",
+      "src/monitoring/MachineCoherenceSentinel.ts",
+      "src/monitoring/machineCoherenceEpisodeManager.ts"
+    ],
+    "addedLines": 91,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/machine-coherence-episode-manager.test.ts",
+      "howCaught": "The controller's close-then-open edge now needs the disagreement (dimension and key) absent from confirmed and raw rows for resolveTicks and resolveHoldMs; a value change mid-disagreement is a silent row-shift, so a persisting split holds one open episode. Bound: one start per real heal and return; a return within 60 minutes is a reopen, latched after 3; the per-day item cap and reopen latch remain the settling brake. The row-shift test fails on the old code (close plus new open)."
+    },
+    "component": "MachineCoherenceEpisodeManager"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Correction to a dev-gated dark, signal-only guard's episode close and reopen rules plus its ladder bar; no flag or default changes, and a plain revert restores the old behaviour with no migration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T22-33-31-742Z-machine-coherence-reopen-bar-2a5c11e5.json",
+      "hash": "1080e63818bc5bf74592dd3536fd092d9d43dec5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/machine-coherence-reopen-bar.md",
+      "hash": "99a2fcee4df6b3fc1cff379b10c689574750f792",
+      "stagedHash": "99a2fcee4df6b3fc1cff379b10c689574750f792"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 346
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1780
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 353
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 224
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 221
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1271
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 604
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 296
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 370
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 3967
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "002ce1a7f50c76963402089e86d894c0d9d0b3dc",
+        "stagedBlob": "2237bb181e2528cc8a0c7dc055cf4b2bd7bcb055"
+      },
+      {
+        "path": "src/monitoring/MachineCoherenceSentinel.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "38f983f3767676069cdead10af1aad527fd16074",
+        "stagedBlob": "2549ca204f6c35e5ed1b235d4608813b78e4c712"
+      },
+      {
+        "path": "src/monitoring/machineCoherenceEpisodeManager.ts",
+        "added": 86,
+        "deleted": 12,
+        "baseBlob": "428186beeccfbd355e5054daeec530369688e8d2",
+        "stagedBlob": "b282f9c5224f3e096f63bf1ef1bb01f3e2556865"
+      }
+    ]
+  }
+}

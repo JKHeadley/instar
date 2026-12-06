@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "feedback-status-cache-measurement",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T04:51:49.968Z",
+  "artifactPath": "upgrades/side-effects/feedback-status-cache-measurement.md",
+  "artifactSha256": "a7cbf4c36a89ddf4505b308b4f5d963803e0a42570b87f78de25bb7622d6eccc",
+  "coveredFiles": [
+    "docs/specs/feedback-status-cache-measurement.eli16.md",
+    "src/feedback-factory/execute/FeedbackExecutorService.ts",
+    "src/feedback-factory/execute/depsCache.ts",
+    "tests/e2e/feedback-execute-lifecycle.test.ts",
+    "tests/fixtures/feedbackExecuteHarness.ts",
+    "tests/integration/feedback-execute-routes.test.ts",
+    "tests/unit/feedback-factory/execute-units.test.ts",
+    "upgrades/next/feedback-status-cache-measurement.md",
+    "upgrades/side-effects/feedback-status-cache-measurement.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible feedback status measurement only, with no new authority or persisted state.",
+  "eli16Path": "docs/specs/feedback-status-cache-measurement.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-status-cache-measurement.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Status starts at most one bounded in-flight calculation and uses no recurring background timer."
+  }
+}

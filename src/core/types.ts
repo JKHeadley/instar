@@ -555,6 +555,14 @@ export interface SessionManagerConfig {
   anthropicApiKey?: string;
   /** Off switch for handing the sign-in key to server-side `claude` children (spec cloud-key-internal-calls). */
   claudeChildAuth?: { enabled?: boolean };
+  /**
+   * Which login the fold's three Claude calls use (spec internal-call-pool-login). Omitted ⇒ the pool
+   * login resolver is live on a development agent and dark on the fleet (resolveDevAgentGate); the
+   * locked-down launch applies whatever this says. Off returns the calls to today's login choice.
+   */
+  internalCallLogin?: { enabled?: boolean };
+  /** The pool account the fold's calls use first, by id (operator-only: it chooses who pays). */
+  internalCallLoginAccount?: string;
   /** Off switch for dead-key detection and recovery (spec cloud-key-internal-calls). */
   claudeKeyHealth?: { enabled?: boolean };
   /**
@@ -2689,6 +2697,10 @@ export interface MachineCapacity {
     appConversationsPool?: boolean;
     /** app-conversations-in-the-pool §2.5: memory privacy is on and its sandbox is ready here. */
     memoryPrivacyEnforced?: boolean;
+    /** SEC-170: this machine enforces its share of the agent's PIN budget (security.pinBudget.poolWide resolved on). */
+    pinBudgetPoolWide?: boolean;
+    /** SEC-170: this machine's current unknown-browser PIN share per 5-minute window (null = no provider). Display only. */
+    pinShare?: number | null;
     /** WS4.4 (§WS4.4 / F6): this machine can SERVE the holder side of a
      *  cross-machine pool-view-fetch — answer the existence probe AND verify a
      *  pool-link user-auth assertion before serving a held view body. ABSENT/false
@@ -5302,6 +5314,10 @@ export interface InstarConfig {
     /** identity-security piece 2b: the owner record on this machine. Default ON (it grants nothing by itself);
      *  `enabled: false` stops it: GET /owner-record answers 503 and no owner-record mesh traffic runs. */
     ownerRecord?: { enabled?: boolean };
+    /** SEC-170 (docs/specs/pool-wide-pin-budget.md): divide the agent's unknown-browser PIN budget (20 per
+     *  5 minutes) into fixed per-machine shares. File-only (security is never API-patchable); omitted means
+     *  on for a development agent, off on the fleet (resolveDevAgentGate). */
+    pinBudget?: { poolWide?: boolean };
     /** Dashboard PIN brute-force throttle + known-browser bypass + owner alert. Default ON. */
     pinThrottle?: {
       enabled?: boolean;
@@ -6841,8 +6857,9 @@ export interface NotificationPreferences {
  *
  * The PreToolUse hook system supports two safety levels:
  *
- * Level 1 (default): "Ask the user"
- *   - Risky commands are blocked. Agent must ask the user for confirmation.
+ * Level 1 (default): "Block"
+ *   - Risky commands are blocked. No reply lifts the block; the agent finds a
+ *     route that destroys nothing or tells the user plainly what is blocked.
  *   - Safe starting point. Human stays in the loop. Trust builds over time.
  *
  * Level 2: "Agent self-verifies"
@@ -6922,6 +6939,8 @@ export interface DispatchConfig {
 }
 
 export interface UpdateConfig {
+  /** false turns automatic installs off regardless of autoApply (see effectiveAutoApply). */
+  enabled?: boolean;
   /** Whether to auto-apply updates without user confirmation (default: true) */
   autoApply: boolean;
   /** Preferred restart window (24h local time). Restarts deferred until this window.
@@ -6949,6 +6968,8 @@ export interface MessagingAdapterConfig {
 }
 
 export interface MonitoringConfig {
+  /** Optional consecutive failed Lifeline probes for a still-live server, including wake. Integer 2–29. */
+  lifelineLiveServerMissLimit?: number;
   /** Enable quota tracking */
   quotaTracking: boolean;
   /**
@@ -8264,6 +8285,10 @@ export interface MonitoringConfig {
     minDistinctDaysPreference?: number;
     /** Distinct context-reset sessions required for the preference path's second prong. */
     minDistinctSessionsPreference?: number;
+    /** Preference spread path: fewer than minSupport occurrences still cross with at least this many (default one below minSupport)… */
+    minSupportPreferenceSpread?: number;
+    /** …when they came up in at least this many distinct topics (default 2), plus the day and session prongs. */
+    minDistinctTopicsPreferenceSpread?: number;
     /**
      * Group reworded records of the same preference by meaning (Jev pair
      * question, Luna referee for unsure pairs) before the recurrence gate.

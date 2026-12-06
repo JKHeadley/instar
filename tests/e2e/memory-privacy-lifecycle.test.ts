@@ -28,6 +28,7 @@ describe('memory privacy (alive on the production wiring path)', () => {
   let wiring: ReturnType<typeof wireMemoryPrivacy>;
   const running: unknown[] = [];
   const agentToken = 'e2e-agent-token';
+  const privateTelegramGroup = 'telegram:-100125';
 
   beforeAll(async () => {
     dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'memory-privacy-e2e-')));
@@ -58,7 +59,7 @@ describe('memory privacy (alive on the production wiring path)', () => {
     };
     wiring = wireMemoryPrivacy({
       projectDir: path.join(dir, 'agent'), stateDir, projectName: 'mp-e2e', instarRoot: path.join(dir, '.instar'),
-      framework: () => 'claude-code', memoryPrivacy: () => ({ enabled: true }),
+      framework: () => 'claude-code', memoryPrivacy: () => ({ enabled: true, privateGroups: [privateTelegramGroup] }),
       messaging: () => config.messaging as never, sessionManager: sessionManager as never, probe: async () => true, slackBotUserId: () => 'B',
     });
     await wiring.ready;
@@ -70,6 +71,17 @@ describe('memory privacy (alive on the production wiring path)', () => {
     const res = await request(app).get('/memory-privacy').set('Authorization', `Bearer ${agentToken}`);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ enabled: true, multiPerson: true, ownerUserId: 'pat', sandboxReady: true });
+  });
+
+  it('a second Telegram reader puts a configured private group back inside the boundary', async () => {
+    const { privacy, tracker } = wiring;
+    const input = { telegramTopicId: 63, memoryPlaceKey: privateTelegramGroup };
+    expect(privacy.audienceFor(privacy.placeFor(input, null))).toMatchObject({ kind: 'owner' });
+    await tracker.refreshTelegramReaders(input, privateTelegramGroup, async () => 2, async () => null);
+    expect(privacy.audienceFor(privacy.placeFor(input, null))).toEqual({ kind: 'place', placeKey: privateTelegramGroup });
+    const res = await request(app).get('/memory-privacy').set('Authorization', `Bearer ${agentToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.sandboxReady).toBe(true);
   });
 
   it('is wired: a session token issued by the live object is honoured by the auth layer', async () => {

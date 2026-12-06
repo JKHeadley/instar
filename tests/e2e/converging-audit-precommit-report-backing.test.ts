@@ -45,6 +45,8 @@ const COPY_FILES = [
   'scripts/lib/delight-the-user.mjs',
   'scripts/lib/self-action-detect.mjs',
   'scripts/lib/open-pr-overlap.mjs',
+  // Paperwork mode switch (the precommit imports it; refuse unless switched on).
+  'scripts/lib/paperwork-mode.mjs',
   // docs/specs/judgment-call-rating.md: the record's judgment block and the shared scope rule.
   'scripts/lib/judgment-context.mjs',
   'scripts/lib/instar-dev-scope.mjs',
@@ -172,6 +174,8 @@ function runPrecommit(env: Record<string, string> = {}): { code: number; out: st
     GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
     ...env,
   };
+  // These cases test the gate's default (refuse) behaviour: never inherit a machine's warn switch.
+  if (!('INSTAR_PAPERWORK_MODE' in env)) delete (childEnv as Record<string, string | undefined>).INSTAR_PAPERWORK_MODE;
   try {
     const out = execFileSync(
       'sh',

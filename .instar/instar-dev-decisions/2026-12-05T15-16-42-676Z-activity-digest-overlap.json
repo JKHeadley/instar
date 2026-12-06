@@ -1,0 +1,124 @@
+{
+  "ts": "2026-12-05T15:16:42.676Z",
+  "slug": "activity-digest-overlap",
+  "headCommit": "07d51bb59b36aece2173a8835b9daa732ba90e04",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 426,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/ActivityPartitioner.ts",
+      "src/memory/EpisodicMemory.ts",
+      "src/monitoring/SessionActivitySentinel.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 338,
+    "deletedLines": 88
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible fix to a background summariser's scheduling and windowing; a revert restores prior behaviour; no state migration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T15-16-21-195Z-activity-digest-overlap-f7ac611f.json",
+      "hash": "f5897ded66d0120c073c6ba1901dc3153105a828",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/activity-digest-overlap.md",
+      "hash": "a22d51680c100ac1081febae39a48951c3f1cfa3",
+      "stagedHash": "a22d51680c100ac1081febae39a48951c3f1cfa3"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 876
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 597
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 292
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 277
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 293
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 737
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 270
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 415
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 178
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 88
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 107
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 414
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/ActivityPartitioner.ts",
+        "added": 57,
+        "deleted": 33,
+        "baseBlob": "5a80f728900ba3bbd3b3849d2a4cd38bbf167dff",
+        "stagedBlob": "b10215f9593ddce61055cab6fac43178d48f78ce"
+      },
+      {
+        "path": "src/memory/EpisodicMemory.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "fb4fe5775e64a65c596fcaa493cfab4df53db487",
+        "stagedBlob": "de9bb88562ef9c6b9ab2e2e0a850655d013dcb7e"
+      },
+      {
+        "path": "src/monitoring/SessionActivitySentinel.ts",
+        "added": 234,
+        "deleted": 55,
+        "baseBlob": "7eb53008c102f195ad6c4a01ee96b65012d7efce",
+        "stagedBlob": "6758b17b8a74c626cb499626db0b22c97b4d5a9d"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 36,
+        "deleted": 0,
+        "baseBlob": "48bd5644eb542afa99fc2c54f8b9f9e01bb4c049",
+        "stagedBlob": "8f59f71b4a8bc510ffba4df20d33b1bab623c40b"
+      }
+    ]
+  }
+}
