@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "codex-observer-skip-types",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T21:55:01.262Z",
+  "artifactPath": "upgrades/side-effects/codex-observer-skip-types.md",
+  "artifactSha256": "e8ad222654ab1d03c2b02290f944271601e24a4cdeefaac9e4c54b269625839b",
+  "coveredFiles": [
+    "docs/specs/codex-observer-skip-types.eli16.md",
+    "src/core/CodexDeliveryObserver.ts",
+    "src/core/SessionManager.ts",
+    "tests/fixtures/codex-rollouts/cli-0.172.0-first-turn.jsonl",
+    "tests/unit/codex-observer-cli-0172.test.ts",
+    "upgrades/next/codex-observer-skip-types.md",
+    "upgrades/side-effects/codex-observer-skip-types.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two skip types and a report-only stall alarm in the Codex delivery observer; a revert fully undoes it",
+  "eli16Path": "docs/specs/codex-observer-skip-types.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/codex-observer-skip-types.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

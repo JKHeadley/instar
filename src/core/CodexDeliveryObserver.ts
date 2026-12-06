@@ -36,6 +36,13 @@ export interface CodexDeliveryObserverOptions {
   bindImportedSuccessor?: (delivery: DeliveryEvidence) => boolean;
   bindLocalBootstrap?: (delivery: DeliveryEvidence) => boolean;
   onSustainedFailure?: (episode: { episodeId: string; nextAttemptAt: number }) => void;
+  /**
+   * A rollout grew but its cursor could not advance, so its deliveries went
+   * to unknown. Called once per distinct reason per observer: a new record
+   * type Codex starts writing must raise an alarm, never a silent success
+   * (4-5 Dec 2026: two new 0.172.0 record types stalled every rollout ~20 h).
+   */
+  onRolloutStalled?: (stall: { rolloutId: string; reason: string }) => void;
   /** Test seam for deterministic operational-failure/backoff coverage. */
   scanRolloutWorkForTesting?: typeof scanSharedRollout;
   now?: () => number;
@@ -55,6 +62,9 @@ export interface CodexDeliveryObserverStatus {
   lastSweepAt: number | null;
   lastSweepRows: number;
   lastSweepBytes: number;
+  /** Stall events since start: a rollout grew but could not be read past its cursor. */
+  stalledRollouts: number;
+  lastStallReason: string | null;
   worker: { consecutiveFailures: number; nextAttemptAt: number; episodeId: string | null; notified: boolean };
 }
 
@@ -69,9 +79,10 @@ export class CodexDeliveryObserver {
   private sweeping = false;
   private sweepPromise: Promise<void> | null = null;
   private captureCursor = 0;
+  private readonly reportedStallReasons = new Set<string>();
   private metrics: CodexDeliveryObserverStatus = {
     backlogBytes: 0, oldestLagMs: 0, budgetExhaustionCount: 0,
-    lastSweepAt: null, lastSweepRows: 0, lastSweepBytes: 0,
+    lastSweepAt: null, lastSweepRows: 0, lastSweepBytes: 0, stalledRollouts: 0, lastStallReason: null,
     worker: { consecutiveFailures: 0, nextAttemptAt: 0, episodeId: null, notified: false },
   };
 
@@ -133,8 +144,10 @@ export class CodexDeliveryObserver {
         const scan = (this.opts.scanRolloutWorkForTesting ?? scanSharedRollout)(work, this.opts.hmacKey, perRolloutBudget);
         scannedWork += 1;
         bytesRead += scan.bytesRead;
-        if (scan.kind === 'unknown') this.opts.store.markRolloutUnknown(work.rolloutId, work.rolloutPath);
-        else this.opts.store.applyRolloutEvents(work, scan.events, scan.observedThrough);
+        if (scan.kind === 'unknown') {
+          this.opts.store.markRolloutUnknown(work.rolloutId, work.rolloutPath);
+          this.noteRolloutStalled(work.rolloutId, scan.reason ?? 'unreadable');
+        } else this.opts.store.applyRolloutEvents(work, scan.events, scan.observedThrough);
       }
       const candidates = this.opts.store.observableDeliveries(this.maxRows);
       const captureCount = Math.min(4, candidates.length);
@@ -163,6 +176,8 @@ export class CodexDeliveryObserver {
         lastSweepAt: this.now(),
         lastSweepRows: scheduledCaptures.length,
         lastSweepBytes: bytesRead,
+        stalledRollouts: this.metrics.stalledRollouts,
+        lastStallReason: this.metrics.lastStallReason,
         worker: this.opts.store.observerWorkerStatus(),
       };
       this.opts.store.recordObserverSweepSuccess({
@@ -177,6 +192,15 @@ export class CodexDeliveryObserver {
         this.opts.store.observerSelfHeal();
         this.emitPendingFailureNotices();
       }
+    }
+  }
+
+  private noteRolloutStalled(rolloutId: string, reason: string): void {
+    this.metrics = { ...this.metrics, stalledRollouts: this.metrics.stalledRollouts + 1, lastStallReason: reason };
+    if (this.reportedStallReasons.has(reason)) return;
+    this.reportedStallReasons.add(reason);
+    try { this.opts.onRolloutStalled?.({ rolloutId, reason }); } catch { // @silent-fallback-ok: the alarm sink must never break the sweep; the stall is counted in status()
+      /* counted above */
     }
   }
 
@@ -292,7 +316,7 @@ type RolloutScan =
 
 type SharedRolloutScan =
   | { kind: 'events'; events: RolloutEvent[]; observedThrough: number; bytesRead: number }
-  | { kind: 'unknown'; bytesRead: number };
+  | { kind: 'unknown'; bytesRead: number; reason?: string };
 
 export function scanSharedRollout(work: RolloutWork, hmacKey: string, maxBytes = 256 * 1024): SharedRolloutScan {
   if (!rolloutIdentityMatches(work.rolloutPath, work.rolloutId)) return { kind: 'unknown', bytesRead: 0 };
@@ -336,7 +360,12 @@ export function scanSharedRollout(work: RolloutWork, hmacKey: string, maxBytes =
     }
     if (KNOWN_TOP_LEVEL.has(String(event.type))) continue;
     const payload = event.payload as Record<string, unknown> | undefined;
-    if (!payload || typeof payload.type !== 'string') return { kind: 'unknown', bytesRead: bytes };
+    if (!payload || typeof payload.type !== 'string') {
+      // Name the record itself when its type is new (token_usage_record had no payload type).
+      const known = event.type === 'event_msg' || event.type === 'response_item';
+      return { kind: 'unknown', bytesRead: bytes,
+        reason: known ? `${String(event.type)} without a payload type` : `unrecognized record ${String(event.type)}` };
+    }
     if (event.type === 'event_msg') {
       if (payload.type === 'task_started' || payload.type === 'task_complete') {
         const turnId = typeof payload.turn_id === 'string' ? payload.turn_id : null;
@@ -349,12 +378,16 @@ export function scanSharedRollout(work: RolloutWork, hmacKey: string, maxBytes =
           activeTurn = null;
         }
         events.push({ kind: payload.type === 'task_started' ? 'task-started' : 'task-complete', turnId, through });
-      } else if (!KNOWN_EVENT_MESSAGES.has(payload.type)) return { kind: 'unknown', bytesRead: bytes };
+      } else if (!KNOWN_EVENT_MESSAGES.has(payload.type)) {
+        return { kind: 'unknown', bytesRead: bytes, reason: `unrecognized event_msg ${payload.type}` };
+      }
       continue;
     }
     if (event.type === 'response_item') {
       if (payload.type !== 'message') {
-        if (!KNOWN_RESPONSE_ITEMS.has(payload.type)) return { kind: 'unknown', bytesRead: bytes };
+        if (!KNOWN_RESPONSE_ITEMS.has(payload.type)) {
+          return { kind: 'unknown', bytesRead: bytes, reason: `unrecognized response_item ${payload.type}` };
+        }
         continue;
       }
       const metadataResult = responseItemTurnMetadata(payload);
@@ -374,7 +407,9 @@ export function scanSharedRollout(work: RolloutWork, hmacKey: string, maxBytes =
       else if (payload.role !== 'developer' && payload.role !== 'system') return { kind: 'unknown', bytesRead: bytes };
       continue;
     }
-    if (!KNOWN_TOP_LEVEL.has(String(event.type))) return { kind: 'unknown', bytesRead: bytes };
+    if (!KNOWN_TOP_LEVEL.has(String(event.type))) {
+      return { kind: 'unknown', bytesRead: bytes, reason: `unrecognized record ${String(event.type)}` };
+    }
   }
   return { kind: 'events', events, observedThrough: work.observedOffset + lastNl + 1, bytesRead: bytes };
 }
@@ -388,9 +423,13 @@ const KNOWN_RESPONSE_ITEMS = new Set([
   'reasoning', 'function_call', 'function_call_output', 'custom_tool_call',
   'custom_tool_call_output', 'web_search_call', 'computer_tool_call', 'computer_tool_call_output',
   'agent_message', 'tool_search_call', 'tool_search_output',
+  // Codex 0.172: developer-role tool list, once per session; carries no user or assistant text.
+  'additional_tools',
 ]);
 const KNOWN_TOP_LEVEL = new Set([
   'session_meta', 'turn_context', 'compacted', 'world_state', 'inter_agent_communication_metadata',
+  // Codex 0.172: per-turn token usage (thread_id, turn_id, usage); carries no message text.
+  'token_usage_record',
 ]);
 
 function responseItemTurnMetadata(payload: Record<string, unknown>):
