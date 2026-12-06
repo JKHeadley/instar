@@ -7,7 +7,7 @@
  * an unconfirmed order, and the pass reaches a running assignee through the
  * real pool session listing and the real message router seam.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -46,7 +46,7 @@ afterEach(async () => {
   SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/integration/orders-routes.test.ts' });
 });
 
-async function boot(opts: { enabled?: boolean } = {}) {
+async function boot(opts: { enabled?: boolean; timeZone?: string } = {}) {
   const tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
   const messageRouter = {
     forceLocalSender: (from: unknown) => from,
@@ -59,7 +59,7 @@ async function boot(opts: { enabled?: boolean } = {}) {
     config: {
       projectName: 'test', projectDir: tmpDir, stateDir: tmpDir, port: 0, authToken: AUTH,
       messaging: [{ type: 'telegram', enabled: true, config: {} }],
-      ...(opts.enabled === undefined ? {} : { followThrough: { enabled: opts.enabled } }),
+      ...(opts.enabled === undefined ? {} : { followThrough: { enabled: opts.enabled, ...(opts.timeZone ? { timeZone: opts.timeZone } : {}) } }),
       sessions: {} as any, scheduler: {} as any,
     } as any,
     sessionManager: {
@@ -141,7 +141,14 @@ describe('order routes', () => {
   });
 
   it('a dated handoff sent between two sessions is recorded as an unconfirmed order', async () => {
-    const { app } = await boot({ enabled: true });
+    // The deadline reader only accepts a time up to 36 hours ahead, so "11:59 PM tomorrow"
+    // is in range only after midday. Pin the clock and the zone so the case runs the same at
+    // every hour on every machine: 18:00 UTC makes the deadline 30 hours away. Only Date is
+    // faked; timers stay real for the HTTP round trips.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-07T18:00:00Z'));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const { app } = await boot({ enabled: true, timeZone: 'UTC' });
     const res = await request(app).post('/messages/send').set(auth).send({
       from: { agent: 'test', session: 'echo-issuer', machine: 'local' },
       to: { agent: 'test', session: 'echo-assignee', machine: 'local' },
