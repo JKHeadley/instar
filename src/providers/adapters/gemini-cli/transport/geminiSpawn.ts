@@ -156,6 +156,7 @@ export interface GeminiSpawnResult {
 export interface SpawnGeminiOptions {
   timeoutMs: number;
   env: NodeJS.ProcessEnv;
+  cwd?: string;
   signal?: AbortSignal;
   /** Hard cap on captured stdout/stderr bytes (each stream). */
   maxOutputBytes?: number;
@@ -181,6 +182,7 @@ export async function spawnGeminiAndWait(
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, {
       env: options.env,
+      cwd: options.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
