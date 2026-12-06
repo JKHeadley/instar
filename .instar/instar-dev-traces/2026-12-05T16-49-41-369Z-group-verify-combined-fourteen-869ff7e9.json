@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "group-verify-combined-fourteen",
+  "sessionId": "echo-increasing-throughput",
+  "timestamp": "2026-12-05T16:49:41.369Z",
+  "artifactPath": "upgrades/side-effects/group-verify-combined-fourteen.md",
+  "artifactSha256": "c94a0212a94c5aa92c7c9427931451f799d72f4c3cc9ead44b5c243cbc7ad0fc",
+  "coveredFiles": [
+    "docs/audits/design-composes-with-in-progress-designs-building-2026-11-29.json",
+    "docs/audits/phase-a/A0-instruments.md",
+    "docs/audits/phase-a/journal.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Independent exact-tree review of the verifier paths flagged at assembly.",
+  "sideEffectsPath": "upgrades/side-effects/group-verify-combined-fourteen.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}
