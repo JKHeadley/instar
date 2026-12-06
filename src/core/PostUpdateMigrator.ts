@@ -1,3 +1,4 @@
+import { isActionableApproval } from './trustJourney/approvalPresentation.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
@@ -108,6 +109,7 @@ import {
   agentConnectStep1,
   directJobSupervisionQualityAwareness,
   JEV_CORRECTION_CARD_V1_MARKER,
+  JEV_CIRCLES_CARD_V1_MARKER,
   jevCirclesShadowAwareness,
   jevCorrectionShadowAwareness,
   correctionMeaningGroupingAwareness,
@@ -10557,6 +10559,14 @@ setTimeout(() => process.exit(0), 2000);
       result.upgraded.push('CLAUDE.md: added Memory privacy recovery');
     }
 
+    // Registry First: the person's requests are a question with a place to look (user-intent-alignment §14).
+    if (!content.includes('| What has my person asked for?') && content.includes('| What jobs do I have?')) {
+      const row = `| What has my person asked for? / is it really done? | \`GET /intent/requests\` (open ones: \`?open=1\`); NEVER from memory |`;
+      content = content.replace(/^(\| What jobs do I have\?.*)$/m, `${row}\n$1`);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added the request ledger to Registry First');
+    }
+
     // Registry First: metered spend is a question with a place to look (gemini-payg §10).
     if (!content.includes('| How much have we spent on Gemini') && content.includes('| What jobs do I have?')) {
       const row = `| How much have we spent on Gemini / metered models? | \`GET /routing-spend/caps\` (answer in dollars from it; on any machine it reads the spending machine's figures). NEVER from memory |`;
@@ -10877,6 +10887,21 @@ setTimeout(() => process.exit(0), 2000);
       content += jevCirclesShadowAwareness(port);
       patched = true;
       result.upgraded.push('CLAUDE.md: added Jev circles-shadow awareness card');
+    } else if (content.includes(JEV_CIRCLES_CARD_V1_MARKER)) {
+      // CMT-2299: the card said the shadow reads Claude Code sessions only and
+      // "only writes a content-free row", no longer true once Codex sessions
+      // are read and would-nudge excerpts are kept. Replace the generated card
+      // (heading through the end of its paragraph); an edited copy without the
+      // marker is left alone.
+      const head = content.indexOf('### Jev Circles Shadow');
+      const markerAt = content.indexOf(JEV_CIRCLES_CARD_V1_MARKER, head);
+      if (head >= 0 && markerAt > head) {
+        const nextBreak = content.indexOf('\n\n', markerAt);
+        const end = nextBreak === -1 ? content.length : nextBreak;
+        content = content.slice(0, head) + jevCirclesShadowAwareness(port).trim() + content.slice(end);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: updated Jev circles card for Codex sessions and would-nudge excerpts');
+      }
     }
 
     // Retired Jev review-flag-shadow card (spec retire-staged-features-2026-10-25):
@@ -19800,6 +19825,16 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       if (added) { config.chiefOfStaff = cos; patched = true; result.upgraded.push('config.json: Chief of Staff defaults added (owner-tunable; enabled follows the dev-agent gate)'); }
     }
 
+    // User Intent Alignment (docs/specs/user-intent-alignment.md §14): the owner-tunable defaults, added only when
+    // missing. `enabled` is deliberately NOT written: omitted follows the dev-agent gate.
+    {
+      const ua = (config.userIntentAlignment && typeof config.userIntentAlignment === 'object' && !Array.isArray(config.userIntentAlignment)) ? config.userIntentAlignment as Record<string, unknown> : {};
+      const defaults: Record<string, unknown> = {}; // every knob has a code default; the block marks the feature as known
+      let added = config.userIntentAlignment === undefined;
+      for (const [k, v] of Object.entries(defaults)) { if (ua[k] === undefined) { ua[k] = v; added = true; } }
+      if (added) { config.userIntentAlignment = ua; patched = true; result.upgraded.push('config.json: User Intent Alignment block added (enabled follows the dev-agent gate)'); }
+    }
+
     // Work Board (docs/specs/work-board-asks.md, Migration and rollout): the owner-tunable defaults,
     // each added only when missing. `enabled` is deliberately NOT written: omitted follows the
     // dev-agent gate (live on a development agent, dark on the fleet).
@@ -25676,6 +25711,7 @@ process.stdin.on('end', async () => {
 
     const service = parts[1];
     const action = parts.slice(2).join('_');
+    const isActionableApproval = ${isActionableApproval.toString()};
 
     // Playwright's logged-in operator profile is one physical, host-wide seat.
     // Acquire/renew its lease before EVERY browser tool, including snapshots and
@@ -25864,9 +25900,8 @@ process.stdin.on('end', async () => {
         body: postData,
         signal: controller.signal,
       });
-      clearTimeout(timeout);
-
       const decision = await res.json();
+      clearTimeout(timeout);
 
       const actionDecision = decision.action;
       const permitsOperation = actionDecision === 'proceed' || actionDecision === 'allow';
@@ -25878,6 +25913,10 @@ process.stdin.on('end', async () => {
         process.exit(2);
       }
 
+      if (actionDecision === 'ask' && !isActionableApproval(decision.approval)) {
+        process.stderr.write('APPROVAL REQUEST UNCONFIRMED: Delivery of an actionable request to the owner could not be confirmed. The action remains refused.\\n');
+        process.exit(2);
+      }
       if (actionDecision === 'ask') {
         // A governed action waits for the person: the server has sent (or tried to send) the card.
         process.stderr.write('WAITING FOR APPROVAL: ' + (decision.reason || 'This action needs approval from the person.') + '\\n');

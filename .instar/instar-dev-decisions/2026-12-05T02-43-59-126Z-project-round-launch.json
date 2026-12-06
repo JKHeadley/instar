@@ -1,0 +1,165 @@
+{
+  "ts": "2026-12-05T02:43:59.126Z",
+  "slug": "project-round-launch",
+  "headCommit": "e7e9ef0fe4e21ca3ba45587d40ca0cf444e55d9f",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 624,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/InitiativeTracker.ts",
+      "src/core/ProjectAutoAdvancePoller.ts",
+      "src/core/ProjectRoundDiagnostics.ts",
+      "src/core/ProjectRoundExecution.ts",
+      "src/core/SessionManager.ts",
+      "src/data/awareness/project-round-diagnostics.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 497,
+    "deletedLines": 127
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The shared account lease check refuses a child before spawn. It adds no re-launch trigger; the existing round owner checks and configured retry cap remain."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The round inherits existing account placement authority. The correction affects live credential choice and preserves round ownership, so it requires full review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T02-42-32-229Z-project-round-launch-e3569868.json",
+      "hash": "9b945c8a390ae5f3ad505dc89a7fab79df4842ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-round-launch.md",
+      "hash": "6e23ca45370392545e9e749cb4049c90830adb24",
+      "stagedHash": "6e23ca45370392545e9e749cb4049c90830adb24"
+    },
+    "spec": {
+      "path": "docs/specs/project-round-account-pinning.md",
+      "hash": "415899c0a98921ac8726b6a6367f5fdc3ec06be3",
+      "stagedHash": "415899c0a98921ac8726b6a6367f5fdc3ec06be3",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-round-account-pinning-convergence.md",
+        "stagedHash": "9e4397578c90ae01a4e99294d26441e6a678a1a3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 284
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 287
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 188
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 139
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 108
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 170
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 164
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 319
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 185
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 193
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1068
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 26,
+        "deleted": 14,
+        "baseBlob": "1954373eaa49d83601256be61083f5a96a17a13e",
+        "stagedBlob": "2fe65b5a426b515e712ad1d7aedef5e6bf4a7ef9"
+      },
+      {
+        "path": "src/core/InitiativeTracker.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "0754d63d0a73007612e0b1a2f13d1b4d6cdc17de",
+        "stagedBlob": "1d8b2dca203aeba88d3acc8a33f857ae61d690ec"
+      },
+      {
+        "path": "src/core/ProjectAutoAdvancePoller.ts",
+        "added": 30,
+        "deleted": 14,
+        "baseBlob": "6603373fe1a209af0117864b5698dc6768106364",
+        "stagedBlob": "a0317057a5c4da629bc6cd7001ffeb393b5a5e71"
+      },
+      {
+        "path": "src/core/ProjectRoundDiagnostics.ts",
+        "added": 61,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c81fc26e9800a4d1cc0ee230e80892fb86c83343"
+      },
+      {
+        "path": "src/core/ProjectRoundExecution.ts",
+        "added": 228,
+        "deleted": 85,
+        "baseBlob": "f49d187629934fcf1263b71db667aa0edb13ab0c",
+        "stagedBlob": "39a5d628ea4a90bca8ffe8f7266f588ebb153dec"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 122,
+        "deleted": 13,
+        "baseBlob": "f70949d72b53a16dd82ebc0eab2c581b7de67576",
+        "stagedBlob": "e31e053aa27336123b222d282529441c86d0385d"
+      },
+      {
+        "path": "src/data/awareness/project-round-diagnostics.md",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e183d12b40c9b7991104af9393d94fbf8fdf7f7e"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "83b47d8cbe495fbca21ff2f34ac640acfcdd7170",
+        "stagedBlob": "efe1db1b310e6e6b4a0bd861b6ee3350d594a473"
+      }
+    ]
+  }
+}

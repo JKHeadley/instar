@@ -7854,6 +7854,7 @@ export class AgentServer {
     }
     const routes = createRoutes(routeCtx);
     this.attachWorkBoardRequestGate(options);
+    this.attachIntentAlignment(options);
     // sibling-machine-reach: the background holdings cache's timers stop with the server.
     this.siblingHoldingsStop = () => (routes as unknown as { siblingHoldings?: { stop(): void } }).siblingHoldings?.stop();
     this.attribution?.start();
@@ -10276,6 +10277,75 @@ export class AgentServer {
    * reads is a recorded fact on THIS machine; absent pieces leave the gate inert (a commitment then reads
    * `cardPending` with a retryable reason, never a silent nothing).
    */
+  /**
+   * User Intent Alignment (docs/specs/user-intent-alignment.md): on for an agent with an owner channel through the
+   * development-agent gate. Builds the runtime from this server's pieces; the routes read it from its module holder.
+   */
+  private attachIntentAlignment(options: ConstructorParameters<typeof AgentServer>[0]): void {
+    void (async () => {
+      const rt = await import('../intentAlignment/runtime.js');
+      if (rt.getIntentAlignmentRuntime()) return;
+      const cfg = this.config as unknown as Parameters<typeof rt.hasOwnerChannel>[0] & { userIntentAlignment?: { enabled?: boolean }; developmentAgent?: boolean };
+      if (!rt.hasOwnerChannel(cfg)) return;
+      const pairing = this.mobilePairing;
+      const telegram = options.telegram ?? null;
+      const appStore = options.appConversations?.store ?? null;
+      const teamPeople = () => pairing?.teamLog()?.state().people ?? new Map<string, { personKey: string; links: Record<string, string | number> }>();
+      const live = options.liveConfig?.get ? { get: <T,>(k: string, d: T) => options.liveConfig!.get!<T>(k, d) } : undefined;
+      const selfId = options.meshSelfId ?? 'local';
+      const ownerCaller = () => ({ principal: { kind: 'bearer' as const }, actor: { type: 'agent' as const, placeKey: 'owner-reach' }, access: pairing?.teamLog()?.vector() ?? {}, reader: { kind: 'owner' as const } });
+      const docLink = (id: string): string | null => { const o = pairing?.pairingOrigin()?.origin; return o ? `${o}/docs/${id}` : null; };
+      const cosTopic = (): number | null => { try { const n = Number(options.state.get<number | string>('chief-of-staff-topic')); return Number.isSafeInteger(n) && n > 1 ? n : null; } catch { return null; /* @silent-fallback-ok — no Chief of Staff topic yet */ } };
+      const sessions = () => options.sessionManager.listRunningSessions() as never;
+      const sessionForKey = (ck: string): string | null => {
+        const tg = /^telegram:(-?\d+)$/.exec(ck);
+        const hit = (options.sessionManager.listRunningSessions() as Array<{ tmuxSession: string; telegramTopicId?: number }>).find((x) => tg && x.telegramTopicId === Number(tg[1]));
+        return hit?.tmuxSession ?? null;
+      };
+      rt.startUserIntentAlignment({
+        config: cfg as never, liveConfig: live, machineId: selfId,
+        telegram: telegram as never,
+        telegramLogPath: () => telegram?.getLogStats().logPath ?? null,
+        slack: (options.slack ?? null) as never,
+        appStore: appStore as never,
+        identity: {
+          machineId: selfId,
+          ownerPersonKey: () => pairing?.teamLog()?.state().ownerPersonKey ?? null,
+          deviceRecord: (deviceId) => { const d = pairing?.devices.get(deviceId); return d ? { status: String(d.status), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}), ...(d.userId ? { userId: d.userId } : {}), ...(d.role ? { role: d.role } : {}) } : null; },
+          telegramOwnerId: () => pairing?.ownerIdentity().telegramOwnerId ?? telegram?.getOwnerUserId() ?? null,
+          teamPersonForTelegramId: (id) => { for (const p of teamPeople().values()) for (const [k, v] of Object.entries(p.links ?? {})) if (/telegram/i.test(k) && String(v) === String(id)) return p.personKey; return null; },
+          slackOwnerId: () => pairing?.ownerIdentity().slackOwnerUserId ?? null,
+          teamPersonForSlackId: (id) => { for (const p of teamPeople().values()) for (const [k, v] of Object.entries(p.links ?? {})) if (/slack/i.test(k) && String(v) === id) return p.personKey; return null; },
+        },
+        isConfined: (ck) => pairing?.teamLog()?.isConfined(ck.startsWith('app:') ? ck.slice(4) : ck) ?? false,
+        intelligence: options.intelligence ?? null,
+        sendMessage: options.messageRouter ? async (to, subject, body, episodeId) => {
+          const r = await options.messageRouter!.send({ agent: this.config.projectName, session: 'server', machine: selfId }, { agent: this.config.projectName, session: to, machine: 'local' }, 'handoff', 'medium', subject, `${body}\n\n(episode ${episodeId})`);
+          return r.phase !== 'failed';
+        } : undefined,
+        upsertDocument: async (docId, title, markdown) => {
+          const docs = this.openDocuments(this.config.stateDir); if (!docs) return null;
+          const caller = ownerCaller() as never;
+          try {
+            if (docId) { docs.service.revise(docId, caller, { markdown }); return { id: docId, url: docLink(docId) }; }
+            const t = telegram?.getLifelineTopicId?.();
+            const primary = typeof t === 'number' && t > 0 ? `telegram:${t}` : null;
+            if (!primary) return null;
+            const r = docs.service.create(caller, { title, markdown, primary });
+            return { id: r.id, url: docLink(r.id) };
+          } catch (e) { console.warn(`[intent] summary document not written: ${e instanceof Error ? e.message : String(e)}`); return null; }
+        },
+        documentsIn: (ck, since) => {
+          const docs = this.openDocuments(this.config.stateDir); if (!docs) throw new Error('documents-off');
+          return rt.documentsSince(this.config.stateDir, docs.service.listForConversation(ck, ownerCaller() as never), ck, since);
+        },
+        devicesOf: (personKey) => (pairing?.devices.list() ?? []).filter((d) => d.status === 'active' && (d.userId ?? 'owner') === personKey).map((d) => ({ deviceId: d.id, appBuild: (d as { appBuild?: string }).appBuild ?? null })),
+        sessions,
+        chiefOfStaffSession: () => { const t = cosTopic(); return t ? sessionForKey(`telegram:${t}`) : null; },
+      });
+    })().catch((e) => console.warn(`[intent] User Intent Alignment not started: ${e instanceof Error ? e.message : String(e)}`));
+  }
+
   private attachWorkBoardRequestGate(options: ConstructorParameters<typeof AgentServer>[0]): void {
     const runtime = options.workBoard?.() ?? null;
     const tracker = options.commitmentTracker ?? null;
@@ -11005,6 +11075,7 @@ export class AgentServer {
 
   async stop(): Promise<void> {
     this.conversationGraphCosTreeImport?.stop();
+    (await import('../intentAlignment/runtime.js')).getIntentAlignmentRuntime()?.stop();
     await this.historyAcquisitionWorker?.close();
     await this.stopGraphSourceInventory();
     this.siblingHoldingsStop?.();

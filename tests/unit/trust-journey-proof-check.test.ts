@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AdaptiveTrust } from '../../src/core/AdaptiveTrust.js';
-import { LocalFileTrustSink, TrustJourneyStore } from '../../src/core/trustJourney/TrustJourneyStore.js';
+import { LocalFileTrustSink, TRUST_READER_VERSION, TrustJourneyStore } from '../../src/core/trustJourney/TrustJourneyStore.js';
 import { checkTrustProfileAgainstLog, TrustChangeLogWriter } from '../../src/core/trustJourney/proofCheck.js';
 import { issueOperatorProofForTesting } from '../../src/core/TrustRaiseGuard.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -78,7 +78,7 @@ describe('proof check at load', () => {
     const a = wired();
     a.trust.grantTrust('gmail', 'write', 'approve-always', 'ask');
     await a.writer.drain();
-    await a.store.write('change', { changeId: 'n', key: 'gmail.write', from: 'approve-always', to: 'autonomous', direction: 'raise', source: 'x', minReader: 2 });
+    await a.store.write('change', { changeId: 'n', key: 'gmail.write', from: 'approve-always', to: 'autonomous', direction: 'raise', source: 'x', minReader: TRUST_READER_VERSION + 1 });
     handEdit('gmail', 'write', 'autonomous');
     const b = wired();
     expect(b.store.unreadable).toBe(1);

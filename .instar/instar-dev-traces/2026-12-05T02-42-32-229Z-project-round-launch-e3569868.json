@@ -1,0 +1,58 @@
+{
+  "version": 3,
+  "slug": "project-round-launch",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T02:42:32.229Z",
+  "artifactPath": "upgrades/side-effects/project-round-launch.md",
+  "artifactSha256": "3e757f7d74d21507e4d7dcc33c881afb11df30e65873470352f25b3fcf56e914",
+  "specPath": "docs/specs/project-round-account-pinning.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-24T22-51-16-001Z-project-round-launch.json",
+    ".instar/instar-dev-decisions/2026-11-24T22-52-56-995Z-project-round-launch.json",
+    ".instar/instar-dev-decisions/2026-11-24T22-53-52-856Z-project-round-launch.json",
+    ".instar/instar-dev-traces/2026-11-24T22-47-07-736Z-project-round-launch-2034da75.json",
+    ".instar/instar-dev-traces/2026-11-24T22-50-25-529Z-project-round-launch-93917c8f.json",
+    ".instar/instar-dev-traces/2026-11-24T22-53-23-154Z-project-round-launch-80960929.json",
+    ".instar/instar-dev-traces/2026-11-28T22-58-27-033Z-project-round-launch-a57b0d7c.json",
+    ".instar/instar-dev-traces/2026-11-29T06-33-54-801Z-project-round-launch-25e66fb6.json",
+    "docs/specs/project-round-account-pinning.md",
+    "docs/specs/project-round-launch.eli16.md",
+    "docs/specs/reports/project-round-account-pinning-convergence.md",
+    "src/commands/server.ts",
+    "src/core/InitiativeTracker.ts",
+    "src/core/ProjectAutoAdvancePoller.ts",
+    "src/core/ProjectRoundDiagnostics.ts",
+    "src/core/ProjectRoundExecution.ts",
+    "src/core/SessionManager.ts",
+    "src/data/awareness/project-round-diagnostics.md",
+    "src/server/routes.ts",
+    "tests/e2e/project-round-executor-alive.test.ts",
+    "tests/integration/projects-api.test.ts",
+    "tests/unit/ProjectAutoAdvancePoller.test.ts",
+    "tests/unit/ProjectRoundExecution.test.ts",
+    "upgrades/next/project-round-launch.md",
+    "upgrades/side-effects/project-round-launch.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The round inherits existing account placement authority. The correction affects live credential choice and preserves round ownership, so it requires full review.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "convergence": {
+      "reportPath": "docs/specs/reports/project-round-account-pinning-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The shared account lease check refuses a child before spawn. It adds no re-launch trigger; the existing round owner checks and configured retry cap remain."
+  }
+}

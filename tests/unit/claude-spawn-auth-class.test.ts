@@ -47,9 +47,17 @@ describe('every claude launch gets the configured key or says why not', () => {
 
   it('finds the launch sites, so a broken matcher cannot pass by finding nothing', () => {
     const found = files.map((f) => f.rel);
-    for (const site of ['src/core/ClaudeCliIntelligenceProvider.ts', 'src/core/ProjectRoundExecution.ts', 'src/threadline/PipeSessionSpawner.ts', 'src/lifeline/TelegramLifeline.ts']) {
+    for (const site of ['src/core/ClaudeCliIntelligenceProvider.ts', 'src/core/SessionManager.ts', 'src/threadline/PipeSessionSpawner.ts', 'src/lifeline/TelegramLifeline.ts']) {
       expect(found).toContain(site);
     }
+  });
+
+  it('prepares project-round Claude credentials through the session manager', () => {
+    const manager = fs.readFileSync(path.join(ROOT, 'src/core/SessionManager.ts'), 'utf8');
+    const round = manager.match(/async prepareProjectRoundLaunch[\s\S]*?(?=\n  private async shouldRerouteToInteractive)/)?.[0];
+    expect(round).toContain('buildHeadlessLaunch(framework');
+    expect(round).toContain('envOverrides.CLAUDE_CONFIG_DIR = this.resolvePinnedSpawnHome(claudeAccount)');
+    expect(round).toMatch(/else if \(framework === CLAUDE_CODE_FRAMEWORK\) \{\s*applyClaudeChildAuth\(env\)/);
   });
 
   it('each one uses the helper or is on the exempt list', () => {

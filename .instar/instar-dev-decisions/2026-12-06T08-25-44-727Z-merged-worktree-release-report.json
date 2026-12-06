@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-06T08:25:44.727Z",
+  "slug": "merged-worktree-release-report",
+  "headCommit": "9c2951f0d8f1c1d9d87f43289aea9e9c90fdffcc",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 43,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/report-merged-worktrees.mjs"
+    ],
+    "addedLines": 43,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Offline report-only script with no caller and no write path; a revert removes it completely.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T08-25-36-369Z-merged-worktree-release-report-5269daee.json",
+      "hash": "b5b2b5e90ffcb64c5138263bf4785c6af1d5deeb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/merged-worktree-release-report.md",
+      "hash": "f65ed4c30366b12be3c6507830535134a2e8785b",
+      "stagedHash": "f65ed4c30366b12be3c6507830535134a2e8785b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 131
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 227
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 255
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 464
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 276
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 279
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 175
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 248
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 111
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 42
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 46
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 963
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/report-merged-worktrees.mjs",
+        "added": 43,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fc3193a86d4cd47bf4eb90f4ccb4aabe517a7e39"
+      }
+    ]
+  }
+}
