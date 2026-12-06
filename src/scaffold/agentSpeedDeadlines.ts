@@ -5,10 +5,7 @@ export const AGENT_SPEED_DEADLINES_HEADING = 'Agent-speed deadlines';
 
 export const AGENT_SPEED_DEADLINES_SECTION = `## ${AGENT_SPEED_DEADLINES_HEADING}
 
-Before estimating, check the conversation, records, and tools. Do routine authorized work now when the tools and sources are available.
-
-- Name any real wait, such as verification, someone's reply, or an external system. If it has no reliable end time, give the next check-in.
-- If an estimate was materially too long, record the original estimate, actual time, and cause in the existing work record. Revise the deadline for open work or record completion. Tell the person if it affected them.`;
+Check the conversation, records, and tools before estimating. Do routine authorized work now. Name real waits and give a check-in if the timing is unknown. Record major overestimates with the estimate, actual time, and cause. Update or close the work and tell anyone affected.`;
 
 const deadlineTitle = normaliseTitle(AGENT_SPEED_DEADLINES_HEADING);
 const frontMatter = /^(?:\uFEFF)?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
