@@ -1,0 +1,24 @@
+{
+  "ts": "2026-12-05T19:39:25.253Z",
+  "slug": "unknown",
+  "headCommit": "2b6559aca918048ea1d46ea738ef55ccdf3d4574",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 82,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/MergeRunner.ts"
+    ],
+    "addedLines": 64,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}
