@@ -1,6 +1,7 @@
 // Owner-only opt-in rollup of already authorized agent pool summaries.
 import type { Router } from 'express';
 import { principalOf } from './mobilePairingRoutes.js';
+import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 
 const DAY_MS = 86_400_000;
 const MAX_SOURCES = 24;
@@ -85,6 +86,7 @@ export function mountFleetUsageRoutes(router: Router, {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ enabled: enabled() });
   });
+  let sourcesFaultReported = false;
   let reading: Promise<{ since: string; tokens: number | null; complete: boolean; agents: FleetRow[] }> | null = null;
   router.get('/usage/fleet', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -93,8 +95,25 @@ export function mountFleetUsageRoutes(router: Router, {
       res.status(403).json({ error: 'operator-session-required' }); return;
     }
     let sources: FleetSource[];
-    try { sources = fleetSources(env); }
-    catch { res.status(503).json({ error: 'fleet-usage-sources-unavailable' }); return; }
+    try { sources = fleetSources(env); sourcesFaultReported = false; }
+    catch {
+      // A malformed source list is an operator configuration fault: the caller
+      // gets an explicit 503 and the cause is reported (fixed reason only, so the
+      // configured origins never reach the degradation record). One report per
+      // fault: a polling client must not file a record on every request.
+      if (!sourcesFaultReported) {
+        sourcesFaultReported = true;
+        DegradationReporter.getInstance().report({
+          feature: 'FleetUsage.sources',
+          primary: 'Read the configured agent pool sources for the fleet usage view',
+          fallback: 'Refuse the fleet usage read with 503 fleet-usage-sources-unavailable',
+          reason: 'fleet-usage-sources-config-invalid',
+          impact: 'The owner-only fleet usage view stays unavailable until the source list is corrected',
+          internalOnly: true,
+        });
+      }
+      res.status(503).json({ error: 'fleet-usage-sources-unavailable' }); return;
+    }
     reading ??= readFleet(sources).finally(() => { reading = null; });
     const result = await reading;
     if (!verifyOperator(req.get('X-Instar-Operator-Session'))) {

@@ -152,6 +152,28 @@ describe('unified usage ledger — production wiring', () => {
     }
   });
 
+  it('refuses an unreadable fleet source list on AgentServer in plain words, without contacting any agent', async () => {
+    const originalFetch = globalThis.fetch;
+    let fleetRequests = 0;
+    vi.stubEnv('INSTAR_FLEET_USAGE_ENABLED', 'true');
+    vi.stubEnv('INSTAR_FLEET_USAGE_SOURCES', '[{"id":"EXAMPLE","origin":"https://fleet-usage.example.test"');
+    vi.stubGlobal('fetch', async (input: string | URL, init?: Parameters<typeof fetch>[1]) => {
+      if (new URL(String(input)).hostname === 'fleet-usage.example.test') fleetRequests += 1;
+      return originalFetch(input, init);
+    });
+    try {
+      const { server } = await boot(true);
+      const app = server.getApp();
+      const unlock = await request(app).post('/dashboard/unlock').send({ pin: '246810' }).expect(200);
+      await auth(request(app).get('/usage/fleet')).set('X-Instar-Operator-Session', unlock.body.operatorSessionToken)
+        .expect(503, { error: 'fleet-usage-sources-unavailable' });
+      expect(fleetRequests).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('is dark on a fleet agent: the routes answer 503 in plain words', async () => {
     const { server } = await boot(false);
     const r = await auth(request(server.getApp()).get('/usage/summary'));

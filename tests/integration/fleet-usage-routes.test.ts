@@ -2,6 +2,7 @@ import express from 'express';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { mountFleetUsageRoutes } from '../../src/server/fleetUsageRoutes.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 
 const NOW = Date.parse('2026-11-25T12:45:00Z');
 const sources = [
@@ -70,6 +71,21 @@ describe('fleet usage route', () => {
     });
     await read().expect(503);
     expect(fetchSummary).not.toHaveBeenCalled();
+  });
+
+  it('reports an unreadable source list once, with a fixed reason that never carries the configured origins', async () => {
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => undefined);
+    try {
+      const { read, fetchSummary } = setup({ INSTAR_FLEET_USAGE_SOURCES: '[{"id":"STUDIO","origin":"https://private-origin.example.test"' });
+      await read().expect(503, { error: 'fleet-usage-sources-unavailable' });
+      await read().expect(503, { error: 'fleet-usage-sources-unavailable' });
+      expect(fetchSummary).not.toHaveBeenCalled();
+      expect(report).toHaveBeenCalledTimes(1);
+      expect(report.mock.calls[0][0]).toMatchObject({ feature: 'FleetUsage.sources', reason: 'fleet-usage-sources-config-invalid', internalOnly: true });
+      expect(JSON.stringify(report.mock.calls[0][0])).not.toContain('private-origin');
+    } finally {
+      report.mockRestore();
+    }
   });
 
   it('rejects aliases of the same agent even at different origins', async () => {

@@ -10,6 +10,10 @@ Status reads make no cross-agent requests. A scoped dashboard operator session i
 
 Every peer reads the same UTC start day. A one-machine fallback, warming or unreachable peer, or missing token fields marks the subtotal partial. A failed read stays unavailable. A measured zero counts. No persistence, external write, or background retry is added.
 
+## Silent-fallback ratchet repair (2026-12-06)
+
+The no-silent-fallbacks ratchet counted one new catch, on the source-list parse in `src/server/fleetUsageRoutes.ts`. A malformed `INSTAR_FLEET_USAGE_SOURCES` returned 503 `fleet-usage-sources-unavailable` but left no record of why. That catch now files one internal degradation report, `FleetUsage.sources` / `fleet-usage-sources-config-invalid`, and the route still answers 503. Every report field is fixed text. The thrown error is never read, so configured origins and parse snippets cannot reach the record. The report is filed once per fault. A successful parse clears the flag, so a later fault is reported again, and a polling client cannot file a record on every request. The ratchet baseline is unchanged, and the scanner count is back to the baseline. No authority, response shape or request path changes.
+
 ## 6b. Operator-surface Quality
 
 The section provides a single Show fleet token usage action with the standard PIN flow. It shows the UTC start date, a combined total and per-agent coverage. The action is available only when configured on, and unresolved data is shown in words. The implementation is generic and assumes no person, agent or machine name.
@@ -29,3 +33,5 @@ No agent-authored-artifact defect and no new scheduled controller.
 ## Independent Review
 
 fleet_usage_review independently concurred after recipient binding, UTC bucket alignment and partial coverage were corrected.
+
+Ratchet repair: a fresh, separate reviewer read the repair diff against the scanner and DegradationReporter. It approved, and noted that reports were not throttled. The repair now reports once per fault, and the reviewer re-read that change.
