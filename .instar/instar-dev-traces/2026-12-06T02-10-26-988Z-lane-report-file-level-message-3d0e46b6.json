@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "lane-report-file-level-message",
+  "sessionId": "13482d16-4ae2-4bf9-a33e-0c5b3503eada",
+  "timestamp": "2026-12-06T02:10:26.988Z",
+  "artifactPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "artifactSha256": "ddfe445332ea62570d0a7eb1134b9d728cdf4ea0a1b3665f2862dd62e2c55b82",
+  "coveredFiles": [
+    "src/localVerify/failureEvidence.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts",
+    "tests/unit/localVerify/firstPartFlow.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/side-effects/lane-report-file-level-message.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Second repair of PR 4328 after group review: raw report copies keep the exact bytes read (no decode/re-encode) and count their real length. Diagnostic only; a revert fully undoes it.",
+  "eli16Path": "upgrades/eli16/lane-report-file-level-message.md",
+  "sideEffectsPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
