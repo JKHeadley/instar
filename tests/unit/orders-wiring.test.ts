@@ -1,0 +1,166 @@
+/**
+ * Tier 1 — the order wiring (docs/specs/orders-come-back.md, "Where orders live"):
+ * finding a conversation's session in the pool listing, the bounded fan-out
+ * read, the mesh reply reader, the ownership answers that allow a start, and
+ * the order-write verb's fence class.
+ */
+import { describe, it, expect, vi } from 'vitest';
+import { locateFromPoolListing, buildPeerOrderReader, buildPeerLedgerReader } from '../../src/orders/orderWiring.js';
+import { readOrderWriteReply, claimAllowsStart, buildTopicStartPath, type TopicStartDeps } from '../../src/orders/orderBridge.js';
+import { MESH_VERB_FENCE_CLASS } from '../../src/core/meshVerbFenceClass.js';
+import { deriveOrderId } from '../../src/orders/orderModel.js';
+
+describe('locateFromPoolListing', () => {
+  const listing = {
+    sessions: [
+      { tmuxSession: 'echo-a', conversationRef: 'telegram:5', status: 'running' },
+      { tmuxSession: 'echo-b', conversationRef: 'app:abc12345', status: 'running', machineId: 'm_peer', remote: true },
+      { tmuxSession: 'echo-c', conversationRef: 'telegram:6', status: 'completed' },
+    ],
+    pool: { failed: [] },
+  };
+
+  it('finds a local session and a remote one with its machine', () => {
+    expect(locateFromPoolListing(listing, 'telegram:5')).toEqual({ state: 'live', session: 'echo-a', machineId: 'local' });
+    expect(locateFromPoolListing(listing, 'abc12345')).toEqual({ state: 'live', session: 'echo-b', machineId: 'm_peer' });
+  });
+
+  it('a finished session is not live', () => {
+    expect(locateFromPoolListing(listing, 'telegram:6')).toEqual({ state: 'none' });
+  });
+
+  it('an asleep or unanswering registered machine blocks only when it matters', () => {
+    const pool = {
+      sessions: [],
+      pool: {
+        failed: [],
+        asleepOrUnreachable: [{ machineId: 'm_sleep' }],
+        machines: [
+          { machineId: 'm_self', isSelf: true, sessionCount: 0, emptyState: { kind: 'online' } },
+          { machineId: 'm_noaddr', sessionCount: 0, emptyState: { kind: 'unknown' } },
+          { machineId: 'm_ok', sessionCount: 0, emptyState: { kind: 'online' } },
+        ],
+      },
+    };
+    // No known owner: every unread machine is a possible holder of the session.
+    expect(locateFromPoolListing(pool, 'telegram:7').state).toBe('unknown');
+    // The owner is read: an unrelated asleep machine does not block.
+    expect(locateFromPoolListing(pool, 'telegram:7', ['m_ok'])).toEqual({ state: 'none' });
+    expect(locateFromPoolListing(pool, 'telegram:7', ['m_noaddr']).state).toBe('unknown');
+  });
+
+  it('is unknown, never none, when a machine could not be read', () => {
+    const out = locateFromPoolListing({ ...listing, pool: { failed: [{ machineId: 'm_dark' }] } }, 'telegram:7');
+    expect(out.state).toBe('unknown');
+    expect(locateFromPoolListing(null, 'telegram:7').state).toBe('unknown');
+  });
+});
+
+describe('buildPeerOrderReader', () => {
+  const good = { orderId: deriveOrderId('telegram:1', 'x'), history: [] };
+
+  it('treats 404 and 503 as holding no orders and other failures as unreadable', async () => {
+    const reader = buildPeerOrderReader({
+      peers: () => [{ machineId: 'a', url: 'u' }, { machineId: 'b', url: 'u' }, { machineId: 'c', url: 'u' }, { machineId: 'd', url: 'u' }, { machineId: 'e', url: 'u' }],
+      fetchPeer: async (p) => {
+        if (p.machineId === 'a') return { status: 200, json: async () => ({ schemaVersion: 1, orders: [good, { orderId: 'bad' }] }) };
+        if (p.machineId === 'b') return { status: 404, json: async () => ({}) };
+        if (p.machineId === 'c') return { status: 503, json: async () => ({}) };
+        if (p.machineId === 'd') return { status: 500, json: async () => ({}) };
+        return null;
+      },
+    });
+    const out = await reader({});
+    expect(out.copies.map((c) => c.machineId)).toEqual(['a']);
+    expect(out.unreadable).toEqual(['d', 'e']);
+  });
+
+  it('caches for a minute', async () => {
+    let t = 0;
+    const fetchPeer = vi.fn(async () => ({ status: 200, json: async () => ({ schemaVersion: 1, orders: [] }) }));
+    const reader = buildPeerOrderReader({ peers: () => [{ machineId: 'a', url: 'u' }], fetchPeer, now: () => t });
+    await reader({}); await reader({});
+    expect(fetchPeer).toHaveBeenCalledTimes(1);
+    t = 61_000;
+    await reader({});
+    expect(fetchPeer).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('order-write replies', () => {
+  it('reads applied, refused and anything else as unreachable', () => {
+    expect(readOrderWriteReply({ kind: 'applied', block: { orderId: 'o' } }).kind).toBe('applied');
+    expect(readOrderWriteReply({ kind: 'refused', code: 'order-closed', message: 'm', status: 409 })).toEqual({ kind: 'refused', code: 'order-closed', message: 'm', status: 409 });
+    expect(readOrderWriteReply({ kind: 'unreachable', reason: 'disabled' })).toEqual({ kind: 'unreachable', reason: 'disabled' });
+    expect(readOrderWriteReply(null).kind).toBe('unreachable');
+    expect(readOrderWriteReply({ ok: false, reason: 'no-handler' }).kind).toBe('unreachable');
+  });
+
+  it('a start proceeds only on the ownership answers the wake sequence accepts', () => {
+    for (const ok of ['claimed', 'already-owned', 'dark', 'unwired'] as const) expect(claimAllowsStart(ok)).toBe(true);
+    for (const no of ['owned-elsewhere', 'in-flight', 'lost', 'error'] as const) expect(claimAllowsStart(no)).toBe(false);
+  });
+
+  it('order-write is work, so a below-fence peer is never sent it and its writes are still accepted', () => {
+    expect(MESH_VERB_FENCE_CLASS['order-write'].cls).toBe('work');
+  });
+});
+
+describe('buildTopicStartPath', () => {
+  function deps(over: Partial<TopicStartDeps> = {}) {
+    const calls: string[] = [];
+    const d: TopicStartDeps = {
+      sessionForTopic: () => null,
+      isAlive: () => false,
+      claim: () => 'claimed',
+      respawn: async (s, t) => { calls.push(`respawn:${s}:${t}`); },
+      spawn: async (t) => { calls.push(`spawn:${t}`); },
+      ...over,
+    };
+    return { d, calls };
+  }
+
+  it('restarts a dead registered session and spawns a never-started topic', async () => {
+    const a = deps({ sessionForTopic: () => 'echo-x' });
+    expect(await buildTopicStartPath(a.d)('telegram:5', 'brief')).toEqual({ started: true, reason: 'restarted its session' });
+    expect(a.calls).toEqual(['respawn:echo-x:5']);
+    const b = deps();
+    expect((await buildTopicStartPath(b.d)('telegram:6', 'brief')).started).toBe(true);
+    expect(b.calls).toEqual(['spawn:6']);
+  });
+
+  it('refuses, with a reason and without starting, on every reality check', async () => {
+    const cases: Array<[Partial<TopicStartDeps>, string]> = [
+      [{ sessionForTopic: () => 's', isAlive: () => true }, 'already running'],
+      [{ operatorStoppedSince: () => true }, 'operator stopped'],
+      [{ standDown: () => 'cos-intent-open' }, 'stood this conversation down'],
+      [{ bindingMatches: () => false }, 'another project'],
+      [{ claim: () => 'owned-elsewhere' }, 'owned-elsewhere'],
+    ];
+    for (const [over, reason] of cases) {
+      const x = deps(over);
+      const out = await buildTopicStartPath(x.d)('telegram:5', 'b', { since: '2026-12-05T00:00:00Z' });
+      expect(out.started).toBe(false);
+      expect(out.reason).toContain(reason);
+      expect(x.calls).toEqual([]);
+    }
+    expect((await buildTopicStartPath(deps().d)('app:abcdefgh1', 'b')).reason).toContain('no start path');
+  });
+
+  it('a failed start is reported, not thrown', async () => {
+    const x = deps({ spawn: async () => { throw new Error('limit'); } });
+    expect(await buildTopicStartPath(x.d)('telegram:5', 'b')).toEqual({ started: false, reason: 'the start failed: limit' });
+  });
+});
+
+describe('buildPeerLedgerReader', () => {
+  it('collects rows from readable peers and skips the rest', async () => {
+    const reader = buildPeerLedgerReader({
+      peers: () => [{ machineId: 'a', url: 'u' }, { machineId: 'b', url: 'u' }],
+      fetchPeer: async (p) => (p.machineId === 'a'
+        ? { status: 200, json: async () => ({ schemaVersion: 1, rows: [{ key: 'k', state: 'sent', attempts: 1, at: 'x' }] }) }
+        : { status: 500, json: async () => ({}) }),
+    });
+    expect((await reader()).map((r) => r.key)).toEqual(['k']);
+  });
+});

@@ -1,0 +1,74 @@
+{
+  "ts": "2026-12-04T05:46:05.197Z",
+  "slug": "project-momentum-s12b-cards",
+  "headCommit": "746b2003ee462bdf763825761a3ee6f19c500ba0",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/MomentumWaitStates.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Preserve the owner-wait slice review tier for its documentation and audit-scope correction.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T05-40-26-729Z-project-momentum-s12b-cards-e3d5cedb.json",
+      "hash": "b48709804c5f7cf0e00d480406380f3239ef3979",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-momentum-s12b-cards.md",
+      "hash": "8f2debb545608d1e940a9ffb299da48bf2e41833",
+      "stagedHash": "8f2debb545608d1e940a9ffb299da48bf2e41833"
+    },
+    "spec": {
+      "path": "docs/specs/project-momentum-s12-states.md",
+      "hash": "946b86a8c1be0fc0cf7c0ea20be8418b015c69b8",
+      "stagedHash": "946b86a8c1be0fc0cf7c0ea20be8418b015c69b8",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-momentum-s12-states-convergence.md",
+        "stagedHash": "15780d54253bf8a23d810051e0d7fa2ee6d25134"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1774
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/MomentumWaitStates.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "bdbf8f3ddf48e48377722eccdfab0d8693755754",
+        "stagedBlob": "ba980dd0050701b1d80a3102b7e80b24e4244cb2"
+      }
+    ]
+  }
+}

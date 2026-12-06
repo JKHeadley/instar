@@ -1,0 +1,321 @@
+/**
+ * FollowThroughPass — one run of the order pass (docs/specs/orders-come-back.md,
+ * "One pass, unified" and proposal 1).
+ *
+ * Runs only on the machine holding the agent's writer lease. Reads every order
+ * on every machine (merged by order id), adopts orders left on other machines,
+ * and then, per order: expires unconfirmed orders after seven days, sends the
+ * creation notice from the outbox, the due-soon and overdue notices, and starts
+ * a stopped assignee once per conversation per day. Last, it sends each issuer
+ * its morning list. Every send goes through the SentLedger (pending before the
+ * send, stamped after, three attempts per key).
+ *
+ * No session, no model. Nothing here reaches the person: every send is an
+ * inter-session message.
+ */
+/* @self-action-controller: order-follow-through-pass */
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  replayOrder, mergeOrderCopies, isClosed, isOverdue, isDueSoon, isUnconfirmedExpired,
+  buildIssuerDigest, isEmptyDigest, renderIssuerDigest, renderAssigneeNotice, localDate, localHour,
+  daysOverdue, newEventId, ORDER_LOUDER_AFTER_DAYS,
+  type OrderBlock, type OrderView, type DigestOrder,
+} from './orderModel.js';
+import type { OrderStore } from './OrderStore.js';
+import type { SentLedger, SentRow } from './SentLedger.js';
+
+export interface PoolOrderCopy {
+  block: OrderBlock;
+  machineId: string;
+  local: boolean;
+}
+
+export type SessionLocation =
+  | { state: 'live'; session: string; machineId: string }
+  | { state: 'none' }
+  | { state: 'unknown'; reason: string };
+
+export interface FollowThroughDeps {
+  now: () => number;
+  holdsLease: () => boolean;
+  selfMachineId: () => string;
+  store: OrderStore;
+  ledger: SentLedger;
+  stateDir: string;
+  /** Local rows plus every peer's order rows; unreadable peers named. */
+  readOrders: () => Promise<{ copies: PoolOrderCopy[]; unreadable: string[] }>;
+  /** Where the session serving a conversation runs right now. */
+  locateSession: (conversationKey: string) => Promise<SessionLocation>;
+  /** The other machines' sent-ledger rows, absorbed before sending (spec: Record of sending). */
+  readPeerLedgers?: () => Promise<SentRow[]>;
+  /** One inter-session message. Never person-facing. */
+  send: (to: { session: string; machineId: string }, msg: { subject: string; body: string }) => Promise<{ ok: boolean; reason?: string }>;
+  /** Start the conversation's session with a brief; refusals carry a plain reason. */
+  startConversation?: (conversationKey: string, brief: string, opts?: { since?: string }) => Promise<{ started: boolean; reason: string }>;
+  /** Why no session may be started right now (quota pause, owner pause), or null. */
+  startBlocked?: (conversationKey: string) => string | null;
+  /** Tell a peer its copy was adopted; true once the peer accepted the marker. */
+  markAdoptedOnPeer?: (machineId: string, orderId: string) => Promise<boolean>;
+  /** The Chief of Staff conversation key, if this agent has one. */
+  chiefOfStaffKey?: () => string | null;
+  digestHour: number;
+  timeZone?: string;
+}
+
+export interface FollowThroughReport {
+  ranAt: string;
+  skipped?: string;
+  orders: number;
+  adopted: number;
+  expired: number;
+  noticesSent: number;
+  digestsSent: number;
+  startsRequested: number;
+  startsRefused: number;
+  failures: number;
+  unreadable: string[];
+  errors: string[];
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+export class FollowThroughPass {
+  /** orderId → the latest pickup outcome, shown in the issuer's next list. */
+  private readonly pickupNotes = new Map<string, string>();
+  private readonly lastLivePath: string;
+
+  constructor(private readonly d: FollowThroughDeps) {
+    this.lastLivePath = path.join(d.stateDir, 'state', 'follow-through', 'last-live.json');
+  }
+
+  pickupNoteMap(): Map<string, string> {
+    return new Map(this.pickupNotes);
+  }
+
+  async run(): Promise<FollowThroughReport> {
+    const nowMs = this.d.now();
+    const report: FollowThroughReport = {
+      ranAt: new Date(nowMs).toISOString(), orders: 0, adopted: 0, expired: 0, noticesSent: 0,
+      digestsSent: 0, startsRequested: 0, startsRefused: 0, failures: 0, unreadable: [], errors: [],
+    };
+    if (!this.d.holdsLease()) { report.skipped = 'not-lease-holder'; return report; }
+    if (this.d.readPeerLedgers) {
+      try { this.d.ledger.absorb(await this.d.readPeerLedgers()); } catch { /* @silent-fallback-ok — an unread ledger can repeat at most a capped notice */ }
+    }
+
+    const { copies, unreadable } = await this.d.readOrders();
+    report.unreadable = unreadable;
+    const merged = await this.settleCopies(copies, report);
+    report.orders = merged.length;
+    const lastLive = this.readLastLive();
+
+    for (const item of merged) {
+      try {
+        await this.handleOrder(item, nowMs, report);
+      } catch (err) {
+        report.failures++;
+        report.errors.push(`${item.block.orderId}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    try {
+      await this.sendDigests(merged, nowMs, report, unreadable, lastLive);
+    } catch (err) {
+      report.failures++;
+      report.errors.push(`digests: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    this.writeLastLive(lastLive);
+    return report;
+  }
+
+  /**
+   * Merge copies of one order by id, adopt copies held only elsewhere into this
+   * (the lease holder's) store, and mark peer copies adopted. Adoption markers
+   * are left out of everything.
+   */
+  private async settleCopies(copies: PoolOrderCopy[], report: FollowThroughReport): Promise<Array<{ block: OrderBlock; view: OrderView }>> {
+    const byId = new Map<string, PoolOrderCopy[]>();
+    for (const c of copies) {
+      if (c.block.adoptedBy) continue;
+      const list = byId.get(c.block.orderId) ?? [];
+      list.push(c);
+      byId.set(c.block.orderId, list);
+    }
+    const out: Array<{ block: OrderBlock; view: OrderView }> = [];
+    for (const [orderId, list] of byId) {
+      let block = list.length > 1 ? mergeOrderCopies(list.map((c) => c.block)) : list[0].block;
+      const local = list.find((c) => c.local);
+      const remote = list.filter((c) => !c.local);
+      try {
+        if (!local) {
+          this.d.store.create(block, { userRequest: `Order adopted from ${remote.map((r) => r.machineId).join(', ')}` });
+          block = (await this.d.store.replaceBlock(orderId, block)).block;
+          report.adopted++;
+        } else if (list.length > 1) {
+          block = (await this.d.store.replaceBlock(orderId, block)).block;
+        }
+        for (const r of remote) {
+          const ok = await this.d.markAdoptedOnPeer?.(r.machineId, orderId);
+          if (ok === false) report.errors.push(`${orderId}: adoption marker not yet accepted by ${r.machineId}`);
+        }
+      } catch (err) {
+        report.errors.push(`${orderId}: adoption failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      // Copies merge as the union of their events, so a close on any reachable copy
+      // closes the merged order: a copy that disagrees can never start a session.
+      out.push({ block, view: replayOrder(block) });
+    }
+    return out;
+  }
+
+  private async handleOrder(item: { block: OrderBlock; view: OrderView }, nowMs: number, report: FollowThroughReport): Promise<void> {
+    let { block, view } = item;
+    const id = block.orderId;
+
+    if (isUnconfirmedExpired(block, view, nowMs)) {
+      const r = await this.d.store.appendEvents(id, [{
+        eventId: newEventId(), originMachineId: this.d.selfMachineId(), kind: 'expire-unconfirmed',
+        at: new Date(nowMs).toISOString(), actor: { verified: true, server: 'order-pass' }, reason: 'not confirmed within seven days',
+      }]);
+      report.expired++;
+      block = r.block; view = r.view;
+    }
+    if (isClosed(view) || view.unconfirmed) return;
+
+    if (block.creationNotice === 'pending') {
+      const sent = await this.notify(`n:${id}:created`, 'created', block, view, report);
+      if (sent !== null) {
+        await this.d.store.appendEvents(id, [], { creationNotice: sent ? 'sent' : 'gave-up' });
+      }
+    }
+
+    if (isDueSoon(block, view, nowMs)) {
+      await this.notify(`n:${id}:${view.dueAt}:due-soon`, 'due-soon', block, view, report);
+    }
+
+    if (isOverdue(view, nowMs)) {
+      const where = await this.d.locateSession(view.assigneeKey);
+      if (where.state === 'live') {
+        await this.notify(`n:${id}:${view.dueAt}:overdue`, 'overdue', block, view, report, where);
+      } else if (where.state === 'none') {
+        await this.pickUp(block, view, nowMs, report);
+      } else {
+        this.pickupNotes.set(id, `could not start: the session list could not be read (${where.reason})`);
+      }
+    }
+  }
+
+  /** Returns true when sent, false when given up, null when not attempted this pass. */
+  private async notify(key: string, moment: 'created' | 'due-soon' | 'overdue', block: OrderBlock, view: OrderView, report: FollowThroughReport, known?: SessionLocation): Promise<boolean | null> {
+    if (!this.d.ledger.shouldSend(key)) {
+      const r = this.d.ledger.get(key);
+      return r?.state === 'sent' ? true : r?.state === 'gave-up' ? false : null;
+    }
+    const where = known ?? await this.d.locateSession(view.assigneeKey);
+    // Not running: the session-start fetch lists what the conversation owes, so nothing is lost.
+    if (where.state !== 'live') return null;
+    if (!this.d.ledger.beginAttempt(key)) return false;
+    const res = await this.d.send({ session: where.session, machineId: where.machineId }, {
+      subject: `Order ${block.orderId}: ${moment === 'created' ? 'new' : moment}`,
+      body: renderAssigneeNotice(moment, block, view),
+    });
+    if (res.ok) { this.d.ledger.markSent(key); report.noticesSent++; return true; }
+    report.failures++;
+    report.errors.push(`${block.orderId} ${moment} notice: ${res.reason ?? 'send failed'}`);
+    return null;
+  }
+
+  private async pickUp(block: OrderBlock, view: OrderView, nowMs: number, report: FollowThroughReport): Promise<void> {
+    const id = block.orderId;
+    const date = localDate(nowMs, this.d.timeZone);
+    const key = `p:${view.assigneeKey}:${date}`;
+    if (!this.d.ledger.shouldSend(key)) return;
+    const refuse = (reason: string) => { this.pickupNotes.set(id, `not started: ${reason}`); report.startsRefused++; };
+    // An unrelated unreadable peer does not block a start; when the conversation's own
+    // machine cannot be read, locateSession already answered `unknown` and nothing starts.
+    const blocked = this.d.startBlocked?.(view.assigneeKey) ?? null;
+    if (blocked) { refuse(blocked); return; }
+    if (!this.d.startConversation) { refuse('no start path for this conversation kind'); return; }
+    if (!this.d.ledger.beginAttempt(key)) return;
+    report.startsRequested++;
+    const res = await this.d.startConversation(view.assigneeKey, renderAssigneeNotice('pickup', block, view), { since: block.createdAt });
+    if (res.started) {
+      this.d.ledger.markSent(key);
+      this.pickupNotes.set(id, `the assignee's session was started (${res.reason})`);
+    } else {
+      // One attempt per assignee per day: a refused start is listed, never retried in a loop.
+      this.d.ledger.markSent(key);
+      refuse(res.reason);
+    }
+  }
+
+  private async sendDigests(items: Array<{ block: OrderBlock; view: OrderView }>, nowMs: number, report: FollowThroughReport, unreadable: string[], lastLive: Record<string, string>): Promise<void> {
+    const date = localDate(nowMs, this.d.timeZone);
+    const hourReached = localHour(nowMs, this.d.timeZone) >= this.d.digestHour;
+    const issuers = new Set(items.map((i) => i.block.issuer.conversationKey));
+    const orders: DigestOrder[] = items.map((i) => ({ block: i.block, view: i.view }));
+    const cos = this.d.chiefOfStaffKey?.() ?? null;
+    const stoppedIssuerOrders: DigestOrder[] = [];
+    const louder: DigestOrder[] = [];
+
+    for (const issuer of issuers) {
+      const where = await this.d.locateSession(issuer);
+      if (where.state === 'live') lastLive[issuer] = new Date(nowMs).toISOString();
+      const seen = lastLive[issuer] ? Date.parse(lastLive[issuer]) : NaN;
+      const mine = orders.filter((o) => o.block.issuer.conversationKey === issuer);
+      const oldest = Math.min(...mine.map((o) => Date.parse(o.block.createdAt)).filter(Number.isFinite));
+      const goneSince = Number.isFinite(seen) ? seen : oldest;
+      if (cos && issuer !== cos && Number.isFinite(goneSince) && nowMs - goneSince >= ORDER_LOUDER_AFTER_DAYS * DAY_MS) {
+        stoppedIssuerOrders.push(...mine.filter((o) => isOverdue(o.view, nowMs)));
+      }
+      for (const o of mine) {
+        if (cos && issuer !== cos && isOverdue(o.view, nowMs) && daysOverdue(o.view, nowMs) >= ORDER_LOUDER_AFTER_DAYS) louder.push(o);
+      }
+      if (!hourReached || where.state !== 'live') continue;
+      // A self-reported issuer's list is available by pull only, never pushed into a session.
+      if (mine.every((o) => !o.block.issuer.verified)) continue;
+      const key = `d:${issuer}:${date}`;
+      if (!this.d.ledger.shouldSend(key)) continue;
+      const digest = buildIssuerDigest({ conversationKey: issuer, orders, nowMs, sinceMs: nowMs - DAY_MS, pickupNotes: this.pickupNotes, unreadable });
+      if (isEmptyDigest(digest)) continue;
+      if (!this.d.ledger.beginAttempt(key)) continue;
+      const res = await this.d.send({ session: where.session, machineId: where.machineId }, { subject: 'Orders you gave: morning list', body: renderIssuerDigest(digest) });
+      if (res.ok) { this.d.ledger.markSent(key); report.digestsSent++; }
+      else { report.failures++; report.errors.push(`digest for ${issuer}: ${res.reason ?? 'send failed'}`); }
+    }
+
+    if (cos && hourReached && (stoppedIssuerOrders.length || louder.length)) {
+      const lines: string[] = [];
+      for (const o of louder) {
+        const key = `cos7:${o.block.orderId}`;
+        if (!this.d.ledger.shouldSend(key)) continue;
+        lines.push(`- ${o.block.orderId} from ${o.block.issuer.conversationKey} to ${o.view.assigneeKey}: ${daysOverdue(o.view, nowMs)} days overdue`);
+        this.d.ledger.markSent(key);
+      }
+      const stopped = stoppedIssuerOrders.map((o) => `- ${o.block.orderId} from ${o.block.issuer.conversationKey} to ${o.view.assigneeKey}: ${daysOverdue(o.view, nowMs)} days overdue`);
+      const key = `cosd:${date}`;
+      const where = await this.d.locateSession(cos);
+      if ((lines.length || stopped.length) && where.state === 'live' && this.d.ledger.shouldSend(key) && this.d.ledger.beginAttempt(key)) {
+        const body = [
+          'Order follow-through for the Chief of Staff (fixed list from the order pass).',
+          ...(lines.length ? ['Overdue seven days or more (copied once):', ...lines] : []),
+          ...(stopped.length ? ['Orders from a conversation that has stopped:', ...stopped] : []),
+        ].join('\n');
+        const res = await this.d.send({ session: where.session, machineId: where.machineId }, { subject: 'Orders: long overdue or from stopped conversations', body });
+        if (res.ok) { this.d.ledger.markSent(key); report.digestsSent++; }
+      }
+    }
+  }
+
+  private readLastLive(): Record<string, string> {
+    try { return JSON.parse(fs.readFileSync(this.lastLivePath, 'utf-8')) as Record<string, string>; } catch { return {}; /* @silent-fallback-ok — first run */ }
+  }
+
+  private writeLastLive(v: Record<string, string>): void {
+    try {
+      fs.mkdirSync(path.dirname(this.lastLivePath), { recursive: true });
+      fs.writeFileSync(this.lastLivePath, JSON.stringify(v), 'utf-8');
+    } catch { /* @silent-fallback-ok — an unwritten map only delays the seven-day copy */ }
+  }
+}
