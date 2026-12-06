@@ -158,7 +158,12 @@ describe('features()', () => {
 
   it('a composed flag shows its parent state, and names stuck rows', async () => {
     const now = 100 * DAY;
-    const { svc, state } = make({ now, entries: [xEntry, { ...xEntry, id: 'a.b', disposition: 'composed', composedInto: 'monitoring.x', rungs: {}, flag: { path: 'a.b' } }], d7Rows: [{ featureId: 'monitoring-x', status: 'insufficient-evidence', dueSlotMs: now - 40 * DAY, contractHash: 'hash' }] });
+    // stuck-blind counts from the saved silence clock (gap-fix-ladder-truth §2.2), not from D7 rows.
+    const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ladder-state-'));
+    roots.push(stateDir);
+    const stateFile = path.join(stateDir, 'maturation-ladder-state.json');
+    fs.writeFileSync(stateFile, JSON.stringify({ schema: 'maturation-ladder-state/1', stamp: now - DAY, features: { 'monitoring.x': { rung: 'dry-run', rungSince: now - 40 * DAY, noEvidenceSince: now - 40 * DAY } } }));
+    const { svc, state } = make({ now, deps: { stateFile }, entries: [xEntry, { ...xEntry, id: 'a.b', disposition: 'composed', composedInto: 'monitoring.x', rungs: {}, flag: { path: 'a.b' } }], d7Rows: [{ featureId: 'monitoring-x', status: 'insufficient-evidence', dueSlotMs: now - 40 * DAY, contractHash: 'hash' }] });
     await svc.refresh();
     const [x, child] = svc.features();
     expect(x).toMatchObject({ state: 'no-data', stuck: 'stuck-blind' });
@@ -378,5 +383,290 @@ describe('the post-move watch survives a restart', () => {
     const seen = auditLines(ctx.projectDir).filter(r => r.action === 'rung-observed');
     expect(seen).toHaveLength(1);
     expect(seen[0].from).toBeNull();
+  });
+});
+
+// ── Silence (docs/specs/gap-fix-ladder-truth.md section 2.2) ───────────────
+
+const liveConfig = { developmentAgent: true, monitoring: { x: { enabled: true, dryRun: false } } };
+const seedAudit = (dir: string, rows: Array<Record<string, unknown>>) => {
+  fs.writeFileSync(path.join(dir, 'logs/maturation-advances.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+};
+/** A service whose audit already says the feature reached `rung` `ageDays` ago. */
+async function silentCtx(over: { ageDays: number; rung?: string; config?: Record<string, unknown>; entries?: unknown[]; deps?: Partial<MaturationLadderDeps>; logRows?: unknown[]; now?: number }) {
+  const now = over.now ?? 100 * DAY;
+  const first = make({ now, config: over.config ?? liveConfig, entries: over.entries, deps: over.deps });
+  seedAudit(first.projectDir, [{ at: new Date(now - over.ageDays * DAY).toISOString(), action: 'rung-observed', id: 'monitoring.x', from: null, to: over.rung ?? 'dev-agent-live' }]);
+  first.log(over.logRows ?? []);
+  const svc = new MaturationLadderService(first.deps);
+  await svc.refresh();
+  return { ...first, svc, now };
+}
+const stateFileIn = (): string => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ladder-state-'));
+  roots.push(d);
+  return path.join(d, 'maturation-ladder-state.json');
+};
+
+describe('silence', () => {
+  it('a running feature with nothing counted past its window is silent, seeded from evidence on disk', async () => {
+    const { svc } = await silentCtx({ ageDays: 30 });
+    const [f] = svc.features();
+    expect(f.state).toBe('no-data');
+    expect(f.silent).toMatchObject({ kind: 'none-in-window', windowDays: 14, practice: false });
+    expect(f.silent!.days).toBeGreaterThanOrEqual(14);
+    expect(svc.counts()).toMatchObject({ silentPastWindow: 1, silentInPractice: 0 });
+  });
+
+  it('inside its window it is only stale', async () => {
+    const { svc } = await silentCtx({ ageDays: 5 });
+    const [f] = svc.features();
+    expect(f.silent).toBeUndefined();
+    expect(f.stale).toMatchObject({ kind: 'none-in-window' });
+  });
+
+  it('an unknown age never raises: a feature first seen now is not silent', async () => {
+    const now = 100 * DAY;
+    const { svc, log } = make({ now, config: liveConfig });
+    log([]);
+    await svc.refresh();
+    expect(svc.features()[0].silent).toBeUndefined();
+  });
+
+  it('nothing is judged before the first refresh', async () => {
+    const now = 100 * DAY;
+    const first = make({ now, config: liveConfig });
+    seedAudit(first.projectDir, [{ at: new Date(now - 30 * DAY).toISOString(), action: 'rung-observed', id: 'monitoring.x', from: null, to: 'dev-agent-live' }]);
+    const svc = new MaturationLadderService(first.deps);
+    expect(svc.features()[0].silent).toBeUndefined();
+  });
+
+  it('stale at day 8, silent at day 21, for a run on day 0 in a 14-day window; the last run is kept', async () => {
+    const day0 = 100 * DAY;
+    const ctx = await silentCtx({ ageDays: 60, now: day0 + 8 * DAY, logRows: [{ at: new Date(day0).toISOString(), kind: 'fired' }] });
+    let [f] = ctx.svc.features();
+    expect(f.silent).toBeUndefined();
+    expect(f.stale).toMatchObject({ kind: 'quiet', lastRunAt: new Date(day0).toISOString() });
+    ctx.state.now = day0 + 14 * DAY;
+    await ctx.svc.refresh();
+    expect(ctx.svc.features()[0].silent).toBeUndefined();
+    ctx.state.now = day0 + 21 * DAY;
+    await ctx.svc.refresh();
+    [f] = ctx.svc.features();
+    expect(f.silent).toMatchObject({ kind: 'quiet', lastRunAt: new Date(day0).toISOString() });
+  });
+
+  it('practice is silent when judged against the dev rung, and never against a fleet bar', async () => {
+    const practice = { developmentAgent: true, monitoring: { x: { enabled: true, dryRun: true } } };
+    const a = await silentCtx({ ageDays: 30, rung: 'dry-run', config: practice });
+    expect(a.svc.features()[0].silent).toMatchObject({ practice: true });
+    expect(a.svc.counts().silentInPractice).toBe(1);
+    const b = await silentCtx({ ageDays: 30, rung: 'dry-run', config: practice, entries: [{ ...xEntry, rungs: { fleet: fleetRung } }] });
+    expect(b.svc.features()[0].silent).toBeUndefined();
+  });
+
+  it('a rare feature idle is healthy unless nothing records its runs', async () => {
+    const measured = await silentCtx({ ageDays: 40, entries: [{ ...xEntry, rare: true }] });
+    expect(measured.svc.features()[0].silent).toBeUndefined();
+    const needed = await silentCtx({ ageDays: 40, entries: [{ ...xEntry, rare: true, tracking: { state: 'needed', plan: 'write fired rows' } }] });
+    expect(needed.svc.features()[0].state).toBe('no-opportunity');
+    expect(needed.svc.features()[0].silent).toBeDefined();
+  });
+
+  it('a cut log cannot prove silence', async () => {
+    const { svc } = await silentCtx({ ageDays: 30 });
+    const readings = (svc as unknown as { readings: Map<string, Record<string, unknown>> }).readings;
+    for (const [k, v] of readings) readings.set(k, { ...v, cut: true });
+    (svc as unknown as { viewCache: null }).viewCache = null;
+    const [f] = svc.features();
+    expect(f.silent).toBeUndefined();
+    expect(f.stale).toEqual({ kind: 'incomplete' });
+  });
+
+  it('stuck-blind counts from the silence clock', async () => {
+    const stateFile = stateFileIn();
+    const now = 100 * DAY;
+    fs.writeFileSync(stateFile, JSON.stringify({ schema: 'maturation-ladder-state/1', stamp: now, features: { 'monitoring.x': { rung: 'dev-agent-live', rungSince: now - 50 * DAY, noEvidenceSince: now - 35 * DAY } } }));
+    const ctx = make({ now, config: liveConfig, deps: { stateFile } });
+    ctx.log([]);
+    await ctx.svc.refresh();
+    expect(ctx.svc.features()[0]).toMatchObject({ stuck: 'stuck-blind' });
+  });
+});
+
+describe('the saved ladder state', () => {
+  it('survives a restart without an audit rotation', async () => {
+    const stateFile = stateFileIn();
+    const ctx = await silentCtx({ ageDays: 30, deps: { stateFile } });
+    const before = ctx.svc.features()[0].silent!.days;
+    const again = new MaturationLadderService(ctx.deps);
+    await again.refresh();
+    expect(again.features()[0].silent!.days).toBe(before);
+  });
+
+  it('a stale restored clock is raised to the evidence', async () => {
+    const stateFile = stateFileIn();
+    const now = 100 * DAY;
+    fs.writeFileSync(stateFile, JSON.stringify({ schema: 'maturation-ladder-state/1', stamp: now, features: { 'monitoring.x': { rung: 'dev-agent-live', rungSince: now - 60 * DAY, noEvidenceSince: now - 60 * DAY } } }));
+    const ctx = make({ now, config: liveConfig, deps: { stateFile } });
+    ctx.log([{ at: new Date(now - 2 * DAY).toISOString(), kind: 'fired' }]);
+    await ctx.svc.refresh();
+    // A run two days ago: not even no-data, so no clock at all.
+    expect(ctx.svc.features()[0].silent).toBeUndefined();
+    const saved = JSON.parse(fs.readFileSync(stateFile, 'utf-8'));
+    expect(saved.features['monitoring.x'].noEvidenceSince).toBeUndefined();
+    expect(saved.features['monitoring.x'].lastRunAt).toBe(now - 2 * DAY);
+  });
+
+  it('a corrupt file is reported and rebuilt', async () => {
+    const stateFile = stateFileIn();
+    fs.writeFileSync(stateFile, '{not json');
+    const ctx = await silentCtx({ ageDays: 30, deps: { stateFile } });
+    expect(ctx.svc.features()[0].silent).toBeDefined();
+    expect(JSON.parse(fs.readFileSync(stateFile, 'utf-8')).schema).toBe('maturation-ladder-state/1');
+  });
+
+  it('a file older than the newest state-changing audit row is discarded', async () => {
+    const stateFile = stateFileIn();
+    const now = 100 * DAY;
+    fs.writeFileSync(stateFile, JSON.stringify({ schema: 'maturation-ladder-state/1', stamp: now - 20 * DAY, features: { 'monitoring.x': { rung: 'dev-agent-live', noEvidenceSince: now - 90 * DAY } } }));
+    const ctx = await silentCtx({ ageDays: 10, deps: { stateFile }, now });
+    expect(ctx.svc.features()[0].silent).toBeUndefined();
+  });
+
+  it('drops records whose id left the registry', async () => {
+    const stateFile = stateFileIn();
+    const now = 100 * DAY;
+    fs.writeFileSync(stateFile, JSON.stringify({ schema: 'maturation-ladder-state/1', stamp: now, features: { gone: { rung: 'dark' } } }));
+    const ctx = make({ now, config: liveConfig, deps: { stateFile } });
+    ctx.log([]);
+    await ctx.svc.refresh();
+    expect(Object.keys(JSON.parse(fs.readFileSync(stateFile, 'utf-8')).features)).toEqual(['monitoring.x']);
+  });
+
+  it('a move-failed row before a restart keeps the file', async () => {
+    const stateFile = stateFileIn();
+    const ctx = await silentCtx({ ageDays: 30, deps: { stateFile } });
+    fs.appendFileSync(path.join(ctx.projectDir, 'logs/maturation-advances.jsonl'), JSON.stringify({ at: new Date(ctx.state.now + 1000).toISOString(), action: 'move-failed', id: 'monitoring.x', moveId: 'm' }) + '\n');
+    const again = new MaturationLadderService(ctx.deps);
+    await again.refresh();
+    expect(again.features()[0].silent).toBeDefined();
+  });
+});
+
+describe('a rung change that comes only from a new reading', () => {
+  it('arms no harm watch; a changed setting does', async () => {
+    const now = 100 * DAY;
+    const ctx = make({ now, config: { developmentAgent: true }, entries: [{ ...xEntry, flag: { path: 'monitoring.x' } }] });
+    ctx.log([]);
+    await ctx.svc.refresh();
+    // Same raw values, new declared reading: the rung moves, the watch does not arm.
+    const reread = make({ now, config: { developmentAgent: true }, entries: [{ ...xEntry, flag: { path: 'monitoring.x', unset: 'off' } }] });
+    fs.copyFileSync(path.join(ctx.projectDir, 'logs/maturation-advances.jsonl'), path.join(reread.projectDir, 'logs/maturation-advances.jsonl'));
+    const r = new MaturationLadderService(reread.deps);
+    await r.refresh();
+    const rows = auditLines(reread.projectDir).filter(x => x.action === 'rung-observed');
+    expect(rows.at(-1)).toMatchObject({ from: 'dev-agent-live', to: 'dark', rawChanged: false });
+    // Now a person sets it: raw values change, the watch arms.
+    reread.state.config = { developmentAgent: true, monitoring: { x: { enabled: true } } };
+    await r.refresh();
+    expect(auditLines(reread.projectDir).filter(x => x.action === 'rung-observed').at(-1)).toMatchObject({ to: 'dev-agent-live', rawChanged: true });
+  });
+});
+
+describe('raising silence', () => {
+  it('raises under its own key, not hidden by an open maturation:<id>, once while open', async () => {
+    const ctx = await silentCtx({ ageDays: 30 });
+    ctx.state.commitments.push({ id: 'CMT-old', externalKey: 'maturation:monitoring.x' });
+    expect(ctx.svc.raise()).toEqual(['monitoring.x']);
+    const c = ctx.state.commitments.find(x => x.externalKey === 'maturation-silent:monitoring.x')!;
+    expect(c).toMatchObject({ beaconEnabled: false, topicId: 128732 });
+    expect(String(c.userRequest)).toContain('Nothing counted');
+    expect(ctx.svc.raise()).toEqual([]);
+  });
+
+  it('once closed, comes back only after one more freshness bound', async () => {
+    const ctx = await silentCtx({ ageDays: 30 });
+    ctx.svc.raise();
+    ctx.state.commitments.length = 0;
+    expect(ctx.svc.raise()).toEqual([]);
+    ctx.state.now += 8 * DAY;
+    await ctx.svc.refresh();
+    expect(ctx.svc.raise()).toEqual(['monitoring.x']);
+  });
+
+  it('goes to silentTopic when set, which is enough by itself', async () => {
+    const ctx = await silentCtx({ ageDays: 30, deps: { silentTopic: () => 154539 } });
+    ctx.state.topic = null;
+    expect(ctx.svc.raise()).toEqual(['monitoring.x']);
+    expect(ctx.state.commitments[0]).toMatchObject({ topicId: 154539, externalKey: 'maturation-silent:monitoring.x' });
+  });
+
+  it('words the ask by what is known', async () => {
+    const needed = await silentCtx({ ageDays: 30, entries: [{ ...xEntry, tracking: { state: 'needed', plan: 'write fired rows' } }] });
+    needed.svc.raise();
+    expect(String(needed.state.commitments[0].userRequest)).toMatch(/rows are written but not counted.*Plan: write fired rows/);
+  });
+
+  it('harmed takes slots first; the other reasons share the rest round-robin', async () => {
+    const now = 100 * DAY;
+    const dark = (i: number) => ({ ...xEntry, id: `dark.f${i}`, flag: { path: `dark.f${i}`, unset: 'off' }, rungs: { fleet: fleetRung } });
+    const ctx = make({ now, config: liveConfig, entries: [xEntry, ...Array.from({ length: 6 }, (_, i) => dark(i))] });
+    seedAudit(ctx.projectDir, [{ at: new Date(now - 30 * DAY).toISOString(), action: 'rung-observed', id: 'monitoring.x', from: null, to: 'dev-agent-live' }]);
+    ctx.log([]);
+    const svc = new MaturationLadderService(ctx.deps);
+    await svc.refresh();
+    const raised = svc.raise();
+    expect(raised).toHaveLength(5);
+    // The silent feature got a slot even though six not-started ones were waiting.
+    expect(raised).toContain('monitoring.x');
+  });
+
+  it('does not ask to start a preference-off feature that only code can start', async () => {
+    const pref = { ...xEntry, id: 'pref.x', flag: { path: 'pref.x', unset: 'off' }, final: 'default-off-by-preference',
+      preference: { decidedBy: 'Owner', reason: 'only its owner turns it on', decidedAt: '2026-11-17', ref: 'spec' },
+      rungs: { 'dev-agent-live': { ...devRung, advance: { kind: 'code' } } } };
+    const ctx = make({ now: 100 * DAY, config: { developmentAgent: true }, entries: [pref] });
+    await ctx.svc.refresh();
+    expect(ctx.svc.features()[0].state).toBe('not-started');
+    expect(ctx.svc.raise()).toEqual([]);
+    expect(ctx.svc.counts().notStartedSensitive).toBe(0);
+  });
+});
+
+describe('second-pass fixes', () => {
+  it('becoming a development agent is a real change: it arms the harm watch', async () => {
+    const now = 100 * DAY;
+    const ctx = make({ now, config: { developmentAgent: false }, entries: [{ ...xEntry, flag: { path: 'monitoring.x' } }] });
+    ctx.log([]);
+    await ctx.svc.refresh();
+    ctx.state.config = { developmentAgent: true };
+    ctx.state.now += DAY;
+    await ctx.svc.refresh();
+    expect(auditLines(ctx.projectDir).filter(r => r.action === 'rung-observed').at(-1)).toMatchObject({ from: 'dark', to: 'dev-agent-live', rawChanged: true });
+  });
+
+  it('a rare uninstrumented feature silent for 30 days keeps the stuck-rare label', async () => {
+    const stateFile = stateFileIn();
+    const now = 100 * DAY;
+    const rareEntry = { ...xEntry, rare: true, tracking: { state: 'needed', plan: 'write fired rows' } };
+    fs.writeFileSync(stateFile, JSON.stringify({ schema: 'maturation-ladder-state/1', stamp: now, features: { 'monitoring.x': { rung: 'dev-agent-live', rungSince: now - 60 * DAY, noEvidenceSince: now - 40 * DAY } } }));
+    const ctx = make({ now, config: liveConfig, entries: [rareEntry], deps: { stateFile } });
+    ctx.log([]);
+    await ctx.svc.refresh();
+    expect(ctx.svc.features()[0]).toMatchObject({ state: 'no-opportunity', stuck: 'stuck-rare' });
+    expect(ctx.svc.counts()).toMatchObject({ stuckRare: 1, stuckBlind: 0 });
+  });
+
+  it('one unreadable pass keeps the silence clock', async () => {
+    const stateFile = stateFileIn();
+    const ctx = await silentCtx({ ageDays: 30, deps: { stateFile } });
+    const before = JSON.parse(fs.readFileSync(stateFile, 'utf-8')).features['monitoring.x'].noEvidenceSince;
+    expect(before).toBeTypeOf('number');
+    // The evidence file becomes a directory: the read fails with a reason.
+    SafeFsExecutor.safeRmSync(path.join(ctx.projectDir, 'logs/x.jsonl'), { force: true, operation: 'MaturationLadderService.test' });
+    fs.mkdirSync(path.join(ctx.projectDir, 'logs/x.jsonl'));
+    await ctx.svc.refresh();
+    expect(JSON.parse(fs.readFileSync(stateFile, 'utf-8')).features['monitoring.x'].noEvidenceSince).toBe(before);
   });
 });
