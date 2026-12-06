@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "project-outcomes-independent-review",
+  "sessionId": "6797831f-10f9-452a-b001-7ae9ad1ec6f8",
+  "timestamp": "2026-12-06T06:30:49.487Z",
+  "artifactPath": "upgrades/side-effects/project-outcomes-independent-review.md",
+  "artifactSha256": "5547916c13429727f364a40d6bcf28a747958879a404bbbfbbd4e6ba138cd73d",
+  "coveredFiles": [
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/project-outcomes-substrate-family-audit-2026-12-05.json",
+    "docs/proposals/amendment-verify-the-state-project-outcomes.md",
+    "docs/specs/reports/project-outcomes-substrate-family-audit-2026-12-05.md",
+    "docs/standards-registry-area-audits.json"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "eli16Path": "upgrades/side-effects/project-outcomes-independent-review.md",
+  "sideEffectsPath": "upgrades/side-effects/project-outcomes-independent-review.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
