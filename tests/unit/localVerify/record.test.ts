@@ -102,6 +102,53 @@ describe('validateRecord', () => {
     }
   });
 
+  it('accepts bounded rule-tests evidence on a PR record and refuses malformed or mismatched evidence (peer import path)', () => {
+    const valid = {
+      mode: 'observe' as const, enforced: false as const, outcome: 'red' as const, reason: 'observed-stable-red', elapsedMs: 8_000,
+      listLength: 4, filesRun: ['tests/unit/no-silent-fallbacks.test.ts', 'tests/unit/feature-ladders-coverage.test.ts'],
+      truncated: false, listChanged: false, headSha: H, baseSha: B, repeatedFailedFile: 'tests/unit/no-silent-fallbacks.test.ts',
+    };
+    // A red here never changes the outcome: the full lanes decide green.
+    expect(validateRecord(rec({ ruleTests: valid })).ok).toBe(true);
+    expect(validateRecord(rec({ ruleTests: { ...valid, mode: 'enforce' } })).ok).toBe(true);
+    const { repeatedFailedFile: _r, ...pass } = valid;
+    void _r;
+    expect(validateRecord(rec({ ruleTests: { ...pass, outcome: 'pass', reason: 'first-run-green' } })).ok).toBe(true);
+    expect(validateRecord(rec({ ruleTests: { ...pass, outcome: 'skip', reason: 'list-missing', listLength: 0, filesRun: [] } })).ok).toBe(true);
+    const twelve = Array.from({ length: 12 }, (_, n) => `tests/unit/r${n}.test.ts`);
+    expect(validateRecord(rec({ ruleTests: { ...pass, outcome: 'pass', listLength: 13, filesRun: twelve, truncated: true } })).ok).toBe(true);
+    for (const bad of [
+      { ...valid, baseSha: T },
+      { ...valid, headSha: T },
+      { ...valid, mode: 'off' },
+      { ...valid, enforced: true },
+      { ...valid, outcome: 'green' },
+      { ...valid, elapsedMs: 60_001 },
+      { ...valid, elapsedMs: -1 },
+      { ...valid, repeatedFailedFile: 'tests/unit/other.test.ts' },
+      { ...pass, outcome: 'red' },
+      { ...valid, outcome: 'pass' },
+      { ...valid, filesRun: ['/tmp/abs.test.ts'] },
+      { ...valid, filesRun: ['tests/unit/../x.test.ts'] },
+      { ...valid, filesRun: ['tests/e2e/x.test.ts'] },
+      { ...pass, outcome: 'pass', listLength: 13, filesRun: [...twelve, 'tests/unit/r12.test.ts'] },
+      { ...pass, outcome: 'pass', truncated: true },
+      { ...valid, listLength: 1 },
+      { ...valid, listChanged: 'yes' },
+      { ...valid, extra: 1 },
+      null,
+      'x',
+    ]) {
+      const result = validateRecord({ ...rec(), ruleTests: bad } as unknown);
+      expect(result.ok, JSON.stringify(bad)).toBe(false);
+      if (!result.ok) expect(result.errors).toContain('ruleTests');
+    }
+    // Never on a main record.
+    const main = validateRecord(rec({ kind: 'main', pr: 0, headSha: B, baseSha: B, ruleTests: { ...valid, headSha: B } }));
+    expect(main.ok).toBe(false);
+    if (!main.ok) expect(main.errors).toContain('ruleTests');
+  });
+
   it('accepts only a complete, bounded, sorted PR failed-file set', () => {
     const files = ['tests/integration/b.test.ts', 'tests/unit/a.test.ts'];
     expect(validateRecord(rec({ outcome: 'failure', failedFiles: files })).ok).toBe(true);
@@ -181,6 +228,16 @@ describe('validateRecord — flakyRetried name fields', () => {
   const HASH = 'ab'.repeat(32);
   const entry = (over: Record<string, unknown> = {}) => ({ file: 'tests/unit/a.test.ts', lane: 'unit', firstMessage: 't: boom', ...over });
   const withEntry = (e: Record<string, unknown>) => validateRecord(rec({ flakyRetried: [e as never] }));
+
+  it('caps named recovery across all files in a signed record', () => {
+    const named = (file: string, failedTests: string[]) => entry({
+      file, namedRetry: true, failedTests, failedTestsTotal: failedTests.length,
+      soloPassedByName: failedTests, testSetHash: HASH,
+    });
+    const first = named('tests/unit/first.test.ts', ['a', 'b']);
+    expect(validateRecord(rec({ flakyRetried: [first, named('tests/unit/second.test.ts', ['c'])] as never })).ok).toBe(true);
+    expect(validateRecord(rec({ flakyRetried: [first, named('tests/unit/second.test.ts', ['c', 'd'])] as never })).ok).toBe(false);
+  });
   const ev = (test: string) => ({ test, mainAt: '2026-11-16T10:00:00.000Z', mainLine: 'Error: x', prLine: 'Error: x', mainRunLog: 'a'.repeat(32) + '.log' });
   const clear = (over: Record<string, unknown> = {}) => entry({
     importRelated: true, failedTests: ['s one', 's two'], failedTestsTotal: 2, soloPassedByName: ['s one', 's two'], testSetHash: HASH,

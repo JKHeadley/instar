@@ -1,0 +1,57 @@
+{
+  "version": 3,
+  "slug": "history-scope",
+  "sessionId": "bbc2abf7-bcca-4387-96f8-a1b8b131700a",
+  "timestamp": "2026-12-03T04:08:33.010Z",
+  "artifactPath": "upgrades/side-effects/history-scope.md",
+  "artifactSha256": "242f022f7f7c7485e985795e23fca2c21e8bec1ffa821393eeaef5c8d52dd246",
+  "coveredFiles": [
+    "docs/eli16/history-scope.eli16.md",
+    "docs/reports/history-scope-evidence.json",
+    "docs/reports/history-scope-findings.md",
+    "docs/reports/history-scope-focused.json",
+    "src/core/MessagingToneGate.ts",
+    "src/data/awareness/historical-evidence-scope.md",
+    "tests/e2e/history-scope-advisory-alive.test.ts",
+    "tests/integration/telegram-reply-history-scope.test.ts",
+    "tests/unit/history-scope-advisory.test.ts",
+    "tests/unit/messaging-tone-gate-b21.test.ts",
+    "upgrades/next/history-scope.md",
+    "upgrades/side-effects/history-scope.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small reversible advisory correction inside an existing active authority. No extra model call, new blocking authority, migration or feature switch. Independent runtime and sanitized-content review concur; private evidence is represented by hashes and synthetic paraphrases.",
+  "eli16Path": "docs/eli16/history-scope.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/history-scope.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "build",
+        "outcome": "concur",
+        "verified": false
+      }
+    ]
+  },
+  "classClosure": {
+    "defectClass": "claim-vs-evidence",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "gate",
+      "citation": "src/core/MessagingToneGate.ts#HISTORY_SCOPE_RULE",
+      "howCaught": "The active semantic authority detects unsupported historical denials and lost handoff qualifications. Independently inspected private-case model and HTTP observations change from admission to the historical-scope advisory. The guard is overridable and does not certify truth or arbitrary-file coverage."
+    },
+    "component": "MessagingToneGate"
+  },
+  "causalAutopsy": {
+    "origin": "latent",
+    "notes": "A limited lookup was promoted to a universal historical absence conclusion during a handoff. The observed active authority admitted the claim; a search-engine failure was not established."
+  }
+}

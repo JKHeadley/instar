@@ -148,7 +148,7 @@ function fake(sim: Sim) {
     fs: {
       exists: (p) => files.has(p) || dirs.has(p),
       mkdirp: (p) => { dirs.add(p); },
-      writeFile: (p, d) => { files.set(p, d); },
+      writeFile: (p, d) => { files.set(p, typeof d === 'string' ? d : Buffer.from(d).toString('utf-8')); },
       readFile: (p) => files.get(p) ?? (p.includes('/runs/') && p.endsWith('/package.json') ? PKG : null),
       size: (p) => (files.has(p) ? Buffer.byteLength(files.get(p)!) : null),
       mkdtemp: (prefix) => { const d = `/tmp/${prefix}${dirs.size}`; dirs.add(d); return d; },
@@ -344,7 +344,7 @@ describe('where first parts apply', () => {
       expect(c.key).not.toContain('first');
     }
     expect(off.r.firstPart).toBeUndefined();
-    expect(Object.keys(off.r.record).filter((k) => k !== 'firstPart').sort()).toEqual(['baseRefName', 'baseSha', 'finishedAt', 'harnessChanging', 'headSha', 'lanes', 'machineId', 'mergeTree', 'nodeVersion', 'outcome', 'policyHash', 'pr', 'protectedPath', 'repo', 'skipsAdded', 'startedAt', 'testsRemoved', 'verifierVersion']);
+    expect(Object.keys(off.r.record).filter((k) => k !== 'firstPart').sort()).toEqual(['baseRefName', 'baseSha', 'finishedAt', 'harnessChanging', 'headSha', 'lanes', 'machineId', 'mergeTree', 'nodeVersion', 'outcome', 'policyHash', 'pr', 'protectedPath', 'repo', 'skipsAdded', 'startedAt', 'switchedOff', 'testsRemoved', 'verifierVersion']); // switchedOff: fix-classification §4, written on every installed run
     expect(off.logs.some((l) => String(l.event).startsWith('first-part'))).toBe(false);
   });
 

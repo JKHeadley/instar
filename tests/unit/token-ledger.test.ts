@@ -6,7 +6,7 @@
  * inode rotation, dedupe).
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -151,6 +151,29 @@ describe('TokenLedger.summary / topSessions / byProject', () => {
     expect(top[1].totalTokens).toBe(330);
     expect(top[2].sessionId).toBe('sB');
     expect(top[2].totalTokens).toBe(10);
+  });
+
+  it('topSessions untilMs reaches an older small session that recent big ones push past the limit', () => {
+    const l = makeLedger();
+    try {
+      // An old small job session, then two newer big ones.
+      l.ingestLine(assistantLine({ requestId: 'o1', sessionId: 'old-small', input: 1, output: 2, ts: '2026-11-20T10:00:00.000Z' }));
+      l.ingestLine(assistantLine({ requestId: 'n1', sessionId: 'new-big-1', input: 500, output: 500, ts: '2026-11-28T10:00:00.000Z' }));
+      l.ingestLine(assistantLine({ requestId: 'n2', sessionId: 'new-big-2', input: 400, output: 400, ts: '2026-11-28T11:00:00.000Z' }));
+      const since = Date.parse('2026-11-19T00:00:00.000Z');
+      // Without an upper bound the old session falls past a limit of 2.
+      expect(l.topSessions({ limit: 2, sinceMs: since }).map(r => r.sessionId)).toEqual(['new-big-1', 'new-big-2']);
+      // With one, it is reachable.
+      const until = Date.parse('2026-11-21T00:00:00.000Z');
+      const old = l.topSessions({ limit: 2, sinceMs: since, untilMs: until });
+      expect(old.map(r => r.sessionId)).toEqual(['old-small']);
+      expect(old[0].totalTokens).toBe(3);
+      // The bound is inclusive at the exact event time, and omitting it changes nothing.
+      expect(l.topSessions({ limit: 5, sinceMs: since, untilMs: Date.parse('2026-11-28T10:00:00.000Z') }).map(r => r.sessionId)).toEqual(['new-big-1', 'old-small']);
+      expect(l.topSessions({ limit: 5, sinceMs: since })).toHaveLength(3);
+    } finally {
+      l.close();
+    }
   });
 
   it('byProject aggregates by project_path', () => {
@@ -377,6 +400,78 @@ describe('TokenLedger.scanAll bounded behavior', () => {
     expect(r.inserted).toBe(8);
     expect(yieldCount).toBeGreaterThan(0);
     ledger.close();
+  });
+
+  it.each(['unchanged', 'close', 'replace'])('keeps the heartbeat while the scheduled head read waits (%s)', async scenario => {
+    const closeWhileWaiting = scenario === 'close';
+    const replaceWhileWaiting = scenario === 'replace';
+    const projDir = path.join(projectsDir, '-async-head');
+    fs.mkdirSync(projDir, { recursive: true });
+    const file = path.join(projDir, 'session.jsonl');
+    const first = assistantLine({ requestId: 'stable-a', sessionId: 'session' }) + '\n';
+    fs.writeFileSync(file, first);
+    const ledger = new TokenLedger({ dbPath: ':memory:', claudeProjectsDir: projectsDir, attributionBackfill: 'off' });
+    expect(ledger.scanAll().inserted).toBe(1);
+    if (replaceWhileWaiting) {
+      fs.appendFileSync(file, assistantLine({ requestId: 'old-append', sessionId: 'session' }) + '\n');
+    }
+    let enterHeadRead!: () => void;
+    let releaseHeadRead!: () => void;
+    const entered = new Promise<void>(resolve => { enterHeadRead = resolve; });
+    const release = new Promise<void>(resolve => { releaseHeadRead = resolve; });
+    const originalOpen = fs.promises.open.bind(fs.promises);
+    const asyncOpen = vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+      const handle = await originalOpen(...args);
+      if (args[0] === file) {
+        const originalRead = handle.read.bind(handle);
+        vi.spyOn(handle, 'read').mockImplementationOnce((async (...readArgs) => {
+          enterHeadRead();
+          await release;
+          return originalRead(...readArgs);
+        }) as typeof handle.read);
+      }
+      return handle;
+    });
+    const readSync = vi.spyOn(fs, 'readSync');
+    let settled = false;
+    const scan = ledger.scanAllAsync().finally(() => { settled = true; });
+    try {
+      expect(await Promise.race([entered.then(() => true), scan.then(() => false)])).toBe(true);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(settled).toBe(false);
+      expect(readSync).not.toHaveBeenCalled();
+      const concurrent = ledger.scanAllAsync();
+      expect(ledger.scanAll()).toEqual({ filesScanned: 0, inserted: 0 });
+      if (closeWhileWaiting) ledger.close();
+      if (replaceWhileWaiting) {
+        fs.renameSync(file, file + '.rotated');
+        fs.writeFileSync(file, assistantLine({ requestId: 'new-path', sessionId: 'session' }) + '\n');
+      }
+      releaseHeadRead();
+      const result = { filesScanned: closeWhileWaiting ? 0 : 1, inserted: replaceWhileWaiting ? 1 : 0 };
+      expect(await scan).toEqual(result);
+      expect(await concurrent).toEqual(result);
+      expect(asyncOpen).toHaveBeenCalledTimes(1);
+      if (!replaceWhileWaiting) expect(readSync).not.toHaveBeenCalled();
+    } finally {
+      releaseHeadRead();
+      await scan.catch(() => undefined);
+      readSync.mockRestore();
+      asyncOpen.mockRestore();
+      if (closeWhileWaiting) ledger.close();
+    }
+    if (replaceWhileWaiting) {
+      expect((await ledger.scanAllAsync()).inserted).toBe(1);
+      expect((await ledger.scanAllAsync()).inserted).toBe(0);
+      ledger.close();
+    } else if (!closeWhileWaiting) {
+      const replacement = assistantLine({ requestId: 'stable-b', sessionId: 'session' }) + '\n';
+      expect(Buffer.byteLength(replacement)).toBe(Buffer.byteLength(first));
+      fs.writeFileSync(file, replacement);
+      expect((await ledger.scanAllAsync()).inserted).toBe(1);
+      expect((await ledger.scanAllAsync()).inserted).toBe(0);
+      ledger.close();
+    }
   });
 
   it('scanAllAsync bails cleanly if close() races a yielded scan (no use-after-close)', async () => {

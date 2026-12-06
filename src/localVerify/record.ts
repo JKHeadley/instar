@@ -31,6 +31,61 @@ export interface PreflightEvidence {
 
 export const PREFLIGHT_MAX_SELECTED_FILES = 5;
 
+/**
+ * Rule tests first (spec local-verify-rule-tests-first.md): bounded evidence from the PR-only run
+ * of the merged tree's tests/rule-tests.json before the full lanes. It never authorizes green.
+ */
+export interface RuleTestsEvidence {
+  /** The mode configured on the machine that ran the step. */
+  mode: 'observe' | 'enforce';
+  /** Slice 1: always false (an 'enforce' setting is only observed until the red mark lands). */
+  enforced: false;
+  outcome: 'pass' | 'red' | 'skip' | 'timeout' | 'error';
+  reason: string;
+  elapsedMs: number;
+  /** Usable entries in the merged tree's list. */
+  listLength: number;
+  /** The files run, at most RULE_TESTS_MAX_FILES, in list order. */
+  filesRun: string[];
+  /** The list had more usable files than were run. */
+  truncated: boolean;
+  /** The change edits tests/rule-tests.json. */
+  listChanged: boolean;
+  headSha: string;
+  baseSha: string;
+  /** Present only when two attempts failed assertions in this listed file with zero unhandled errors. */
+  repeatedFailedFile?: string;
+}
+
+export const RULE_TESTS_MAX_FILES = 12;
+const RULE_TESTS_KEYS = ['mode', 'enforced', 'outcome', 'reason', 'elapsedMs', 'listLength', 'filesRun', 'truncated', 'listChanged', 'headSha', 'baseSha', 'repeatedFailedFile'];
+const RULE_TEST_FILE = /^tests\/(unit|integration)\/[A-Za-z0-9_./-]+\.test\.ts$/;
+
+/** Bounded shape check for a record's `ruleTests` field (own runs and peer imports alike). */
+export function isValidRuleTestsEvidence(v: unknown, headSha: unknown, baseSha: unknown): boolean {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const r = v as Record<string, unknown>;
+  const isCount = (n: unknown, max: number) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
+  const files = r.filesRun;
+  const filesOk = Array.isArray(files) && files.length <= RULE_TESTS_MAX_FILES && new Set(files).size === files.length
+    && files.every((f) => typeof f === 'string' && f.length <= 300 && RULE_TEST_FILE.test(f) && !f.includes('..'));
+  if (!filesOk) return false;
+  const run = files as string[];
+  return (r.mode === 'observe' || r.mode === 'enforce')
+    && r.enforced === false
+    && ['pass', 'red', 'skip', 'timeout', 'error'].includes(String(r.outcome))
+    && typeof r.reason === 'string' && r.reason.length > 0 && r.reason.length <= 200
+    && isCount(r.elapsedMs, 60_000)
+    && isCount(r.listLength, 10_000)
+    && typeof r.truncated === 'boolean' && typeof r.listChanged === 'boolean'
+    && (r.truncated === false || (run.length === RULE_TESTS_MAX_FILES && (r.listLength as number) > RULE_TESTS_MAX_FILES))
+    && run.length <= (r.listLength as number)
+    && r.headSha === headSha && r.baseSha === baseSha
+    && (r.repeatedFailedFile === undefined || (typeof r.repeatedFailedFile === 'string' && run.includes(r.repeatedFailedFile)))
+    && (r.outcome === 'red') === (r.repeatedFailedFile !== undefined)
+    && Object.keys(r).every((k) => RULE_TESTS_KEYS.includes(k));
+}
+
 export interface LocalVerifyRecord {
   smallPeerReceipt?: import('./smallPeerWatchdog.js').TrialReceipt;
   repo: string;
@@ -60,6 +115,8 @@ export interface LocalVerifyRecord {
    * concurred and whose coveredFiles include every flagged path. Absent = none found.
    */
   independentReview?: { trace: string; concurred: true };
+  /** fix-classification §4: the switched-off set, main against the merge tree. Absent counts as unmeasurable. */
+  switchedOff?: { status: 'measured' | 'unmeasurable'; added: string[]; left: string[] };
   /**
    * 'main' for a post-merge verify of `main` itself (piece 3a): pr is 0, headSha == baseSha,
    * and the record never enters the PR index or journal (it feeds main health only).
@@ -91,8 +148,16 @@ export interface LocalVerifyRecord {
    * a peer record only when all three match its own dispatch marker.
    */
   attempt?: PeerAttemptRef;
+  /**
+   * docs/specs/local-verify-per-peer-lane-limit.md D1: on a peer record of an attempt sent with a
+   * deadline scale above 1, the scale and the deadlines the run actually used (written by the
+   * orchestrator from its resolved deadlines). Absent = scale 1, the constant deadlines.
+   */
+  effectiveLimits?: { scale: number; deadlines: import('./policy.js').LocalVerifyDeadlines };
   /** Diagnostic or early-red preflight evidence, validated before journal/peer import. */
   preflight?: PreflightEvidence;
+  /** Rule-tests-first evidence (PR verifies only), validated before journal/peer import. */
+  ruleTests?: RuleTestsEvidence;
   firstPart?: FirstPartEvidence;
   /**
    * Present only when a borrowed helper took part in this verify (spec
@@ -186,6 +251,8 @@ export interface FlakyRetry {
   lane: string;
   /** The first run's failure (first failing test + message), bounded. */
   firstMessage: string;
+  /** The verifier reran these named assertions, retaining the original file inventory. */
+  namedRetry?: true;
   /** Shared: full names of the tests that failed in the lane run, at most 20, each whole (a longer name is left out). */
   failedTests?: string[];
   /** Shared: the true number of failed tests, so a shorter list is disclosed. */
@@ -220,6 +287,9 @@ function flakyNameFieldsOk(r: Record<string, unknown>): boolean {
   }
   if (r.testSetHash !== undefined && !(typeof r.testSetHash === 'string' && /^[0-9a-f]{64}$/.test(r.testSetHash))) return false;
   const clearance = r.soloPasses !== undefined || r.soloSeconds !== undefined || r.evidence !== undefined;
+  if (r.namedRetry !== undefined && (r.namedRetry !== true || r.importRelated !== undefined || list.length < 1 || list.length > 3
+    || typeof r.testSetHash !== 'string' || r.failedTestsTotal !== list.length || new Set(list).size !== list.length || !Array.isArray(r.soloPassedByName)
+    || r.soloPassedByName.length !== list.length || !list.every((name, index) => name === (r.soloPassedByName as string[])[index]))) return false;
   if (r.importRelated === undefined) return !clearance;
   if (r.importRelated !== true) return false;
   if (r.soloPasses !== 3) return false;
@@ -268,6 +338,19 @@ function isIso(s: unknown): s is string {
   return typeof s === 'string' && !Number.isNaN(Date.parse(s)) && /^\d{4}-\d{2}-\d{2}T/.test(s);
 }
 
+/** Shape check only (a finite scale in [1, 2] and positive finite deadlines); the coordinator compares values. */
+function isValidEffectiveLimits(v: unknown): boolean {
+  if (!v || typeof v !== 'object') return false;
+  const e = v as { scale?: unknown; deadlines?: unknown };
+  if (typeof e.scale !== 'number' || !Number.isFinite(e.scale) || e.scale < 1 || e.scale > 2) return false;
+  const d = e.deadlines as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object') return false;
+  const pos = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n > 0;
+  if (!['fetchMs', 'npmCiMs', 'buildLintMs', 'totalActiveMs', 'gitStepMs'].every((k) => pos(d[k]))) return false;
+  const lanes = d.lanes as Record<string, unknown> | null;
+  return !!lanes && typeof lanes === 'object' && Object.keys(lanes).length > 0 && Object.keys(lanes).length <= 8 && Object.values(lanes).every(pos);
+}
+
 export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecord } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   if (!r || typeof r !== 'object') return { ok: false, errors: ['not-an-object'] };
@@ -307,7 +390,7 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
       return !!r && typeof r.file === 'string' && r.file.length > 0 && r.file.length <= 300 && typeof r.lane === 'string'
         && typeof r.firstMessage === 'string' && r.firstMessage.length <= 2000 && flakyNameFieldsOk(r);
     });
-    if (!ok) errors.push('flakyRetried');
+    if (!ok || (x.flakyRetried as FlakyRetry[]).reduce((sum, r) => sum + (r.namedRetry ? (r.failedTests?.length ?? 0) : 0), 0) > 3) errors.push('flakyRetried');
   }
   if (x.failedFiles !== undefined) {
     if (!isBoundedFailedFileSet(x.failedFiles) || x.outcome !== 'failure' || x.kind === 'main') errors.push('failedFiles');
@@ -317,12 +400,18 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
     if (!Array.isArray(x.rerunCutOff) || x.rerunCutOff.length < 1 || x.rerunCutOff.length > named.length
       || new Set(x.rerunCutOff).size !== x.rerunCutOff.length || !x.rerunCutOff.every((f) => typeof f === 'string' && named.includes(f))) errors.push('rerunCutOff');
   }
+  if (x.switchedOff !== undefined) {
+    const so = x.switchedOff as Record<string, unknown> | null;
+    const keys = (v: unknown) => Array.isArray(v) && v.every((k) => typeof k === 'string');
+    if (!so || typeof so !== 'object' || (so.status !== 'measured' && so.status !== 'unmeasurable') || !keys(so.added) || !keys(so.left)) errors.push('switchedOff');
+  }
   if (x.independentReview !== undefined) {
     const ir = x.independentReview as Record<string, unknown> | null;
     if (!ir || typeof ir !== 'object' || ir.concurred !== true || !isTracePath(ir.trace)) errors.push('independentReview');
   }
   // A `main` verify a peer ran for the coordinator carries its attempt like any peer record.
   if (x.attempt !== undefined && !isValidAttemptRef(x.attempt)) errors.push('attempt');
+  if (x.effectiveLimits !== undefined && !isValidEffectiveLimits(x.effectiveLimits)) errors.push('effectiveLimits');
   if (x.preflight !== undefined) {
     const p = x.preflight as Record<string, unknown> | null;
     const isCount = (n: unknown, max: number) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= max;
@@ -343,6 +432,7 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
       && Object.keys(p).every((k) => ['mode', 'outcome', 'reason', 'elapsedMs', 'changedFiles', 'selectedFiles', 'selectedCases', 'headSha', 'baseSha', 'repeatedFailedFile'].includes(k));
     if (!valid) errors.push('preflight');
   }
+  if (x.ruleTests !== undefined && (x.kind === 'main' || !isValidRuleTestsEvidence(x.ruleTests, x.headSha, x.baseSha))) errors.push('ruleTests');
   if (x.borrowed !== undefined && (!isValidBorrowedField(x.borrowed) || x.kind === 'main')) errors.push('borrowed');
   return errors.length ? { ok: false, errors } : { ok: true, record: x as unknown as LocalVerifyRecord };
 }
@@ -384,7 +474,9 @@ function wall(startedAt: string, finishedAt: string): string {
 /** Status description: label, wall time, per-lane counts; at most 140 characters. */
 export function statusDescription(r: LocalVerifyRecord): string {
   const lanes = r.lanes.map((l) => `${l.name} ${l.tests}t/${l.failed}f`).join(' ');
-  const full = `${stateLabel(r)} · ${wall(r.startedAt, r.finishedAt)} · ${lanes}`.trim();
+  // CMT-2085 D1: a run held to scaled limits says so (only when it carries them; every other line is unchanged).
+  const held = r.effectiveLimits && r.effectiveLimits.scale > 1 ? ` · held to ${r.effectiveLimits.scale.toFixed(1)}× limits` : '';
+  const full = `${stateLabel(r)} · ${wall(r.startedAt, r.finishedAt)}${held} · ${lanes}`.trim();
   if (full.length <= STATUS_LIMIT) return full;
   return full.slice(0, STATUS_LIMIT - 1) + '…';
 }

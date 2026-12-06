@@ -8,7 +8,7 @@
  * plan/commit actions (Bearer renders, only the PIN commits), the conversational stop/release levers,
  * and the non-owner posture (409 naming the owner).
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,7 +38,7 @@ function deps(fakes: Fakes): Partial<FeedbackExecutorServiceOptions> {
       removeLabel: async () => true, disableAuto: async (_s, pr) => { fakes.disarmed.push(pr); return true; }, safeMerge: async () => ({ exitCode: 1, stdout: '' }),
     },
     runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 1, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
-    deps: { ensure: async () => ({ ok: false, reason: 'not in this test' }), evict: () => 0, sizeBytes: () => 0 },
+    deps: { ensure: async () => ({ ok: false, reason: 'not in this test' }), evict: () => 0, sizeSnapshot: () => ({ bytes: 0, state: 'current' }) },
     sessions: {
       spawnConfined: async () => { throw new Error('no sessions in this test'); }, spawnTrusted: async () => { throw new Error('no sessions in this test'); },
       isAlive: () => false, stop: async () => true, remoteStop: async () => true, frameworkVersion: async () => 'test',
@@ -48,7 +48,7 @@ function deps(fakes: Fakes): Partial<FeedbackExecutorServiceOptions> {
   };
 }
 
-async function makeServer(opts: { root: string; execute?: Record<string, unknown>; sourceRepo?: boolean; meshSelfId?: string; operatedHostMachineId?: string; fakes: Fakes }) {
+async function makeServer(opts: { root: string; execute?: Record<string, unknown>; sourceRepo?: boolean; meshSelfId?: string; operatedHostMachineId?: string; fakes: Fakes; realDeps?: boolean }) {
   const stateDir = path.join(opts.root, '.instar');
   fs.mkdirSync(path.join(stateDir, 'state', 'feedback-factory', 'store'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
@@ -66,16 +66,59 @@ async function makeServer(opts: { root: string; execute?: Record<string, unknown
       execute: { ...(opts.sourceRepo !== false ? { sourceRepoPath: sourceRepo } : {}), ...(opts.execute ?? {}) },
     },
   } as unknown as InstarConfig;
+  const executorDeps = deps(opts.fakes);
+  if (opts.realDeps) delete executorDeps.deps;
   const server = new AgentServer({
     config, state: new StateManager(stateDir), initiativeTracker: new InitiativeTracker(stateDir), intelligence: { evaluate: async () => '{}' },
-    sessionManager: { listRunningSessions: () => [], getSession: () => null, getRunningSessionPanePids: () => [], on: () => undefined } as never,
+    sessionManager: { listRunningSessions: () => [], getCachedRunningSessions: () => ({ count: 0, sessions: [] }), getSession: () => null, getRunningSessionPanePids: () => [], on: () => undefined } as never,
     ...(opts.meshSelfId ? { meshSelfId: opts.meshSelfId } : {}),
     feedbackTriageDeps: { secondOpinion: () => null, quotaUsedPercent: async () => 10, listMergedPrs: async () => [] },
-    feedbackExecuteDeps: deps(opts.fakes) as never,
+    feedbackExecuteDeps: executorDeps as never,
   });
   await server.start();
   return server;
 }
+
+it('serves status and health while one production cache scan is pending', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'feedback-status-cache-'));
+  const cacheRoot = path.join(root, '.worktrees', '.feedback-deps');
+  fs.mkdirSync(cacheRoot, { recursive: true });
+  fs.writeFileSync(path.join(cacheRoot, 'bytes'), '1234567');
+  const fakes: Fakes = { repo: { ownerLogin: 'Owner', ownerType: 'User', allowAutoMerge: true }, viewer: 'owner', disarmed: [] };
+  const server = await makeServer({ root, fakes, realDeps: true });
+  let resumeScan!: () => void;
+  const pause = new Promise<void>(resolve => { resumeScan = resolve; });
+  const opendir = fs.promises.opendir.bind(fs.promises);
+  let opened = 0;
+  const spy = vi.spyOn(fs.promises, 'opendir').mockImplementation(async (directory, options) => {
+    if (directory === cacheRoot) {
+      opened++;
+      await pause;
+    }
+    return opendir(directory, options);
+  });
+  try {
+    const app = server.getApp();
+    const status = () => request(app).get('/feedback-factory/execute/status').set(H).timeout(2000);
+    const reports = await Promise.all([status(), status(), status()]);
+    for (const report of reports) {
+      expect(report.status).toBe(200);
+      expect(report.body).toMatchObject({ depsCacheBytes: 0, depsCacheSizeState: 'pending' });
+    }
+    await vi.waitFor(() => expect(opened).toBe(1));
+    expect((await request(app).get('/health').timeout(2000)).status).toBe(200);
+    resumeScan();
+    await vi.waitFor(async () => {
+      expect((await status()).body).toMatchObject({ depsCacheBytes: 7, depsCacheSizeState: 'current' });
+    });
+    expect(opened).toBe(1);
+  } finally {
+    resumeScan();
+    spy.mockRestore();
+    await server.stop();
+    SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'feedback-status-cache test cleanup' });
+  }
+});
 
 describe('feedback execute routes — owner', () => {
   let root: string;

@@ -19,6 +19,7 @@ import { storageMachineName } from '../../core/storageMachineName.js';
 import { groupTestFilesByConfig } from '../../localVerify/inventory.js';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { InitiativeTracker } from '../../core/InitiativeTracker.js';
 import type { Cluster, FeedbackItem } from '../processor/types.js';
@@ -33,7 +34,7 @@ import { FeedbackExecuteStore, OPEN_PR_STATES, type ExecutionRow, type Execution
 import {
   ATTEMPT_RESTART_HOLD_MS, GITHUB_OUTAGE_NOTICE_MS, CANARY_CLEAR_COOLDOWN_MS, CANARY_PROBE_DETAIL_BUDGET, CANARY_RETRY_LADDER_MS, CANARY_VERSION, CONFINED_COMMAND_TIMEOUT_MS, CONFINED_RELATED_TIMEOUT_MS, commandFailureTail, DAY_MS, HOUR_MS, DEPS_RETRY_LADDER_MS, EVIDENCE_FILE, EXECUTE_TICK_MIN_INTERVAL_MS, EXECUTION_LEASE_MS, HOLD_LABEL, PREVIOUS_REVIEW_FILE,
   MERGE_ARMED_DEADLINE_MS, MERGE_RETRY_DELAY_MS, SANDBOX_RUNTIME_VERSION, VERIFY_QUIET_MS, WORKSPACE_DISK_CAP_BYTES,
-  buildClaudeSandboxSettings, buildSandboxRuntimeSettings, clampProbeDetail, confinedCacheEnv, confinedEnv, effectiveLatchUntil, pathSlug, publishFork, safeSlug, type ConfinementPaths, type ExecuteLiveConfig,
+  buildClaudeSandboxSettings, buildSandboxRuntimeSettings, clampProbeDetail, confinedCacheEnv, confinedEnv, effectiveLatchUntil, pathSlug, publishFork, safeSlug, testModelCacheDir, type ConfinementPaths, type ExecuteLiveConfig,
 } from './executePolicy.js';
 import {
   ChangeSetError, applyChangeSet, buildChangeSet, checkSpecDraft, readBaseFile, secretGate, sourcePaths, testEntries, toolingPathsTouched, type ChangeEntry, type ChangeSet,
@@ -171,6 +172,13 @@ export const REFUSING_REASONS: ReadonlySet<string> = new Set(['disabled', 'no-so
  */
 export const AUTHORITY_WITHDRAWN_REASONS: ReadonlySet<string> = new Set(['disabled', 'no-source-repo', 'auto-merge-disabled', 'approver-unset', 'approver-not-independent']);
 
+// An evidence-read failure blocks execution but cannot justify asking the owner
+// to accept a risk. Unknown reason codes also need an explicit classification.
+const AFFIRMATIVE_APPROVER_REASONS = new Set([
+  'agent-github-login', 'agent-github-account', 'browser-profile-account',
+  'owned-identity', 'tagged-vault-entry',
+]);
+
 export interface ExecutorAvailability {
   available: boolean;
   reason: UnavailableReason | 'ok';
@@ -194,6 +202,9 @@ interface ItemMeta {
 export const UNPARSEABLE_REVIEW_REASKS = 2;
 /** Consecutive failed close attempts before one degradation report (spec §3). */
 export const REVIEW_FAILED_CLOSE_REPORT_AFTER = 3;
+
+/** How long a queue-link remote read that found no GitHub slug is trusted before it is read again. */
+const LINK_SLUG_RETRY_MS = 5 * 60_000;
 
 const PR_BODY_FOOTER = '🤖 Generated with [Claude Code](https://claude.com/claude-code)';
 
@@ -233,12 +244,35 @@ function readTextIfPresent(file: string, maxBytes = 8 * 1024 * 1024): string | n
 /** Why a related-tests run counted as "don't know" rather than a pass or a failure. */
 export type RelatedInconclusive = false | 'timed-out' | 'preexisting';
 
+/**
+ * The executor's `Change class:` line (docs/specs/fix-classification.md §1, §9). One line, no
+ * newlines; the surface falls back to the summary when the brief names no component.
+ */
+/**
+ * Untrusted report text rendered into a PR body (fix-classification §9): one line, with HTML comment
+ * markers broken, so it can neither add a line of its own (a second `Change class:` line) nor
+ * comment out the service's line.
+ */
+export function untrustedInline(value: unknown): string {
+  return String(value ?? '').replace(/\s+/g, ' ').replace(/<!--/g, '<! --').replace(/-->/g, '-- >').trim();
+}
+
+export function changeClassLine(kind: 'fix' | 'spec', initiativeId: string, component: unknown, summary: string): string {
+  if (kind === 'spec') return 'Change class: no-behaviour-change — a design draft under docs/specs only';
+  const id = String(initiativeId).replace(/\s+/g, '-');
+  const surface = untrustedInline(component || summary || 'the reported behaviour').replace(/ — /g, ' - ').slice(0, 120) || 'the reported behaviour'; // bounded-input-reviewed: a short human-readable label in the PR's Change class line, not a prompt or a decision input (the judge decides on the corrects: initiative:<id> part, which is never cut)
+  return `Change class: correction — corrects: initiative:${id} — surface: ${surface}`;
+}
+
 export class FeedbackExecutorService {
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
   private running = false;
   private lastStartedAt = 0;
   private availability: ExecutorAvailability | null = null;
+  /** The origin remote's slug for queue links, read when no availability check has run (see slugForLinks); slug null = not a GitHub remote / unreadable, re-read after LINK_SLUG_RETRY_MS. */
+  private linkSlug: { repo: string; slug: string | null; at: number } | null = null;
+  private linkSlugReading = false;
 
   constructor(private readonly opts: FeedbackExecutorServiceOptions) {
     this.now = opts.clock ?? Date.now;
@@ -714,7 +748,13 @@ export class FeedbackExecutorService {
 
   private confinementPaths(workspace: string, publishClone: string, tmpDir: string, depsDir: string): ConfinementPaths {
     return { workspace, publishClone, tmpDir, depsCache: depsDir, agentHome: this.opts.paths.agentHome, testRunnerHoldersFile: this.opts.paths.testRunnerHoldersFile,
-      ...(this.opts.paths.homeDir ? { homeDir: this.opts.paths.homeDir } : {}) };
+      ...(this.opts.paths.homeDir ? { homeDir: this.opts.paths.homeDir } : {}),
+      testModelCache: this.testModelCache() };
+  }
+
+  /** The pinned test embedding-model cache every confined command may read (never write); see ConfinementPaths.testModelCache. */
+  private testModelCache(): string {
+    return testModelCacheDir(this.opts.paths.homeDir ?? os.homedir());
   }
 
   private depsInUse(): Set<string> {
@@ -1310,7 +1350,7 @@ export class FeedbackExecutorService {
       fs.mkdirSync(runTmp, { recursive: true, mode: 0o700 });
       return this.opts.runner.run({
         command, cwd, settings: buildSandboxRuntimeSettings(this.confinementPaths(cwd, p.publishClone, runTmp, depsDir), reportDir ? { extraWrite: [reportDir] } : {}),
-        env: confinedEnv(process.env, confinedCacheEnv(runTmp)), timeoutMs,
+        env: confinedEnv(process.env, { ...confinedCacheEnv(runTmp), INSTAR_TEST_EMBEDDING_CACHE: this.testModelCache() }), timeoutMs,
       });
     };
     const limit = (r: { timedOut: boolean; outputCapped: boolean }) => (r.timedOut ? 'limit:command-wall-clock' : r.outputCapped ? 'limit:output' : null);
@@ -1434,7 +1474,7 @@ export class FeedbackExecutorService {
   private prText(row: ExecutionRow, kind: 'fix' | 'spec', result: SessionResult, relatedInconclusive: RelatedInconclusive = false): { title: string; body: string; message: string } {
     const triage = this.opts.triageStore.get(row.initiativeId);
     // The triage schema already bounds the summary (400 printable chars); it is PR text, not model input.
-    const summary = String(triage?.summary ?? 'a reported problem').replace(/\s+/g, ' ');
+    const summary = untrustedInline(triage?.summary ?? 'a reported problem');
     const brief = triage?.brief;
     const title = `${kind === 'fix' ? 'fix' : 'docs(spec)'}(feedback): ${summary.slice(0, 60)}`.slice(0, 120);
     const eli16 = kind === 'fix'
@@ -1447,12 +1487,16 @@ export class FeedbackExecutorService {
       '',
       '## UX Impact',
       '',
-      brief ? `- What people saw: ${String(brief.symptom).slice(0, 300)}\n- What should happen: ${String(brief.expected).slice(0, 200)}` : '- See the summary above.',
+      brief ? `- What people saw: ${untrustedInline(brief.symptom).slice(0, 300)}\n- What should happen: ${untrustedInline(brief.expected).slice(0, 200)}` : '- See the summary above.',
+      '',
+      // docs/specs/fix-classification.md §9: rendered here by the service, never by the sandboxed
+      // session, with the honest class. A fix is a correction; a design draft changes no behaviour.
+      changeClassLine(kind, row.initiativeId, brief?.component, summary),
       '',
       '## Details',
       '',
       `- Initiative: \`${row.initiativeId}\` · cluster: \`${row.clusterId}\` · attempt ${row.attempt}`,
-      kind === 'fix' ? `- Failing-then-passing test: \`${result.testFiles.join(', ')}\` — ${result.testName.slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
+      kind === 'fix' ? `- Failing-then-passing test: \`${untrustedInline(result.testFiles.join(', '))}\` — ${untrustedInline(result.testName).slice(0, 200)}` : `- Draft: \`docs/specs/feedback-${safeSlug(row.initiativeId)}.md\``,
       '- Opened by the feedback executor (docs/specs/feedback-triage-and-execution.md §4). It merges only at the head the repository owner approves.',
       '',
       'Session notes (untrusted, written by the sandboxed session):',
@@ -2320,20 +2364,64 @@ export class FeedbackExecutorService {
     return ['claimed', 'running', 'verifying', 'pr-open', 'spec-pr-open', 'merge-armed'].includes(latest.state);
   }
 
-  /** Queue execution state + PR link for an item (feeds the triage queue). */
-  executionStateFor(initiativeId: string): { state: string; prLink: string | null } {
+  /**
+   * The slug queue links use: the last availability check's, else the source repository's origin
+   * remote read directly (the fallback disarm and the stop paths already use), so open fixes keep
+   * their link after a restart or an availability reset instead of waiting for the next tick.
+   * The real port reads the remote with a short synchronous `git remote get-url` (it is async only
+   * in signature), so the first queue read after a reset runs that one git command on the request
+   * path; its answer is stored in the promise callback, so that read itself still has no link and
+   * the dashboard names it "could not check", never nothing waiting. The answer is cached, a
+   * non-GitHub or unreadable remote too, for LINK_SLUG_RETRY_MS, so a queue read never re-runs git
+   * each time.
+   */
+  private slugForLinks(): string | null {
+    const known = this.availability?.slug;
+    if (known) return known;
+    const repo = this.opts.config().sourceRepoPath;
+    if (!repo) return null;
+    const cached = this.linkSlug?.repo === repo ? this.linkSlug : null;
+    if (cached && (cached.slug !== null || this.now() - cached.at < LINK_SLUG_RETRY_MS)) return cached.slug;
+    if (!this.linkSlugReading) {
+      this.linkSlugReading = true;
+      const at = this.now();
+      void this.opts.git.githubRemote(repo).then(
+        (r) => { this.linkSlugReading = false; this.linkSlug = { repo, slug: r?.slug ?? null, at }; },
+        () => { this.linkSlugReading = false; this.linkSlug = { repo, slug: null, at }; /* @silent-fallback-ok: the link stays null (shown as could-not-check); re-read after LINK_SLUG_RETRY_MS */ },
+      );
+    }
+    return cached ? cached.slug : null;
+  }
+
+  /**
+   * Queue execution state + PR link for an item (feeds the triage queue). `reviewFailed`: the
+   * current head failed the independent review, so the PR is not waiting for the owner's approval.
+   */
+  executionStateFor(initiativeId: string): { state: string; prLink: string | null; reviewFailed: boolean } {
     const latest = this.opts.store.latestFor(initiativeId);
-    if (!latest) return { state: 'queued', prLink: null };
-    const slug = this.availability?.slug;
+    if (!latest) return { state: 'queued', prLink: null, reviewFailed: false };
+    const slug = latest.prNumber ? this.slugForLinks() : null;
     const prLink = latest.prNumber && slug ? `https://github.com/${slug}/pull/${latest.prNumber}` : null;
     const map: Record<ExecutionState, string> = {
       claimed: 'running', running: 'running', verifying: 'running', 'pr-open': 'pr-open', 'spec-pr-open': 'spec-pr-open', 'merge-armed': 'pr-open',
       merged: 'merged', failed: 'failed', 'not-reproducible': 'failed', held: 'failed', stopped: 'queued', 'would-start': 'queued',
     };
-    return { state: map[latest.state] ?? 'queued', prLink };
+    // The verdict at the current head only: the `review-failed:*` reason is not cleared by a later
+    // pass, a reviewer-away retry or a code-owned wait, so it cannot say what the head is now.
+    const reviewFailed = latest.reviewVerdict === 'fail' && latest.reviewSha !== null && latest.reviewSha === latest.headSha;
+    return { state: map[latest.state] ?? 'queued', prLink, reviewFailed };
+  }
+
+  private needsApproverAcceptance(cfg: ExecuteLiveConfig, availability = this.availability): boolean {
+    const independence = availability?.independence;
+    return this.opts.enabled() && !cfg.dryRun && cfg.maxStartsPerDay > 0
+      && availability?.reason === 'approver-not-independent' && !!availability.approver
+      && independence?.accepted === false && independence.reasons.length > 0
+      && independence.reasons.every((reason) => AFFIRMATIVE_APPROVER_REASONS.has(reason));
   }
 
   summary(): Record<string, unknown> {
+    const cacheSize = this.opts.deps.sizeSnapshot();
     const rows = this.opts.store.all();
     const byState: Record<string, number> = {};
     for (const r of rows) byState[r.state] = (byState[r.state] ?? 0) + 1;
@@ -2346,6 +2434,7 @@ export class FeedbackExecutorService {
       reason: status.reason,
       availability: this.availability,
       approverAcceptance: this.approverAcceptance(),
+      needsApproverAcceptance: this.needsApproverAcceptance(cfg),
       counts: byState,
       live: this.opts.store.liveCount(),
       openPrs: this.opts.store.openPrCount(),
@@ -2359,7 +2448,8 @@ export class FeedbackExecutorService {
       lastCheckFailure: this.metaJson('exec:check_failed_last'),
       profileUnenforceable: this.metaJson('exec:profile_unenforceable'),
       deps: this.metaJson('exec:deps'),
-      depsCacheBytes: this.opts.deps.sizeBytes(),
+      depsCacheBytes: cacheSize.bytes,
+      depsCacheSizeState: cacheSize.state,
       verifyPending: rows.filter((r) => r.state === 'merged' && r.verifyState !== 'done').length,
       liveProofCannotRun: rows.filter((r) => r.verifyState === 'live-proof-cannot-run').length,
       attempts: rows.slice(-25).map((r) => ({
@@ -2376,7 +2466,7 @@ export class FeedbackExecutorService {
     if (link === null) return [];
     const items: Array<{ line: string; metaKey: string }> = [];
     const avail = this.availability;
-    if (avail?.reason === 'approver-not-independent' && avail.approver) {
+    if (avail?.approver && this.needsApproverAcceptance(this.opts.config(), avail)) {
       items.push({ line: `The feedback executor is waiting: this agent could act as the approver (${avail.approver}) itself (${avail.independence?.reasons.join(', ')}). Accept that once with your PIN, or leave it off: ${link}`,
         metaKey: `action_list:exec:approver:${avail.approver.toLowerCase()}` });
     }

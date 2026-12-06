@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { NotificationSelectivityGate, verifiedReplyEnvelope, verifiedInboundMirrorEnvelope, QuietRecordedError } from '../../src/messaging/NotificationSelectivityGate.js';
 import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
+import { categoryForProducer } from '../../src/messaging/notificationCategories.js';
+import { SESSION_LIMITED_ACCESS_NOTICE } from '../../src/messaging/userNotices.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); vi.unstubAllGlobals(); });
@@ -15,6 +17,22 @@ function setup(dryRun = false) {
   return { root, gate };
 }
 describe('Quiet by Default delivery', () => {
+  it('delivers the limited-session startup notice without settling a user message', async () => {
+    const { root, gate } = setup();
+    const adapter = new TelegramAdapter({ token: '123:test', chatId: '-1001' }, root, { suppressLifelineAutoCreate: true });
+    adapter.selectivity = gate;
+    const wire = vi.fn(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 32 } })));
+    vi.stubGlobal('fetch', wire);
+    gate.observeInbound(42, 'waiting-for-reply');
+    expect(await withNotificationEnvelope({
+      origin: 'automated', category: categoryForProducer('memory-limited-start'), sourceContext: 'memory-limited-start',
+    }, () => adapter.sendToTopic(42, SESSION_LIMITED_ACCESS_NOTICE))).toMatchObject({ messageId: 32 });
+    expect(gate.decide(42, {
+      origin: 'automated', category: 'presence-standby', sourceContext: 'test', inboundMessageId: 'waiting-for-reply',
+    }).decision).toBe('deliver');
+    expect(wire).toHaveBeenCalledTimes(1);
+  });
+
   it('registers real on-disk evidence and keeps promotion and digest opt-in with the operator', async () => {
     const project = fs.mkdtempSync(path.join(os.tmpdir(), 'quiet-ladder-'));
     const gate = new NotificationSelectivityGate(path.join(project, '.instar'), 'test-machine', () => ({ enabled: true, dryRun: false }));
@@ -136,6 +154,33 @@ describe('Quiet by Default delivery', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(gate.store.list({ limit: 200 }).reduce((sum, row) => sum + row.count, 0)).toBe(1000);
     expect(adapter.getTopicHistory(42, 20)).toHaveLength(0);
+  });
+  it('a burst of ledger rows becomes one append, in order, so closing never waits on a per-row write chain', async () => {
+    // A 1000-send burst used to queue 1000 mkdir+append steps that close() had to drain one by one
+    // (6-11 s on a loaded machine, past the 10 s hook budget). Rows queued together now share one write.
+    const { root, gate } = setup();
+    const append = vi.spyOn(fs.promises, 'appendFile');
+    for (let i = 0; i < 1000; i++) (gate as any).ledger({ seq: i });
+    await (gate as any).ledgerWrites;
+    const ledgerCalls = append.mock.calls.filter(([file]) => String(file).endsWith('notification-selectivity.jsonl'));
+    expect(ledgerCalls).toHaveLength(1);
+    const rows = fs.readFileSync(path.join(root, 'logs', 'notification-selectivity.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    expect(rows.filter(row => typeof row.seq === 'number').map(row => row.seq)).toEqual(Array.from({ length: 1000 }, (_, i) => i));
+    // A row arriving after the batch was taken still lands, in a second write.
+    (gate as any).ledger({ seq: 1000 });
+    await (gate as any).ledgerWrites;
+    expect(append.mock.calls.filter(([file]) => String(file).endsWith('notification-selectivity.jsonl'))).toHaveLength(2);
+    expect(fs.readFileSync(path.join(root, 'logs', 'notification-selectivity.jsonl'), 'utf8')).toContain('"seq":1000');
+    append.mockRestore();
+  });
+  it('a ledger row that cannot be serialized marks the ledger unhealthy and never throws', async () => {
+    const { gate } = setup();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(() => (gate as any).ledger({ big: 1n })).not.toThrow();
+    expect((gate as any).metrics.ledgerHealthy).toBe(false);
+    (gate as any).ledger({ seq: 'after' });
+    await (gate as any).ledgerWrites;
+    warn.mockRestore();
   });
   it('does not accept a forged reply envelope', async () => {
     const { gate } = setup();

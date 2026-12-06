@@ -289,8 +289,12 @@ showed they are **not** analogous, and this is corrected:
   discarded the proven invariant; v3 carries it as load-bearing.
 - **Runtime horizon (folds CX2):** `boundK`/`perTargetBoundK` are horizon-independent as a TEST assertion
   (a bounded fixture), but a naive monotonic process-lifetime counter would eventually brick a legitimate
-  long-lived controller. At runtime the count ceilings are therefore SCOPED: the per-target count decays via
-  `perTargetEvict` when a target settles/dies, and the `totalCountCeiling` is a **fixed-bucket SLIDING WINDOW
+  long-lived controller. At runtime the count ceilings are therefore SCOPED: the per-target count is a
+  ceiling of N per `windowMs` measured from the target's first CHARGED hit (amended 2026-12-04, CMT-2541:
+  an actively-hit entry used to accumulate across windows, so a target legitimately re-asked once per
+  back-off crossed any ceiling — exactly the long-lived-controller brick this paragraph forbids), it also
+  decays via `perTargetEvict` when a target settles/dies, and a denied or queued admit is never charged and
+  never refreshes the entry; and the `totalCountCeiling` is a **fixed-bucket SLIDING WINDOW
   (folds SC3-m1):** O(buckets) memory, O(1) amortized per admit (bucketed like the §"Runtime telemetry"
   aggregates), NOT a per-event timestamp deque swept on each admit (which would re-tax the very `admitSync`
   path SC-M1 protects — `age-kill` rides it at ~17.5k/day). **Relief / accept-but-respawn classes MUST use the
@@ -300,7 +304,7 @@ showed they are **not** analogous, and this is corrected:
   Temporary Success at the floor). A convergence-epoch reset is permitted ONLY for a non-relief class AND only
   behind the same per-episode latch + a cooldown exceeding the class's max action latency, so a momentary drop
   can never flap the floor. **Eviction is recency-aware (folds SC-m3):** an actively-hit at-ceiling per-target
-  entry is REFRESHED, never evicted — so a many-distinct-target storm can't use eviction churn as a
+  entry is REFRESHED, never evicted by ttl or map-pressure eviction (only its own window horizon resets it) — so a many-distinct-target storm can't use eviction churn as a
   ceiling-reset escape — and `totalCountCeiling` is tracked INDEPENDENTLY of the evictable per-target map, so
   the total ceiling backstops fan-out regardless of eviction. **Fan-out corner (folds SC3-m2):** if the
   per-target map is at `perTargetEvict.maxEntries` with NO evictable (expired/settled) entry, a NEW distinct

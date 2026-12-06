@@ -648,6 +648,16 @@ removeAdapterCmd
 
 // ── Worktree (parallel-dev isolation) ────────────────────────────
 
+program.command('design:inspect')
+  .description('Read manual design policy signals from two committed Git trees (no merge authority)')
+  .requiredOption('--base <ref>', 'Explicit trusted base commit or ref')
+  .option('--head <ref>', 'Candidate commit or ref', 'HEAD')
+  .option('--repo <path>', 'Git repository to read', '.')
+  .action(async (options) => {
+    const { runDesignPolicyInspection } = await import('./commands/designInspect.js');
+    process.exitCode = await runDesignPolicyInspection(options);
+  });
+
 const worktreeCmd = program
   .command('worktree')
   .description(
@@ -2867,6 +2877,22 @@ program
     process.exit(exitCode);
   });
 
+// ── `instar dev:open-pr` — open a PR from a bound project session with the purpose-review link (S11 §6) ──
+
+program
+  .command('dev:open-pr')
+  .description('Open a pull request from a bound project session: a pre-push worktree reading, push, gh pr create with a Project: line, then the purpose-review pull request link')
+  .requiredOption('--title <title>', 'Pull request title')
+  .option('--body <body>', 'Pull request body')
+  .option('--project <key>', 'The bound project conversation key (default: INSTAR_PROJECT_KEY)')
+  .option('--project-name <name>', 'The project name for the Project: line')
+  .option('--base <branch>', 'Base branch (default main)')
+  .option('--repo <owner/repo>', 'Repository')
+  .action(async (opts: { title: string; body?: string; project?: string; projectName?: string; base?: string; repo?: string }) => {
+    const { runDevOpenPr } = await import('./commands/devOpenPr.js');
+    process.exit(await runDevOpenPr(opts));
+  });
+
 // ── `instar dev:claim-check [paths...]` — pre-build parallel-claim advisory ──
 
 program
@@ -2931,7 +2957,7 @@ program
 
 program
   .command('dev:profile-node [pid]')
-  .description("CPU-profile a running node process (via SIGUSR1 + the inspector) and print its hottest JS functions — sees the JS frames macOS `sample` can't")
+  .description("CPU-profile a running node process (via SIGUSR1 + the inspector) and print its hottest JS functions — sees the JS frames macOS `sample` can't. WARNING: it can CRASH a live agent server (V8's profiler samples with SIGPROF, which crashed a server running onnxruntime; see BootSlowCallbackAttributor), and it leaves a loopback inspector port open until that process restarts, which any local account can attach to. Never run it on a live server; use logs/sync-calls.jsonl or the boot slow-callback log instead.")
   .option('--duration <sec>', 'Sampling duration in seconds (default 5)', (v) => parseInt(v, 10))
   .option('--top <n>', 'Number of hot frames to print (default 15)', (v) => parseInt(v, 10))
   .action(async (pid: string | undefined, opts: { duration?: number; top?: number }) => {

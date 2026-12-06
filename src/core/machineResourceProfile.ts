@@ -31,7 +31,7 @@ export function isWorkWeight(v: unknown): v is WorkWeight {
  * above which a big machine is too busy to take more. Code constants by design
  * (spec Frontloaded Decision 1): the per-machine override is the operator lever.
  */
-export const HEAVY_WORK_FLOOR = { minCores: 12, minMemGiB: 32, maxLoadPerCore: 1.0 } as const;
+export const HEAVY_WORK_FLOOR = { minCores: 12, minMemGiB: 32, maxLoadPerCore: 1.0, minCpuIdlePct: 20 } as const;
 
 /** A machine's own setting (`multiMachine.placement.heavyWork`), advertised in its load report. */
 export type HeavyWorkOverride = 'auto' | 'allow' | 'deny';
@@ -163,7 +163,8 @@ export function heavyHeadroom(m: MachineCapacity, pendingHeavy = 0, nowMs: numbe
 /** One machine's fit for a heavy item, with the reason in plain tokens. */
 export interface MachineFit {
   eligible: boolean;
-  reason: 'fits' | 'machine-too-small' | 'machine-busy' | 'load-unknown';
+  /** `machine-busy-cpu`, `machine-saturated` and `machine-offline` only under `{ busyRule: 'cpu-first' }` (the Local Verify peer seam). */
+  reason: 'fits' | 'machine-too-small' | 'machine-busy' | 'machine-busy-cpu' | 'machine-saturated' | 'machine-offline' | 'load-unknown';
   profile: MachineResourceProfile;
   headroom: HeavyHeadroom;
   loadPerCore: number | null;
@@ -191,11 +192,72 @@ export function peerMemoryReason(m: MachineCapacity): string | null {
   return memoryPressureReason(r) ?? 'memory is short on most recent samples';
 }
 
+/**
+ * Options for `heavyFit`. ONLY the Local Verify peer-fit seam passes any (docs/specs/
+ * local-verify-per-peer-lane-limit.md D2); every other caller passes none and is unchanged.
+ */
+export interface HeavyFitOptions {
+  /** Read busy from the windowed processor-idle reading first; load average only when it is absent. */
+  busyRule?: 'cpu-first';
+  /** The per-core load counted as busy on the load-average fallback (a peer's `busyLoadPerCore`, [1, 8]). */
+  loadThreshold?: number;
+}
+
+/** The D2 reading at the peer seam. Pure. */
+export type PeerBusyReading = 'room' | 'machine-busy-cpu' | 'machine-busy' | 'machine-saturated' | 'load-unknown';
+
+/**
+ * docs/specs/local-verify-per-peer-lane-limit.md D2: a saturated or impaired row refuses first
+ * (`machine-saturated`); with a fresh report's `cpuIdlePctWindow`, busy when idle minus the charge
+ * (pending × 0.5 + extra, per core, as idle points) is below 20; else the load-average rule at
+ * `loadThreshold ?? HEAVY_WORK_FLOOR.maxLoadPerCore`.
+ */
+export function peerBusyReading(m: MachineCapacity, pendingHeavy = 0, nowMs: number = Date.now(), extraLoadPerCore = 0, loadThreshold?: number): PeerBusyReading {
+  if (m.loadVerdict === 'saturated' || m.loadVerdict === 'impaired') return 'machine-saturated';
+  const extra = Number.isFinite(extraLoadPerCore) && extraLoadPerCore > 0 ? extraLoadPerCore : 0;
+  const perCoreCharge = Math.max(0, pendingHeavy) * PENDING_HEAVY_PER_CORE + extra;
+  const r = m.loadReport;
+  const fresh = typeof m.loadReportAgeMs === 'number' && m.loadReportAgeMs <= LOAD_REPORT_MAX_AGE_MS;
+  const win = r && fresh ? r.cpuIdlePctWindow : undefined;
+  if (typeof win === 'number' && Number.isFinite(win) && win >= 0 && win <= 100) {
+    return win - perCoreCharge * 100 < HEAVY_WORK_FLOOR.minCpuIdlePct ? 'machine-busy-cpu' : 'room';
+  }
+  const pc = freshLoadPerCore(m, nowMs);
+  if (pc === null) return 'load-unknown';
+  const threshold = typeof loadThreshold === 'number' && Number.isFinite(loadThreshold) && loadThreshold >= 1 && loadThreshold <= 8
+    ? loadThreshold : HEAVY_WORK_FLOOR.maxLoadPerCore;
+  return pc + perCoreCharge > threshold ? 'machine-busy' : 'room';
+}
+
+/** A machine whose last load report arrived longer ago than this is offline to the peer seam, whatever its row's `online` says. */
+export const PEER_SEAM_BEAT_MAX_AGE_MS = 120_000;
+
+/**
+ * CMT-2085 (Throughput, owner): did the machine itself hand over a load report recently, on this router's clock?
+ * Not `online` alone (a 15-minute window) and not `routerReceivedAt` (a git-synced heartbeat file re-stamps it):
+ * `loadReportReceivedAt` moves only when a pulled answer carried a report. Missing or unreadable is never recent.
+ */
+function heardFromRecently(m: MachineCapacity, nowMs: number): boolean {
+  if (!m.online || !m.loadReportReceivedAt) return false;
+  const at = Date.parse(m.loadReportReceivedAt);
+  return Number.isFinite(at) && nowMs - at <= PEER_SEAM_BEAT_MAX_AGE_MS;
+}
+
 /** Fit for a heavy item: heavy-capable AND fresh headroom. Light/standard work is never filtered by size. */
-export function heavyFit(m: MachineCapacity, pendingHeavy = 0, nowMs: number = Date.now(), extraLoadPerCore = 0): MachineFit {
+export function heavyFit(m: MachineCapacity, pendingHeavy = 0, nowMs: number = Date.now(), extraLoadPerCore = 0, opts: HeavyFitOptions = {}): MachineFit {
   const profile = profileOf(m);
   const headroom = heavyHeadroom(m, pendingHeavy, nowMs, extraLoadPerCore);
   const loadPerCore = freshLoadPerCore(m, nowMs);
+  if (opts.busyRule === 'cpu-first') {
+    // The peer seam: saturated first, then the windowed idle reading; `headroom` reports the same reading.
+    const b = peerBusyReading(m, pendingHeavy, nowMs, extraLoadPerCore, opts.loadThreshold);
+    const h: HeavyHeadroom = b === 'room' ? 'headroom' : b === 'load-unknown' ? 'load-unknown' : 'busy';
+    if (!profile.heavyCapable) return { eligible: false, reason: 'machine-too-small', profile, headroom: h, loadPerCore };
+    if (b === 'room') return { eligible: true, reason: 'fits', profile, headroom: h, loadPerCore };
+    // An unmeasured machine nobody has heard from is offline, not unknown: no opt-in reaches it (an offer would only fail and count against its breaker).
+    const reason = b === 'load-unknown' && !heardFromRecently(m, nowMs) ? 'machine-offline' : b;
+    return { eligible: false, reason, profile, headroom: h, loadPerCore };
+  }
   if (!profile.heavyCapable) return { eligible: false, reason: 'machine-too-small', profile, headroom, loadPerCore };
   if (headroom === 'busy') return { eligible: false, reason: 'machine-busy', profile, headroom, loadPerCore };
   if (headroom === 'load-unknown') return { eligible: false, reason: 'load-unknown', profile, headroom, loadPerCore };

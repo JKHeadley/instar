@@ -24,6 +24,7 @@
  * to heuristics, at zero subprocess cost.
  */
 
+import { NoEligibleLoginError, AccountUsageLimitedError } from './internalCallLogin.js';
 import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import {
   LlmCircuitBreaker,
@@ -39,6 +40,7 @@ import {
   bumpProvenanceStrippedAtBreaker,
   bumpInboundCorrelationIdDiscarded,
 } from './decisionQualityTypes.js';
+import { classifyLlmError } from './llmErrorClass.js';
 
 /**
  * Minimal structural recorder the funnel writes per-call metrics to. Kept as a
@@ -77,6 +79,8 @@ export interface FeatureMetricsRecorder {
     framework?: string;
     /** Correlates a 'fired' verdict to a downstream record (e.g. a commitment id). */
     verdictId?: string;
+    /** CMT-2289: fixed error class on an 'error' row (llmErrorClass.ts). Never message text. */
+    errorClass?: string;
     /** Job-cost attribution (job-cost-reduction §9.1), passed through from options.attribution. */
     jobSlug?: string;
     machineId?: string;
@@ -116,6 +120,14 @@ export interface UsageInvocationRecord {
 let _usageInvocationSink: ((rec: UsageInvocationRecord) => void) | null = null;
 export function setUsageInvocationSink(sink: ((rec: UsageInvocationRecord) => void) | null): void {
   _usageInvocationSink = sink;
+}
+/**
+ * Record one usage-ledger row from outside the funnel (Antigravity round-9 D97: each
+ * call the internal Gemini door SHED is a row with outcome 'error'). Same sink, same
+ * swallow-on-throw contract.
+ */
+export function recordUsageInvocation(rec: UsageInvocationRecord): void {
+  emitUsageInvocation(rec);
 }
 function emitUsageInvocation(rec: UsageInvocationRecord): void {
   const sink = _usageInvocationSink;
@@ -194,6 +206,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
       model?: string;
       framework?: string;
       verdictId?: string;
+      errorClass?: string;
     },
     job?: { jobSlug?: string; machineId?: string; runId?: string },
   ): void {
@@ -210,6 +223,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         tokensCached: extra?.tokensCached,
         model: extra?.model, framework: extra?.framework,
         verdictId: extra?.verdictId,
+        ...(extra?.errorClass ? { errorClass: extra.errorClass } : {}),
         ...(job?.jobSlug ? { jobSlug: job.jobSlug, machineId: job.machineId, runId: job.runId } : {}),
       });
     } catch {
@@ -353,6 +367,19 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const parsed = classifyRateLimit(message);
+      // A fold call that never started (no eligible login) or whose pool account alone is out of
+      // usage says nothing about the provider: no round-trip ran for a refusal, so it is a 'shed'
+      // row, not an error of the feature, and the slot goes back without closing a half-open
+      // breaker or tripping a closed one (spec internal-call-pool-login §2.2).
+      if (err instanceof NoEligibleLoginError || err instanceof AccountUsageLimitedError) {
+        this.recordMetric(feature, err instanceof NoEligibleLoginError ? 'shed' : 'error', Date.now() - startedAt, waited, options?.rateLimitWaitMs, {
+          tokensIn: usage?.inputTokens, tokensOut: usage?.outputTokens, tokensCached: usage?.cachedTokens,
+          model: resolved?.model, framework: resolved?.framework, verdictId: correlationId,
+          errorClass: classifyLlmError(err),
+        }, options?.attribution);
+        this.breaker.release();
+        throw err;
+      }
       // Error rows carry already-burned cost (token-audit-completeness): a
       // provider that parsed usage before failing (timeout-killed codex sweep,
       // post-success extraction failure) invoked onUsage before rejecting, so
@@ -365,6 +392,8 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         model: resolved?.model,
         framework: resolved?.framework,
         verdictId: correlationId,
+        // CMT-2289: WHY it failed, as a fixed label — the message itself is never stored.
+        errorClass: classifyLlmError(err),
       }, options?.attribution);
       emitUsageInvocation({
         feature, framework: resolved?.framework ?? this.inner.frameworkId ?? null, model: resolved?.model ?? null,

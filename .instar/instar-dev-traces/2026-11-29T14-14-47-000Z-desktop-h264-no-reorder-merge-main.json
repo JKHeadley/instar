@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "desktop-h264-no-reorder",
+  "sessionId": "94e63a94-4c45-4144-90e6-4bb7a981f85d",
+  "timestamp": "2026-11-29T14:14:47.000Z",
+  "artifactPath": "upgrades/side-effects/desktop-h264-no-reorder.md",
+  "artifactSha256": "d1f924fbddf5236ff6fa7ff20308f9e219185673411ba46d8933f0b8afb5f0a4",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-28T05-27-18-766Z-desktop-h264-no-reorder.json",
+    ".instar/instar-dev-decisions/2026-11-28T05-28-39-945Z-desktop-h264-no-reorder.json",
+    ".instar/instar-dev-decisions/2026-11-28T05-29-59-100Z-desktop-h264-no-reorder.json",
+    ".instar/instar-dev-traces/2026-11-28T05-26-49-781Z-desktop-h264-no-reorder.json",
+    ".instar/instar-dev-traces/2026-11-28T05-28-09-818Z-desktop-h264-no-reorder.json",
+    ".instar/instar-dev-traces/2026-11-28T05-29-29-639Z-desktop-h264-no-reorder.json",
+    "dashboard/desktop.js",
+    "tests/unit/desktop-video-viewer.test.ts",
+    "docs/specs/desktop-h264-no-reorder.eli16.md",
+    "docs/specs/images/desktop-h264-no-reorder-before.png",
+    "docs/specs/images/desktop-h264-no-reorder-after.png",
+    "upgrades/next/desktop-h264-no-reorder.md",
+    "upgrades/side-effects/desktop-h264-no-reorder.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Whole-PR trace after merging main 895ec08e8 (contains the gemini e2e fix fc17603b2) into PR 4040 as merge commit 527cb488a7; no product code changed in this merge. A fresh independent Claude Opus 5.5 reviewer subagent with no author context read the exact staged merge tree 0da51b2402 and concurred: it differs from main only in this PR's 13 files, each byte-identical to PR head 6bb5ef6a8.",
+  "eli16Path": "docs/specs/desktop-h264-no-reorder.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/desktop-h264-no-reorder.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

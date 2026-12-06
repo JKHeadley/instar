@@ -23,6 +23,10 @@ export interface InboundFacts {
   personId: string | null;
   /** Shared places: a fresh count of human readers. Null or a throw means unknown, so shared. */
   readerCount?: () => Promise<number | null>;
+  /** Telegram supplies a separate authoritative check of the configured owner's membership. */
+  verifiedTelegramOwner?: () => Promise<number | false | null>;
+  /** A live Telegram sender whose verified ID differs from the forum owner's ID. */
+  telegramNonOwnerReader?: boolean;
   /** This channel cannot reply from inside the boundary (iMessage). */
   scopedUnsupported?: boolean;
   /** The live session serving this place, by its tmux name, if any. */
@@ -63,7 +67,70 @@ export const MEMORY_PRIVACY_RETRY_REPLY = "I can't reply yet. Please try again i
 export type SendOwnerPrivately = (text: string) => Promise<boolean>;
 
 export class MemoryInboundTracker {
+  private readonly readerRevisions = new Map<string, number>();
+  private readonly lastReaderCheck = new Map<string, { version: number; at: number }>();
+
   constructor(private readonly deps: MemoryInboundDeps) {}
+
+  private beginReaderCheck(placeKey: string): number {
+    const revision = (this.readerRevisions.get(placeKey) ?? 0) + 1;
+    this.readerRevisions.set(placeKey, revision);
+    return revision;
+  }
+
+  private acceptReaderCheck(placeKey: string, version: number): boolean {
+    if (version < (this.lastReaderCheck.get(placeKey)?.version ?? 0)) return false;
+    this.lastReaderCheck.set(placeKey, { version, at: Date.now() });
+    return true;
+  }
+
+  async refreshTelegramReaders(
+    placeInput: SessionPlaceInput,
+    placeKey: string,
+    countReaders: () => Promise<number | null>,
+    verifiedTelegramOwner: () => Promise<number | false | null>,
+  ): Promise<void> {
+    const { privacy } = this.deps;
+    if (!privacy.enabled) return;
+    if (privacy.placeFor(placeInput, null).kind !== 'shared') return;
+    // Upgrade-time confirmation predates live reader proof. It cannot exempt a
+    // Telegram forum from the launch check or stand in for an unavailable result.
+    const droppedLegacyConfirmation = privacy.dropGroupConfirmation(placeKey);
+    const place = privacy.placeFor(placeInput, null);
+    if (place.kind !== 'shared' || (place.soleReaderId && !privacy.isConfiguredPrivateGroup(placeKey))) return;
+    // An inbound check just before this spawn satisfies the startup recheck.
+    if (Date.now() - (this.lastReaderCheck.get(placeKey)?.at ?? 0) < 1_000) return;
+
+    const revision = this.beginReaderCheck(placeKey);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        (async () => {
+          const count = await countReaders();
+          const owner = count === 1 ? await verifiedTelegramOwner() : null;
+          return { count, owner };
+        })(),
+        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 5_000); }),
+      ]);
+      if (!result || result.count === null) return;
+      const owner = typeof result.owner === 'number' ? privacy.telegramOwnerPersonId(result.owner) : null;
+      const ownerAbsent = result.count === 1 && result.owner === false;
+      // An inconclusive newer check cannot discard a conclusive older conflict.
+      if ((result.count === 1 && !owner && !ownerAbsent) || !this.acceptReaderCheck(placeKey, revision)) return;
+      const configuredChanged = privacy.recordPrivateGroupReaderCount(placeKey, ownerAbsent ? 2 : result.count);
+      const baselineChanged = privacy.groupGainedReaders(placeKey, result.count);
+      const proofChanged = privacy.recordSoleReader(placeKey, owner);
+      if (!droppedLegacyConfirmation && (configuredChanged || baselineChanged || proofChanged)) {
+        await this.deps.retireSessions();
+      }
+    } catch (err) {
+      // @silent-fallback-ok — a failed recheck cannot create proof or erase a prior conflict.
+      console.warn('[memory-privacy] Telegram launch reader check failed', err instanceof Error ? err.name : 'unknown error');
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (droppedLegacyConfirmation) await this.deps.retireSessions();
+    }
+  }
 
   /**
    * What the place sees after an 'unavailable' verdict, sending the owner the cause and
@@ -110,21 +177,43 @@ export class MemoryInboundTracker {
 
     let readersChanged = false;
     if (facts.placeKind === 'shared') {
+      const revision = this.beginReaderCheck(facts.placeKey);
+      const differentReader = facts.telegramNonOwnerReader === true;
       let count: number | null = null;
       let countFailed = false;
-      try {
-        count = (await facts.readerCount?.()) ?? null;
-      } catch {
-        // @silent-fallback-ok — earlier proof is left to expire, so one API error ends no
-        // conversation; with no proof the place reads as shared.
-        countFailed = true;
+      if (!differentReader) {
+        try {
+          count = (await facts.readerCount?.()) ?? null;
+        } catch {
+          // @silent-fallback-ok — a failed check cannot renew proof or erase a known conflict.
+          countFailed = true;
+        }
       }
-      readersChanged = privacy.groupGainedReaders(facts.placeKey, count);
-      if (facts.senderKey && !privacy.isOperator(facts.senderKey)) {
+      let owner: string | null = null;
+      let ownerAbsent = false;
+      if (count === 1 && facts.verifiedTelegramOwner && !differentReader) {
+        try {
+          const verified = await facts.verifiedTelegramOwner();
+          ownerAbsent = verified === false;
+          if (typeof verified === 'number') owner = privacy.telegramOwnerPersonId(verified);
+        } catch { /* @silent-fallback-ok — a failed owner check cannot renew the one-reader proof. */ }
+      }
+      const contradicted = differentReader || ownerAbsent;
+      const conclusive = contradicted || (count !== null && (count !== 1 || !facts.verifiedTelegramOwner || owner !== null));
+      const fresh = conclusive && this.acceptReaderCheck(facts.placeKey, revision);
+      if (fresh) {
+        readersChanged = privacy.recordPrivateGroupReaderCount(facts.placeKey, contradicted ? 2 : count);
+        readersChanged = privacy.groupGainedReaders(facts.placeKey, count) || readersChanged;
+      }
+      if (facts.verifiedTelegramOwner || (facts.senderKey && !privacy.isOperator(facts.senderKey))) {
         readersChanged = privacy.dropGroupConfirmation(facts.placeKey) || readersChanged;
       }
-      const sole = count === 1 ? (personId ?? (privacy.isMultiPerson() ? null : 'sole-reader')) : null;
-      if (!countFailed) readersChanged = privacy.recordSoleReader(facts.placeKey, sole) || readersChanged;
+      const sole = contradicted || count !== 1 ? null
+        : facts.verifiedTelegramOwner ? owner : personId ?? (privacy.isMultiPerson() ? null : 'sole-reader');
+      // Preserve the previous non-Telegram null-result behavior.
+      const clearOtherProof = !facts.verifiedTelegramOwner && count === null && !countFailed
+        && this.acceptReaderCheck(facts.placeKey, revision);
+      if (fresh || clearOtherProof) readersChanged = privacy.recordSoleReader(facts.placeKey, sole) || readersChanged;
     }
 
     if (flipped || readersChanged) await this.deps.retireSessions();

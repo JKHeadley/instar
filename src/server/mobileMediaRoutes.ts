@@ -23,12 +23,13 @@ import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { deviceMayUse, devicePersonOf } from './mobilePairingRoutes.js';
 import type { AppConversationService } from '../core/AppConversationService.js';
 import { requestIdAgeOk, requestIdTime } from '../core/MobileChatRequests.js';
-import { CHUNK_BYTES, CONTROL_CHARS, MEDIA_KINDS, isInlineSafe, isSha256Hex, safeFileName, type AppAttachment, type MediaKind } from '../core/appMediaTypes.js';
+import { CHUNK_BYTES, CONTROL_CHARS, MEDIA_KINDS, isSha256Hex, type AppAttachment, type MediaKind } from '../core/appMediaTypes.js';
 import { canonicalConversationKey, isAppConversationKey, parseAppCanonicalKey } from '../core/appConversationText.js';
 import type { UploadRow } from '../core/AppMediaStore.js';
 import { PLATFORM_CONVERSATION_KEY_RE } from '../core/AppConversationStore.js';
 import { slackMediaKeys } from '../core/appPlatformMedia.js';
 import { mediaOffBody } from './mobileMediaOff.js';
+import { setMobileMediaResponseHeaders } from './mobileMediaResponseHeaders.js';
 import { HOLDER_MEDIA_HEADER, type HolderMedia, HOLDER_MEDIA_HOP_SOCKET_MS } from './mobileMediaHolderProxy.js';
 
 export interface MobileMediaRouteDeps {
@@ -112,7 +113,7 @@ export function createMobileMediaRouter(deps: MobileMediaRouteDeps): Router {
     }
     if (prior.kind === 'request-id-reused') { res.status(409).json({ error: 'payload-conflict', detail: 'This request id was already used for something else.' }); return; }
     if (prior.kind === 'in-progress') { res.status(202).json({ state: 'in-progress' }); return; }
-    if (prior.kind === 'outcome-unknown') { res.status(409).json({ error: 'outcome-unknown', detail: 'Start the upload again with a new request id.' }); return; }
+    if (prior.kind === 'outcome-unknown') { res.status(409).json({ error: 'outcome-unknown', detail: 'The upload outcome is uncertain. Keep the original request and review it before trying again.' }); return; }
     if (!requestIdAgeOk(requestId as string, now())) { res.status(400).json({ error: 'request-id-too-old' }); return; }
     // The upload names the conversation its file will be sent into (§4.2, §4.9): a live native app
     // conversation, a Telegram topic this machine knows (`telegram:<topicId>`), or a Slack
@@ -122,16 +123,41 @@ export function createMobileMediaRouter(deps: MobileMediaRouteDeps): Router {
     if (!uploadTargetKnown(conversationRef)) { res.status(404).json({ error: 'unknown-conversation', detail: 'That conversation does not exist or cannot take files yet.' }); return; }
     // People and roles §3.4: an MSP phone uploads only into conversations it may use.
     if (!deviceMayUse(deps.pairing, req, conversationRef, 'upload')) { res.status(404).json({ error: 'unknown-conversation', detail: 'That conversation does not exist or cannot take files yet.' }); return; }
-    const started = media.startUpload({ deviceId, conversationRef, size, sha256, declaredKind: declaredKind as MediaKind, declaredType, filename });
-    if ('status' in started) { res.status(started.status).json({ error: started.error, detail: started.detail }); return; }
-    const body = uploadView(started);
-    try {
-      const r = requests.reserve(deviceId, requestId as string, hash, 0);
-      if (r.kind === 'reserved') requests.finish(deviceId, requestId as string, { status: 200, body });
-    } catch (err) { // @silent-fallback-ok — reported through deps.reportDegradation
-      // E2E-PAIRING: EXEMPT — comment-only annotation; these routes are covered by tests/e2e/mobile-native-media-alive.test.ts
-      // The upload exists; a retry with a new id starts another, and this one expires by itself.
+    // The reservation must survive BEFORE allocation. Otherwise a lost response after a
+    // failed request-store write allocates another upload under the same original request id.
+    let reservation: ReturnType<typeof requests.reserve>;
+    try { reservation = requests.reserve(deviceId, requestId as string, hash, 0); } catch (err) {
       svc!.deps.reportDegradation?.('AppMedia.requestStore', err instanceof Error ? err.message : String(err));
+      res.status(503).json({ error: 'upload-unavailable', detail: 'The upload request could not be recorded, so it was not started. Try again.' });
+      return;
+    }
+    if (reservation.kind !== 'reserved') {
+      if (reservation.kind === 'done') res.status(reservation.status).json(reservation.body);
+      else if (reservation.kind === 'in-progress') res.status(202).json({ state: 'in-progress' });
+      else if (reservation.kind === 'full') res.status(429).json({ error: 'too-many-requests' });
+      else res.status(409).json({ error: reservation.kind === 'request-id-reused' ? 'payload-conflict' : 'outcome-unknown' });
+      return;
+    }
+    let started: ReturnType<typeof media.startUpload>;
+    try { started = media.startUpload({ deviceId, conversationRef, size, sha256, declaredKind: declaredKind as MediaKind, declaredType, filename }); } catch (err) {
+      // Allocation might have reached disk before throwing. The original reservation owns
+      // that uncertainty; never release it or suggest a new request id.
+      requests.markUnknown(deviceId, requestId as string);
+      svc!.deps.reportDegradation?.('AppMedia.startUpload', err instanceof Error ? err.message : String(err));
+      res.status(409).json({ error: 'outcome-unknown', detail: 'The upload may have started. Keep the original request for review.' });
+      return;
+    }
+    if ('status' in started) {
+      requests.release(deviceId, requestId as string); // definite pre-allocation refusal
+      res.status(started.status).json({ error: started.error, detail: started.detail });
+      return;
+    }
+    const body = uploadView(started);
+    if (!requests.finish(deviceId, requestId as string, { status: 200, body })) {
+      requests.markUnknown(deviceId, requestId as string);
+      svc!.deps.reportDegradation?.('AppMedia.requestStore', 'The upload was allocated but its result could not be recorded.');
+      res.status(409).json({ error: 'outcome-unknown', detail: 'The upload started but its result could not be recorded. Keep the original request for review.' });
+      return;
     }
     res.json(body);
   });
@@ -248,7 +274,6 @@ export function createMobileMediaRouter(deps: MobileMediaRouteDeps): Router {
     }
     const attachment: AppAttachment | undefined = svc!.store.getMediaAttachments(refKey, att.messageId)?.[att.idx];
     const mediaType = attachment?.mediaType ?? 'application/octet-stream';
-    const inline = isInlineSafe(mediaType);
     let handle: fs.promises.FileHandle;
     try {
       const st = fs.lstatSync(blob);
@@ -258,13 +283,7 @@ export function createMobileMediaRouter(deps: MobileMediaRouteDeps): Router {
       if (opened.ino !== st.ino || opened.dev !== st.dev) { await handle.close(); notFound(); return; }
     } catch { notFound(); return; } // @silent-fallback-ok — a blob that cannot be opened safely reads as absent
     const size = (await handle.stat()).size;
-    res.setHeader('Content-Type', inline ? mediaType : 'application/octet-stream');
-    if (!inline) res.setHeader('Content-Disposition', `attachment; filename="${safeFileName(attachment?.filename ?? 'file', mediaType)}"`);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.setHeader('Accept-Ranges', hop ? 'none' : 'bytes');
+    setMobileMediaResponseHeaders(res, mediaType, attachment?.filename ?? 'file', !hop);
     if (hop) {
       res.setHeader(HOLDER_MEDIA_HEADER, '1');
       // Runs after the server's own finish handler. A queued pipelined response has taken the socket

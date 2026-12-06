@@ -1,4 +1,7 @@
+import { installedSafeMergePath } from './installedSafeMerge.js';
+import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS*
 //   *Maturation Path — Test Agent → Development Agent → Fleet*
@@ -81,7 +84,7 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { registryMirrorPaths } from './standardsRegistryPath.js';
 import { SafeGitExecutor } from './SafeGitExecutor.js';
-import { ensureInstarBashPreToolUseHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
+import { ensureInstarBashPreToolUseHooks, ensureInstarUserPromptSubmitHooks, ensureInstarWildcardPreToolUseHooks, ensureInstarWritePreToolUseHooks, type SettingsMatcherEntry } from './instarSettingsHooks.js';
 import { resolveAgentHome as resolveAgentHomeForWorktree, ensureWorktreeSpotlightExclusion, ensureClaudeTranscriptSpotlightExclusion, ensureAgentDataSpotlightExclusion } from './InstarWorktreeManager.js';
 import { classifyTccProtectedPath, describeTccProtectedPath } from './TccProtectedPathGuard.js';
 import { fileURLToPath } from 'node:url';
@@ -205,9 +208,7 @@ import { MachineIdentityManager } from './MachineIdentity.js';
 import { SourceTreeGuardError } from './SourceTreeGuard.js';
 import { PlaywrightProfileRegistry } from './PlaywrightProfileRegistry.js';
 import { ensureInteractiveReady } from './ensureInteractiveReady.js';
-import { installCodexHooks } from './installCodexHooks.js';
-import { armCodexHooks, makeTmuxTrustDriver } from './codexHookArm.js';
-import { detectCodexPath, detectTmuxPath, standaloneAgentsDir } from './Config.js';
+import { detectCodexPath, standaloneAgentsDir } from './Config.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import {
   MigratorStepEngine,
@@ -222,6 +223,7 @@ import {
 import { readRegistryHighWater, setRegistryHighWater } from './registryHighWater.js';
 import { ITERATIVE_CONVERGING_AUDIT_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { SUBSCRIPTION_SIGNIN_SKILL_CONTENT } from '../data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_LINUX_SECTION, NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../data/builtinSkillContent.js';
 import { ensureAgentOwnedMemoryAllHomes } from './AgentOwnedMemory.js';
 import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from './StageBActivationGate.js';
@@ -302,6 +304,10 @@ export function raiseLaunchdProcessCeilings(plistXml: string, floor: number): st
     return `${lead}${floor}${tail}`;
   });
 }
+
+// The compact hook collects identity and recovery context before printing.
+// Its local HTTP reads can spend up to 36 seconds in sequence.
+export const COMPACT_SESSION_START_TIMEOUT_SECONDS = 45;
 
 /**
  * The PostCompact hook's settings entry (context-budget-layered-summaries §9.1).
@@ -739,12 +745,12 @@ export const LOCAL_VERIFY_MAIN_RED_HOLD_CLAUDEMD_LINE = '- Local Verify main-red
 /** docs/specs/local-verify-peer-works-through-restart.md Visibility: the phrase `migrateClaudeMd` rewrites in existing agents. */
 export const LOCAL_VERIFY_PEERS_OLD_EPOCH_PHRASE = '(same attempt id, PR, head, base, verifier version, policy and lease epoch).';
 export const LOCAL_VERIFY_PEERS_NEW_EPOCH_PHRASE = '(same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch).';
-export const LOCAL_VERIFY_PEERS_CLAUDEMD_LINE = '- Local Verify peer verifiers: a second machine can run single PR verifies the serving-lease holder hands it, and the holder imports the record only if it answers exactly that hand-off (same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch). Turn a machine into a peer with `monitoring.localVerify.enabled: true` + `monitoring.localVerify.peer.enabled: true` (a peer needs no source checkout and never merges); list it on the holder in `monitoring.localVerify.peers` (`[{"machineId": "…", "url": "http://…:4042"}]`, at most 2). Before activation, confirm GET /local-verify/peer-status accepts the coordinator API token; paired machines can use different local tokens, so a 401 or 403 means this peer cannot be enabled. `GET /local-verify` → `peers` (configured peers, breaker state, reserved entries); on the peer `GET /local-verify/peer-status`. A peer that fails 3 times in a row is skipped for 30 min (one `local-verify:peer-breaker:<machineId>` item). When the user asks "why did that PR\'s verify run on the other machine?" or "is the second verifier working?" → read `peers` and the audit (`peer-dispatch`, `peer-imported`, `peer-record-rejected`).';
+export const LOCAL_VERIFY_PEERS_CLAUDEMD_LINE = '- Local Verify peer verifiers: up to three remote machines can each run one PR verification at a time, and the holder imports the record only if it answers exactly that hand-off (same attempt id, PR, head, base, verifier version, policy and lease epoch, or, when `monitoring.localVerify.peerWorksThroughRestart.enabled` is on, a later epoch of this machine\'s unbroken holding; that setting is also the off switch). Turn a machine into a peer with `monitoring.localVerify.enabled: true` + `monitoring.localVerify.peer.enabled: true` (a peer needs no source checkout and never merges); list it on the holder in `monitoring.localVerify.peers` (`[{"machineId": "…", "url": "http://…:4042"}]`, at most 3). Before activation, confirm GET /local-verify/peer-status accepts the coordinator API token; paired machines can use different local tokens, so a 401 or 403 means this peer cannot be enabled. `GET /local-verify` → `peers` (configured peers, breaker state, reserved entries); on the peer `GET /local-verify/peer-status`. A peer that fails 3 times in a row is skipped for 30 min (one `local-verify:peer-breaker:<machineId>` item). When the user asks "why did that PR\'s verify run on the other machine?" or "is the peer verifier working?" → read `peers` and the audit (`peer-dispatch`, `peer-imported`, `peer-record-rejected`).';
 /**
  * Local Verify merge-throughput overflow — the awareness line appended to an existing CLAUDE.md's
  * Local Verify section (`migrateClaudeMd`, content-sniffed on its own phrase).
  */
-export const LOCAL_VERIFY_THROUGHPUT_OVERFLOW_CLAUDEMD_LINE = '- Local Verify throughput overflow: a PR labelled `merge-throughput` is admitted even when the queue is full (10), up to 5 extra entries, so its priority applies at once; an ordinary PR still answers `queue-full`. When a labelled PR answers `queue-full`, the overflow is full too: wait for an entry to finish and request it again.';
+export const LOCAL_VERIFY_THROUGHPUT_OVERFLOW_CLAUDEMD_LINE = '- Local Verify throughput overflow: a PR labelled `merge-throughput` is admitted even when the queue reaches its configured cap (default 10), up to 5 extra entries, so its priority applies at once; an ordinary PR still answers `queue-full`. When a labelled PR answers `queue-full`, the overflow is full too: wait for an entry to finish and request it again.';
 
 /**
  * Local Verify fail-fast — the awareness line appended to an existing CLAUDE.md's Local Verify
@@ -1231,9 +1237,9 @@ export function EXTERNAL_HOG_CLAUDEMD_SECTION(port: number): string {
 
 A watcher that surfaces any sustained EXTERNAL CPU hog (broad observability) and AUTO-KILLS exactly one narrow class — orphaned Electron editor extension-host wrappers (the 2026-07-03 VS Code MongoDB-extension zombie that pinned ~2.2 cores for ~24h). Intelligence decides kill/leave/alert WITHIN a mechanical veto-only safety floor; a kill fires iff \`floor_pass && classifier==='kill'\` — the model can only ever SPARE, never widen the target set. Ships **dev-gated dark on the fleet, watch-only dryRun on a dev agent** (\`monitoring.externalHogSentinel.enabled\` OMITTED → resolveDevAgentGate; \`dryRun:true\` is the kill-safety canary). Nothing is killed until a deliberate **PIN-gated arm** — and even then only that one class.
 - **Status** (Registry First — read it, never guess): \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/external-hog\` → \`{ status: { effectiveState, samplerDead, recentOutcomes, ... }, arm: { armed, armEpoch, armedClasses, ... } }\`. 503 when dark (fleet).
-- **Arm the live kill (PIN-gated — a Bearer token CANNOT arm a real kill; Know Your Principal):** \`curl -X POST http://localhost:${port}/external-hog/arm -H 'Content-Type: application/json' -d '{"pin":"<dashboard PIN>"}'\`. Writes a durable armed marker binding the operator PIN to the CURRENT allowlist-class content-hashes; a matcher change forces a re-arm. NEVER ask the user to paste the PIN into chat — point them at the dashboard.
+- **Arm the live kill (PIN-gated — a Bearer token CANNOT arm a real kill; Know Your Principal):** \`curl -X POST http://localhost:${port}/external-hog/arm -H 'Content-Type: application/json' -d '{"pin":"<dashboard PIN>"}'\`. Writes a durable armed marker binding the operator PIN to the CURRENT allowlist-class content-hashes; a matcher change forces a re-arm. No dashboard screen arms it yet, so never send the user to one; NEVER ask the user to paste the PIN into chat.
 - **Disarm (return to watch-only, Bearer — the safe direction):** \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/external-hog/disarm\`. A disarm can NEVER be silently un-done (epoch monotonicity — returning to live-kill needs a fresh PIN arm).
-- **When to use** (PROACTIVE): user asks "what's pinning my CPU / is anything a runaway?" → \`GET /external-hog\` (\`recentOutcomes\` lists sustained hogs, killed or left-alive). "why did an editor helper get killed?" → it was an armed, orphaned (owner editor dead), sustained editor-exthost zombie the floor + the model both cleared. "why is it only watching?" → it ships watch-only; a real kill needs your PIN arm. On the fleet the routes 503 (dark) — say so honestly.
+- **When to use** (PROACTIVE): user asks "what's pinning my CPU / is anything a runaway?" → \`GET /external-hog\` (\`recentOutcomes\` lists sustained hogs, killed or left-alive). "why did an editor helper get killed?" → it was an armed, orphaned (owner editor dead), sustained editor-exthost zombie the floor + the model both cleared. "why is it only watching?" → it ships watch-only; a real kill needs a PIN arm and no screen offers that arm yet; read \`arm.armed\` from the status call before saying whether it is armed. On the fleet the routes 503 (dark) — say so honestly.
 - **Safety:** kill-SAFETY is carried entirely by the deterministic floor (same-uid non-root, orphaned-owner, launchctl-unmanaged, sustained N-window CPU, code-defined allowlist class, kill-time CPU re-confirm); the model carries EFFECTIVENESS. Spec: \`docs/specs/external-hog-zombie-autokill-sentinel.md\`.\n`;
 }
 
@@ -2240,7 +2246,7 @@ When a session is genuinely stuck at the context wall ("Context limit reached ·
  * inserts AND as the in-place replacement for the stale pre-flip paragraph
  * ("The attention queue spawns ONE Telegram forum topic per item…").
  */
-const SINGLE_ATTENTION_TOPIC_LEAD = `Attention items route into the single durable "🔔 Attention" hub topic by default (single-alerts-topic routing, 2026-07-09): EVERY priority — HIGH/URGENT included — lands as one message THERE, and alerts never spawn their own Telegram topic. The legacy per-item mode is opt-in via \`messaging[].config.attentionRouting = { "mode": "per-item" }\`; in THAT mode a per-source circuit breaker sits at the topic-creation chokepoint (\`TelegramAdapter.createAttentionItem\`): if a single attention \`sourceContext\` exceeds its topic budget within a rolling window, further NON-critical items from that source are COALESCED into ONE running "notices coalesced" topic and recorded in \`state/attention-suppressed.jsonl\` — never a wall of new topics. No item is ever dropped in either mode; every item is still in the attention store.`;
+const SINGLE_ATTENTION_TOPIC_LEAD = `Attention items route into the single durable "🔔 Attention" hub topic by default (single-alerts-topic routing, 2026-07-09): EVERY priority — HIGH/URGENT included — lands as one message THERE, and alerts never spawn their own Telegram topic. The legacy per-item mode is deprecated (a rollback lever for old installs only, never for new work) and stops working on 2027-03-01; while an install still uses it, a per-source circuit breaker sits at the topic-creation chokepoint (\`TelegramAdapter.createAttentionItem\`): if a single attention \`sourceContext\` exceeds its topic budget within a rolling window, further NON-critical items from that source are COALESCED into ONE running "notices coalesced" topic and recorded in \`state/attention-suppressed.jsonl\` — never a wall of new topics. No item is ever dropped in either mode; every item is still in the attention store.`;
 
 export interface MigrationResult {
   /** What was upgraded */
@@ -2808,6 +2814,28 @@ export function migrateConfigIdleKillVetoBackoffDefault(config: Record<string, u
 }
 
 /**
+ * Line Steward defaults (docs/specs/test-machine-version-self-heal.md, Maturation plan "fleet"):
+ * `monitoring.localVerify.selfHeal` is written once, without `enabled` (the dev-agent gate decides),
+ * and only when the agent has a `monitoring.localVerify` block at all. Never touches `peer`.
+ * Returns true iff the block was written.
+ */
+export function migrateConfigLineStewardDefaults(config: Record<string, unknown>): boolean {
+  const monitoring = config.monitoring as Record<string, unknown> | undefined;
+  if (!monitoring || typeof monitoring !== 'object' || Array.isArray(monitoring)) return false;
+  const lv = monitoring.localVerify as Record<string, unknown> | undefined;
+  if (!lv || typeof lv !== 'object' || Array.isArray(lv)) return false;
+  if (Object.prototype.hasOwnProperty.call(lv, 'selfHeal')) return false;
+  lv.selfHeal = {
+    // enabled OMITTED — resolveDevAgentGate decides (live-on-dev / dark-on-fleet).
+    closeHysteresisMs: 300_000, attemptSpacingMs: 600_000, retryBackoffMs: [3_600_000, 14_400_000, 86_400_000],
+    reminderBackoffMs: [7_200_000, 21_600_000, 86_400_000], maxDailyReminders: 3, flappingEpisodes: 3, flappingWindowMs: 86_400_000,
+    tickMs: 60_000, advertFreshnessBeats: 3, restartHoldMaxMs: 7_200_000, untilHorizonDays: 30, attemptsKept: 20, ringKeep: 50,
+    ringCeiling: 300, ackExpiryMs: 86_400_000, noteMaxChars: 200, attemptBodyMaxBytes: 8192, maxActiveFences: 16, outOfLineAlarmMs: 1_800_000,
+  };
+  return true;
+}
+
+/**
  * Skill-learning sentinel config defaults (docs/specs/skill-learning-sentinel.md
  * §3, frontloaded decision 20). Adds the whole `monitoring.skillLearning` block
  * ONLY when absent — never a partial rewrite of an operator's block. The values
@@ -3247,7 +3275,7 @@ export class PostUpdateMigrator {
    * the parity-renderings backfill and the legacy `.claude/`-specific
    * steps consult this.
    */
-  private getEnabledFrameworks(): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build'> {
+  private getEnabledFrameworks(): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' | AntigravityCliFramework> {
     try {
       const configPath = path.join(this.config.stateDir, 'config.json');
       const config = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
@@ -3275,8 +3303,12 @@ export class PostUpdateMigrator {
           // filter admits — the previous signature still advertised 'pi-cli',
           // three lines below a comment calling that shape "a silent no-op
           // wearing a green type".
-          (f): f is 'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' =>
-            f === 'claude-code' || f === 'codex-cli' || f === 'gemini-cli' || f === 'grok-build',
+          // antigravity-cli is admitted so an Antigravity-only agent is not
+          // treated as ['claude-code'] (which scaffolds `.claude/` artifacts
+          // agy never reads — the gemini scaffold-leak shape).
+          (f): f is 'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' | AntigravityCliFramework =>
+            f === 'claude-code' || f === 'codex-cli' || f === 'gemini-cli' || f === 'grok-build'
+            || f === ANTIGRAVITY_CLI_FRAMEWORK,
         );
         if (filtered.length > 0) return filtered;
       }
@@ -3362,6 +3394,28 @@ export class PostUpdateMigrator {
     return result;
   }
 
+  /**
+   * One Decision Card D-032: `.instar/context/safety.md` is written once by
+   * ContextHierarchy and never overwritten. Its level-1 line told the agent to
+   * ask the user before a blocked command, but no reply lifts that block.
+   * Replace the whole stock line in place (any line ending, or end of file);
+   * a quoted copy is left alone. Runs on its own, so an agent without a
+   * CLAUDE.md (Codex-only) still gets it, and the record is never lost.
+   */
+  private migrateSafetyContext(result: MigrationResult): void {
+    try {
+      const safetyCtx = path.join(this.config.stateDir, 'context', 'safety.md');
+      if (!fs.existsSync(safetyCtx)) return;
+      const staleAsk = /^At Safety Level 1 \(default\): ask user before running\.(?=\r?\n|$)/m;
+      const ctx = fs.readFileSync(safetyCtx, 'utf-8');
+      if (!staleAsk.test(ctx)) return;
+      fs.writeFileSync(safetyCtx, ctx.replace(staleAsk, 'At Safety Level 1 (default): blocked. No reply lifts the block, and the safety level and this guard are not yours to change; use a route that destroys nothing, or tell the user plainly what is blocked and why.'));
+      result.upgraded.push('context/safety.md: level-1 line no longer tells the agent to ask the user for a yes nothing reads');
+    } catch (err) {
+      result.errors.push(`context/safety.md level-1 wording: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   migrate(): MigrationResult {
     const result: MigrationResult = {
       upgraded: [],
@@ -3371,6 +3425,7 @@ export class PostUpdateMigrator {
 
     this.migrateHooks(result);
     this.migrateClaudeMd(result);
+    this.migrateSafetyContext(result);
     this.migrateAgentMdReportDelivery(result);
     this.migrateFrameworkShadowCapabilities(result);
     this.migrateScripts(result);
@@ -3404,6 +3459,7 @@ export class PostUpdateMigrator {
     this.migrateNormalChromeBrowserSkill(result);
     this.migrateAccountActionSafetySkill(result);
     this.migrateNormalChromeWindowsBlankPageNote(result);
+    this.migrateNormalChromeWindowsPickerNote(result);
     this.migrateAgentOwnedMemory(result);
     this.migrateTestAsSelfSkill(result);
     this.migrateInstarDevBuildLocationRegrounding(result);
@@ -3451,6 +3507,7 @@ export class PostUpdateMigrator {
     this.migrateMultiMachinePostureReviewDimension(result);
     this.migrateConformanceGateAutoInvoke(result);
     this.migrateFractalEightyTwentyTriage(result);
+    this.migrateChangeClassProducers(result);
     this.migrateApprovalWhereRequired(result);
     this.migrateJudgmentWithinFloorsReviewQuestions(result);
     this.migrateJudgmentProvenanceGitignore(result);
@@ -3466,6 +3523,8 @@ export class PostUpdateMigrator {
     this.migrateStallGateInstallProvenance(result);
     this.migrateFeatureMaturationGate(result);
     this.migrateSpecExperienceReview(result);
+    this.migrateSpecExperienceReview(result, true);
+    this.migrateSpecConformanceNotChecked(result);
     this.migrateRetireStaleReleaseReadinessEvalFailureAttention(result);
     // LAST: every step above that patches CLAUDE.md has run, so the legacy
     // file is complete before it is split (docs/specs/claude-md-reference-layout.md).
@@ -3475,13 +3534,15 @@ export class PostUpdateMigrator {
   }
 
   /** Deliver the promised experience-fit lens without replacing surrounding skill prose. */
-  private migrateSpecExperienceReview(result: MigrationResult): void {
-    const marker = '<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->';
+  private migrateSpecExperienceReview(result: MigrationResult, relatedWork = false): void {
+    const marker = relatedWork ? '<!-- INSTAR:SPEC_RELATED_WORK -->' : '<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->';
+    const endMarker = marker.replace('INSTAR:', '/INSTAR:');
     let block: string;
     try {
       const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
-      const blocks = bundled.match(/<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->[\s\S]*?<!-- \/INSTAR:SPEC_EXPERIENCE_REVIEW -->/g);
-      if (blocks?.length !== 1 || !blocks[0].includes('templates/reviewer-lessons-aware.md') || !blocks[0].includes('needless repeat asks')) {
+      const blocks = bundled.match(new RegExp(`${marker}[\\s\\S]*?${endMarker}`, 'g'));
+      const requiredText = relatedWork ? 'related-work-review-sha256' : 'needless repeat asks';
+      if (blocks?.length !== 1 || !blocks[0].includes(requiredText)) {
         result.errors.push('spec-converge experience review: bundled lens is missing or incomplete');
         return;
       }
@@ -3538,7 +3599,7 @@ export class PostUpdateMigrator {
     }
     for (const skillRoot of ['.instar', '.claude', '.agents']) {
       const file = path.join(this.config.projectDir, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
-      const label = `spec-converge experience review (${skillRoot})`;
+      const label = `spec-converge ${relatedWork ? 'related work' : 'experience review'} (${skillRoot})`;
       try {
         if (!fs.existsSync(file)) continue; // the fresh-install path ships the bundled lens
         if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
@@ -3552,10 +3613,17 @@ export class PostUpdateMigrator {
           if (skillRoot === '.instar') return;
           continue;
         }
+        const experienceStart = current.split('<!-- INSTAR:SPEC_EXPERIENCE_REVIEW -->').length - 1;
+        const experienceEnd = current.split('<!-- /INSTAR:SPEC_EXPERIENCE_REVIEW -->').length - 1;
+        if (relatedWork && (experienceStart !== experienceEnd || experienceStart > 1)) {
+          result.skipped.push(`${label}: existing experience lens is incomplete — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
         const markers = current.split(marker).length - 1;
         let next = current;
         if (!(markers === 1 && current.includes(block))) {
-          if (markers > 0 || current.includes('<!-- /INSTAR:SPEC_EXPERIENCE_REVIEW -->')) {
+          if (markers > 0 || current.includes(endMarker)) {
             result.skipped.push(`${label}: existing lens differs or is incomplete — left untouched`);
             if (skillRoot === '.instar') return;
             continue;
@@ -3593,6 +3661,141 @@ export class PostUpdateMigrator {
             const oldStamp = yaml.match(SKILL_STAMP_LINE_RE)?.[1];
             if (oldStamp && knownPrior(oldStamp) && oldStamp !== newStamp) {
               SafeFsExecutor.atomicWriteFileSync(sibling, yaml.replace(/^x-instar-stamp:[ \t]*[a-f0-9]{64}[ \t]*$/m, `${SKILL_STAMP_KEY}: ${newStamp}`), { operation: 'PostUpdateMigrator.specExperienceReview.metadata', mode: fs.statSync(sibling).mode & 0o777 });
+              result.upgraded.push(`${label}: Codex metadata stamp`);
+            }
+          }
+        }
+      } catch (err) {
+        result.errors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+        if (skillRoot === '.instar') return;
+      }
+    }
+  }
+
+  /**
+   * Deliver the "a check that did not run is not 0 flags" block to installed
+   * spec-converge copies (conformance-check-reads-whole, 2026-11-27). Same delivery
+   * rules as the experience-review lens: inserted once, before the lessons-aware
+   * anchor, never over a customized, learned or externally linked copy.
+   */
+  private migrateSpecConformanceNotChecked(result: MigrationResult): void {
+    const marker = '<!-- INSTAR:CONFORMANCE_NOT_CHECKED -->';
+    let block: string;
+    try {
+      const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
+      const blocks = bundled.match(/<!-- INSTAR:CONFORMANCE_NOT_CHECKED -->[\s\S]*?<!-- \/INSTAR:CONFORMANCE_NOT_CHECKED -->/g);
+      if (blocks?.length !== 1 || !blocks[0].includes('checked: false') || !blocks[0].includes('never as `ran (0 flags)`')) {
+        result.errors.push('spec-converge not-checked rule: bundled lens is missing or incomplete');
+        return;
+      }
+      block = blocks[0];
+    } catch (err) {
+      // @silent-fallback-ok: migration failure is returned explicitly in result.errors; no fallback lens is installed.
+      result.errors.push(`spec-converge not-checked rule: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const root = fs.realpathSync(this.config.projectDir);
+    const canonical = path.join(root, '.instar', 'skills', 'spec-converge', 'SKILL.md');
+    let canonicalHash: string | null = null;
+    const previousCanonicalHashes = new Set<string>();
+    try {
+      if (fs.existsSync(canonical)) {
+        if (fs.lstatSync(canonical).isSymbolicLink() || !fs.realpathSync(canonical).startsWith(`${root}${path.sep}`)) {
+          result.skipped.push('spec-converge not-checked rule: external canonical target — left untouched');
+          return;
+        }
+        const raw = fs.readFileSync(canonical, 'utf8');
+        canonicalHash = skillBodyHash(raw);
+        if (canonicalHash) previousCanonicalHashes.add(canonicalHash);
+        // Also recognize a retry after canonical was written but a rendering was not.
+        const beforeLens = skillBodyHash(raw.replace(`${block}\n\n`, ''));
+        if (beforeLens) previousCanonicalHashes.add(beforeLens);
+      }
+    } catch (err) {
+      result.errors.push(`spec-converge not-checked rule: canonical read failed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    // Hold this skill's body migration when a rendering has local edits against
+    // the current canonical version. Advancing canonical first would turn that
+    // protected conflict into ordinary stale drift if the rendering later fails.
+    if (canonicalHash) {
+      for (const skillRoot of ['.claude', '.agents']) {
+        const file = path.join(root, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
+        try {
+          if (!fs.existsSync(file)) continue;
+          if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
+            result.skipped.push(`spec-converge not-checked rule: ${skillRoot} external rendering — migration held`);
+            return;
+          }
+          const raw = fs.readFileSync(file, 'utf8');
+          const stamp = raw.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
+          if (stamp === canonicalHash && skillBodyHash(raw) !== canonicalHash) {
+            result.skipped.push(`spec-converge not-checked rule: ${skillRoot} user-edit conflict — body migration held`);
+            return;
+          }
+        } catch (err) {
+          result.errors.push(`spec-converge not-checked rule: rendering preflight failed: ${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+      }
+    }
+    for (const skillRoot of ['.instar', '.claude', '.agents']) {
+      const file = path.join(this.config.projectDir, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
+      const label = `spec-converge not-checked rule (${skillRoot})`;
+      try {
+        if (!fs.existsSync(file)) continue; // the fresh-install path ships the bundled lens
+        if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
+          result.skipped.push(`${label}: symlink or external target — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
+        const current = fs.readFileSync(file, 'utf8');
+        if (!current.includes('# /spec-converge') || !current.includes('**Internal reviewers (Claude subagents):**') || current.includes('instar-learned-origin')) {
+          result.skipped.push(`${label}: custom or learned skill — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
+        const markers = current.split(marker).length - 1;
+        let next = current;
+        if (!(markers === 1 && current.includes(block))) {
+          if (markers > 0 || current.includes('<!-- /INSTAR:CONFORMANCE_NOT_CHECKED -->')) {
+            result.skipped.push(`${label}: existing lens differs or is incomplete — left untouched`);
+            if (skillRoot === '.instar') return;
+            continue;
+          }
+          const anchors = [...current.matchAll(/^\*\*The lessons-aware reviewer is not optional\*\*[^\n]*$/gm)];
+          if (anchors.length !== 1) {
+            result.skipped.push(`${label}: missing or ambiguous anchor — left untouched`);
+            if (skillRoot === '.instar') return;
+            continue;
+          }
+          const at = anchors[0].index!;
+          next = `${current.slice(0, at)}${block}\n\n${current.slice(at)}`; // bounded-input-reviewed: insertion joins both complete halves; no source content is truncated or withheld.
+        }
+        const oldBodyHash = skillBodyHash(current);
+        const stamp = current.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
+        const knownPrior = (hash: string) => previousCanonicalHashes.has(hash) || (!canonicalHash && hash === oldBodyHash);
+        const newStamp = canonicalHash ?? skillBodyHash(next);
+        // Advance provenance to the new canonical version, not to a customized
+        // rendering's own hash: its body difference must remain a user-edit conflict.
+        if (stamp && newStamp && knownPrior(stamp)) next = next.replace(SKILL_STAMP_LINE_RE, `${SKILL_STAMP_KEY}: ${newStamp}`);
+        if (next !== current) {
+          SafeFsExecutor.atomicWriteFileSync(file, next, { operation: 'PostUpdateMigrator.conformanceNotChecked', mode: fs.statSync(file).mode & 0o777 });
+          result.upgraded.push(label);
+        }
+        // Publish canonical provenance only after the canonical write succeeds.
+        if (skillRoot === '.instar') canonicalHash = skillBodyHash(next);
+        if (skillRoot === '.agents' && newStamp) {
+          const sibling = path.join(path.dirname(file), 'agents', 'openai.yaml');
+          if (fs.existsSync(sibling)) {
+            if (fs.lstatSync(sibling).isSymbolicLink() || !fs.realpathSync(sibling).startsWith(`${root}${path.sep}`)) {
+              result.skipped.push(`${label}: external metadata target — left untouched`);
+              continue;
+            }
+            const yaml = fs.readFileSync(sibling, 'utf8');
+            const oldStamp = yaml.match(SKILL_STAMP_LINE_RE)?.[1];
+            if (oldStamp && knownPrior(oldStamp) && oldStamp !== newStamp) {
+              SafeFsExecutor.atomicWriteFileSync(sibling, yaml.replace(/^x-instar-stamp:[ \t]*[a-f0-9]{64}[ \t]*$/m, `${SKILL_STAMP_KEY}: ${newStamp}`), { operation: 'PostUpdateMigrator.conformanceNotChecked.metadata', mode: fs.statSync(sibling).mode & 0o777 });
               result.upgraded.push(`${label}: Codex metadata stamp`);
             }
           }
@@ -3655,6 +3858,21 @@ export class PostUpdateMigrator {
         // Shipped content: an empty prior list would read a changed gate as customized forever.
         alwaysOverwrite: true,
       },
+      ...templateRoots.filter((skillRoot) => skillRoot !== '.claude').flatMap((skillRoot) =>
+        ['scripts/eli16-overview-check.mjs', 'scripts/feature-maturation-plan-gate.mjs', 'src/core/FeatureMaturationPlanGate.mjs'].map((relative) => ({
+          label: `spec-converge writer dependency ${relative} (${skillRoot})`,
+          bundled: path.join(bundledRoot, relative),
+          target: path.join(root, skillRoot, relative),
+          prior: new Set<string>(),
+          alwaysOverwrite: true,
+        }))),
+      ...[...new Set(['.claude', ...templateRoots])].map((skillRoot) => ({
+        label: `spec-converge related-work preflight (${skillRoot})`,
+        bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'related-work-preflight.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'related-work-preflight.mjs'),
+        prior: new Set<string>(),
+        alwaysOverwrite: true,
+      })),
       {
         // Round-11 (integration): this entry kept a prior-hash gate while every
         // sibling moved to alwaysOverwrite, so on a live agent home the
@@ -3671,6 +3889,13 @@ export class PostUpdateMigrator {
         prior: priorWriterHashes,
         alwaysOverwrite: true,
       },
+      ...templateRoots.filter((skillRoot) => skillRoot !== '.claude').map((skillRoot) => ({
+        label: `spec-converge tag writer (${skillRoot})`,
+        bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'write-convergence-tag.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'write-convergence-tag.mjs'),
+        prior: new Set<string>(),
+        alwaysOverwrite: true,
+      })),
       {
         // Round-11 (integration): BOTH phase-5 scripts statically import
         // `../../../scripts/eli16-overview-check.mjs`, which from the installed
@@ -3697,7 +3922,7 @@ export class PostUpdateMigrator {
         prior: new Set<string>(),
         alwaysOverwrite: true,
       },
-      {
+      ...templateRoots.map((skillRoot) => ({
         // grok-build reviewer-door plumbing (grok-build spec §8/§11): the
         // wrapper must plumb enabledFrameworks into detection on EXISTING
         // agents too — installBuiltinSkills never overwrites, so this sync
@@ -3706,12 +3931,12 @@ export class PostUpdateMigrator {
         // shipped-content entries: a prior-hash gate over a shipped script
         // classifies ordinary drift as customization and stops refreshing
         // forever (the constitution-mirror lesson).
-        label: 'spec-converge cross-model-review enabledFrameworks plumbing',
+        label: `spec-converge cross-model-review enabledFrameworks plumbing${skillRoot === '.claude' ? '' : ` (${skillRoot})`}`,
         bundled: path.join(bundledRoot, 'skills', 'spec-converge', 'scripts', 'cross-model-review.mjs'),
-        target: path.join(root, '.claude', 'skills', 'spec-converge', 'scripts', 'cross-model-review.mjs'),
+        target: path.join(root, skillRoot, 'skills', 'spec-converge', 'scripts', 'cross-model-review.mjs'),
         prior: new Set<string>(),
         alwaysOverwrite: true,
-      },
+      })),
       // spec-converge REVIEWER TEMPLATES (round-10, integration+lessons).
       // `installBuiltinSkills` writes a skill's files only when the skill is
       // MISSING, so an existing agent's templates freeze at whatever version
@@ -3809,6 +4034,13 @@ export class PostUpdateMigrator {
         if (skip) { result.skipped.push(`${file.label}: ${skip}`); continue; }
         const target = path.resolve(file.target);
         if (target !== root && !target.startsWith(`${root}${path.sep}`)) throw new Error('target escapes project root');
+        let parent = path.dirname(target);
+        while (!fs.existsSync(parent) && parent !== root) parent = path.dirname(parent);
+        const resolvedRoot = fs.realpathSync(root);
+        const resolvedParent = fs.realpathSync(parent);
+        if (resolvedParent !== resolvedRoot && !resolvedParent.startsWith(`${resolvedRoot}${path.sep}`)) {
+          throw new Error('target parent escapes project root');
+        }
         const bundled = fs.readFileSync(file.bundled);
         const bundledHash = digest(bundled);
         if (!fs.existsSync(target)) {
@@ -4337,6 +4569,43 @@ export class PostUpdateMigrator {
   // version only when the installed copy lacks the capability MARKER and still looks
   // stock (fingerprint guard); a customized file is left untouched and reported.
   // Idempotent: the marker check short-circuits on every later run.
+  // docs/specs/fix-classification.md §9 (Migration Parity, "updating existing skill content"):
+  // the instar-dev SKILL's PR step and the side-effects template now carry the `Change class:`
+  // line. installBuiltinSkills() never overwrites an installed file, so this is the only path to
+  // existing agents. Each file keys on its OWN marker, so a copy carrying an older change's
+  // marker still receives this one. Stock copies (fingerprint guard) are re-copied from the
+  // bundle; customized copies are left untouched and reported. Idempotent.
+  private migrateChangeClassProducers(result: MigrationResult): void {
+    const files: Array<{ rel: string[]; marker: string; fingerprint: string; label: string }> = [
+      { rel: ['skills', 'instar-dev', 'SKILL.md'], marker: '## Change class (every PR that ships something)', fingerprint: '# /instar-dev', label: 'instar-dev SKILL (Change class line)' },
+      { rel: ['skills', 'instar-dev', 'templates', 'side-effects-artifact.md'], marker: '**Change class:**', fingerprint: '## 6. External surfaces', label: 'instar-dev side-effects template (Change class field)' },
+      { rel: ['skills', 'spec-converge', 'SKILL.md'], marker: 'docs/specs/fix-classification.md §10', fingerprint: '# /spec-converge', label: 'spec-converge SKILL (change-class reviewer question)' },
+    ];
+    for (const f of files) {
+      try {
+        const installed = path.join(this.config.projectDir, '.claude', ...f.rel);
+        if (!fs.existsSync(installed)) continue; // fresh installs get the bundled copy
+        const current = fs.readFileSync(installed, 'utf8');
+        if (current.includes(f.marker)) continue; // already updated
+        if (!current.includes(f.fingerprint)) {
+          result.skipped.push(`${f.label}: customized — left untouched`);
+          continue;
+        }
+        const bundled = path.join(__dirname, '..', '..', ...f.rel);
+        if (!fs.existsSync(bundled)) continue;
+        const next = fs.readFileSync(bundled, 'utf8');
+        if (!next.includes(f.marker)) {
+          result.errors.push(`${f.label}: bundled file lacks its marker`);
+          continue;
+        }
+        fs.writeFileSync(installed, next);
+        result.upgraded.push(f.label);
+      } catch (err) {
+        result.errors.push(`${f.label}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   private migrateMultiMachinePostureReviewDimension(result: MigrationResult): void {
     const MARKER = 'Multi-machine posture';
     const files: Array<{ rel: string[]; fingerprint: string; label: string }> = [
@@ -7529,6 +7798,27 @@ export class PostUpdateMigrator {
     }
   }
 
+  private migrateNormalChromeWindowsPickerNote(result: MigrationResult): void {
+    const file = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
+    try {
+      if (!fs.existsSync(file)) return;
+      const current = fs.readFileSync(file, 'utf8');
+      if (!current.includes('name: normal-chrome-browser') || current.includes(NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER)) return;
+      const crlf = current.includes('\r\n');
+      const newline = crlf ? '\r\n' : '\n';
+      const note = crlf ? NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE.replace(/\n/g, newline) : NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE;
+      const anchor = `${newline}${newline}**The interactive-desktop bridge (why a WSL agent can reach the desktop at all).**`;
+      const at = current.indexOf(anchor);
+      const next = at >= 0 && at === current.lastIndexOf(anchor)
+        ? current.replace(anchor, () => newline + newline + note + anchor)
+        : current + newline + newline + note + newline;
+      fs.writeFileSync(file, next);
+      result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)');
+    } catch (err) {
+      result.errors.push(`skills/normal-chrome-browser/SKILL.md picker note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   private migrateNormalChromeBrowserSkill(result: MigrationResult): void {
     const skillFile = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
     try {
@@ -8086,7 +8376,7 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     // for anchor-compatible recent revisions so stock-derived customizations survive.
     // Older canonical stock bytes use the exact historical SHA-256 allowlist;
     // every unknown layout is refused rather than overwritten.
-    const upgradeVaultAuthResolve = (): void => {
+    const upgradeStockStopHook = (marker: string, label: string, stockHashes: readonly string[]): void => {
       // Marker bumped `PREPARATION_CARRIER` → `VAULT_AUTH_RESOLVE`: every server
       // call in the bundled hook now resolves the bearer token vault-aware
       // (config string first, else the encrypted vault via secret-get.mjs). On a
@@ -8094,17 +8384,15 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       // placeholder and every hook call 403'd. Exact-stock replacement only;
       // customized hook bytes remain untouched.
       const relPath = '.claude/skills/autonomous/hooks/autonomous-stop-hook.sh';
-      const label = 'skills/autonomous/hooks/autonomous-stop-hook.sh (vault-aware bearer-token resolution)';
       try {
         const deployed = path.join(this.config.projectDir, ...relPath.split('/'));
         if (!fs.existsSync(deployed)) return;
         const current = fs.readFileSync(deployed, 'utf8');
-        if (current.includes('VAULT_AUTH_RESOLVE')) return; // already current — idempotent
+        if (current.includes(marker)) return; // already current — idempotent
         const currentSha256 = crypto.createHash('sha256').update(current).digest('hex');
-        const stock = currentSha256 === AUTONOMOUS_STOP_HOOK_PREPARATION_CARRIER_SHA256
-          || (AUTONOMOUS_STOP_HOOK_STOCK_SHA256 as readonly string[]).includes(currentSha256);
+        const stock = stockHashes.includes(currentSha256);
         if (!stock) {
-          result.skipped.push(`${relPath}: customized or unknown layout — left untouched (no exact stock hash for vault-auth upgrade)`);
+          result.skipped.push(`${relPath}: customized or unknown layout — left untouched (no exact stock hash for ${marker} upgrade)`);
           return;
         }
         const bundled = path.join(__dirname, '..', '..', ...relPath.split('/'));
@@ -8113,8 +8401,8 @@ if [[ "$ACTIVE" != "true" ]]; then`;
           return;
         }
         const next = fs.readFileSync(bundled, 'utf8');
-        if (!next.includes('VAULT_AUTH_RESOLVE')) {
-          result.errors.push(`${relPath} migration: bundled hook lacks VAULT_AUTH_RESOLVE`);
+        if (!next.includes(marker)) {
+          result.errors.push(`${relPath} migration: bundled hook lacks ${marker}`);
           return;
         }
         const tempPath = `${deployed}.vault-auth.${process.pid}.${randomUUID()}.tmp`;
@@ -8140,9 +8428,18 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     // autonomous record no longer masks the bounded continuation authority.
     // Exact-stock replacement only; customized hook bytes remain untouched.
     upgradePreparationCarrier();
-    // Marker bumped `PREPARATION_CARRIER` → `VAULT_AUTH_RESOLVE` (hook): see
-    // upgradeVaultAuthResolve above — vault-aware bearer-token resolution.
-    upgradeVaultAuthResolve();
+    // Marker bumped `PREPARATION_CARRIER` → `VAULT_AUTH_RESOLVE` (hook): vault-aware
+    // bearer-token resolution upgrades proven stock copies.
+    upgradeStockStopHook(
+      'VAULT_AUTH_RESOLVE',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (vault-aware bearer-token resolution)',
+      [AUTONOMOUS_STOP_HOOK_PREPARATION_CARRIER_SHA256, ...AUTONOMOUS_STOP_HOOK_STOCK_SHA256],
+    );
+    upgradeStockStopHook(
+      'AUTONOMOUS_EXPLICIT_DEADLINE',
+      'skills/autonomous/hooks/autonomous-stop-hook.sh (explicit run deadline)',
+      ['a7193fff6de4134653b7eb7658814f5e7cea222ea610a4cccd3b7a9318d9e486'],
+    );
     // setup-autonomous.sh marker bumped through `W32_PREPARING_LIVENESS`: the bundled
     // setup now ALSO auto-delegates to native /goal for CODEX agents (the prior native /goal
     // wiring was gated on `claude --version >= 2.1.139`, which is empty for a codex agent, so
@@ -8769,61 +9066,11 @@ if [[ "$ACTIVE" != "true" ]]; then`;
       result.errors.push(`doorway-scan-guard.js: ${err instanceof Error ? err.message : String(err)}`);
     }
 
-    // Codex enforcement-hook registration (migration parity): existing Codex
-    // agents get the per-project .codex/hooks.json on update. installCodexHooks
-    // otherwise runs only via init's refreshHooksAndSettings — so without this an
-    // existing Codex agent would receive the updated gate SCRIPTS but never the
-    // registration that makes Codex actually fire them. Idempotent; preserves
-    // any user-added Codex hooks. The referenced gate scripts are written above.
+    // Refresh the built-in hook scripts, but leave the project's Codex hook
+    // registration and trust state alone during update. A single group may
+    // contain both Instar and operator registrations.
     if (this.getEnabledFrameworks().includes('codex-cli')) {
-      try {
-        installCodexHooks(this.config.projectDir);
-        result.upgraded.push('.codex/hooks.json (Codex enforcement-hook registration)');
-        // P0 (codex-full-parity): ARM the just-(re)written hooks so Codex actually runs
-        // them — registration alone leaves them untrusted/dark until a human clicks the
-        // trust prompt (which an autonomous agent can't). Atomic with the rewrite (B2):
-        // the hash changed → trust invalidated → re-arm now. Idempotent: armCodexHooks
-        // skips the spawn when the hooks are already trusted (unchanged), so this only
-        // drives Codex when the hook set actually changed. Fail-soft: a failure is logged,
-        // never aborts the migration. Opt-out: config.codex.autoArmHooks === false.
-        let autoArm = true; // default ON; opt-out via config.codex.autoArmHooks === false
-        try {
-          const cfg = JSON.parse(fs.readFileSync(path.join(this.config.stateDir, 'config.json'), 'utf-8')) as { codex?: { autoArmHooks?: boolean } };
-          if (cfg.codex?.autoArmHooks === false) autoArm = false;
-        } catch { /* default ON */ }
-        // Never spawn a real codex TUI under the test runner (armCodexHooks is unit-tested
-        // directly + live-proven; spawning here during vitest would be a slow side-effect).
-        if (process.env.VITEST) autoArm = false;
-        const codexBinary = detectCodexPath();
-        if (autoArm && codexBinary) {
-          try {
-            const outcome = armCodexHooks({
-              projectDir: this.config.projectDir,
-              trustDriver: makeTmuxTrustDriver({
-                tmuxPath: detectTmuxPath() || 'tmux',
-                codexBinary,
-                model: 'gpt-5.2',
-                // The driver reports whether the arm session was created WITH its
-                // self-destruct (or refused) — without a logger that line is dropped
-                // and "is the source fix working?" is unanswerable from the update log.
-                log: (m) => console.warn(m),
-              }),
-            });
-            result.upgraded.push(`.codex hook auto-arm: ${outcome.status}`);
-            if (outcome.status === 'partial') {
-              result.errors.push(`codex hook auto-arm incomplete: untrusted=${outcome.untrusted.join(',')} disabled=${outcome.disabled.join(',')} — guards may not fire until re-armed`);
-            }
-          } catch (armErr) {
-            result.errors.push(`codex hook auto-arm: ${armErr instanceof Error ? armErr.message : String(armErr)}`);
-          }
-        } else if (autoArm && !codexBinary) {
-          // Not an error — expected on hosts/CI without a codex binary. The guards are
-          // registered; they get armed on a host where codex resolves (or on the next update).
-          result.skipped.push('codex hook auto-arm: no codex binary resolved (guards registered, will arm when codex is available)');
-        }
-      } catch (err) {
-        result.errors.push(`codex hooks: ${err instanceof Error ? err.message : String(err)}`);
-      }
+      result.skipped.push('.codex/hooks.json (project registration skipped during update)');
     }
 
     try {
@@ -11163,6 +11410,25 @@ setTimeout(() => process.exit(0), 2000);
       content += EXTERNAL_HOG_CLAUDEMD_SECTION(port);
       patched = true;
       result.upgraded.push('CLAUDE.md: added External-Hog Zombie Auto-Kill Sentinel section');
+    }
+    // One Decision Card D-099: the arm instruction pointed the user at a
+    // dashboard screen that does not exist. Each stale instruction is matched
+    // on its own, but only on the line that carries it (the arm-route line;
+    // the "only watching" line), so an edited neighbouring sentence does not
+    // stop the fix and the passkey section's own pointer (row D-100) is untouched.
+    {
+      const staleHogPointer = /^(.*\/external-hog\/arm.*?)NEVER ask the user to paste the PIN into chat — point them at the dashboard\./m;
+      if (staleHogPointer.test(content)) {
+        content = content.replace(staleHogPointer, (_m, lead: string) => `${lead}No dashboard screen arms it yet, so never send the user to one; NEVER ask the user to paste the PIN into chat.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: external-hog arm instruction no longer points at a dashboard screen that does not exist');
+      }
+      const staleHogWhen = /^(.*why is it only watching\?.*?)a real kill needs your PIN arm\./m;
+      if (staleHogWhen.test(content)) {
+        content = content.replace(staleHogWhen, (_m, lead: string) => `${lead}a real kill needs a PIN arm and no screen offers that arm yet; read \`arm.armed\` from the status call before saying whether it is armed.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: external-hog "only watching" answer no longer asks the user for an arm nothing offers');
+      }
     }
 
     // Owned-Identities Registry (spec: correction-derived-hardening) — Agent
@@ -14048,6 +14314,19 @@ The server runs the full test suite on the exact code a pull request would merge
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify peer-verifier awareness');
     }
+    const updatedPeerCapacity = content.replace(
+      /^(- (?:\*\*Peer verifiers \(a second machine\)\.\*\*|Local Verify peer verifiers:)[^\n]*?monitoring\.localVerify\.peers` \([^\n)]*?at most )2(\)[^\n]*)$/gm,
+      (_line, before: string, after: string) => (before + '3' + after)
+        .replace('Peer verifiers (a second machine)', 'Peer verifiers')
+        .replace(/a second machine can run single PR verifies the serving-lease holder hands it/i,
+          (old: string) => `${old.startsWith('A') ? 'Up' : 'up'} to three remote machines can each run one PR verification at a time`)
+        .replace('is the second verifier working?', 'is the peer verifier working?'),
+    );
+    if (updatedPeerCapacity !== content) {
+      content = updatedPeerCapacity;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: documented the three-peer Local Verify limit');
+    }
     // local-verify-peer-works-through-restart (Visibility): the peer line in existing agents still says a
     // record needs "the same … lease epoch". Rewrite that one phrase; content-sniffed on the setting key.
     if (content.includes(LOCAL_VERIFY_PEERS_OLD_EPOCH_PHRASE) && !content.includes('monitoring.localVerify.peerWorksThroughRestart.enabled')) {
@@ -14056,15 +14335,30 @@ The server runs the full test suite on the exact code a pull request would merge
       result.upgraded.push('CLAUDE.md: Local Verify peer line names the works-through-restart setting');
     }
     if (content.includes('/local-verify') && !content.includes('monitoring.localVerify.smallPeerTrial')) {
-      content += '\n- Local Verify can give one normal pull request to a calibrated small Mac with two unit workers and one worker for each remaining suite. The coordinator and peer must share the measured monitoring.localVerify.smallPeerTrial policy. The peer stops when available memory reaches the floor or telemetry expires. Read its signed attempt receipt for elapsed time, peak memory and the reason it stopped.\n';
+      content += '\n- Local Verify can give one normal pull request to a calibrated small Mac with one or two unit workers and one worker for each remaining suite. The coordinator and peer must share the measured monitoring.localVerify.smallPeerTrial policy. The peer stops when available memory reaches the floor or telemetry expires. Read its signed attempt receipt for elapsed time, peak memory and the reason it stopped.\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added small Mac verification trial awareness');
     }
+    if (content.includes('calibrated small Mac with two unit workers and one worker for each remaining suite')) {
+      content = content.replace('calibrated small Mac with two unit workers', 'calibrated small Mac with one or two unit workers');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: small Mac verification awareness names both worker settings');
+    }
+
     // local-verify merge-throughput overflow: a labelled PR is admitted past a full queue.
     if (content.includes('/local-verify') && !content.includes('Local Verify throughput overflow')) {
       content += '\n' + LOCAL_VERIFY_THROUGHPUT_OVERFLOW_CLAUDEMD_LINE + '\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added Local Verify merge-throughput overflow awareness');
+    }
+    const updatedOverflowCapacity = content.replace(
+      /^(- Local Verify throughput overflow:[^\n]*?)when the queue is full \(10\), up to 5 extra entries/gm,
+      '$1when the queue reaches its configured cap (default 10), up to 5 extra entries',
+    );
+    if (updatedOverflowCapacity !== content) {
+      content = updatedOverflowCapacity;
+      patched = true;
+      result.upgraded.push('CLAUDE.md: clarified the default Local Verify admission limit');
     }
     // local-verify fail-fast: a PR verify stops its other lanes once one lane has a real failure.
     if (content.includes('/local-verify') && !content.includes('monitoring.localVerify.failFast')) {
@@ -14623,6 +14917,17 @@ ${SINGLE_ATTENTION_TOPIC_LEAD}
       result.upgraded.push('CLAUDE.md: updated Topic-Flood Guard section for single-alerts-topic default');
     } else {
       result.skipped.push('CLAUDE.md: Topic-Flood Guard section already on single-alerts-topic wording');
+    }
+
+    // Per-item attention routing retirement (STD-SUBCOUNTDOWN-per-item-routing-retirement,
+    // 2026-11-28): the lead paragraph above used to tell agents how to switch the legacy per-item
+    // mode on. Rewrite that one clause in place so an existing agent is never told how to choose a
+    // mode that is deprecated and removed on 2027-03-01. Idempotent: keyed on the old clause.
+    const perItemOptInClause = 'The legacy per-item mode is opt-in via `messaging[].config.attentionRouting = { "mode": "per-item" }`; in THAT mode';
+    if (content.includes(perItemOptInClause)) {
+      content = content.replace(perItemOptInClause, 'The legacy per-item mode is deprecated (a rollback lever for old installs only, never for new work) and stops working on 2027-03-01; while an install still uses it,');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: per-item attention routing marked deprecated with its removal date');
     }
 
     // Bounded Notification Surface (2026-06-05, flood #3) — extends the
@@ -18533,6 +18838,13 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     } catch (err) {
       result.errors.push(`convergence-check.sh: ${err instanceof Error ? err.message : String(err)}`);
     }
+    // fix-classification §2: the shim the instar-dev merge step and the merge-deferral text point at.
+    try {
+      fs.writeFileSync(path.join(instarScriptsDir, 'safe-merge.sh'), this.getSafeMergeShim(), { mode: 0o755 });
+      result.upgraded.push('scripts/safe-merge.sh (runs the installed safe-merge)');
+    } catch (err) {
+      result.errors.push(`safe-merge.sh: ${err instanceof Error ? err.message : String(err)}`);
+    }
 
     // Secret Drop hardened retrieve helper — always overwrite. Security-
     // critical: the raw curl pattern against /secrets/retrieve leaks the
@@ -18799,13 +19111,24 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       hooks.SessionStart = [
         { matcher: 'startup', hooks: [sessionStartHook] },
         { matcher: 'resume', hooks: [sessionStartHook] },
-        { matcher: 'compact', hooks: [sessionStartHook] },
+        { matcher: 'compact', hooks: [{ ...sessionStartHook, timeout: COMPACT_SESSION_START_TIMEOUT_SECONDS }] },
       ];
       patched = true;
       result.upgraded.push('.claude/settings.json: added SessionStart hooks (startup/resume/compact)');
     } else {
       // Migrate existing session-start paths from flat to instar/ subdirectory
       this.migrateSettingsHookPaths(hooks.SessionStart as unknown[], result);
+      const groups = hooks.SessionStart as Array<{ matcher?: string; hooks?: Array<{ command?: string; timeout?: number }> }>;
+      for (const group of groups) {
+        if (group.matcher !== 'compact') continue;
+        for (const hook of group.hooks ?? []) {
+          if (hook.command === sessionStartHook.command && hook.timeout === sessionStartHook.timeout) {
+            hook.timeout = COMPACT_SESSION_START_TIMEOUT_SECONDS;
+            patched = true;
+            result.upgraded.push('.claude/settings.json: extended compaction recovery hook timeout');
+          }
+        }
+      }
     }
     {
       // context-budget-layered-summaries §9.2 rung 1: a `clear` matcher running
@@ -18838,25 +19161,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
     }
 
-    // Add UserPromptSubmit hook for Telegram topic context injection
-    if (!hooks.UserPromptSubmit) {
-      hooks.UserPromptSubmit = [];
-    }
-    const userPromptSubmit = hooks.UserPromptSubmit as Array<{ matcher?: string; hooks?: unknown[] }>;
-    const hasTelegramTopicContext = userPromptSubmit.some(e =>
-      (e.hooks as Array<{ command?: string }> | undefined)?.some(h => h.command?.includes('telegram-topic-context')),
-    );
-    if (!hasTelegramTopicContext) {
-      userPromptSubmit.push({
-        matcher: '',
-        hooks: [{
-          type: 'command',
-          command: 'bash "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/telegram-topic-context.sh"',
-          timeout: 5000,
-        }],
-      });
+    // UserPromptSubmit hooks (telegram-topic-context, model-tier-reconciler): one shared source with
+    // init, so a new agent and an updated agent register the same entries.
+    for (const label of ensureInstarUserPromptSubmitHooks(hooks)) {
       patched = true;
-      result.upgraded.push('.claude/settings.json: added UserPromptSubmit telegram-topic-context hook');
+      result.upgraded.push(`.claude/settings.json: added UserPromptSubmit ${label} hook`);
     }
 
     // Add PreToolUse MCP matcher for external operation gate
@@ -19086,25 +19395,6 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         hooks.PostToolUse = postToolUse;
         patched = true;
         result.upgraded.push('.claude/settings.json: added PostToolUse model-tier-skill-entry hook');
-      }
-    }
-    {
-      const userPromptSubmit = (hooks.UserPromptSubmit || []) as Array<{ matcher?: string; hooks?: Array<{ command?: string; type?: string; timeout?: number }> }>;
-      const hasReconciler = userPromptSubmit.some(e =>
-        e.hooks?.some(h => h.command?.includes('model-tier-reconciler'))
-      );
-      if (!hasReconciler) {
-        userPromptSubmit.push({
-          matcher: '',
-          hooks: [{
-            type: 'command' as never,
-            command: 'node "${CLAUDE_PROJECT_DIR}/.instar/hooks/instar/model-tier-reconciler.js"',
-            timeout: 5000,
-          } as never],
-        });
-        hooks.UserPromptSubmit = userPromptSubmit;
-        patched = true;
-        result.upgraded.push('.claude/settings.json: added UserPromptSubmit model-tier-reconciler hook');
       }
     }
 
@@ -19486,7 +19776,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
     // when missing. `enabled` is deliberately NOT written: omitted follows the dev-agent gate.
     {
       const cos = (config.chiefOfStaff && typeof config.chiefOfStaff === 'object') ? config.chiefOfStaff as Record<string, unknown> : {};
-      const defaults: Record<string, unknown> = { displayName: 'Chief of Staff', tickMinutes: 15, defaultCadenceHours: 24, maxRunHours: 4, operatorLeaseHours: 72, noteCadenceHours: 24, noteTime: '08:00', maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5, immediateMessagesPerDay: 3, judgeDailyCents: 15 };
+      const defaults: Record<string, unknown> = { displayName: 'Chief of Staff', rosterInventoryJournal: false, tickMinutes: 15, defaultCadenceHours: 24, maxRunHours: 4, operatorLeaseHours: 72, noteCadenceHours: 24, noteTime: '08:00', maxRestartsWithoutProgress: 3, breakerRestartsPerWeek: 5, immediateMessagesPerDay: 3, judgeDailyCents: 15 };
       let added = false;
       for (const [k, v] of Object.entries(defaults)) { if (cos[k] === undefined) { cos[k] = v; added = true; } }
       if (added) { config.chiefOfStaff = cos; patched = true; result.upgraded.push('config.json: Chief of Staff defaults added (owner-tunable; enabled follows the dev-agent gate)'); }
@@ -19518,6 +19808,35 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // `multiMachine.stateSync.workBoard` is NOT written here: the runtime forces the store on with the
       // feature (server.ts, as for the Chief of Staff), so no flag in the file turns replication on, and
       // a migration that touched `multiMachine` would not be a no-op on its second run.
+    }
+
+    // Project Momentum (docs/specs/project-momentum-registry-additions.md §4.2, Numeric defaults): the owner-tunable
+    // starting values, each added only when missing. `enabled` is deliberately NOT written: it stays off until a
+    // person turns it on after the replay passes (§10). The budget is the owner's to raise.
+    {
+      const pm = (config.projectMomentum && typeof config.projectMomentum === 'object' && !Array.isArray(config.projectMomentum)) ? config.projectMomentum as Record<string, unknown> : {};
+      const defaults: Record<string, unknown> = {
+        llm: { maxDailyCents: 300, judgeReservePercent: 40, waitJudgmentMaxCents: 3, doneJudgmentMaxCents: 5, spendBlockCents: 10 },
+        waitCheck: { intervalSeconds: 180, backoffCeilingSeconds: 1800, breakerFailures: 10, unknownAfterCouldNotCheck: 3 },
+        commandChecks: { minIntervalSeconds: 1800 },
+        outage: { consecutiveFailures: 3, probeSeconds: 300, selfJudgeMaxHours: 4 },
+        // S12 §7 (docs/specs/project-momentum-s12-states.md, F1): the repeat-wake floor and its weekly caps (clamped in code).
+        repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14,
+        // S11 (docs/specs/project-momentum-s11-purpose-review.md §1, §12): the built-in daily purpose review ships dark
+        // and observe-first; its daily ceiling is 500 cents. Its switch is NOT written, as Momentum's own is not: absent
+        // reads as off (only an explicit true turns it on). `purposeReview.dir` is NEVER written here: only the dispatch
+        // cutover sets it (§7), so S8 never reads S11's observe folder.
+        purposeReview: { builtin: { mode: 'observe' }, llm: { maxDailyCents: 500 } },
+      };
+      let added = false;
+      for (const [k, v] of Object.entries(defaults)) {
+        if (pm[k] === undefined) { pm[k] = v; added = true; continue; }
+        if (v && typeof v === 'object' && pm[k] && typeof pm[k] === 'object' && !Array.isArray(pm[k])) {
+          const cur = pm[k] as Record<string, unknown>;
+          for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) { if (cur[k2] === undefined) { cur[k2] = v2; added = true; } }
+        }
+      }
+      if (added) { config.projectMomentum = pm; patched = true; result.upgraded.push('config.json: Project Momentum starting values added (feature stays off until enabled)'); }
     }
 
     // An already-configured verifier gets the explicit dark diagnosis default;
@@ -19985,6 +20304,10 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       result.upgraded.push('config.json: added monitoring.idleKillVetoBackoff default (cooldownMs:1800000, escalateAfterEpisodes:6; enabled omitted — dev-agent gate decides)');
     } else {
       result.skipped.push('config.json: monitoring.idleKillVetoBackoff already present');
+    }
+    if (migrateConfigLineStewardDefaults(config)) {
+      patched = true;
+      result.upgraded.push('config.json: Line Steward (monitoring.localVerify.selfHeal) defaults added; enabled follows the dev-agent gate');
     }
 
     if (patched) {
@@ -20937,7 +21260,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * Get the content of a named hook template.
    * Used by init.ts to share canonical hook content without duplication.
    */
-  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
+  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
     switch (name) {
       case 'signin-profile-guard': return signinProfileGuardHook();
       case 'telegram-origin-guard': return originToolGuardHook();
@@ -20958,6 +21281,8 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       case 'external-communication-guard': return this.getExternalCommunicationGuardHook();
       case 'scope-coherence-collector': return this.getScopeCoherenceCollectorHook();
       case 'scope-coherence-checkpoint': return this.getScopeCoherenceCheckpointHook();
+      case 'pr-hand-lease-guard': return this.getPrHandLeaseGuardHook();
+      case 'doorway-scan-guard': return this.getDoorwayScanGuardHook();
       case 'claim-intercept': return this.getClaimInterceptHook();
       case 'claim-intercept-response': return this.getClaimInterceptResponseHook();
       case 'telegram-topic-context': return this.getTelegramTopicContextHook();
@@ -20981,6 +21306,25 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
   /** Public accessor for convergence-check script content (used by init.ts) */
   getConvergenceCheckPublic(): string {
     return this.getConvergenceCheck();
+  }
+
+  /**
+   * fix-classification §2: `.instar/scripts/safe-merge.sh` runs the INSTALLED safe-merge, never a
+   * working-tree copy (a PR could change its own judge there). Regenerated on every update, so it
+   * follows the installed package.
+   */
+  getSafeMergeShim(safeMergePath: string = installedSafeMergePath()): string {
+    const q = `'${safeMergePath.replace(/'/g, `'\\''`)}'`;
+    return [
+      '#!/bin/bash',
+      '# Generated by instar (docs/specs/fix-classification.md §2): run the INSTALLED safe-merge,',
+      '# never a working-tree copy a PR could change. Rewritten on every update; do not edit.',
+      `SAFE_MERGE=${q}`,
+      'NODE="$(cd "$(dirname "$0")" && pwd)/../bin/node"; [ -x "$NODE" ] || NODE=node',
+      '[ -f "$SAFE_MERGE" ] || { echo "safe-merge.sh: the installed safe-merge is missing at $SAFE_MERGE; update instar" >&2; exit 2; }',
+      'exec "$NODE" "$SAFE_MERGE" "$@"',
+      '',
+    ].join('\n');
   }
 
   /**
@@ -22061,7 +22405,7 @@ echo "=== END SESSION START ==="
     return `#!/bin/bash
 # Dangerous command guard — safety infrastructure for autonomous agents.
 # Supports safety.level in .instar/config.json:
-#   Level 1 (default): Block and ask user. Level 2: Agent self-verifies.
+#   Level 1 (default): Block; no reply lifts it. Level 2: Agent self-verifies.
 # Input: Claude passes the command as arg \$1; Codex (stdin-only) delivers the
 # hook event as JSON on stdin. Claude uses tool_input.command; Codex's exec_command
 # tool uses tool_input.cmd — accept either (verified live 2026-05-24).
@@ -22157,8 +22501,8 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
     fi
     if [ "$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: $pattern" >&2
-      echo "Authorization required: Ask the user whether to proceed with this operation." >&2
-      echo "Once they confirm, YOU execute the command — never ask the user to run it themselves." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
@@ -22191,8 +22535,8 @@ for sql_spec in \\
     if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
-      echo "Authorization required: Ask the user whether to proceed with this operation." >&2
-      echo "Once they confirm, YOU execute the command — never ask the user to run it themselves." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
@@ -22204,7 +22548,7 @@ for sql_spec in \\
     fi
   fi
 done
-+
+
 # 'gh pr merge' watch-exit-merge gate — closes the PR #539 class.
 # Justin merged #539 on 'gh run watch' exit code (= success), but 'watch'
 # returns 0 on workflow COMPLETION regardless of conclusion; meanwhile the
@@ -22725,8 +23069,6 @@ if [ "\$PC_OK" = "1" ] && [ "\$PC_MODE" = "suppressed" ]; then
   exit 3
 fi
 
-if [ "\$PC_OK" != "1" ]; then
-# Older server: the two calls the hook always made.
 # Codex next-prompt seed (context-budget-layered-summaries §9.6): Codex has no
 # post-compaction seed hook, so on the first prompt after a detected compaction
 # the server returns the topic's verified standing packet, in its disclosure
@@ -22780,6 +23122,8 @@ if [ -n "\$CB_SEED_SHOWN" ]; then
   exit 0
 fi
 
+if [ "\$PC_OK" != "1" ]; then
+# Older server: the two calls the hook always made.
 # Fetch recent messages for this topic
 if [ -n "\$AUTH_TOKEN" ]; then
   RECENT_MSGS=\$(curl -s \\
@@ -23258,11 +23602,11 @@ fi
 CONFIG_FILE="\$INSTAR_DIR/config.json"
 if [ -f "\$CONFIG_FILE" ]; then
   PORT=\$(python3 -c "import json; print(json.load(open('\$CONFIG_FILE')).get('port', 4040))" 2>/dev/null || echo "4040")
-  HEALTH=\$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:\${PORT}/health" 2>/dev/null)
+  HEALTH=\$(curl -s --max-time 2 -o /dev/null -w "%{http_code}" "http://localhost:\${PORT}/health" 2>/dev/null)
   if [ "\$HEALTH" = "200" ]; then
     echo ""
     echo "Instar server: RUNNING on port \${PORT}"
-    CAPS=\$(curl -s "http://localhost:\${PORT}/capabilities" 2>/dev/null)
+    CAPS=\$(curl -s --max-time 2 "http://localhost:\${PORT}/capabilities" 2>/dev/null)
     if echo "\$CAPS" | grep -q '"featureGuide"' 2>/dev/null; then
       echo ""
       echo "--- YOUR CAPABILITIES ---"
@@ -23309,10 +23653,10 @@ if [ -f "$INSTAR_DIR/config.json" ]; then
     if [ -z "\$AUTH_TOKEN" ]; then
       AUTH_TOKEN=\$(python3 -c "import json; v=json.load(open('$INSTAR_DIR/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
     fi
-    HEALTH=\$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:\${PORT}/health" 2>/dev/null)
+    HEALTH=\$(curl -s --max-time 2 -o /dev/null -w "%{http_code}" "http://localhost:\${PORT}/health" 2>/dev/null)
     if [ "\$HEALTH" = "200" ]; then
       WM_QUERY=\$(python3 -c "import urllib.parse; print(urllib.parse.quote('compaction-recovery context-restoration'))" 2>/dev/null)
-      WORKING_MEM=\$(curl -s -H "Authorization: Bearer \${AUTH_TOKEN}" \
+      WORKING_MEM=\$(curl -s --max-time 2 -H "Authorization: Bearer \${AUTH_TOKEN}" \
         "http://localhost:\${PORT}/context/working-memory?prompt=\${WM_QUERY}&limit=6" 2>/dev/null)
       if [ -n "\$WORKING_MEM" ]; then
         WM_CONTEXT=\$(echo "\$WORKING_MEM" | python3 -c "
@@ -23836,7 +24180,7 @@ process.stdin.on('end', () => {
       checklist.push(
         'MERGE-DEFERRAL DETECTED — you are handing the merge decision back to the operator. For a PR YOU authored, that is never the operator\\'s call.',
         '',
-        '  1. If this is your PR and CI is green, MERGE IT YOURSELF NOW — green CI = mergeable. Use "node scripts/safe-merge.mjs <PR#> --squash --admin" in the instar repo, or "gh pr merge <PR#> --squash" (add --admin if branch protection blocks an otherwise-green PR).',
+        '  1. If this is your PR and CI is green, MERGE IT YOURSELF NOW — green CI = mergeable. Use ".instar/scripts/safe-merge.sh <PR#> --squash --admin" for an instar PR (it runs the installed safe-merge, never a working-tree copy, so the change-class and other merge checks apply), or "gh pr merge <PR#> --squash" for another repository (add --admin if branch protection blocks an otherwise-green PR).',
         '  2. "want me to merge?" / "should I merge?" / "ready to merge?" / "the merge call is yours" for your own green PR is redundant ceremony that stalls delivery. The operator directed (2026-06-09) that merging a self-authored PR must NEVER be a blocker handed back to them.',
         '  3. Having TRACKED the PR (a commitment/issue) does NOT make handing its merge to the operator legitimate — that just launders the deferral.',
         '  4. The ONLY things that stop the merge: CI genuinely RED on this change (fix it + re-run), or it is SOMEONE ELSE\\'s PR (then asking is fine). An unrelated flake is re-run, not escalated.',
@@ -25299,6 +25643,7 @@ process.stdin.on('end', async () => {
   try {
     const input = JSON.parse(data);
     const toolName = input.tool_name || '';
+    const exactReadToolNames = new Set(${JSON.stringify([...EXACT_READ_TOOL_NAMES])});
 
     // Only intercept MCP tools (external service calls)
     if (!toolName.startsWith('mcp__')) {
@@ -25369,16 +25714,22 @@ process.stdin.on('end', async () => {
     const toolSegments = parts.slice(2);
     const toolTokens = toolSegments[toolSegments.length - 1].split('_').filter(Boolean);
     const readVerb = /^(get|list|search|fetch|check|read|view|describe|show|count|query|find|status)$/;
-    const hasReadVerb = readVerb.test(toolTokens[0] || '')
-      || (toolSegments.length === 1 && toolTokens[0] === 'github' && readVerb.test(toolTokens[1] || ''));
+    const verb = toolTokens[toolSegments.length === 1 && toolTokens[0] === 'github' ? 1 : 0] || '';
+    const isGithubPr = service === 'codex_apps' && /^(github_(create|update|merge)_pull_request)$/.test(action);
+    const mutationName = isGithubPr ? verb : '';
+    const deletePrefix = /^(delete|remove|trash|purge|destroy|drop|clear)/;
+    const writePrefix = /^(send|create|post|write|add|insert|new|compose|publish)/;
+    const modifyPrefix = /^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/;
     let mutability = 'modify';
-    if (/^(delete|remove|trash|purge|destroy|drop|clear)/.test(action)) {
+    if (exactReadToolNames.has(toolName)) {
+      // Generated from EXACT_READ_TOOL_NAMES (src/data/effect-kinds.ts) and checked first, in the
+      // same order as deriveEffect: exact raw names only.
+      mutability = 'read';
+    } else if (deletePrefix.test(action) || deletePrefix.test(mutationName)) {
       mutability = 'delete';
-    } else if (/^(send|create|post|write|add|insert|new|compose|publish)/.test(action)) {
+    } else if (writePrefix.test(action) || writePrefix.test(mutationName)) {
       mutability = 'write';
-    } else if (/^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/.test(action)) {
-      mutability = 'modify';
-    } else if (!hasMutatingPart && hasReadVerb) {
+    } else if (!modifyPrefix.test(action) && !hasMutatingPart && readVerb.test(verb)) {
       mutability = 'read';
     }
 
@@ -25409,9 +25760,13 @@ process.stdin.on('end', async () => {
     // Typing into or filling a browser form can be signing in, which never inherits a legacy grant
     // (decision 15): when the server cannot judge it, it does not pass.
     const maySignIn = service === 'playwright' && (action === 'browser_type' || action === 'browser_fill_form');
+    // PR creation needs live policy reconciliation and PR merge has an approval floor.
+    const requiresLivePrAdmission = isGithubPr;
     const passesWhenUnreachable = () => !journeyImported
-      || (!maySignIn && mutability === 'read' && (serviceAllLegacy || readNames.includes(toolName)))
-      || (!maySignIn && legacyKinds.includes(service + '.' + mutability));
+      || (!maySignIn && !requiresLivePrAdmission && (
+        (mutability === 'read' && (serviceAllLegacy || readNames.includes(toolName)))
+        || legacyKinds.includes(service + '.' + mutability)
+      ));
 
     // Read operations fast-path (today's behaviour, and services whose kinds are all legacy).
     if (mutability === 'read' && (!journeyImported || serviceAllLegacy || readNames.includes(toolName))) {
@@ -25420,9 +25775,11 @@ process.stdin.on('end', async () => {
 
     // Classify reversibility
     let reversibility = 'reversible';
-    if (/^(send|publish|post|destroy|purge|drop)/.test(action)) {
+    const irreversiblePrefix = /^(send|publish|post|destroy|purge|drop)/;
+    const partialPrefix = /^(delete|remove|trash)/;
+    if ((isGithubPr && action === 'github_merge_pull_request') || irreversiblePrefix.test(action) || irreversiblePrefix.test(mutationName)) {
       reversibility = 'irreversible';
-    } else if (/^(delete|remove|trash)/.test(action)) {
+    } else if (partialPrefix.test(action) || partialPrefix.test(mutationName)) {
       reversibility = 'partially-reversible';
     }
 

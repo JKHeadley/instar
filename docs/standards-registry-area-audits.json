@@ -2,20 +2,20 @@
   "schemaVersion": 2,
   "areas": {
     "Building": {
-      "lastAuditedAt": "2026-11-19T03:22:00.000Z",
-      "auditRef": "docs/audits/safeguard-benefit-and-standalone-docs-families-2026-11-18.json",
-      "auditSha256": "6cf106db2d14c069d9f7931f98c1105ac33a23dfc0a3dc07ea6b4eb1a01b5e0c",
-      "areaSha256": "52533019f8162a188875bc18bccfbb5252bc573b224711ecb067048609409506",
+      "lastAuditedAt": "2026-11-29T22:00:00.000Z",
+      "auditRef": "docs/audits/design-composes-with-in-progress-designs-building-2026-11-29.json",
+      "auditSha256": "cdb1602a91ab1faf8318e711241c6668eaaed32593ae980ffa67db4a2dfdcc72",
+      "areaSha256": "1de1977aedd7772beacff609e63268bd75984e53566733edfbd80152409f27ac",
       "refResolutionFloor": {
         "enforced": 34,
         "total": 40
       }
     },
     "Interaction": {
-      "lastAuditedAt": "2026-11-19T09:47:49.000Z",
-      "auditRef": "docs/audits/waiting-ask-links-interaction-family-merge-2026-11-19.json",
-      "auditSha256": "5fbe42c7eff6018805ea9f689cdb953cbe4e120aa8eda95a376b1749d968e4c3",
-      "areaSha256": "610341e18c0a9f214ecf70f8ee172ed51abbf68b9cd82592c9e3f287806ed2ed",
+      "lastAuditedAt": "2026-12-01T00:02:43.000Z",
+      "auditRef": "docs/audits/ratified-security-articles-family-audit-2026-11-30.json",
+      "auditSha256": "47a8be33fbad85bbac442727aeec2c63f5051171b8064ca886e31f43854b3391",
+      "areaSha256": "fab9636a3967c057c04bdc6a76a1f38a3d10dcb5bb4e242c89e1cbd82cb995cb",
       "refResolutionFloor": {
         "enforced": 8,
         "total": 13
@@ -52,10 +52,10 @@
       }
     },
     "The Substrate": {
-      "lastAuditedAt": "2026-11-16T06:30:00.000Z",
-      "auditRef": "docs/audits/trust-journey-amendments-substrate-family-2026-11-15.json",
-      "auditSha256": "d5778801623322a61960dc9a7d33d09fc5a4de819fac46cb402115cd9a4b9de5",
-      "areaSha256": "b32a7f199cb411534aa4734c847be545ac99c2182c6582449822bf7b99ca441a",
+      "lastAuditedAt": "2026-12-06T04:15:02.717Z",
+      "auditRef": "docs/audits/project-outcomes-substrate-family-audit-2026-12-05.json",
+      "auditSha256": "05c0e2193eb243b2be45cabb33b58fc5dc5ec8c58459acb3d3b7621f1eb62b5b",
+      "areaSha256": "d01c257ef8da07d6c6d9bc6e8f0d35979f5ce5644a3d20c6fc652fe1e30a6e62",
       "refResolutionFloor": {
         "enforced": 16,
         "total": 26

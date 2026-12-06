@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-12-04T16:42:09.643Z",
+  "slug": "antigravity-parity-batch3",
+  "carriers": {
+    "CMT-2698": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Follow-ups left by Antigravity parity batch 3: G15, remove the server's hidden last Claude step for an Antigravity or Grok agent with no engine list; G16, give the server's fallback loop the exec-json switch and the account resolver; G17, make the Pi model check catch Claude under another name; G18, a spec for moving a failed internal call on to the next approved engine without turning a refusal i"
+    }
+  }
+}

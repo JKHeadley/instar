@@ -103,8 +103,16 @@ interface WindowState {
   bucketWidthMs: number;
   buckets: number[]; // ring of WINDOW_BUCKETS counts
   head: number; // index of the current bucket
-  /** Count carried forward from a rehydrated snapshot (pessimistic). */
+  /** Count carried forward from a rehydrated snapshot (pessimistic). LABEL
+   *  ONLY: the carried count itself is deposited INTO the bucket ring, so it
+   *  ages out with the window like any other admission. Summing a separate
+   *  scalar on top of the ring ratcheted: it never aged while admissions kept
+   *  arriving and was re-persisted (and, after an unclean exit, inflated) on
+   *  every restart, so a class could sit above its ceiling indefinitely
+   *  (observed: window counts near 1,000 on classes with zero admits). */
   rehydratedCarry: number;
+  /** When the rehydrated label stops applying (rehydrate time + one window). */
+  rehydratedUntilMs: number;
 }
 
 interface PerTargetEntry {
@@ -256,6 +264,7 @@ function freshWindow(nowMs: number, windowMs: number): WindowState {
     buckets: new Array<number>(WINDOW_BUCKETS).fill(0),
     head: 0,
     rehydratedCarry: 0,
+    rehydratedUntilMs: 0,
   };
 }
 
@@ -607,8 +616,20 @@ export class SelfActionGovernorCore {
     const effectiveKey = target.keyIsVolatile ? `class:${target.classId}` : target.key;
     let entry = cls.perTarget.get(effectiveKey);
     if (entry && nowMs - entry.lastHitMs > p.perTargetEvict.ttlMs) {
-      // Recency decay (spec CX2): a settled/idle target's count expires — but
-      // an ACTIVELY-hit at-ceiling entry keeps refreshing and never decays.
+      // Recency decay (spec CX2): a settled/idle target's count expires. Only
+      // CHARGED hits refresh an entry (an enforce non-allow and an observe
+      // would-deny are not charged), so an at-ceiling target flooding without
+      // a break regains its ceiling about once per ttl — still the per-target
+      // bound per ttl, never an unbounded stream.
+      cls.perTarget.delete(effectiveKey);
+      entry = undefined;
+    }
+    if (entry && nowMs - entry.firstHitMs >= p.windowMs) {
+      // Per-target WINDOW (CMT-2541): the ceiling is "at most N per target per
+      // window", as the policy table states. Before this, a target hit at
+      // least once per ttl never reset, so a session legitimately re-asked
+      // every back-off for hours crossed ANY ceiling eventually (a lifetime
+      // count, not a rate). A flood is still held to N per window.
       cls.perTarget.delete(effectiveKey);
       entry = undefined;
     }
@@ -633,7 +654,7 @@ export class SelfActionGovernorCore {
           : Number.isFinite(p.totalCountCeiling)
             ? p.totalCountCeiling
             : Number.POSITIVE_INFINITY;
-      const total = this.windowCount(cls) + cls.window.rehydratedCarry;
+      const total = this.windowCount(cls);
       if (total >= ceiling) {
         const sub: SubMechanism =
           p.direction === 'relief' && p.censusScaled && ceiling !== p.totalCountCeiling ? 'census-scale' : 'total-ceiling';
@@ -654,8 +675,9 @@ export class SelfActionGovernorCore {
       // Clean allow.
       if (Number.isFinite(p.rateBucket.ratePerWindow)) cls.rate.tokens -= 1;
       this.recordAdmit(cls, target, nowMs);
-      const reason: SubMechanism = cls.window.rehydratedCarry > 0 ? 'rehydrated-window' : 'admitted';
-      return this.allow(p.controllerId, target, nowMs, reason, cls.window.rehydratedCarry > 0 ? 'window includes rehydrated pre-restart admissions' : undefined);
+      const rehydrated = this.inRehydratedWindow(cls, nowMs);
+      const reason: SubMechanism = rehydrated ? 'rehydrated-window' : 'admitted';
+      return this.allow(p.controllerId, target, nowMs, reason, rehydrated ? 'window includes rehydrated pre-restart admissions' : undefined);
     }
     return this.nonAllow(cls, target, opts, nowMs, deny.sub, deny.detail);
   }
@@ -673,8 +695,19 @@ export class SelfActionGovernorCore {
     if (cls.mode !== 'enforce') {
       // OBSERVE / DEMOTED: record the would-deny, always allow (FD1).
       cls.counters.wouldDeny += 1;
-      this.recordAdmit(cls, target, nowMs, true);
-      const carry = cls.window.rehydratedCarry > 0 ? ' (rehydrated-window)' : '';
+      // Shadow accounting: an observe verdict must predict what ENFORCE would
+      // do, and enforce never charges a non-allowed action to the window,
+      // the per-target map or the rate bucket. Charging it here made one
+      // over-ceiling moment self-sustaining (every later action counted
+      // against the ceiling it had just been denied by), so observe reported
+      // far more denials than enforce would ever make.
+      // DEMOTED is different: it is an enforcing class knocked back to observe
+      // (FD9 / the pool gate), so the actions that run past its ceiling are a
+      // real debt the class must still carry when it is re-promoted — keep
+      // charging them, so re-promotion cannot admit a fresh burst at once.
+      if (cls.mode === 'demoted') this.recordAdmit(cls, target, nowMs, sub);
+      else this.recordWouldDeny(cls, sub);
+      const carry = this.inRehydratedWindow(cls, nowMs) ? ' (rehydrated-window)' : '';
       return this.allow(cls.policy.controllerId, target, nowMs, 'observe-would-deny', `${sub}: ${detail}${carry}`);
     }
     cls.counters.denies += 1;
@@ -1021,7 +1054,8 @@ export class SelfActionGovernorCore {
       w.buckets[w.head] = 0;
     }
     if (steps >= WINDOW_BUCKETS) {
-      // A whole window elapsed: rehydrated carry ages out; shed notice window resets.
+      // A whole window elapsed: shed notice window resets (the rehydrated
+      // count itself already rolled off with its bucket).
       w.rehydratedCarry = 0;
       cls.rehydratedWindow = false;
       cls.shedThisWindow = { count: 0, classes: new Set(), oldestMs: 0, noticed: false };
@@ -1032,21 +1066,54 @@ export class SelfActionGovernorCore {
     this.recomputeReliefCeiling(cls, nowMs, /* atRoll */ true);
   }
 
+  /** The ring's buckets ordered oldest → newest (the newest is the head). */
+  private orderedBuckets(cls: ClassState): number[] {
+    const w = cls.window;
+    const out: number[] = [];
+    for (let i = 1; i <= WINDOW_BUCKETS; i++) out.push(w.buckets[(w.head + i) % WINDOW_BUCKETS]);
+    return out;
+  }
+
   private windowCount(cls: ClassState): number {
     let total = 0;
     for (const b of cls.window.buckets) total += b;
     return total;
   }
 
-  private recordAdmit(cls: ClassState, target: DerivedTarget, nowMs: number, wouldDeny = false): void {
-    cls.counters.admits += 1;
-    // The FD12 would-deny rate on the maturation ladder: one row per admit, capped at one
-    // a second per class and verdict so a storm cannot push other features' rows out.
+  /** True while the current window still holds rehydrated pre-restart admissions. */
+  private inRehydratedWindow(cls: ClassState, nowMs: number): boolean {
+    const w = cls.window;
+    if (w.rehydratedCarry > 0 && nowMs >= w.rehydratedUntilMs) {
+      w.rehydratedCarry = 0;
+      cls.rehydratedWindow = false;
+    }
+    return w.rehydratedCarry > 0;
+  }
+
+  /** FD12 evidence row: one per admit, capped at one a second per class and verdict,
+   *  so a storm cannot push other features' rows out (the sampling key is unchanged, so
+   *  the ladder's ratio reads the same way it always has). The deciding layer rides on
+   *  every held row so would-denies can be classified from the raw log. */
+  private recordEvidence(cls: ClassState, sub: SubMechanism | null): void {
+    const wouldDeny = sub !== null;
     featureEvidence.recordAtMostEvery('intelligence.selfActionGovernor', `${cls.policy.controllerId}|${wouldDeny}`, 1_000, {
       kind: wouldDeny ? 'held' : 'fired',
       reason: wouldDeny ? 'would deny' : 'admitted',
-      context: { controllerId: cls.policy.controllerId, mode: cls.mode },
+      context: { controllerId: cls.policy.controllerId, mode: cls.mode, ...(sub ? { subMechanism: sub } : {}) },
     });
+  }
+
+  /** Observe/demoted would-deny: the action still runs (FD1), so it counts as an
+   *  admit for the posture counters and the evidence row, but it is NOT charged to
+   *  the window, per-target map or rate bucket (shadow accounting — see nonAllow). */
+  private recordWouldDeny(cls: ClassState, sub: SubMechanism): void {
+    cls.counters.admits += 1;
+    this.recordEvidence(cls, sub);
+  }
+
+  private recordAdmit(cls: ClassState, target: DerivedTarget, nowMs: number, heldBy: SubMechanism | null = null): void {
+    cls.counters.admits += 1;
+    this.recordEvidence(cls, heldBy);
     cls.window.buckets[cls.window.head] += 1;
     cls.windowTotal += 1;
     const key = target.keyIsVolatile ? `class:${target.classId}` : target.key;
@@ -1368,11 +1435,19 @@ export class SelfActionGovernorCore {
     const nowMs = this.now();
     const classes: Record<string, unknown> = {};
     for (const [id, cls] of this.state.classes) {
+      // Age every class's ring to NOW before persisting it: an idle class
+      // never runs evaluate(), so without this its window would never roll.
+      if (cls.policy.lane !== 'respawn-recovery') this.rollWindow(cls, nowMs);
       classes[id] = {
-        windowTotal: this.windowCount(cls) + cls.window.rehydratedCarry,
+        windowTotal: this.windowCount(cls),
         windowMs: cls.policy.windowMs,
         windowFlushedAtMs: nowMs,
-        perTarget: [...cls.perTarget.entries()].slice(0, cls.policy.perTargetEvict.maxEntries).map(([k, v]) => ({ k, c: v.count, l: v.lastHitMs })),
+        // The ring, oldest bucket first, with the start time of the newest
+        // bucket: rehydrate ages it by the time elapsed since this flush.
+        buckets: this.orderedBuckets(cls),
+        bucketStartMs: cls.window.bucketStartMs,
+        bySubMechanism: Object.fromEntries(cls.bySubMechanism),
+        perTarget: [...cls.perTarget.entries()].slice(0, cls.policy.perTargetEvict.maxEntries).map(([k, v]) => ({ k, c: v.count, l: v.lastHitMs, f: v.firstHitMs })),
         breaker: cls.breaker,
         demote: { demoted: cls.demote.demoted, episodeId: cls.demote.episodeId, failedCooldowns: cls.demote.failedCooldowns },
         counters: cls.counters,
@@ -1459,7 +1534,7 @@ export class SelfActionGovernorCore {
       this.state.firstPostRehydrateFlushDone = false;
       return;
     }
-    let parsed: { flushedAtMs?: number; cleanShutdown?: boolean; classes?: Record<string, { windowTotal?: number; windowMs?: number; perTarget?: Array<{ k: string; c: number; l: number }>; breaker?: BreakerState; demote?: { demoted: boolean; episodeId: string | null; failedCooldowns: number }; counters?: ClassState['counters']; queuePopulation?: number }> } | null = null;
+    let parsed: { flushedAtMs?: number; cleanShutdown?: boolean; classes?: Record<string, { windowTotal?: number; windowMs?: number; buckets?: unknown; bucketStartMs?: number; bySubMechanism?: Record<string, number>; perTarget?: Array<{ k: string; c: number; l: number; f?: number }>; breaker?: BreakerState; demote?: { demoted: boolean; episodeId: string | null; failedCooldowns: number }; counters?: ClassState['counters']; queuePopulation?: number }> } | null = null;
     try {
       parsed = JSON.parse(raw);
     } catch {
@@ -1484,21 +1559,66 @@ export class SelfActionGovernorCore {
         if ((snap.windowTotal ?? 0) > 0) droppedNonTrivial = true;
         continue;
       }
-      let carry = snap.windowTotal ?? 0;
+      const flushed = Math.max(0, snap.windowTotal ?? 0);
+      const w = cls.window;
+      const ring = Array.isArray(snap.buckets) ? (snap.buckets as unknown[]) : null;
+      const ringValid =
+        ring !== null &&
+        ring.length === WINDOW_BUCKETS &&
+        ring.every((b) => typeof b === 'number' && Number.isFinite(b) && b >= 0) &&
+        snap.windowMs === windowMs &&
+        typeof snap.bucketStartMs === 'number' &&
+        Number.isFinite(snap.bucketStartMs) &&
+        snap.bucketStartMs <= nowMs;
+      if (ringValid) {
+        // Restore the ring exactly (head = newest) and age it to now: the
+        // pre-restart admissions roll off when their own buckets do.
+        w.buckets = (ring as number[]).slice();
+        w.head = WINDOW_BUCKETS - 1;
+        w.bucketStartMs = snap.bucketStartMs as number;
+        this.rollWindow(cls, nowMs);
+      } else if (flushed > 0) {
+        // Pre-ring snapshot (or a window-length change): deposit the scalar
+        // into the CURRENT bucket, so it binds for at most one window from
+        // now and then ages out — never a carry that outlives the window.
+        w.buckets[w.head] += flushed;
+      }
       if (!clean) {
         // Pessimistic carry-forward: assume the lost interval consumed at the
         // last-flushed rate — with a NON-ZERO floor when the last-flushed
-        // rate ≈ 0 but prior-enforcement evidence exists (spec ADV7-2).
-        const rate = carry / Math.max(1, windowMs);
-        let lost = Math.ceil(rate * Math.min(age, windowMs));
+        // rate ≈ 0 but prior-enforcement evidence exists (spec ADV7-2). The
+        // estimate lands in the current bucket and ages out with it.
+        // A clock that moved backwards (age < 0) loses nothing — never a
+        // negative count in the ring.
+        const rate = flushed / Math.max(1, windowMs);
+        let lost = Math.max(0, Math.ceil(rate * Math.min(Math.max(0, age), windowMs)));
         if (lost === 0 && priorFlushEvidence) lost = 1;
-        carry += lost;
+        w.buckets[w.head] += lost;
       }
-      cls.window.rehydratedCarry = carry;
+      const carry = this.windowCount(cls);
+      w.rehydratedCarry = carry;
+      // The label ends when the NEWEST restored bucket rolls off, not a full
+      // window from now (older restored buckets roll off sooner).
+      let newestOffset = 0;
+      for (let k = 0; k < WINDOW_BUCKETS; k++) {
+        if (w.buckets[(w.head - k + WINDOW_BUCKETS) % WINDOW_BUCKETS] > 0) {
+          newestOffset = k;
+          break;
+        }
+      }
+      w.rehydratedUntilMs = w.bucketStartMs + (WINDOW_BUCKETS - newestOffset) * w.bucketWidthMs;
       cls.rehydratedWindow = carry > 0;
+      if (snap.bySubMechanism && typeof snap.bySubMechanism === 'object') {
+        for (const [k, v] of Object.entries(snap.bySubMechanism)) {
+          if (typeof v === 'number' && Number.isFinite(v) && v >= 0) cls.bySubMechanism.set(k, v);
+        }
+      }
       for (const t of snap.perTarget ?? []) {
         if (t && typeof t.k === 'string' && typeof t.c === 'number' && nowMs - t.l <= cls.policy.perTargetEvict.ttlMs) {
-          cls.perTarget.set(t.k, { count: t.c, lastHitMs: t.l, firstHitMs: t.l });
+          // Window start survives the restart (older snapshots: last hit, which
+          // only ever starts the window LATER — the conservative side).
+          const first = typeof t.f === 'number' && Number.isFinite(t.f) && t.f <= t.l ? t.f : t.l;
+          cls.perTarget.set(t.k, { count: t.c, lastHitMs: t.l, firstHitMs: first });
         }
       }
       if (snap.breaker) cls.breaker = { ...cls.breaker, ...snap.breaker };
@@ -1583,7 +1703,7 @@ export class SelfActionGovernorCore {
         mode: cls.mode,
         overridden: cls.overridden !== null,
         ...(cls.overridden ? { ceilingVsDefaultRatio: Number(cls.overridden.ratio.toFixed(2)) } : {}),
-        windowCount: this.windowCount(cls) + cls.window.rehydratedCarry,
+        windowCount: this.windowCount(cls),
         counters: { ...cls.counters },
         bySubMechanism: Object.fromEntries(cls.bySubMechanism),
         breakerOpen: cls.breaker.openUntilMs > this.now(),

@@ -6,11 +6,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createTempProject, type TempProject } from '../helpers/setup.js';
 import express from 'express';
 import request from 'supertest';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
+import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { DrainRehearsal, setActiveDrainRehearsal } from '../../src/monitoring/machineMaintenance/DrainRehearsal.js';
 import { HostMaintenanceStore } from '../../src/monitoring/machineMaintenance/HostMaintenanceStore.js';
@@ -22,11 +24,18 @@ import { EnrolmentStatusReader, setActiveEnrolmentStatusReader } from '../../src
 import { EnrolmentController, setActiveEnrolmentController } from '../../src/monitoring/machineMaintenance/EnrolmentController.js';
 import { RestartNowController, setActiveRestartNowController } from '../../src/monitoring/machineMaintenance/RestartNowController.js';
 
+const routeProjects: TempProject[] = [];
+afterEach(() => {
+  for (const project of routeProjects.splice(0)) project.cleanup();
+});
+
 const AUTH = 'test-bearer-token';
 
 function ctx(): RouteContext {
+  const project = createTempProject();
+  routeProjects.push(project);
   return {
-    config: { projectName: 'test', projectDir: '/tmp', stateDir: '/tmp/.instar', port: 0, authToken: AUTH, sessions: {} as any, scheduler: {} as any } as any,
+    config: { projectName: 'test', projectDir: project.dir, stateDir: project.stateDir, port: 0, authToken: AUTH, sessions: {} as any, scheduler: {} as any } as any,
     sessionManager: { listRunningSessions: () => [] } as any,
     state: { getJobState: () => null, getSession: () => null } as any,
     scheduler: null, telegram: null, relationships: null, feedback: null, dispatches: null,
@@ -135,19 +144,34 @@ describe('GET /machine-maintenance (integration)', () => {
   it('POST /machine-maintenance/enrol/offer: 401 without a bearer, 503 dark, and the offer outcome when wired', async () => {
     expect((await request(app()).post('/machine-maintenance/enrol/offer')).status).toBe(401);
     expect((await request(app()).post('/machine-maintenance/enrol/offer').set('Authorization', `Bearer ${AUTH}`)).status).toBe(503);
-    let sent = 0;
+    const telegram = new TelegramAdapter({ token: '123:test', chatId: '-1001', ownerUserId: 555 }, dir, { suppressLifelineAutoCreate: true });
+    const wire = vi.fn(async (_url: string, _options?: RequestInit) =>
+      new Response(JSON.stringify({ ok: true, result: { message_id: 21 } })));
+    vi.stubGlobal('fetch', wire);
     setActiveEnrolmentController(new EnrolmentController({
       hostDir: path.join(dir, 'host'), agent: 'echo', user: 'me', platform: 'darwin', machineId: () => 'm1', machineLabel: () => 'Mac',
       status: async () => ({ enrolled: false, record: null, refusal: null, offerable: true, readiness: { platform: 'darwin', mode: 'unattended', checks: [], ownerStep: null, readAt: 0 } }),
-      ingressArmed: () => true, sendOffer: async () => { sent += 1; return 1; }, openApps: async () => null, run: async () => ({ code: 1, stdout: '' }),
+      ingressArmed: () => true, sendOffer: (text, buttons) => telegram.sendOfferList(42, text, buttons),
+      openApps: async () => null, run: async () => ({ code: 1, stdout: '' }),
     }));
     try {
       const a = await request(app()).post('/machine-maintenance/enrol/offer').set('Authorization', `Bearer ${AUTH}`);
       expect(a.body).toEqual({ outcome: 'offered' });
       const b = await request(app()).post('/machine-maintenance/enrol/offer').set('Authorization', `Bearer ${AUTH}`);
       expect(b.body).toEqual({ outcome: 'already-offered' });
-      expect(sent).toBe(1);
+      const sends = wire.mock.calls.filter(([url]) => url.endsWith('/sendMessage'));
+      expect(sends).toHaveLength(1);
+      expect(JSON.parse(String(sends[0]?.[1]?.body))).toMatchObject({
+        chat_id: '-1001',
+        message_thread_id: 42,
+        reply_markup: { inline_keyboard: [
+          [{ text: 'Yes, keep it healthy', callback_data: expect.stringMatching(/^mc:enrol:[a-f0-9]{24}$/) }],
+          [{ text: 'Not this machine', callback_data: expect.stringMatching(/^mc:dnm:[a-f0-9]{24}$/) }],
+        ] },
+      });
+      expect(fs.existsSync(path.join(dir, 'host', 'enrolment.json'))).toBe(false);
     } finally {
+      vi.unstubAllGlobals();
       setActiveEnrolmentController(null);
     }
   });

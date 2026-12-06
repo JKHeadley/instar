@@ -22,7 +22,7 @@ import {
   normalizeRequestText, isAgentInternalCard,
   MATERIAL_FIELDS, WORK_BOARD_STORE_KEY, CLOSE_AS, SCHEMA_MAX, GATE_ONLY_FIELDS, MAX_REFS, NOTE_EVENT_PREFIX,
   type UnionEntry, type FoldRecord, type CardFold, type CardStatus, type Lane, type PickupState, type TapAction,
-  type WorkRecordType, type SystemRecordType, type By, type ApprovalPolicy, type DoneWhenItem, type CardLink, type Carrier, type Principal, type CardRef, type HoldLiftReason,
+  type WorkRecordType, type SystemRecordType, type By, type ApprovalPolicy, type DoneWhenItem, type CardLink, type Carrier, type Principal, type CardRef, type HoldLiftReason, type QuestionWriter,
 } from './WorkCardStore.js';
 
 export interface WorkBoardLimits { recordBytes: number; title: number; need: number; recommendation: number; doneItemText: number; optionText: number; /** agent-work-cards-default §2: a progress note's text ceiling (owner-set, hard-capped by `SCHEMA_MAX.noteText`). */ noteText: number }
@@ -121,7 +121,9 @@ export function validateSettingsPatch(patch: unknown): { ok: true } | { ok: fals
 export type WorkPrincipal =
   /** `server`: the server's own in-process writer of server-owned cards (Chief of Staff wait cards). No route builds it. */
   | { kind: 'agent'; server?: true }
-  | { kind: 'session'; conversationKey: string }
+  /** `binding`: the session's OWN bound conversation when the route acts for it on a card it reached through the card's
+   *  source conversation (agent-work-cards-default §2); the stamped question writer names it (needs-you-owner-source-adapters §6). */
+  | { kind: 'session'; conversationKey: string; binding?: string }
   | { kind: 'person'; personKey: string; proof: 'pin' | 'presence'; isOwner: boolean };
 
 export interface Refusal { ok: false; status: number; error: string; detail?: Record<string, unknown> }
@@ -348,10 +350,10 @@ export class WorkBoardService {
     return !recs.some((r) => r.d.recordType === 'dispatched' && r.d.recovery === true && (r.d.outcome === 'injected' || r.d.outcome === 'spawned') && compareHlc(r.hlc, mark) > 0);
   }
 
-  lane(v: CardView, viewer: { isOwner: boolean; personKey: string | null }): Lane {
+  lane(v: CardView, viewer: { isOwner: boolean; personKey: string | null }, ownerStartDecision?: 'current' | 'absent'): Lane {
     // A stopped project app's serve card has nothing left to do in this build: it is settled, not waiting.
     if (!v.card.redacted && v.card.archives.length === 0 && this.isStoppedAppCard(v.card.cardId)) return 'done';
-    return laneFor(v.status, viewer.isOwner, v.card, viewer.personKey, v.capacityWaitSurfaced);
+    return laneFor(v.status, viewer.isOwner, v.card, viewer.personKey, v.capacityWaitSurfaced, ownerStartDecision);
   }
 
   /**
@@ -398,7 +400,42 @@ export class WorkBoardService {
    * such a card reads as settled (the Done lane, never Needs-you) and an approve on it is refused.
    * Set once by the server when custom apps are wired; absent ⇒ no card is one.
    */
-  setStoppedAppCardCheck(fn: ((cardId: string) => boolean) | null): void { this.stoppedAppCheck = fn; }
+  setStoppedAppCardCheck(fn: ((cardId: string) => boolean) | null, opts?: { ready?: () => boolean; warm?: () => void }): void {
+    this.stoppedAppCheck = fn;
+    this.stoppedAppReady = opts?.ready ?? null;
+    this.stoppedAppWarm = opts?.warm ?? null;
+  }
+
+  private stoppedAppReady: (() => boolean) | null = null;
+  private stoppedAppWarm: (() => void) | null = null;
+
+  /**
+   * Whether `lane()` can answer from memory (docs/specs/waiting-in-app-checked-links.md §2): true when no
+   * stopped-app check is wired (it then reads nothing) or the check's source reports its index is built.
+   * A cold index would be rebuilt from disk inside `lane()`, which an outbound review must never wait on.
+   */
+  stoppedAppCheckReady(): boolean {
+    if (!this.stoppedAppCheck || !this.stoppedAppReady) return true;
+    try { return this.stoppedAppReady() === true; } catch { return false; } // @silent-fallback-ok — unknown readiness reads as cold: the review shows UNCONFIRMED, never a slow read
+  }
+
+  /** Ask the stopped-app source to rebuild its index soon (coalesced by the source). Never throws. */
+  warmStoppedAppCheck(): void {
+    try { this.stoppedAppWarm?.(); } catch { /* @silent-fallback-ok — the next commit or review warms it again */ }
+  }
+
+  /**
+   * Who a card is waiting on, from the owner's board lane (docs/specs/waiting-in-app-checked-links.md §2).
+   * 'nobody' for a removed or agent-internal card (never on the owner's list) and for the done, archived and
+   * with-agent lanes; 'owner' for waiting-on-you; 'someone-else' for waiting-on-others; null for a card that is
+   * not created yet (the console's card route serves no such card). Read-only; takes the view the caller holds.
+   */
+  ownerWaitingState(v: CardView, ownerStartDecision?: 'current' | 'absent'): 'owner' | 'someone-else' | 'nobody' | null {
+    if (!v.card.created) return null;
+    if (v.card.redacted || isAgentInternalCard(v.card)) return 'nobody';
+    const lane = this.lane(v, { isOwner: true, personKey: this.deps.ownerPersonKey() }, ownerStartDecision);
+    return lane === 'waiting-on-you' ? 'owner' : lane === 'waiting-on-others' ? 'someone-else' : 'nobody';
+  }
 
   isStoppedAppCard(cardId: string): boolean {
     if (!this.stoppedAppCheck) return false;
@@ -520,14 +557,26 @@ export class WorkBoardService {
     return null;
   }
 
-  private write(recordType: WorkRecordType, cardId: string | null, fields: Record<string, unknown>, recordKey?: string): Result<{ recordId: string; data: Record<string, unknown> }> {
+  /**
+   * `fence`: run inside the emit's build callback, at the journal append itself; a reason it returns appends nothing and
+   * the write is refused 409 with that reason (the Chief of Staff question action's expected-state and lease-epoch check).
+   */
+  private write(recordType: WorkRecordType, cardId: string | null, fields: Record<string, unknown>, recordKey?: string, fence?: () => string | null): Result<{ recordId: string; data: Record<string, unknown> }> {
     const key = recordKey ?? mintRecordKey(recordType, cardId, { for: fields.for as string | undefined, attempt: fields.attempt as number | undefined, outcome: fields.outcome as string | undefined });
     // Shape check BEFORE the emit, with the store's own schema: a malformed write is the caller's
     // mistake (400, with the kind named), never "the store is unavailable" (which invites a blind retry).
     const shape = this.shapeRefusal(recordType, cardId, fields, key); if (shape) return shape;
     let built: Record<string, unknown> | null = null;
+    let fenced: string | null = null;
     const inner = buildRecord(recordType, cardId, fields, key);
-    const r = this.deps.emit(key, (hlc, origin, observed) => { built = inner(hlc, origin, observed); return built; });
+    const r = this.deps.emit(key, (hlc, origin, observed) => {
+      // A fence that throws appends nothing and the write is refused by name (the safe side). The marker sits inside the
+      // catch so the no-silent-fallbacks scanner, which reads from the catch line down, sees it.
+      if (fence) { try { fenced = fence(); } catch { /* @silent-fallback-ok: fail-closed, refused as fence-unreadable */ fenced = 'fence-unreadable'; } if (fenced) return null; }
+      built = inner(hlc, origin, observed); return built;
+    });
+    const fenceReason = fenced as string | null;
+    if (fenceReason) return refuse(409, fenceReason);
     if (r.outcome !== 'emitted' || !built) {
       this.deps.log?.('work-board-emit-failed', { recordType, outcome: r.outcome });
       return refuse(503, 'store-unavailable', { outcome: r.outcome });
@@ -760,6 +809,14 @@ export class WorkBoardService {
     return null;
   }
 
+  /** The team owner's person key, or null when no team record names one. */
+  ownerKey(): string | null { return this.deps.ownerPersonKey(); }
+  /** Whether a record with this key is already in the index (the question action's idempotency lookup). */
+  hasRecord(recordKey: string): boolean { return this.keys.has(recordKey); }
+  recordData(recordKey: string): Record<string, unknown> | null { return this.keys.has(recordKey) ? this.records.find((r) => r.id === recordKey)?.d ?? null : null; }
+  /** Every record of one card whose key starts with `prefix` (the question action's idempotency lookup). */
+  recordsWithPrefix(cardId: string, prefix: string): FoldRecord[] { return this.recordsOf(cardId).filter((r) => r.id.startsWith(prefix)); }
+
   private serverOwnedBlocks(p: WorkPrincipal, card: CardFold): boolean {
     return isServerOwnedCard(card) && !(p.kind === 'agent' && p.server === true);
   }
@@ -820,8 +877,16 @@ export class WorkBoardService {
     return { ok: true, recordId: w.recordId, changed: names };
   }
 
-  setWaitingOn(p: WorkPrincipal, cardId: string, input: { principal?: unknown; question?: unknown; supersedes?: unknown; reason?: unknown }): Result<{ questionId: string; overSoftBudget?: { waiting: number; softOpenCards: number } }> {
+  /**
+   * `opts` is the server writer's only (the Chief of Staff question action, needs-you-owner-source-adapters §6): a
+   * project-session writer and its wait episode, a deterministic record key (the idempotency record) and a fence run
+   * inside the append itself. Every other caller's writer is stamped here from the principal; a body never sets it.
+   */
+  setWaitingOn(p: WorkPrincipal, cardId: string, input: { principal?: unknown; question?: unknown; supersedes?: unknown; reason?: unknown },
+    opts: { projectSession?: { conversationKey: string; waitRef: string; leaseEpoch: number }; recordKey?: string; fence?: () => string | null } = {}): Result<{ questionId: string; seq?: number; overSoftBudget?: { waiting: number; softOpenCards: number } }> {
     if (p.kind === 'person') return refuse(403, 'agent-only');
+    const server = p.kind === 'agent' && p.server === true;
+    if ((opts.projectSession || opts.recordKey !== undefined || opts.fence) && !server) return refuse(400, 'record-key-not-allowed');
     const g = this.guardCard(p, cardId); if ('ok' in g) return g;
     const card = g.v.card;
     if (this.serverOwnedBlocks(p, card)) return refuse(409, 'server-owned-card');
@@ -838,9 +903,14 @@ export class WorkBoardService {
     if (!open && input.supersedes !== undefined) return refuse(409, 'nothing-to-supersede');
     const fields: Record<string, unknown> = { principal, ...(input.question ? { question: input.question } : {}), ...(open ? { supersedes: input.supersedes, reason: input.reason } : {}) };
     const t = this.checkText(fields); if (t) return t;
-    const w = this.write('waiting-on', cardId, { ...fields, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() });
+    const writer: QuestionWriter = opts.projectSession ? { via: 'project-session', conversationKey: opts.projectSession.conversationKey }
+      : p.kind === 'session' ? { via: 'session', conversationKey: p.binding ?? p.conversationKey } : { via: 'bearer' };
+    const stamped = { ...fields, writer, ...(opts.projectSession ? { waitRef: opts.projectSession.waitRef, leaseEpoch: opts.projectSession.leaseEpoch } : {}) };
+    if (opts.recordKey !== undefined && (!isRecordId(opts.recordKey) || !opts.recordKey.startsWith(`wc:${cardId}:q:`))) return refuse(400, 'bad-record-key');
+    const w = this.write('waiting-on', cardId, { ...stamped, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() }, opts.recordKey, opts.fence);
     if (!w.ok) return w;
-    return { ok: true, questionId: w.recordId, ...this.softBudget() };
+    const seq = (w as { seq?: number }).seq;
+    return { ok: true, questionId: w.recordId, ...(seq !== undefined ? { seq } : {}), ...this.softBudget() };
   }
 
   /** `recordKey`: the server's own writer names a deterministic key so a retried close is one record (work-board-cards-appear §1). */

@@ -9,7 +9,7 @@
 
 import { AUTO_ACK_TYPE } from './autoAck.js';
 import { parseKindedAck } from './requiredAck.js';
-import { CREDENTIAL_SHARE_OP, type AgentTrustManager, type AgentTrustLevel } from './AgentTrustManager.js';
+import { CREDENTIAL_SHARE_OP, TrustProfilesUnavailableError, type AgentTrustManager, type AgentTrustLevel } from './AgentTrustManager.js';
 import type { ThreadlineRouter } from './ThreadlineRouter.js';
 import type { ReceivedMessage } from './client/ThreadlineClient.js';
 import { PAIR_VERIFY_OP, processPairVerifyReceipt } from './PairVerifyReceipt.js';
@@ -269,6 +269,17 @@ export class InboundMessageGate {
    * or 'block' with reason.
    */
   async evaluate(message: ReceivedMessage): Promise<GateDecision> {
+    try { return await this.evaluateMessage(message); }
+    catch (error) {
+      if (!(error instanceof TrustProfilesUnavailableError)) throw error;
+      this.metrics.blocked++;
+      this.metrics.blockedByTrust++;
+      this.logBlock('trust_profiles_unavailable', message.from);
+      return { action: 'block', reason: 'trust_profiles_unavailable', fingerprint: message.from };
+    }
+  }
+
+  private async evaluateMessage(message: ReceivedMessage): Promise<GateDecision> {
     const fingerprint = message.from;
 
     // 0a. Replay protection moved after classifyOperation (inbound-id ledger
@@ -370,7 +381,8 @@ export class InboundMessageGate {
       let allowed = false;
       try {
         allowed = this.trustManager.isCredentialShareAllowedByFingerprint(fingerprint);
-      } catch {
+      } catch (error) {
+        if (error instanceof TrustProfilesUnavailableError) throw error;
         allowed = false; // FD9 — any uncertainty fails closed.
       }
       if (allowed) {

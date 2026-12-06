@@ -9,7 +9,7 @@
  * the confinement policy makes read-only. The two most recent hashes (plus any in use) are kept.
  */
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -29,13 +29,18 @@ const execFileAsync = promisify(execFile);
  */
 export const FIX_SCRIPT_SIBLINGS = ['resolve-node-binary.cjs'] as const;
 
+export interface DepsCacheSize {
+  bytes: number;
+  state: 'pending' | 'current' | 'stale' | 'capped' | 'unavailable';
+}
+
 export interface DepsCachePort {
   /** Ensure the cache for `baseSha` exists; returns its directory (holding node_modules). */
   ensure(sourceRepoPath: string, baseSha: string): Promise<{ ok: true; dir: string; hash: string; gateKey?: string } | { ok: false; reason: string }>;
   /** Evict all but the two most recent caches and any in `inUse`. */
   evict(inUse: Set<string>): number;
-  /** Total bytes across caches (for the summary). */
-  sizeBytes(): number;
+  /** The latest size measurement. May start an asynchronous refresh. */
+  sizeSnapshot(): DepsCacheSize;
 }
 
 export interface DepsCacheOptions {
@@ -50,7 +55,77 @@ export interface DepsCacheOptions {
   /** Run the trusted install (unconfined, base-SHA manifests only, no scripts). */
   install?: (dir: string, tool: 'pnpm' | 'npm') => Promise<void>;
   hasPnpm?: () => boolean;
+  /**
+   * Does this native binary load under the Node that runs attempts (the server's own node)? A copied or
+   * rebuilt binary is used only when it does. Tests inject a stand-in; production loads it for real.
+   */
+  loadsNative?: (binaryPath: string) => boolean;
   testRunnerHoldersFile: string;
+}
+
+/**
+ * Bumped when a cache built by an earlier layout cannot be trusted. Layout 2 (2026-11-28): layout-1
+ * caches could hold a native binary built for ANOTHER Node: the binary was copied from the agent home
+ * by package version alone, and the home's node_modules were built by a different Node (v22) than the
+ * server's (v24), so every attempt's `sqlite-open` probe failed ERR_DLOPEN_FAILED.
+ */
+export const DEPS_CACHE_LAYOUT = '2';
+
+const SIZE_FRESH_MS = 5 * 60_000;
+const SIZE_RETRY_MS = 60_000;
+const SIZE_SCAN_BUDGET_MS = 15_000;
+const SIZE_SCAN_MAX_ENTRIES = 500_000;
+const SIZE_SCAN_MAX_DEPTH = 64;
+
+/** The executor owns this root. Ignore symlinks at every level, including the root. */
+export async function scanDepsCacheSize(
+  root: string,
+  { budgetMs = SIZE_SCAN_BUDGET_MS, maxEntries = SIZE_SCAN_MAX_ENTRIES } = {},
+): Promise<DepsCacheSize> {
+  const deadline = performance.now() + budgetMs;
+  let bytes = 0;
+  let entries = 0;
+  const withinBudget = () => performance.now() < deadline;
+
+  async function walk(directory: string, depth: number): Promise<boolean> {
+    if (!withinBudget() || depth >= SIZE_SCAN_MAX_DEPTH) return false;
+    const stat = await fs.promises.lstat(directory);
+    if (!withinBudget()) return false;
+    if (!stat.isDirectory()) return true;
+    const handle = await fs.promises.opendir(directory);
+    for await (const entry of handle) {
+      if (!withinBudget() || entries >= maxEntries) return false;
+      entries++;
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (!await walk(full, depth + 1)) return false;
+      } else {
+        const file = await fs.promises.lstat(full);
+        if (!file.isSymbolicLink() && !file.isDirectory()) bytes += file.size;
+      }
+    }
+    return withinBudget();
+  }
+
+  try {
+    const complete = await walk(root, 0);
+    return { bytes, state: complete ? 'current' : 'capped' };
+  } catch (error) {
+    // An absent root is an empty cache. An unreadable root or child gives no complete result.
+    const failure = error as NodeJS.ErrnoException;
+    if (failure.code === 'ENOENT' && failure.path === root && entries === 0) {
+      return { bytes: 0, state: 'current' };
+    }
+    return { bytes: 0, state: 'unavailable' };
+  }
+}
+
+
+/** Load the binary in a child of THIS node (the one attempts run under): exit 0 means it loads. */
+export function defaultLoadsNative(binaryPath: string): boolean {
+  const r = spawnSync(process.execPath, ['-e', `process.dlopen({ exports: {} }, ${JSON.stringify(binaryPath)})`], { timeout: 20_000, stdio: 'ignore' });
+  return r.status === 0;
 }
 
 export function defaultReadAtCommit(sourceRepoPath: string, sha: string, file: string): string | null {
@@ -81,6 +156,13 @@ export function dependencyManifestText(text: string): string {
 }
 
 export class DepsCache implements DepsCachePort {
+  private size: DepsCacheSize = { bytes: 0, state: 'pending' };
+  private lastCompleteBytes: number | undefined;
+  private sizeNextScan = 0;
+  private sizeScanRunning = false;
+  private sizeGeneration = 0;
+  private sizeMutations = 0;
+
   constructor(private readonly opts: DepsCacheOptions) {}
 
   private read(src: string, sha: string, file: string): string | null { return (this.opts.readAtCommit ?? defaultReadAtCommit)(src, sha, file); }
@@ -93,13 +175,15 @@ export class DepsCache implements DepsCachePort {
     const tool: 'pnpm' | 'npm' = pnpmLock && (this.opts.hasPnpm ?? defaultHasPnpm)() ? 'pnpm' : 'npm';
     const lock = tool === 'pnpm' ? pnpmLock! : npmLock;
     if (!lock) return { ok: false, reason: 'lockfile-missing-at-base' };
-    const hash = createHash('sha256').update(`${tool}\n${process.versions.modules}\n${dependencyManifestText(pkg)}\n${dependencyManifestText(lock)}`).digest('hex').slice(0, 20);
+    const hash = createHash('sha256').update(`${tool}\n${process.versions.modules}\nlayout:${DEPS_CACHE_LAYOUT}\n${dependencyManifestText(pkg)}\n${dependencyManifestText(lock)}`).digest('hex').slice(0, 20);
     // The base gate still reruns for each release: it is what catches a red main before an item pays for it.
     const gateKey = createHash('sha256').update(`${tool}\n${process.versions.modules}\n${pkg}\n${lock}`).digest('hex').slice(0, 20);
     const dir = path.join(this.opts.root, hash);
     if (fs.existsSync(path.join(dir, '.ready'))) return { ok: true, dir, hash, gateKey };
+    this.invalidateSize();
     removeAttemptTree(dir, this.opts.trashRoot, 'feedback-execute discard partial deps cache');
     fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+    this.sizeMutations++;
     try {
       // Base-SHA manifests only.
       fs.writeFileSync(path.join(dir, 'package.json'), pkg);
@@ -122,6 +206,9 @@ export class DepsCache implements DepsCachePort {
     } catch (error) {
       try { removeAttemptTree(dir, this.opts.trashRoot, 'feedback-execute discard failed deps cache'); } catch { /* @silent-fallback-ok: the next ensure() discards a partial cache before rebuilding */ }
       return { ok: false, reason: `deps-install-failed: ${error instanceof Error ? error.message.slice(0, 400) : 'unknown'}` };
+    } finally {
+      this.sizeMutations--;
+      this.invalidateSize();
     }
   }
 
@@ -137,7 +224,10 @@ export class DepsCache implements DepsCachePort {
       if (!binRel) continue; // sqlite-vec ships prebuilt platform packages through the lockfile.
       const wanted = version(cacheMod);
       const candidates = [homeMod, ...this.readyCacheDirs(dir).map((cache) => path.join(cache, 'node_modules', mod))];
-      const source = wanted ? candidates.find((candidate) => version(candidate) === wanted && fs.existsSync(path.join(candidate, binRel))) : undefined;
+      // Same version is not enough: the binary must also load under this node (an agent home's
+      // node_modules can be built by a different Node than the server's).
+      const loads = this.opts.loadsNative ?? defaultLoadsNative;
+      const source = wanted ? candidates.find((candidate) => version(candidate) === wanted && fs.existsSync(path.join(candidate, binRel)) && loads(path.join(candidate, binRel))) : undefined;
       if (source) {
         const target = path.join(fs.realpathSync(cacheMod), binRel);
         fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -180,6 +270,16 @@ export class DepsCache implements DepsCachePort {
     // The runner captures both streams and this threw them away, so a one-line EPERM was only
     // recoverable by re-running the whole sandbox by hand. Carry a bounded, scrubbed tail instead.
     if (result.exitCode !== 0) throw new Error(`native rebuild failed (exit ${String(result.exitCode)}${result.timedOut ? ', timed out' : ''})${rebuildFailureTail(result)}`);
+    // A rebuild by a different node on the confined PATH would exit 0 with an unloadable binary: check
+    // it before the cache is marked ready, so an attempt never inherits it.
+    const loads = this.opts.loadsNative ?? defaultLoadsNative;
+    for (const mod of needRebuild) {
+      if (mod !== 'better-sqlite3') continue;
+      let modDir = path.join(dir, 'node_modules', mod);
+      try { modDir = fs.realpathSync(modDir); } catch { /* @silent-fallback-ok: an unresolvable module dir simply fails the load check below */ }
+      const built = path.join(modDir, 'build', 'Release', 'better_sqlite3.node');
+      if (!loads(built)) throw new Error(`native rebuild produced a ${mod} binary that does not load under node ${process.version}`);
+    }
   }
 
   /** Other finished caches built for this Node ABI: their native binaries are safe to reuse at the same version. */
@@ -207,30 +307,44 @@ export class DepsCache implements DepsCachePort {
     let removed = 0;
     for (const entry of entries.slice(2)) {
       if (inUse.has(entry.name)) continue;
+      this.invalidateSize();
       removeAttemptTree(path.join(this.opts.root, entry.name), this.opts.trashRoot, 'feedback-execute deps cache eviction');
       removed++;
     }
     return removed;
   }
 
-  sizeBytes(): number {
-    let total = 0;
-    const stack = [this.opts.root];
-    let visited = 0;
-    while (stack.length > 0 && visited < 500_000) {
-      const current = stack.pop()!;
-      let names: string[] = [];
-      try { names = fs.readdirSync(current); } catch { continue; } // @silent-fallback-ok: an unreadable directory adds nothing to the reported size
-      for (const name of names) {
-        visited++;
-        const full = path.join(current, name);
-        let st: fs.Stats;
-        try { st = fs.lstatSync(full); } catch { continue; } // @silent-fallback-ok: vanished between readdir and lstat
-        if (st.isSymbolicLink()) continue;
-        if (st.isDirectory()) stack.push(full); else total += st.size;
-      }
+  private invalidateSize(): void {
+    this.sizeGeneration++;
+    this.sizeNextScan = 0;
+    this.size = {
+      bytes: this.lastCompleteBytes ?? 0,
+      state: this.lastCompleteBytes === undefined ? 'pending' : 'stale',
+    };
+  }
+
+  sizeSnapshot(): DepsCacheSize {
+    const now = performance.now();
+    if (this.size.state === 'current' && now >= this.sizeNextScan) {
+      this.size = { ...this.size, state: 'stale' };
     }
-    return total;
+    if (!this.sizeScanRunning && this.sizeMutations === 0 && now >= this.sizeNextScan) {
+      this.sizeScanRunning = true;
+      void this.refreshSize(this.sizeGeneration);
+    }
+    return this.size;
+  }
+
+  private async refreshSize(generation: number): Promise<void> {
+    try {
+      const result = await scanDepsCacheSize(this.opts.root);
+      if (generation !== this.sizeGeneration) return;
+      if (result.state === 'current') this.lastCompleteBytes = result.bytes;
+      this.size = { state: result.state, bytes: this.lastCompleteBytes ?? result.bytes };
+      this.sizeNextScan = performance.now() + (result.state === 'current' ? SIZE_FRESH_MS : SIZE_RETRY_MS);
+    } finally {
+      this.sizeScanRunning = false;
+    }
   }
 }
 

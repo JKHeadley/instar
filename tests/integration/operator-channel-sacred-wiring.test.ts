@@ -15,21 +15,21 @@ describe('operator-channel-sacred wiring — both consume sites use the disposit
   it('routes.ts /internal/telegram-forward decides via decideInboundDisposition', () => {
     // One verdict per message: the forward passes the Telegram message key, so a
     // lifeline re-send of the same message reuses the first decision.
-    expect(routes).toContain('ctx.sentinel.decideInboundDisposition(text, Number(topicId),');
-    expect(routes).toContain('`telegram:${Number(topicId)}:${messageId}`');
-    expect(routes).toContain("decision.disposition === 'kill' || decision.disposition === 'pause'");
+    expect(routes).toContain('ctx.sentinel?.decideInboundDisposition(stopText, Number(topicId),');
+    expect(routes).toContain('telegramStopKey(sourceChatId, Number(topicId), Number(messageId))');
+    expect(routes).toContain("decision?.disposition === 'kill' || decision?.disposition === 'pause'");
     // the old "consume on ANY classify pause" gate is gone from the forward path
     expect(routes).not.toContain("classification.category === 'emergency-stop' || classification.category === 'pause'");
   });
 
   it('server.ts onSentinelIntercept decides via decideInboundDisposition and routes-through (returns null) otherwise', () => {
-    expect(server).toContain('sentinel.decideInboundDisposition(text, topicId, messageKey)');
+    expect(server).toContain('sentinel.decideInboundDisposition(text, topicId, messageKey, true)');
     // The polling path keys a message the same way as the forward route, so both
     // Telegram paths share one verdict for one message.
     const adapter = fs.readFileSync(path.join(SRC, 'messaging/TelegramAdapter.ts'), 'utf8');
-    expect(adapter).toContain('this.onSentinelIntercept(text, numericTopicId, `telegram:${numericTopicId}:${msg.message_id}`)');
+    expect(adapter).toContain('this.onSentinelIntercept?.(commandText, numericTopicId, key)');
     expect(server).toContain("decision.disposition === 'pause'");
-    expect(server).toContain('route-through'); // returns null → normal routing
+    expect(server).toMatch(/decision\.disposition === 'pause'[\s\S]{0,220}return null;/);
     expect(server).not.toContain('const classification = await sentinel.classify(text);');
   });
 

@@ -148,6 +148,24 @@ export type CardLink = { label: string; url: string } | { label: string; attachm
 export type Carrier = 'agent' | { personKey: string };
 export type Principal = 'agent' | 'none' | { personKey: string };
 /**
+ * Who wrote a `waiting-on` record (needs-you-owner-source-adapters §6), stamped by the service from how the request
+ * authenticated, never from a body: a scoped session (its own binding), the Chief of Staff question action on behalf
+ * of a project session, or the bearer otherwise. Records written before the field exist carry none (legacy).
+ */
+export type QuestionWriter = { via: 'session'; conversationKey: string } | { via: 'project-session'; conversationKey: string } | { via: 'bearer' };
+const WRITER_KEY_RE = /^[A-Za-z0-9_.:@-]{1,200}$/;
+/** The only writer shapes a record may carry; any other shape makes the record invalid. */
+export function vQuestionWriter(v: unknown): QuestionWriter | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const w = v as Record<string, unknown>;
+  const keys = Object.keys(w).sort().join(',');
+  if (w.via === 'bearer') return keys === 'via' ? { via: 'bearer' } : null;
+  if ((w.via === 'session' || w.via === 'project-session') && keys === 'conversationKey,via' && typeof w.conversationKey === 'string' && WRITER_KEY_RE.test(w.conversationKey)) {
+    return { via: w.via, conversationKey: w.conversationKey };
+  }
+  return null;
+}
+/**
  * `isOwner` on a person write is stamped by the SERVER from the team record (agent-work-cards-default §3
  * "Gate-only fields"), never accepted from a body; absent on records older than this field.
  */
@@ -156,7 +174,7 @@ export type By = { kind: 'person'; personKey: string; proof: 'pin' | 'presence';
 export interface CardRequester { personKey: string; isOwner: boolean }
 /** Why a gate-written card's pickup is held (§3 "Pickup hold"). */
 export type PickupHold = { kind: 'recording-session'; conversationKey: string } | { kind: 'backfill' };
-export interface CardMirror { ref: string; hlc: HlcTimestamp; waitSince?: string; note?: string; waitRef?: string; cleared?: boolean }
+export interface CardMirror { ref: string; hlc: HlcTimestamp; waitSince?: string; note?: string; waitRef?: string; cleared?: boolean; /** The Chief of Staff wait's kind (needs-you-owner-source-adapters §6); older readers drop it. */ waitKind?: 'answer' | 'confirm' }
 
 /** A done-when item's state as a card's brief shows it. */
 export const BRIEF_CHECK_STATUSES = ['passes', 'needs-you', 'unknown', 'fails'] as const;
@@ -331,8 +349,9 @@ function vFields(raw: Record<string, unknown>, requireAll: boolean): Record<stri
       if (m.note !== undefined && !(typeof m.note === 'string' && m.note.length <= MIRROR_NOTE_MAX)) return null;
       if (m.waitRef !== undefined && !isStr(m.waitRef, MIRROR_REF_MAX)) return null;
       if (m.cleared !== undefined && typeof m.cleared !== 'boolean') return null;
+      if (m.waitKind !== undefined && m.waitKind !== 'answer' && m.waitKind !== 'confirm') return null;
       const h = m.hlc as HlcTimestamp;
-      out.mirror = { ref: m.ref, hlc: { physical: h.physical, logical: h.logical, node: h.node }, ...(m.waitSince !== undefined ? { waitSince: m.waitSince } : {}), ...(m.note !== undefined ? { note: m.note } : {}), ...(m.waitRef !== undefined ? { waitRef: m.waitRef } : {}), ...(m.cleared === true ? { cleared: true } : {}) };
+      out.mirror = { ref: m.ref, hlc: { physical: h.physical, logical: h.logical, node: h.node }, ...(m.waitSince !== undefined ? { waitSince: m.waitSince } : {}), ...(m.note !== undefined ? { note: m.note } : {}), ...(m.waitRef !== undefined ? { waitRef: m.waitRef } : {}), ...(m.cleared === true ? { cleared: true } : {}), ...(m.waitKind !== undefined ? { waitKind: m.waitKind as 'answer' | 'confirm' } : {}) };
     } else out.mirror = null;
   }
   if (has('brief')) {
@@ -361,6 +380,8 @@ const KNOWN_FIELDS = [
   'day', 'decision', 'metrics',
   // agent-work-cards-default: request-to-card fields, notes, holds, re-pickups and the gate's first run.
   'refs', 'requester', 'requestTextHash', 'recordedAsHash', 'pickupHold', 'eventId', 'eventIds', 'writerBinding', 'teamKey', 'newestAgentRecordId',
+  // needs-you-owner-source-adapters §6: the stamped question writer and the wait episode it is bound to.
+  'writer', 'waitRef', 'leaseEpoch',
 ] as const;
 
 export const workCardRecordStoreSchema: StoreFieldSchema = {
@@ -447,7 +468,13 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
         if (typeof p === 'object' && !question) return null; // a person is waited on only with a question
         if (r.supersedes !== undefined && !isRecordId(r.supersedes)) return null;
         if (r.supersedes !== undefined && !isStr(r.reason, SCHEMA_MAX.reason)) return null;
-        return { ...base, principal: p, ...(question ? { question } : {}), ...(r.supersedes !== undefined ? { supersedes: r.supersedes, reason: r.reason } : {}) };
+        // The stamped writer (§6): only the three shapes; `waitRef` (the Chief of Staff wait episode) only beside a project-session writer.
+        let writer: QuestionWriter | undefined;
+        if (r.writer !== undefined) { const w = vQuestionWriter(r.writer); if (!w) return null; writer = w; }
+        if (r.waitRef !== undefined && (writer?.via !== 'project-session' || !isStr(r.waitRef, MIRROR_REF_MAX))) return null;
+        // The Chief of Staff lease epoch a project-session question was written under (the fold's lease fence, §6).
+        if (r.leaseEpoch !== undefined && (writer?.via !== 'project-session' || !Number.isSafeInteger(r.leaseEpoch) || (r.leaseEpoch as number) < 0)) return null;
+        return { ...base, principal: p, ...(question ? { question } : {}), ...(r.supersedes !== undefined ? { supersedes: r.supersedes, reason: r.reason } : {}), ...(writer ? { writer } : {}), ...(r.waitRef !== undefined ? { waitRef: r.waitRef } : {}), ...(r.leaseEpoch !== undefined ? { leaseEpoch: r.leaseEpoch } : {}) };
       }
       case 'tap': {
         if (by.kind !== 'person') return null;
@@ -602,7 +629,7 @@ export interface FoldRecord { id: string; hlc: HlcTimestamp; origin: string; d: 
 export type CardStatus = 'removed' | 'unknown' | 'archived' | 'held' | 'needs-approval' | 'not-started' | 'claims-done' | 'done' | 'parked'
   | 'waiting-on-person' | 'with-person' | 'quiet' | 'with-agent';
 
-export interface QuestionState { id: string; text: string; options?: string[]; principal: Principal; state: 'open' | 'answered' | 'replaced'; replacedBy?: string; reason?: string; answer?: string; answeredBy?: string; at: string }
+export interface QuestionState { id: string; text: string; options?: string[]; principal: Principal; state: 'open' | 'answered' | 'replaced'; replacedBy?: string; reason?: string; answer?: string; answeredBy?: string; at: string; /** Stamped writer (§6); absent on records written before it existed (legacy). */ writer?: QuestionWriter; /** The Chief of Staff wait episode a project-session question is bound to. */ waitRef?: string; /** The Chief of Staff lease epoch it was written under. */ leaseEpoch?: number }
 export interface EvidenceState { id: string; itemId: string; text: string; attachmentIds?: string[]; materialHash: string; reopens: string[]; at: string; by: By; counts: boolean }
 export interface ClaimState { id: string; materialHash: string; reopens: string[]; evidenceIds: string[]; at: string; counts: boolean; confirmedBy?: string }
 export interface TapState { id: string; action: TapAction; by: By; at: string; hlc: HlcTimestamp; materialHash?: string; questionId?: string; answer?: string; claimId?: string; retryOf?: string; names?: string; closeAs?: CloseAs; note?: string; titleHash?: string }
@@ -688,6 +715,8 @@ export interface CardFold {
   needLockedToRequest: boolean;
   /** Approval rests on the owner's own request (§1): valid while inward, agent-carried and not withdrawn. */
   requestApproved: boolean;
+  /** Creation carried verified owner approval, even if later withdrawn. */
+  requestApprovedAtCreation: boolean;
   /** `recordedAsHash ≠ requestTextHash`: the agent recorded the request in its own words (a label, not a judgment). */
   recordedInAgentWords: boolean;
   /** An agent `edited` touched `title` or `doneWhen` after creation (§1 "changed since asked"). */
@@ -748,7 +777,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
     evidence: [], claims: [], taps: [], reopens: [], holds: [], archives: [], closeout: null, redacted: null,
     approvalRequired: true, approvalValid: false, approvedBy: null, withdrawn: false, currentClaim: null, needsConfirm: false, done: false, doneByAgentOwnEvidence: false,
     unknown: [], newestRecordAt: 0, newestAgentRecordAt: 0, newestAgentRecordId: null, newestHlc: null, lastMaterialChangeFields: [], lastMaterialIdx: -1, workable: false, policy: 'every-agent-card',
-    refs: [], requester: null, requestTextHash: null, recordedAsHash: null, pickupHold: null, pickupHeld: false, needLockedToRequest: false, requestApproved: false,
+    refs: [], requester: null, requestTextHash: null, recordedAsHash: null, pickupHold: null, pickupHeld: false, needLockedToRequest: false, requestApproved: false, requestApprovedAtCreation: false,
     recordedInAgentWords: false, changedSinceAsked: false, agentWork: false, notes: [], quietRepickups: [], holdLifted: null,
   };
   const validate = workCardRecordStoreSchema.validate;
@@ -802,6 +831,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
         if (v.pickupHold) f.pickupHold = v.pickupHold as PickupHold;
         // The owner's yes is anchored to the row's whole text: `need` is then immutable (§1).
         f.needLockedToRequest = !!(f.requester?.isOwner && f.requestTextHash);
+        f.requestApprovedAtCreation = f.needLockedToRequest && f.carrier === 'agent' && !f.outward;
         const w = byIsPerson(by) ? 'person' : 'agent';
         for (const k of MATERIAL_FIELDS) f.lastWriter[k] = w;
         f.carrierTrail.push({ carrier: f.carrier, by, at });
@@ -817,6 +847,27 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
           if (k === 'need' && f.needLockedToRequest) continue;
           const cur = (f as unknown as Record<string, unknown>)[k];
           if (sameValue(cur, v[k])) continue;
+          // The mirror is a fence and never moves backwards (needs-you-owner-source-adapters §6): an edit carrying an
+          // older Chief of Staff record than the one the card already mirrors, such as a late backfill from a holder
+          // that lagged, keeps the newer mirror in every machine's fold, whatever order the records replicate in.
+          if (k === 'mirror' && cur && v.mirror) {
+            const c = cur as CardMirror; const n = v.mirror as CardMirror;
+            const order = compareHlc(n.hlc, c.hlc);
+            if (order < 0) continue;
+            // The same record mirrored again (a delayed backfill, or an older build that does not know the field): field
+            // by field, a clear is never undone and a set wait kind is never erased or changed, whatever the order.
+            if (order === 0 && n.ref === c.ref) {
+              const kind = c.waitKind ?? n.waitKind;
+              // A cleared mirror keeps its own episode fields (waitRef, waitSince, note: close repair reads them); an open
+              // copy of the same record can only add the wait kind to it.
+              const base = c.cleared && !n.cleared ? c : n;
+              const merged: CardMirror = { ...base, ...(c.cleared || n.cleared ? { cleared: true } : {}), ...(kind ? { waitKind: kind } : {}) };
+              if (!kind) delete merged.waitKind;
+              if (sameValue(cur, merged)) continue;
+              (f as unknown as Record<string, unknown>)[k] = merged;
+              continue;
+            }
+          }
           (f as unknown as Record<string, unknown>)[k] = v[k];
           if ((MATERIAL_FIELDS as ReadonlyArray<string>).includes(k)) {
             changed.push(k);
@@ -848,6 +899,20 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
       case 'waiting-on': {
         const open = f.questions.find((q) => q.state === 'open');
         const q = v.question as { text: string; options?: string[] } | undefined;
+        // The lease fence (needs-you-owner-source-adapters §6): a project's question written under an OLDER Chief of Staff
+        // lease epoch than the project's open question never replaces it, whatever the clocks say. A holder that lost the
+        // lease after its journal accepted the record cannot take the owner's question away from the current holder's.
+        // The newest epoch among ALL of this project's questions, answered or not: an answered newer question still fences.
+        const w = v.writer as QuestionWriter | undefined;
+        const newer = q && w?.via === 'project-session' && typeof v.leaseEpoch === 'number'
+          ? f.questions.filter((x) => x.writer?.via === 'project-session' && x.writer.conversationKey === w.conversationKey && typeof x.leaseEpoch === 'number' && x.leaseEpoch > (v.leaseEpoch as number))
+            .sort((a, b) => (b.leaseEpoch as number) - (a.leaseEpoch as number))[0]
+          : undefined;
+        if (q && newer) {
+          f.questions.push({ id: rec.id, text: q.text, ...(q.options ? { options: q.options } : {}), principal: v.principal as Principal, state: 'replaced', replacedBy: newer.id,
+            reason: 'written under an older Chief of Staff lease', at, writer: w, ...(typeof v.waitRef === 'string' ? { waitRef: v.waitRef } : {}), leaseEpoch: v.leaseEpoch as number });
+          break;
+        }
         if (open) {
           // The WRITE route requires a replacement to name the open question and give a reason. A record
           // that does not (two machines asked at once, neither having seen the other) still replaces the
@@ -856,7 +921,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
           open.reason = v.supersedes === open.id ? (v.reason as string) : 'another question was asked at the same time on another machine';
         }
         f.waitingOn = v.principal as Principal;
-        if (q) f.questions.push({ id: rec.id, text: q.text, ...(q.options ? { options: q.options } : {}), principal: v.principal as Principal, state: 'open', at });
+        if (q) f.questions.push({ id: rec.id, text: q.text, ...(q.options ? { options: q.options } : {}), principal: v.principal as Principal, state: 'open', at, ...(v.writer ? { writer: v.writer as QuestionWriter } : {}), ...(typeof v.waitRef === 'string' ? { waitRef: v.waitRef } : {}), ...(typeof v.leaseEpoch === 'number' ? { leaseEpoch: v.leaseEpoch } : {}) });
         break;
       }
       case 'tap': {
@@ -1027,17 +1092,21 @@ export function isAgentInternalCard(f: CardFold): boolean {
   return f.createdBy?.kind === 'agent' && !f.requester && !f.outward && f.carrier === 'agent'
     && typeof f.waitingOn !== 'object'
     && !(f.openQuestion && typeof f.openQuestion.principal === 'object')
-    && !f.doneWhen.some((item) => item.certify === 'owner-confirms')
+    // A future owner-certified milestone becomes actionable when a claim exists.
     && !(f.currentClaim && f.needsConfirm && !f.done);
 }
 
 /** The lane for a viewer. Phase 1: only the team owner acts, so only the owner has "Waiting on you". */
-export function laneFor(status: CardStatus, viewerIsOwner: boolean, f: CardFold, viewerPersonKey: string | null, capacityWaitSurfaced = false): Lane {
+export function laneFor(status: CardStatus, viewerIsOwner: boolean, f: CardFold, viewerPersonKey: string | null, capacityWaitSurfaced = false, ownerStartDecision?: 'current' | 'absent'): Lane {
   if (status === 'removed') return 'archived';
   // A person's "Done" close shows with the done cards; "Not important" and a plain archive stay archived.
   if (status === 'archived') return f.closeout?.as === 'done' ? 'done' : 'archived';
   if (status === 'done') return 'done';
   if (viewerIsOwner) {
+    // The staged projection carries a verified current decision or an explicit absence.
+    // An omitted result preserves the legacy view until the checked owner projection is active.
+    if (ownerStartDecision === 'absent' && f.waitingOn === 'agent' && !f.openQuestion
+      && (status === 'needs-approval' || (status === 'with-person' && f.mirror))) return 'with-agent';
     // Execution state belongs to the agent. Only a structured person action can put it on the owner's list.
     if (f.carrier === 'agent') {
       const question = f.openQuestion && typeof f.openQuestion.principal === 'object' ? f.openQuestion.principal.personKey : null;

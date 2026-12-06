@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "ten-without-orders-ad54d2b0",
+  "sessionId": "76dc6f01-1520-49a6-a50e-e76a2f7a3aa1",
+  "timestamp": "2026-12-06T04:06:27.707Z",
+  "artifactPath": "upgrades/side-effects/ten-without-orders-ad54d2b0.md",
+  "artifactSha256": "74da890d893ddb54fd83c809dde9289bcc422c48673fd9a8a23602e8c4fdd2db",
+  "specPath": "docs/specs/local-verify-merge-authority.md",
+  "coveredFiles": [
+    ".github/workflows/required-audits-cadence.yml",
+    "docs/audits/required-audits.json",
+    "package.json",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/MergeRunner.ts",
+    "tests/vitest-setup.ts",
+    "upgrades/side-effects/ten-without-orders-ad54d2b0.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

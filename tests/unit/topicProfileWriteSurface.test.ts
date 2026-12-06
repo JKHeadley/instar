@@ -62,6 +62,7 @@ function harness(regime: ProfileWriteRegime, opts: {
   respawnFails?: boolean;
   reapplyCooldownMs?: number;
   tokenMayWrite?: (key: string) => { ok: true } | { ok: false; reply: string };
+  remoteTokenOperatorBound?: (key: string) => Promise<boolean>;
   now?: () => number;
 } = {}): Harness {
   const store = new TopicProfileStore({
@@ -89,6 +90,7 @@ function harness(regime: ProfileWriteRegime, opts: {
     boundOperator: (key) =>
       opts.boundUid === null || !/^\d+$/.test(key) ? null : { platform: 'telegram', uid: opts.boundUid ?? '777' },
     ...(opts.tokenMayWrite ? { tokenMayWrite: opts.tokenMayWrite } : {}),
+    ...(opts.remoteTokenOperatorBound ? { remoteTokenOperatorBound: opts.remoteTokenOperatorBound } : {}),
     localModelBinding: () => (opts.localBinding ? { provider: 'ollama' } : null),
     legacyFrameworkRespawn: async (topicKey) => {
       respawns.push(topicKey);
@@ -468,8 +470,8 @@ describe('propose-confirm echo (§10.1 — server-rendered, split named)', () =>
     const echo = h.surface.renderProposalEcho(23, { framework: 'codex-cli', thinkingMode: 'high' });
     expect(echo.ok).toBe(true);
     if (echo.ok) {
-      expect(echo.echo).toContain('framework → codex-cli: switches now (live)');
-      expect(echo.echo).toContain("thinkingMode → high: refused — the thinkingMode control isn't enabled");
+      expect(echo.echo).toContain('Use Codex for this conversation.');
+      expect(echo.echo).toContain('Thinking level: high cannot be applied because this setting is not enabled.');
     }
   });
 
@@ -477,7 +479,7 @@ describe('propose-confirm echo (§10.1 — server-rendered, split named)', () =>
     const h = harness(DEV_REGIME);
     const echo = h.surface.renderProposalEcho(23, { thinkingMode: 'high' });
     expect(echo.ok).toBe(true);
-    if (echo.ok) expect(echo.echo).toContain('recorded as a dry-run intent');
+    if (echo.ok) expect(echo.echo).toContain('recorded for preview only');
   });
 
   it('refuses an invalid proposal at propose time (never armed)', () => {
@@ -576,3 +578,76 @@ describe('identity-security-creation-provenance v5: a change the owner confirmed
   });
 });
 
+
+describe('confirmed identified proposals', () => {
+  it('rejects a consequence change under the lock before either live or shadow fields land', async () => {
+    const h = harness({ ...DEV_REGIME }); const patch = { framework: 'codex-cli', thinkingMode: 'high' };
+    const echo = h.surface.renderProposalEcho('23', patch, 'Scaling'); if (!echo.ok) throw new Error('echo');
+    let release!: () => void; let entered!: () => void;
+    const ready = new Promise<void>(r => { entered = r; });
+    const locked = h.store.withTopicLock('23', async () => { entered(); await new Promise<void>(r => { release = r; }); });
+    await ready;
+    const write = h.surface.applyWrite({ topicKey: '23', patch, principal: OPERATOR, origin: 'propose-confirm',
+      confirmation: { echo: echo.echo, name: 'Scaling', eligible: () => true }, discloseInReply: true });
+    h.regime.dryRun = false; release(); await locked;
+    const result = await write;
+    expect(result.refusal?.reason).toBe('proposal-changed'); expect(h.store.resolve('23')).toBeNull();
+    expect(h.store.get('23')?.intendedProfile ?? null).toBeNull(); expect(h.respawns).toEqual([]);
+  });
+  it('saves confirmed mixed live and preview fields in the same durable state', async () => {
+    const h = harness({ ...DEV_REGIME }); const patch = { framework: 'codex-cli', thinkingMode: 'high' };
+    const echo = h.surface.renderProposalEcho('23', patch, 'Scaling'); if (!echo.ok) throw new Error('echo');
+    const result = await h.surface.applyWrite({ topicKey: '23', patch, principal: OPERATOR, origin: 'propose-confirm',
+      confirmation: { echo: echo.echo, name: 'Scaling', eligible: () => true }, discloseInReply: true });
+    expect(result.ok).toBe(true);
+    const reloaded = new TopicProfileStore({ stateFilePath: path.join(tmpDir, 'state', 'topic-profiles.json'), isDryRun: () => true });
+    expect(reloaded.resolve('23')?.framework).toBe('codex-cli');
+    expect(reloaded.get('23')?.intendedProfile?.fields.thinkingMode).toBe('high');
+  });
+  it('reports saved settings separately when ownership changes during flush and skips runtime', async () => {
+    const h = harness({ ...FLEET_REGIME }); const patch = { framework: 'codex-cli' };
+    const echo = h.surface.renderProposalEcho('23', patch, 'Scaling'); if (!echo.ok) throw new Error('echo');
+    let checks = 0;
+    const result = await h.surface.applyWrite({ topicKey: '23', patch, principal: OPERATOR, origin: 'propose-confirm',
+      confirmation: { echo: echo.echo, name: 'Scaling', eligible: () => ++checks === 1 }, discloseInReply: true });
+    expect(result.ok).toBe(true); expect(result.reply).toContain('settings were saved');
+    expect(h.store.resolve('23')?.framework).toBe('codex-cli'); expect(h.respawns).toEqual([]);
+  });
+});
+
+
+describe('cross-machine token readiness', () => {
+  it('switches on the execution machine with a verified record held remotely', async () => {
+    const h = harness({ enabled: false, dryRun: true }, { boundUid: null, remoteTokenOperatorBound: async () => true });
+    const r = await h.surface.applyWrite({ topicKey: '19437', patch: { framework: 'codex-cli' }, principal: { kind: 'token' }, origin: 'http' });
+    expect(r.ok).toBe(true);
+    expect(h.store.resolve('19437')).toMatchObject({ framework: 'codex-cli', updatedBy: 'api-token' });
+    expect(h.respawns).toEqual(['19437']);
+  });
+
+  it('does not use remote readiness as a verified human identity', async () => {
+    let calls = 0;
+    const h = harness({ enabled: false, dryRun: true }, { boundUid: null, remoteTokenOperatorBound: async () => { calls++; return true; } });
+    const r = await h.surface.applyWrite({ topicKey: '19437', patch: { framework: 'codex-cli' }, principal: OPERATOR, origin: 'conversational' });
+    expect(r).toMatchObject({ ok: false, refusal: { reason: 'no-bound-operator' } });
+    expect(calls).toBe(0);
+  });
+
+  it('awaits the same remote readiness check for apply, undo, clear and reapply', async () => {
+    let allowed = true;
+    let calls = 0;
+    const h = harness({ enabled: false, dryRun: true }, { boundUid: null, remoteTokenOperatorBound: async () => { calls++; return allowed; } });
+    const req = { topicKey: '19437', principal: { kind: 'token' as const }, origin: 'http' as const };
+    expect((await h.surface.applyWrite({ ...req, patch: { framework: 'codex-cli' } })).ok).toBe(true);
+    expect((await h.surface.undo(req)).ok).toBe(true);
+    expect((await h.surface.clear(req)).ok).toBe(true);
+    const r = await h.surface.reapply(req);
+    expect(r.refusal?.reason).toBe('nothing-parked');
+    expect(calls).toBe(4);
+    allowed = false;
+    for (const r of [await h.surface.applyWrite({ ...req, patch: { framework: 'codex-cli' } }), await h.surface.undo(req), await h.surface.clear(req), await h.surface.reapply(req)]) {
+      expect(r).toMatchObject({ ok: false, refusal: { reason: 'no-bound-operator' } });
+    }
+    expect(calls).toBe(8);
+  });
+});

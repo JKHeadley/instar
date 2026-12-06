@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "live-tail-one-pass",
+  "sessionId": "95a4f6a8-23db-43dd-a5af-f5e60e45f32d",
+  "timestamp": "2026-11-29T23:39:30.308Z",
+  "artifactPath": "upgrades/side-effects/live-tail-one-pass.md",
+  "artifactSha256": "437980635475257b67c2b329adbab7cb678b4331b103dfdeedae9deb2c0258a7",
+  "coveredFiles": [
+    "docs/specs/live-tail-one-pass.eli16.md",
+    "src/core/LiveTailSource.ts",
+    "tests/unit/LiveTailSource.test.ts",
+    "upgrades/next/live-tail-one-pass.md",
+    "upgrades/side-effects/live-tail-one-pass.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "one module (LiveTailSource scheduling), no block/allow surface, no persistent state; a revert fully undoes it",
+  "eli16Path": "docs/specs/live-tail-one-pass.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/live-tail-one-pass.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

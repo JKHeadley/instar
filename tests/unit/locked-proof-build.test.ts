@@ -2,10 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { PROVEN_MACOS_VERSIONS } from '../../src/core/DesktopProvenVersions.js';
 // @ts-expect-error — plain .mjs script helper, no type declarations
-import { PROOF_IN_PROGRESS, parseOsMajor, proofVersion, rewriteHelperRoot, rewriteProvenTable, unprovenRows } from '../../scripts/lib/locked-proof-build.mjs';
+import { PROOF_IN_PROGRESS, npmPackOptions, parseOsMajor, proofVersion, rewriteHelperRoot, rewriteProvenTable, unprovenRows } from '../../scripts/lib/locked-proof-build.mjs';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const TABLE = path.join(ROOT, 'src/core/DesktopProvenVersions.ts');
@@ -87,6 +88,29 @@ describe('locked-proof test build helpers', () => {
     const src = fs.readFileSync(path.join(ROOT, 'scripts/build-locked-proof.mjs'), 'utf8');
     for (const key of ['INSTAR_RELEASE_PRIVATE_KEY_PEM', 'INSTAR_RELEASE_PRIVATE_KEY_PEM_PATH']) expect(src).toContain(`delete buildEnv.${key};`);
     expect(src).toMatch(/execFileSync\('npm', \['run', 'build'\], \{[^}]*env: buildEnv/);
+  });
+
+  it('captures only the tarball name from npm pack, so a long notice list cannot overrun the buffer', () => {
+    // A child that, like npm pack, writes megabytes of notices to stderr and the tarball name to stdout.
+    const child = ['-e', "process.stderr.write('npm notice x\\n'.repeat(200000)); process.stdout.write('instar-1.0.0-lockedproof.1.tgz\\n')"];
+    const sink = fs.openSync(os.devNull, 'w');
+    try {
+      const out = execFileSync(process.execPath, child, npmPackOptions(ROOT, sink));
+      expect(String(out).trim()).toBe('instar-1.0.0-lockedproof.1.tgz');
+    } finally { fs.closeSync(sink); }
+    // A piped stderr on the default buffer (the old call shape; piped explicitly here so the test stays quiet)
+    // fails the same way the Mini build did.
+    expect(() => execFileSync(process.execPath, child, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })).toThrow(/ENOBUFS/);
+    expect(npmPackOptions(ROOT).stdio).toEqual(['ignore', 'pipe', 'inherit']);
+    const src = fs.readFileSync(path.join(ROOT, 'scripts/build-locked-proof.mjs'), 'utf8');
+    expect(src).toContain("execFileSync('npm', ['pack', '--ignore-scripts', '--pack-destination', out], npmPackOptions(scratch))");
+  });
+
+  it('drops the prepare script from the packed copy, so npm pack never runs husky without node_modules', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'scripts/build-locked-proof.mjs'), 'utf8');
+    const drop = src.indexOf('delete pkg.scripts.prepare');
+    expect(drop).toBeGreaterThan(-1);
+    expect(drop).toBeLessThan(src.indexOf("fs.writeFileSync(path.join(scratch, 'package.json')"));
   });
 
   it('the script refuses an output directory inside the checkout', () => {

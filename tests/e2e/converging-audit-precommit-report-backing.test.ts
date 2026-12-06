@@ -25,6 +25,8 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { reviewDigest } from '../../skills/spec-converge/scripts/related-work-preflight.mjs';
+import { relatedWorkSection } from '../fixtures/related-work.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
@@ -39,14 +41,23 @@ const COPY_FILES = [
   'scripts/lib/instar-dev-trace.mjs',
   'scripts/lib/markdown-code-identifier.mjs',
   'scripts/lib/operator-surface.mjs',
+  // Delight the User (operator-surface.mjs and the precommit both import it).
+  'scripts/lib/delight-the-user.mjs',
   'scripts/lib/self-action-detect.mjs',
   'scripts/lib/open-pr-overlap.mjs',
+  // Paperwork mode switch (the precommit imports it; refuse unless switched on).
+  'scripts/lib/paperwork-mode.mjs',
+  // docs/specs/judgment-call-rating.md: the record's judgment block and the shared scope rule.
+  'scripts/lib/judgment-context.mjs',
+  'scripts/lib/instar-dev-scope.mjs',
   'skills/instar-dev/scripts/verify-proposal-derived-runbook.mjs',
   // audit-convergence-enforcement §2: the precommit now imports these two sibling
   // scripts (Step 1.5 audit gate) — copy them so the fixture hook resolves imports.
   'scripts/write-audit-convergence.mjs',
   'scripts/audit-secret-patterns.mjs',
   'scripts/standards-registry-article-core.mjs',
+  // spec-related-work-preflight: the gate imports this to check the staged spec's related-work review stamp.
+  'skills/spec-converge/scripts/related-work-preflight.mjs',
   'docs/STANDARDS-REGISTRY.md',
 ];
 
@@ -98,6 +109,9 @@ function stageConvergedChange(): { reportRel: string } {
   const sourceRel = 'src/FixtureFeature.ts';
 
   // Canonical converging-audit format: timestamp STRING tag (not boolean true).
+  // The gate also requires the staged spec to carry a related-work section and a
+  // review stamp over its body (spec-related-work-preflight).
+  const specText = `# Fixture Feature\n\nA complete feature with no deferrals.\n${relatedWorkSection}`;
   const specBody =
     `---\n` +
     `title: Fixture Feature\n` +
@@ -105,10 +119,11 @@ function stageConvergedChange(): { reportRel: string } {
     `parent-principle: "${PARENT_PRINCIPLE}"\n` +
     `review-convergence: "2026-06-10T18:10:05Z"\n` +
     `cross-model-review: "codex-cli:gpt-5.5"\n` +
+    `related-work-review-sha256: ${reviewDigest(`\n${specText}`)}\n` +
     `approved: true\n` +
     `approved-by: Justin\n` +
     `approved-date: 2026-06-10\n` +
-    `---\n\n# Fixture Feature\n\nA complete feature with no deferrals.\n`;
+    `---\n\n${specText}`;
   writeFixture(specRel, specBody);
 
   // ELI16 ≥ 800 chars of trimmed content.
@@ -159,6 +174,8 @@ function runPrecommit(env: Record<string, string> = {}): { code: number; out: st
     GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
     ...env,
   };
+  // These cases test the gate's default (refuse) behaviour: never inherit a machine's warn switch.
+  if (!('INSTAR_PAPERWORK_MODE' in env)) delete (childEnv as Record<string, string | undefined>).INSTAR_PAPERWORK_MODE;
   try {
     const out = execFileSync(
       'sh',

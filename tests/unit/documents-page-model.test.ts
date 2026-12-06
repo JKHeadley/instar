@@ -6,7 +6,7 @@ import { docpageString as serverString, DOCPAGE_OPS } from '../../src/documents/
 import { canonicalJson as serverCanonical } from '../../src/documents/chain.js';
 import { blobHash } from '../../src/documents/blobs.js';
 import { commentKeysHashOf } from '../../src/documents/service.js';
-import { renderTree } from '../../src/documents/render.js';
+import { renderPageTree, renderTree } from '../../src/documents/render.js';
 import { projectText } from '../../src/documents/projection.js';
 
 const sha = async (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
@@ -91,6 +91,35 @@ describe('selection → projection offsets', () => {
 
   it('the page projection equals the server projection', () => {
     expect(m.projectionOf(blocks)).toBe(text);
+  });
+
+  it('quotes the final word at its server offset when settings are hidden', () => {
+    const markdown = '---\ntitle: Internal note\n---\n\n# Plan\n\nWe ship the viewer on Friday';
+    const visible = renderPageTree(markdown);
+    const browserText = m.projectionOf(visible);
+    const final = visible.at(-1)!;
+    const lengths = final.runs.map(run => run.text.length);
+    const word = 'Friday';
+    const start = m.pointOffset(final.start, lengths, 0, lengths[0] - word.length);
+    const end = m.pointOffset(final.start, lengths, lengths.length, 0);
+    const selection = m.normalizeSelection(start, end, browserText);
+    expect(selection).toEqual({ start, end });
+    expect(browserText.slice(start, end)).toBe(word);
+    expect(projectText(markdown).text.slice(start, end)).toBe(word);
+    expect(browserText).not.toContain('Internal note');
+  });
+
+  it('clips a comment across the hidden boundary to its visible words', () => {
+    const visible = renderPageTree('---\ntitle: Internal note\n---\n\n# Article\n\nBody');
+    const first = visible[0];
+    const hits = m.segmentBlock(first, [
+      { key: 'hidden', start: 0, end: first.start - 1 },
+      { key: 'crossing', start: first.start - 2, end: first.start + 3 },
+    ]);
+    expect(hits.map(piece => [piece.text, piece.keys])).toEqual([
+      ['Art', ['crossing']],
+      ['icle', []],
+    ]);
   });
 
   it('maps a point inside a run', () => {
@@ -182,7 +211,15 @@ describe('links, location and words', () => {
     expect(m.canSend(page)).toBe(false);
     page.comments.push({ key: 'c', mine: true, resolved: false, sent: false });
     expect(m.canSend(page)).toBe(true);
+    const batch = { batchId: '1795890000000-1aaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', keys: 'same', messageSent: true };
+    expect(m.commentSendRetry(JSON.stringify(batch), 'same')).toEqual({ batch, unreadable: false });
+    expect(m.commentSendRetry(JSON.stringify(batch), 'new')).toEqual({ batch: null, unreadable: false });
+    expect(m.commentSendRetry('{', 'same')).toEqual({ batch: null, unreadable: true });
+    expect(m.commentSendRetry(null, 'same')).toEqual({ batch: null, unreadable: false });
     expect(m.unsentMine(page).map((c) => c.key)).toEqual(['c']);
+    expect(m.commentSendStatus(page)).toEqual({ count: 1, sent: false, words: '1 new comment' });
+    const confirmed = { ...page, comments: page.comments.map(c => c.key === 'c' ? { ...c, sent: true } : c) };
+    expect(m.commentSendStatus(confirmed)).toEqual({ count: 0, sent: true, words: '0 new comments' });
     expect(m.canSend({ ...page, primary: { sendPath: null, primaryRow: 'A:1' } })).toBe(false);
     // The conversation was removed (bug 3): Send is off even with a stale send path.
     expect(m.canSend({ ...page, primary: { ref: null, removed: true, sendPath: '/mobile/chat/7', primaryRow: 'A:1' } })).toBe(false);

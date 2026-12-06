@@ -21,6 +21,15 @@
  */
 
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import {
+  AGY_TOOL_CALL_OR_SPINNER_RE,
+  AGY_LIVE_ACTIVITY_RE,
+  AGY_ESCAPE_TO_INTERRUPT_RE,
+  AGY_RUNNING_INDICATOR_RE,
+  AGY_PROMPT_SIGNATURES_LINE,
+  agyPaneIsPositivelyIdle,
+} from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
 
 export interface FrameworkActivitySignal {
   /** Human-readable framework name for prompts and logs. */
@@ -47,6 +56,14 @@ export interface FrameworkActivitySignal {
    * want "is this a tool-using framework" keep using toolCallOrSpinner.
    */
   readonly liveActivity: RegExp;
+  /**
+   * Optional POSITIVE idle proof: true only when the pane shows the framework's
+   * own idle input state with no live activity. A framework whose idle screen
+   * differs from Claude Code's prompt (`❯`) declares this so "has the session
+   * finished?" checks read its own screen instead of Claude's patterns.
+   * Absent: callers keep their existing behaviour.
+   */
+  readonly isPositivelyIdle?: (pane: string) => boolean;
   /**
    * Matches text the framework shows when it wants the user to interrupt
    * a long-running tool call (e.g., Claude's "esc to interrupt").
@@ -189,12 +206,36 @@ const GROK_BUILD_SIGNAL: FrameworkActivitySignal = {
     'spinner characters (⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏) and the turn-scoped "esc to interrupt" hint. IDLE (NOT work): the input box with the static model tag (e.g. "grok-4.6").',
 };
 
+/**
+ * antigravity-cli (agy 1.5.21). The TUI's working/idle markers are not yet
+ * characterized by a live pane probe, so this entry is CONSERVATIVE like pi's
+ * and grok's: the shared Braille spinner family plus generic working words,
+ * never the bare word "agy"/"antigravity" or a model label (both linger in
+ * idle scrollback). No interrupt hint is claimed until a probe shows one that
+ * is turn-scoped — an always-visible hint would hide stuck sessions.
+ */
+// Patterns live-characterized on agy 1.5.21 (Helper 2 probe, tui-probe.md); the
+// constants are owned by the adapter's control/agyPatterns.ts. escapeToInterrupt
+// is unmatchable on purpose: "esc to cancel" also sits under a waiting
+// permission prompt, so it is not proof of work.
+const ANTIGRAVITY_CLI_SIGNAL: FrameworkActivitySignal = {
+  displayName: 'Antigravity',
+  toolCallOrSpinner: AGY_TOOL_CALL_OR_SPINNER_RE,
+  liveActivity: AGY_LIVE_ACTIVITY_RE,
+  // Idle = agy's ready input state ("? for shortcuts" footer) with no live activity.
+  isPositivelyIdle: agyPaneIsPositivelyIdle,
+  escapeToInterrupt: AGY_ESCAPE_TO_INTERRUPT_RE,
+  runningIndicator: AGY_RUNNING_INDICATOR_RE,
+  promptSignaturesLine: AGY_PROMPT_SIGNATURES_LINE,
+};
+
 const ACTIVITY_SIGNALS: Record<IntelligenceFramework, FrameworkActivitySignal> = {
   'claude-code': CLAUDE_CODE_SIGNAL,
   'codex-cli': CODEX_CLI_SIGNAL,
   'gemini-cli': GEMINI_CLI_SIGNAL,
   'pi-cli': PI_CLI_SIGNAL,
   'grok-build': GROK_BUILD_SIGNAL,
+  [ANTIGRAVITY_CLI_FRAMEWORK]: ANTIGRAVITY_CLI_SIGNAL,
 };
 
 /**

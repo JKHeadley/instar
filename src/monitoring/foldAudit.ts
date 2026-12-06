@@ -22,6 +22,7 @@
  * declined (`fold-declined: audit`). This module returns the verdict; the
  * runner applies the policy.
  */
+import { markFoldCall, NoEligibleLoginError, type NoEligibleReason } from '../core/internalCallLogin.js';
 import type { IntelligenceProvider } from '../core/types.js';
 import { boundedEnds } from '../core/boundedInput.js';
 import { fenceData } from './foldProbe.js';
@@ -91,7 +92,8 @@ export function parseAudit(raw: string): AuditVerdict | null {
 
 export type AuditOutcome =
   | { status: 'ok'; verdict: AuditVerdict }
-  | { status: 'no-judge' }
+  /** No judge on this machine, or (spec internal-call-pool-login) no login fit to run one: `reason` names which. */
+  | { status: 'no-judge'; reason?: NoEligibleReason }
   | { status: 'invalid'; detail: string };
 
 /** One audit call. No judge ⇒ `no-judge` (§9.3: no fold runs without its judge). */
@@ -99,8 +101,10 @@ export async function auditHandoff(d: { intelligence: IntelligenceProvider | nul
   if (!d.intelligence) return { status: 'no-judge' };
   let raw: string;
   try {
-    raw = await d.intelligence.evaluate(buildAuditPrompt(i), { model: d.model ?? 'fast', temperature: 0, maxTokens: 800, timeoutMs: 90_000, attribution: { component: 'FoldAudit' } });
+    raw = await d.intelligence.evaluate(buildAuditPrompt(i), markFoldCall({ model: d.model ?? 'fast', temperature: 0, maxTokens: 800, timeoutMs: 90_000, attribution: { component: 'FoldAudit' } }, 'audit'));
   } catch (e) {
+    // No eligible login: the call never started, so the fold stops at no-judge (§9.3), never 'invalid'.
+    if (e instanceof NoEligibleLoginError) return { status: 'no-judge', reason: e.reason };
     return { status: 'invalid', detail: e instanceof Error ? e.message.slice(0, 200) : 'audit call failed' };
   }
   const v = parseAudit(raw);

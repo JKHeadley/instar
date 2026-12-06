@@ -546,6 +546,37 @@ describe('SessionRefresh', () => {
       expect(flagsOnDisk()).toBeNull();
     });
 
+    it('an antigravity-cli account swap writes NO Claude files into the agy home', async () => {
+      // agy homes are not Claude homes: the Claude onboarding flags and the Claude
+      // transcript copy must be skipped (agy copies its conversation in the spawn path).
+      const { refresh, respawner } = makeDeps({
+        stateSession: { id: 'state-id-1', tmuxSession: 'echo-qalatra', framework: 'antigravity-cli' } as { id: string; tmuxSession: string },
+      });
+      const result = await refresh.refreshSession({
+        sessionName: 'echo-qalatra',
+        configHome: tmpHome,
+        accountId: 'agy-acct-2',
+      });
+      expect(result.ok).toBe(true);
+      expect(respawner).toHaveBeenCalled();
+      expect(flagsOnDisk()).toBeNull();
+      expect(fs.existsSync(path.join(tmpHome, 'settings.json'))).toBe(false);
+      expect(fs.existsSync(path.join(tmpHome, 'projects'))).toBe(false);
+    });
+
+    it('a claude-code account swap still seeds the flags (the agy guard is framework-specific)', async () => {
+      const { refresh } = makeDeps({
+        stateSession: { id: 'state-id-1', tmuxSession: 'echo-qalatra', framework: 'claude-code' } as { id: string; tmuxSession: string },
+      });
+      const result = await refresh.refreshSession({
+        sessionName: 'echo-qalatra',
+        configHome: tmpHome,
+        accountId: 'acct-2',
+      });
+      expect(result.ok).toBe(true);
+      expect(flagsOnDisk()).toMatchObject({ hasCompletedOnboarding: true });
+    });
+
     it('a seeding failure never aborts the refresh (fail-safe)', async () => {
       // Make the config home unwritable-as-a-home: a FILE in its place.
       const fileAsHome = path.join(tmpHome, 'not-a-dir');

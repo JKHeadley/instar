@@ -32,6 +32,18 @@ export interface CorrectionGates {
   minDistinctDaysInfraGap: number;
   minDistinctDaysPreference: number;
   minDistinctSessionsPreference: number;
+  /**
+   * The preference "spread" path (CMT-2298): a preference with fewer than
+   * minSupport occurrences still crosses when it has at least this many AND
+   * meets the day and session prongs AND came up in at least
+   * minDistinctTopicsPreferenceSpread different topics. A person who says the
+   * same thing three times, on different days, in different conversations is
+   * stating a standing preference; the live corpus showed real repeats stop
+   * at 3, so a gate of 4 alone never fired. Unset: one below minSupport (3 at the
+   * default 4, so a raised minSupport raises it too), and 2 topics.
+   */
+  minSupportPreferenceSpread?: number;
+  minDistinctTopicsPreferenceSpread?: number;
   /** Same-kind normalized-token Jaccard floor for analyzer-time grouping. */
   similarityThreshold?: number;
   /** Only consider records within this many days (0/undefined = all). */
@@ -45,6 +57,7 @@ export const DEFAULT_CORRECTION_GATES: CorrectionGates = {
   minDistinctDaysInfraGap: 3,
   minDistinctDaysPreference: 2,
   minDistinctSessionsPreference: 2,
+  minDistinctTopicsPreferenceSpread: 2,
   deterministicThreshold: LEARNING_DETERMINISTIC_THRESHOLD,
 };
 
@@ -70,7 +83,7 @@ export interface GateVerdict {
   qualifyingOccurrences: number;
   distinctDays: number;
   distinctSessions: number;
-  /** Retained as observability only; topic diversity no longer gates promotion. */
+  /** Gates only the preference spread path (fewer than minSupport occurrences). */
   distinctTopics: number;
 }
 
@@ -210,10 +223,16 @@ export class CorrectionAnalyzer {
       if (rec.kind === 'user-preference') {
         const daysOk = counts.distinctDays >= this.gates.minDistinctDaysPreference;
         const sessionsOk = counts.distinctSessions >= this.gates.minDistinctSessionsPreference;
-        crosses = supportOk && daysOk && sessionsOk;
+        // Unset: one below minSupport (3 at the default 4), so an operator who
+        // raised minSupport to make learning stricter is not undercut.
+        const spreadSupport = this.gates.minSupportPreferenceSpread ?? Math.max(3, this.gates.minSupport - 1);
+        const spreadTopics = this.gates.minDistinctTopicsPreferenceSpread ?? 2;
+        const spreadOk = counts.qualifyingOccurrences >= spreadSupport && counts.distinctTopics >= spreadTopics;
+        crosses = (supportOk || spreadOk) && daysOk && sessionsOk;
+        const via = supportOk ? '' : ' via spread';
         reason = crosses
-          ? `preference gate crossed: ${counts.qualifyingOccurrences} support / ${counts.distinctDays} days / ${counts.distinctSessions} sessions / ${clusterRecords.length} keys`
-          : `below preference gate (support ${counts.qualifyingOccurrences}/${this.gates.minSupport}, days ${counts.distinctDays}/${this.gates.minDistinctDaysPreference}, sessions ${counts.distinctSessions}/${this.gates.minDistinctSessionsPreference}, keys ${clusterRecords.length})`;
+          ? `preference gate crossed${via}: ${counts.qualifyingOccurrences} support / ${counts.distinctDays} days / ${counts.distinctSessions} sessions / ${counts.distinctTopics} topics / ${clusterRecords.length} keys`
+          : `below preference gate (support ${counts.qualifyingOccurrences}/${this.gates.minSupport}, or ${spreadSupport} across ${counts.distinctTopics}/${spreadTopics} topics; days ${counts.distinctDays}/${this.gates.minDistinctDaysPreference}, sessions ${counts.distinctSessions}/${this.gates.minDistinctSessionsPreference}, keys ${clusterRecords.length})`;
       } else {
         // infra-gap: minSupport AND minDistinctDays. The SECOND orthogonal prong
         // (cross-agent Rising Tide consensus) is delegated to the /feedback

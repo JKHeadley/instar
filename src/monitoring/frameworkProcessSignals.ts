@@ -20,6 +20,8 @@
  */
 
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { AGY_PROCESS_SIGNAL } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
 
 export interface FrameworkProcessSignal {
   /** Stable framework id (matches IntelligenceFramework). */
@@ -51,6 +53,16 @@ export interface FrameworkProcessSignal {
    * prefix.
    */
   readonly exclusionSubstrings: ReadonlyArray<string>;
+  /**
+   * True when the framework's interactive launch line `exec`s this binary as
+   * the tmux pane root, so the stuck-command watchdog may match the pane root
+   * by `binaryPattern` (minus `exclusionSubstrings`). Set only after the
+   * framework's process tree is probed: every child of that root becomes a
+   * stuck-command candidate, so a machine-shared helper living under it
+   * (grok-build's leader) must be protected first. Claude Code and Codex are
+   * matched by bare name and do not need it.
+   */
+  readonly execsAsPaneRoot?: boolean;
 }
 
 const CLAUDE_CODE_SIGNAL: FrameworkProcessSignal = {
@@ -145,12 +157,34 @@ const GROK_BUILD_SIGNAL: FrameworkProcessSignal = {
   ],
 };
 
+/**
+ * antigravity-cli: the Homebrew `agy` wrapper is a bash script that `exec`s
+ * the cask's `antigravity` binary (Go; never node-wrapped), so a live session
+ * shows as `…/antigravity …`, and a not-yet-exec'd wrapper as `agy …`.
+ * The Antigravity desktop IDE (`Antigravity.app`, capital A) shares the name
+ * and is excluded — it is not an Instar session.
+ */
+// Content owned by the adapter (control/agyPatterns.ts): the wrapper execs the
+// cask binary, and agy's own server subcommands (acp, mcp, mic-serve,
+// remote-control) are excluded so they are never counted as sessions.
+const ANTIGRAVITY_CLI_SIGNAL: FrameworkProcessSignal = {
+  framework: ANTIGRAVITY_CLI_FRAMEWORK,
+  displayName: AGY_PROCESS_SIGNAL.displayName,
+  psGrepNeedle: AGY_PROCESS_SIGNAL.psGrepNeedle,
+  binaryPattern: AGY_PROCESS_SIGNAL.binaryPattern,
+  // Native binary; never node/npx-wrapped. Unmatchable pattern by design.
+  nodePattern: /antigravity-cli-never-node-wrapped(?!)/,
+  exclusionSubstrings: [...AGY_PROCESS_SIGNAL.exclusionSubstrings],
+  execsAsPaneRoot: AGY_PROCESS_SIGNAL.execsAsPaneRoot,
+};
+
 const PROCESS_SIGNALS: Record<IntelligenceFramework, FrameworkProcessSignal> = {
   'claude-code': CLAUDE_CODE_SIGNAL,
   'codex-cli': CODEX_CLI_SIGNAL,
   'gemini-cli': GEMINI_CLI_SIGNAL,
   'pi-cli': PI_CLI_SIGNAL,
   'grok-build': GROK_BUILD_SIGNAL,
+  [ANTIGRAVITY_CLI_FRAMEWORK]: ANTIGRAVITY_CLI_SIGNAL,
 };
 
 /** Process helpers that appear at the START of command lines and are NEVER framework binaries. */

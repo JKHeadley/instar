@@ -114,8 +114,15 @@ describe('chief-of-staff replication — journal round-trip', () => {
   });
 
   it('emitReplicatedRecordWithSeq carries no seq on a non-accepted outcome', () => {
-    const r = journal.emitReplicatedRecordWithSeq(CHIEF_OF_STAFF_RECORD_KIND, { recordType: 'bogus', recordKey: 'x', hlc: hlc(1), op: 'put', origin: MACHINE });
+    const r = journal.emitReplicatedRecordWithSeq(CHIEF_OF_STAFF_RECORD_KIND, { recordType: 'Bogus!', recordKey: 'Bogus!:x', hlc: hlc(1), op: 'put', origin: MACHINE });
     expect(r.outcome).toBe('schema-rejected'); expect(r.seq).toBeUndefined();
+  });
+
+  it('a namespaced unknown record type is accepted and the next known record still lands (CMT-2419)', () => {
+    const u = journal.emitReplicatedRecordWithSeq(CHIEF_OF_STAFF_RECORD_KIND, { recordType: 'future-thing', recordKey: 'future-thing:1', hlc: hlc(2), op: 'put', origin: MACHINE, extra: 'kept on disk, ignored by readers' });
+    expect(u.outcome).toBe('accepted'); expect(u.seq).toBeDefined();
+    const k = journal.emitReplicatedRecordWithSeq(CHIEF_OF_STAFF_RECORD_KIND, { recordType: 'last-tick', recordKey: `last-tick:${MACHINE}`, machine: MACHINE, tickAt: '2026-11-28T00:00:00.000Z', hlc: hlc(3), op: 'put', origin: MACHINE });
+    expect(k.outcome).toBe('accepted'); expect(k.seq).toBe((u.seq as number) + 1);
   });
 
   it('awaitDurableSeq rejects on an invalid seq, on a closed journal, and on timeout when the seq never lands', async () => {

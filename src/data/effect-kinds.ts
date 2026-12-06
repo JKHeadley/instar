@@ -27,19 +27,83 @@ export interface EffectEntry {
   reversibility?: Reversibility;
   /** Input fields that name the recipients; absent means the effect has no recipient (`self`). */
   audienceFields?: string[];
+  /** Exact GitHub destination in the connector’s repository_full_name field. */
+  githubRepository?: string;
   /** True when the effect has no recipient at all. */
   selfOnly?: boolean;
   floor?: FloorItem[];
 }
 
+export const INSTAR_GITHUB_REPOSITORY = 'jkheadley/instar';
+
+export const EFFECT_ENTRIES: readonly EffectEntry[] = [
+  {
+    service: 'threadline',
+    actions: [
+      'threadline_discover', 'threadline_agents', 'threadline_history',
+      'threadline_registry_search', 'threadline_registry_status', 'threadline_registry_get',
+    ],
+    operation: 'read',
+  },
+  { service: 'codex_apps', actions: ['github_create_pull_request'], operation: 'write', githubRepository: INSTAR_GITHUB_REPOSITORY },
+  { service: 'codex_apps', actions: ['github_update_pull_request'], operation: 'modify', githubRepository: INSTAR_GITHUB_REPOSITORY },
+  {
+    service: 'codex_apps', actions: ['github_merge_pull_request'], operation: 'modify',
+    reversibility: 'irreversible', githubRepository: INSTAR_GITHUB_REPOSITORY, floor: ['irreversible-outside-role'],
+  },
+];
+
 /**
- * Explicit entries refine the verb rules for tools whose real names and inputs are known. Stage 0
- * ships none beyond the sign-in rule below: a guessed tool name would classify nothing real and
- * would read as coverage that does not exist. Entries are added with the tool's real name and a
- * test, and each later entry ships with a migration recording a legacy grant at its current
- * behaviour (spec 6a), except sign-in, which is always governed (decision 15).
+ * Exact full tool names that only read, outside EFFECT_ENTRIES so they enroll no grant route and leave
+ * same-level grant proof unchanged. The registered GitHub connector's commit comparison takes repository,
+ * base and head and returns comparison metadata and per-file stats (Identity and Security ruling, 2026-12-04).
+ * Matched before namespace flattening: other spellings, lookalikes and generic compare/diff verbs keep the
+ * unknown-action path. The external-operation hook template mirrors this list.
  */
-export const EFFECT_ENTRIES: readonly EffectEntry[] = [];
+export const EXACT_READ_TOOL_NAMES: readonly string[] = Object.freeze([
+  'mcp__codex_apps__github__compare_commits',
+  'mcp__codex_apps__github_compare_commits',
+]);
+
+export function isPairedThreadlineSendEnabled(): boolean {
+  return process.env.INSTAR_THREADLINE_PAIRED_SEND_HOTFIX !== '0';
+}
+
+export const POOLED_THREADLINE_SEND_SERVICE = 'threadline-pooled-standing';
+
+export function pairedThreadlineApprovalScope(service: string, operation: string, level: string): string | undefined {
+  if (operation !== 'modify' || !isPairedThreadlineSendEnabled()) return undefined;
+  if (service === POOLED_THREADLINE_SEND_SERVICE && level === 'log') return 'threadline-pooled-standing-risk-v1';
+  if (service === 'threadline' && (level === 'log' || level === 'autonomous')) return 'threadline-verified-existing-thread-v1';
+  return undefined;
+}
+
+export function requiresOwnerProofForSameLevelGrant(service: string, operation: string, level: string): boolean {
+  if (level !== 'log' && level !== 'autonomous') return false;
+  // Same-level proof follows route availability. Ordinary effect derivation is independent.
+  if (pairedThreadlineApprovalScope(service, operation, level)) return true;
+  return EFFECT_ENTRIES.some((entry) => entry.service === service && entry.operation === operation && !entry.floor?.length);
+}
+
+export function standingGrantRepositories(service: string, operation: string): string[] {
+  return [...new Set(EFFECT_ENTRIES.flatMap((entry) =>
+    entry.service === service && entry.operation === operation && !entry.floor?.length && entry.githubRepository
+      ? [entry.githubRepository] : [],
+  ))].sort();
+}
+
+export function trustGrantProofSubject(service: string, operation: string, level: string) {
+  const repositories = standingGrantRepositories(service, operation);
+  const approvalScope = pairedThreadlineApprovalScope(service, operation, level);
+  return {
+    kind: 'trust-grant',
+    service,
+    operation,
+    level,
+    ...(approvalScope ? { approvalScope } : {}),
+    ...(repositories.length && requiresOwnerProofForSameLevelGrant(service, operation, level) ? { repositories } : {}),
+  };
+}
 
 /**
  * Decision 15, sign-in: on the Playwright MCP server (the browser tools today's gate intercepts),
@@ -72,6 +136,8 @@ export interface DerivedEffect {
   /** `self`, a sorted recipient list, or `unknown` (no audience rule). */
   audience: 'self' | 'unknown' | string[];
   floor: FloorItem[];
+  /** Standing and legacy admission for a repository-scoped entry. */
+  standingRepository?: string;
   /** True when an explicit table entry matched (not only the verb rules). */
   matched: boolean;
   /** Stable identity of this exact action: tool name plus canonical input. */
@@ -89,7 +155,7 @@ export function actionIdentityOf(toolName: string, toolInput: unknown): string {
 }
 
 /** The hook's verb rules, now held by the server (the hook keeps a copy only for its read fast path). */
-export function verbRules(action: string): { operation: EffectOperation; reversibility: Reversibility } {
+export function verbRules(action: string, classifyNamespacedMutations = true): { operation: EffectOperation; reversibility: Reversibility } {
   const tokens = action.split('_').filter(Boolean);
   // Connector namespaces can precede the actual verb (github__fetch_pr or github_fetch_pr).
   // Match whole tokens, never a service/engine allowlist or a substring such as "fetcher".
@@ -101,16 +167,20 @@ export function verbRules(action: string): { operation: EffectOperation; reversi
   const segments = action.split('__');
   const toolTokens = segments[segments.length - 1].split('_').filter(Boolean);
   const readVerb = /^(get|list|search|fetch|check|read|view|describe|show|count|query|find|status)$/;
-  const hasReadVerb = readVerb.test(toolTokens[0] ?? '')
-    || (segments.length === 1 && toolTokens[0] === 'github' && readVerb.test(toolTokens[1] ?? ''));
+  const verb = toolTokens[segments.length === 1 && toolTokens[0] === 'github' ? 1 : 0] ?? '';
+  const mutationName = classifyNamespacedMutations ? verb : '';
+  const deletePrefix = /^(delete|remove|trash|purge|destroy|drop|clear)/;
+  const writePrefix = /^(send|create|post|write|add|insert|new|compose|publish)/;
+  const modifyPrefix = /^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/;
   let operation: EffectOperation = 'modify';
-  if (/^(delete|remove|trash|purge|destroy|drop|clear)/.test(action)) operation = 'delete';
-  else if (/^(send|create|post|write|add|insert|new|compose|publish)/.test(action)) operation = 'write';
-  else if (/^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/.test(action)) operation = 'modify';
-  else if (!mutatingPart && hasReadVerb) operation = 'read';
+  if (deletePrefix.test(action) || deletePrefix.test(mutationName)) operation = 'delete';
+  else if (writePrefix.test(action) || writePrefix.test(mutationName)) operation = 'write';
+  else if (!modifyPrefix.test(action) && !mutatingPart && readVerb.test(verb)) operation = 'read';
+  const irreversiblePrefix = /^(send|publish|post|destroy|purge|drop)/;
+  const partialPrefix = /^(delete|remove|trash)/;
   let reversibility: Reversibility = 'reversible';
-  if (/^(send|publish|post|destroy|purge|drop)/.test(action)) reversibility = 'irreversible';
-  else if (/^(delete|remove|trash)/.test(action)) reversibility = 'partially-reversible';
+  if (irreversiblePrefix.test(action) || irreversiblePrefix.test(mutationName)) reversibility = 'irreversible';
+  else if (partialPrefix.test(action) || partialPrefix.test(mutationName)) reversibility = 'partially-reversible';
   return { operation, reversibility };
 }
 
@@ -140,18 +210,25 @@ export function deriveEffect(toolName: string, toolInput: unknown): DerivedEffec
   let itemCount = 1;
   for (const v of Object.values(input)) if (Array.isArray(v)) itemCount = Math.max(itemCount, v.length);
   const entry = EFFECT_ENTRIES.find((e) => e.service === service && e.actions.includes(action));
-  const rules = verbRules(parts.slice(2).join('__'));
+  // Preserve existing grant keys for mutations outside the explicit table.
+  const rules = verbRules(parts.slice(2).join('__'), !!entry);
   const signIn = isSignIn(service, action, input);
-  const operation: EffectOperation = signIn ? 'sign-in' : (entry?.operation ?? rules.operation);
+  const operation: EffectOperation = signIn ? 'sign-in' : EXACT_READ_TOOL_NAMES.includes(toolName) ? 'read' : (entry?.operation ?? rules.operation);
   const reversibility = entry?.reversibility ?? rules.reversibility;
   let audience: DerivedEffect['audience'] = 'unknown';
   if (entry?.selfOnly || signIn) audience = 'self';
-  else if (entry?.audienceFields) audience = recipients(input, entry.audienceFields);
+  else if (entry?.githubRepository) {
+    const repo = input.repository_full_name;
+    if (typeof repo === 'string' && repo === repo.trim() && /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo) && !repo.endsWith('/.') && !repo.endsWith('/..')) {
+      audience = [repo.toLowerCase()];
+    }
+  } else if (entry?.audienceFields) audience = recipients(input, entry.audienceFields);
   return {
     toolName, service, action, operation, reversibility, itemCount,
     kind: `${service}.${operation}`,
     audience,
     floor: [...(entry?.floor ?? [])],
+    ...(entry?.githubRepository ? { standingRepository: entry.githubRepository } : {}),
     matched: !!entry || signIn,
     actionIdentity: actionIdentityOf(toolName, input),
   };

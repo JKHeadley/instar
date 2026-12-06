@@ -11,14 +11,16 @@
 // become a viewable blob:; everything else is a download.
 
 import { el, setKids, sheet, closeSheet, askPin, forgetOperatorSession, operatorSession } from './ui.js';
+import { conversationSession } from './conversation-session.js';
+import { beginConsoleOutbox, getConsoleOutbox, tryLiveStop, isOutboxStorageFailure, captureSignInFence, signInFenceMatches } from './outbox-runner.js';
 import {
   createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
 } from './browser-device.js';
 import {
   parseConversationRef, refString, refFromQuery, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
   bubbles, mergeBubbles, applyEvents, deliveryLabel, mediaRefFor, declaredKindFor, checkFiles, humanSize,
-  UNFINISHED_KEY, unfinishedAction, sendOutcome, pollUnion, createScheduler, ANNOUNCE_EVERY_MS, readMarkFor, telegramReadOnlyNote,
-  setupRefusal, approvalWords, privateChatWords, blobTypeFor, listPinned, orderWithTree,
+  UNFINISHED_KEY, pollUnion, createScheduler, ANNOUNCE_EVERY_MS, readMarkFor, telegramReadOnlyNote,
+  setupRefusal, approvalWords, privateChatWords, blobTypeFor, attachmentView, readAttachmentBrowsePage, listPinned, orderWithTree,
   pinsFrom, pinBarText, nextPinIndex, pinIdOf, pinsPathOf, pinOutcomeWords,
   listPinnedRows, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
   LIST_VIEW_KEY, listViewFrom, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
@@ -46,6 +48,9 @@ import { detectCredentialShape, CREDENTIAL_QUESTION } from './credential-shape.j
 const TOKEN_KEY = 'instar_token';
 const POLL_LOCK = 'instar-chat-poll';
 const CHANNEL = 'instar-chat';
+const LIST_PAGE_SIZE = 50;
+const LIST_WINDOW_LIMIT = 200;
+const FOLLOWER_LIST_REFRESH_MS = 60000;
 const OWN_KEY = 'instar_chat_own:';
 const OFF_TEXT = 'Conversations in the dashboard are switched off on this agent.';
 // The hierarchy is read again at most this often (the list itself refreshes every 30 s).
@@ -72,6 +77,7 @@ export function renderChats(main, ctx = {}) {
   const page = new ChatsPage(main, ctx);
   if (ctx.selfRefreshing) ctx.selfRefreshing();
   if (ctx.onQuery) ctx.onQuery((q) => page.onQuery(q));
+  if (ctx.onReconnect) ctx.onReconnect(() => page.reconnectPage());
   if (ctx.onDispose) ctx.onDispose(() => page.dispose());
   page.start();
   return page;
@@ -87,8 +93,19 @@ class ChatsPage {
     this.blobUrls = new Set();
     this.device = createBrowserDevice({ bearer });
     this.status = null;
+    this.authFence = captureSignInFence();
+    this.outbox = null;
+    this.outboxStart = null;
+    this.pendingSnapshot = null;
     this.rows = [];
     this.meta = { nextCursor: null, failed: [] };
+    this.listRequest = null;
+    this.listHasLoaded = false;
+    this.listError = null;
+    this.listRevision = 0;
+    this.listDepth = LIST_PAGE_SIZE;
+    this.followerListRefreshAt = -Infinity;
+    this.listFeatureOff = false;
     this.view = null;           // the open conversation
     this.tabId = (globalThis.crypto && globalThis.crypto.randomUUID) ? globalThis.crypto.randomUUID() : String(Math.random());
     this.focusedAt = document.hasFocus && document.hasFocus() ? now() : 0;
@@ -121,6 +138,8 @@ class ChatsPage {
   }
   dispose() {
     this.live = false;
+    if (this.view?.attachmentSheet) closeSheet();
+    this.outboxUnsubscribe?.();
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
     for (const c of this.aborts) { try { c.abort(); } catch { /* already done */ } }
@@ -140,7 +159,12 @@ class ChatsPage {
   }
 
   // ── start: the status route decides what to show ──
-  async start() {
+  start() {
+    if (this.startPromise) return this.startPromise;
+    this.startPromise = this.startImpl().finally(() => { this.startPromise = null; });
+    return this.startPromise;
+  }
+  async startImpl() {
     if (!consolePathAllowed(location.pathname)) { this.paintNote('Conversations open only in the dashboard itself.'); return; }
     if (!secureContextOk()) {
       this.paintNote('Conversations need a secure address. Open the dashboard at its secure address (https), or on this computer at localhost.');
@@ -150,8 +174,13 @@ class ChatsPage {
     void this.loadChiefOfStaffNeeds().then(() => { if (this.live) this.refreshNeedCard(); });
     const st = await this.device.status(null);
     if (!this.live) return;
-    if (st.off) { this.paintNote(OFF_TEXT); return; }
-    if (!st.ok) { this.paintRetry('Couldn\'t reach the agent to check this browser.', () => this.start()); return; }
+    if (st.off) { this.startOutcome = 'definite'; this.paintNote(OFF_TEXT); return; }
+    if (!st.ok) {
+      const network = st.networkError === true || st.error === 'unreachable';
+      this.startOutcome = network ? 'network' : 'definite';
+      this.paintRetry(network ? 'Couldn\'t reach the agent to check this browser.' : 'The agent could not approve this browser status. Retry after checking your sign-in.', () => this.start()); return;
+    }
+    this.startOutcome = 'definite';
     this.status = st.data;
     let rec = null;
     try { rec = await this.device.load(st.data.machineId); } catch { rec = null; }
@@ -165,7 +194,14 @@ class ChatsPage {
         const ps = await this.device.status(prior.keyHash);
         if (!this.live) return;
         const state = ps.ok && ps.data.key ? ps.data.key.state : 'unknown';
-        if (state === 'revoked') await deleteRecord(prior.machineId).catch(() => {});
+        if (state === 'revoked') {
+          try {
+            const removed = await deleteRecord(prior.machineId, prior);
+            if (!removed) { this.paintRetry('This browser identity changed while it was being checked. Retry to check its current state.', () => this.start()); return; }
+          } catch {
+            this.paintRetry('This browser was removed, but clearing its saved messages did not finish. Retry cleanup.', () => this.start()); return;
+          }
+        }
         else {
           const where = state === 'elsewhere' && ps.data.key.nickname ? ps.data.key.nickname : 'another machine';
           this.paintSetup(`This browser was set up on ${where}; this address is now served by ${st.data.nickname || 'this machine'}.`, { replace: prior.status === 'active' && prior.keyPair ? { record: prior } : null });
@@ -340,13 +376,17 @@ class ChatsPage {
   }
 
   // ── a refused signed call (§4.6) ──
-  async handle401() {
-    const d = await this.device.checkAfter401();
-    if (!this.live) return 'gone';
+  async handle401(signal) {
+    const owner = this.pageEl;
+    const current = () => this.live && !signal?.aborted && this.pageEl === owner;
+    const d = await this.device.checkAfter401({ signal });
+    if (!current() || d.show === 'cancelled') return 'gone';
+    if (this.view?.attachmentSheet) closeSheet();
     if (d.deleted) { this.clearUnfinished(); this.teardownApp(); this.paintSetup(DELETED_REASON[d.show] || DELETED_REASON.removed); return 'gone'; }
     if (d.show === 'elsewhere') {
-      this.teardownApp();
       const old = d.machineId ? await readRecord(d.machineId).catch(() => null) : null;
+      if (!current()) return 'gone';
+      this.teardownApp();
       const replace = old && old.status === 'active' && old.keyPair ? { record: old } : null;
       const nick = this.status && this.status.nickname ? this.status.nickname : 'this machine';
       this.paintSetup(`This browser was set up on ${d.nickname || 'another machine'}; this address is now served by ${nick}.`, { replace });
@@ -367,9 +407,11 @@ class ChatsPage {
   /** A signed JSON call with the 401 rule and the 5-retry backoff for a transient refusal. */
   async call(method, path, opts = {}) {
     for (;;) {
+      if (!this.live || method === 'GET' && opts.signal?.aborted) return { ok: false, gone: true };
       const r = await this.device.call(method, path, opts);
+      if (method === 'GET' && opts.signal?.aborted) return { ...r, gone: true };
       if (r.status !== 401) { if (r.ok) this.retries401 = 0; return r; }
-      const what = await this.handle401();
+      const what = await this.handle401(method === 'GET' ? opts.signal : undefined);
       if (what !== 'retry') return { ...r, gone: true };
       await new Promise((res) => this.later(res, 500 * 2 ** this.retries401));
       if (!this.live) return { ...r, gone: true };
@@ -382,17 +424,22 @@ class ChatsPage {
     const record = this.device.record;
     this.ownIds = loadOwn(record && record.deviceId);
     const skew = this.device.clock.skewMinutes();
-    this.listEl = el('div', { class: 'chat-rows', role: 'list' });
+    this.listEl = el('div', { class: 'chat-rows', role: 'list', tabindex: '-1' });
     this.moreBtn = el('button', { class: 'btn-quiet chat-more', type: 'button', text: 'Show more', hidden: true });
     this.moreBtn.addEventListener('click', () => this.loadList(true));
+    this.listStatusEl = el('p', { class: 'card-line chat-muted chat-list-status', role: 'status', hidden: true });
+    this.listRetryEl = el('button', { class: 'btn-quiet chat-list-retry', type: 'button', text: 'Try again', hidden: true });
+    this.listRetryEl.addEventListener('click', () => { if (this.listError) void this.loadList(this.listError.more); });
     this.failedEl = el('p', { class: 'card-line chat-muted', hidden: true });
     this.listPinNoteEl = el('p', { class: 'unlock-error chat-list-pin-note', role: 'alert', hidden: true });
     // Grouped | All: shown only once the hierarchy has answered; the choice is remembered in this browser.
     this.viewChips = { grouped: el('button', { class: 'chip', type: 'button', text: 'Grouped' }), all: el('button', { class: 'chip', type: 'button', text: 'All' }) };
     for (const [view, chip] of Object.entries(this.viewChips)) chip.addEventListener('click', () => this.setListView(view));
     this.viewToggleEl = el('div', { class: 'chat-view-toggle', role: 'group', 'aria-label': 'Show conversations', hidden: true }, this.viewChips.grouped, this.viewChips.all);
+    this.pendingEl = el('section', { class: 'chat-pending', 'aria-label': 'Saved messages', hidden: true });
     const newBtn = el('button', { class: 'btn-primary chat-new', type: 'button', text: 'New conversation' });
-    newBtn.addEventListener('click', () => this.newConversation());
+    this.newBtn = newBtn;
+    newBtn.addEventListener('click', () => { if (!this.listFeatureOff) this.newConversation(); });
     const forget = el('button', { class: 'btn-quiet chat-forget', type: 'button', text: 'Forget this browser' });
     forget.addEventListener('click', () => this.forgetBrowser());
     this.viewEl = el('div', { class: 'chat-view' }, el('p', { class: 'chat-pick', text: 'Pick a conversation.' }));
@@ -402,39 +449,133 @@ class ChatsPage {
         el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Work · Conversations' }), el('h1', { class: 'page-title', text: 'Conversations' })),
         skew ? el('p', { class: 'card-line chat-note', text: `Your computer's clock is ${Math.abs(skew)} minutes off.` }) : null,
         el('div', { class: 'chat-list-actions' }, newBtn, forget),
-        this.viewToggleEl, this.listPinNoteEl, this.listEl, this.moreBtn, this.failedEl),
+        this.pendingEl, this.viewToggleEl, this.listPinNoteEl, this.listStatusEl, this.listRetryEl, this.listEl, this.moreBtn, this.failedEl),
       this.viewEl);
     setKids(this.main, this.pageEl);
     this.startPolling();
     this.loadList(false);
     this.onQuery(this.ctxQuery());
+    void this.ensureOutbox().catch((error) => { this.outboxError = error; this.paintPendingSends(); });
   }
   teardownApp() {
+    this.listRequest?.controller?.abort();
     this.releaseLeadership();
     if (this.view) this.closeView();
     this.pageEl = null;
+    this.listRequest = null;
+    this.listError = null;
+    this.listHasLoaded = false;
+    this.listFeatureOff = false;
   }
   ctxQuery() { const h = location.hash; const i = h.indexOf('?'); return i < 0 ? '' : h.slice(i + 1); }
 
-  async loadList(more) {
-    const cursor = more && this.meta.nextCursor ? `&cursor=${encodeURIComponent(this.meta.nextCursor)}` : '';
-    this.spent();
-    const r = await this.call('GET', `/mobile/conversations?scope=pool&limit=50${cursor}`);
-    if (!this.live || r.gone) return;
-    if (r.ok) this.applyList(r.data, more);
-    else if (!more && !this.rows.length) setKids(this.listEl, el('p', { class: 'card-line chat-muted', text: r.status === 503 ? OFF_TEXT : 'Couldn\'t load the conversations right now.' }));
+  listReadable(data) {
+    return Array.isArray(data?.conversations) && listRows(data).length === data.conversations.length
+      && (data.nextCursor == null || typeof data.nextCursor === 'string' && data.nextCursor.length > 0);
   }
-  applyList(data, more) {
+  listLimit() {
+    return this.listDepth > LIST_WINDOW_LIMIT ? LIST_PAGE_SIZE : this.listDepth;
+  }
+  listPath(more = false, limit = more ? LIST_PAGE_SIZE : this.listLimit()) {
+    return `/mobile/conversations?scope=pool&limit=${limit}${more ? `&cursor=${encodeURIComponent(this.meta.nextCursor)}` : ''}`;
+  }
+  paintListReadState() {
+    if (!this.listStatusEl) return;
+    const request = this.listRequest;
+    const error = this.listError;
+    const hasRows = this.rows.length > 0 || (this.listPins?.length || 0) > 0;
+    let text = '';
+    if (error) text = error.partial ? 'The list could only be checked in part. Your last loaded list is still shown.' : error.off ? OFF_TEXT + (hasRows ? ' The last loaded list is still shown.' : '') : error.unreadable ? 'The conversation list could not be read. Try again.'
+      : error.more ? 'More conversations could not be loaded. Try again.'
+        : hasRows ? 'The list could not be refreshed. Your conversations are still shown.' : 'Conversations could not be loaded. Try again.';
+    else if (request) text = this.listFeatureOff ? 'Checking whether conversations are available…' : request.waiting ? 'Taking longer than usual to load conversations. The agent may be busy.'
+      : request.more ? 'Loading more conversations…' : this.listHasLoaded ? 'Refreshing conversations…' : 'Loading conversations…';
+    this.listStatusEl.textContent = text;
+    this.listStatusEl.hidden = !text;
+    this.listRetryEl.hidden = !error && !request?.retry;
+    this.listRetryEl.textContent = request?.retry ? 'Trying again…' : 'Try again';
+    this.listRetryEl.disabled = Boolean(request);
+    this.moreBtn.disabled = Boolean(request) || this.listFeatureOff;
+    this.newBtn.disabled = this.listFeatureOff;
+    if (error && !hasRows) setKids(this.listEl);
+    this.moreBtn.hidden = this.listFeatureOff || !this.meta.nextCursor;
+    this.listEl.setAttribute('aria-busy', String(Boolean(request)));
+  }
+  loadList(more, background = false) {
+    if (!this.live || !this.listEl?.isConnected) return Promise.resolve({ gone: true });
+    if (more && !this.meta.nextCursor) return Promise.resolve({ gone: true });
+    const owner = this.listEl;
+    const limit = more ? LIST_PAGE_SIZE : this.listLimit();
+    const path = this.listPath(more, limit);
+    // Initial open, retry and scheduled refresh share one signed read. Different pages wait their turn.
+    if (this.listRequest) return this.listRequest.path === path ? this.listRequest.promise
+      : this.listRequest.promise.then(() => this.listEl === owner && owner.isConnected ? this.loadList(more, background) : { gone: true });
+    const request = { path, more, owner: this.listEl, revision: this.listRevision, waiting: false, retry: Boolean(this.listError), retryFocused: document.activeElement === this.listRetryEl, promise: null };
+    this.listRequest = request;
+    this.listError = null;
+    this.paintListReadState();
+    const slow = this.later(() => {
+      if (this.listRequest === request && request.owner.isConnected) { request.waiting = true; this.paintListReadState(); }
+    }, 10000);
+    const controller = this.abortable();
+    request.controller = controller;
+    let deadline;
+    const timeout = new Promise(resolve => {
+      deadline = this.later(() => { controller.abort(); resolve({ ok: false, status: 0, timedOut: true }); }, 20000);
+    });
+    request.promise = (async () => {
+      let result;
+      try {
+        if (!background) this.spent();
+        try { result = await Promise.race([this.call('GET', path, { signal: controller.signal }), timeout]); } catch { result = { ok: false, status: 0 }; }
+        if (!this.live || result.gone || this.listEl !== request.owner || !request.owner.isConnected) return { ...result, gone: true };
+        if (this.listRevision !== request.revision) { result = { ...result, stale: true }; return result; }
+        if (result.ok && !this.listReadable(result.data)) result = { ...result, ok: false, status: 0, unreadable: true };
+        if (result.ok) {
+          result = { ...result, listLimit: limit };
+          this.applyList(result.data, more, limit);
+        } else if (this.listRevision === request.revision) {
+          this.listError = { more, unreadable: result.unreadable, off: result.status === 503 && result.data?.error === 'native-conversations-off' };
+          if (this.listError.off) { this.listFeatureOff = true; this.paintList(); }
+        }
+        return result;
+      } finally {
+        clearTimeout(slow); this.timers.delete(slow);
+        clearTimeout(deadline); this.timers.delete(deadline); this.aborts.delete(controller);
+        if (this.listRequest === request) {
+          this.listRequest = null;
+          if (this.live && request.owner.isConnected) {
+            const restoreFocus = request.retryFocused && (document.activeElement === this.listRetryEl || document.activeElement === document.body);
+            this.paintListReadState();
+            if (restoreFocus && result?.ok && !result.stale && !this.listError) (this.listEl.querySelector('.chat-row') || this.listEl).focus();
+          }
+        }
+      }
+    })();
+    return request.promise;
+  }
+  applyList(data, more, limit = LIST_PAGE_SIZE) {
+    if (!this.listReadable(data)) { this.listError = { more, unreadable: true }; this.paintListReadState(); return; }
+    const meta = listMeta(data);
+    if (limit > LIST_PAGE_SIZE && (data.listCoverageComplete !== true || meta.failed.length)) {
+      this.listError = { more, partial: true };
+      this.meta = { ...this.meta, failed: meta.failed };
+      this.paintList();
+      this.paintListReadState();
+      return;
+    }
+    this.listHasLoaded = true; this.listError = null; this.listFeatureOff = false; this.listRevision++;
     const rows = listRows(data);
     if (!more) this.pinnedKey = (listPinned(data) || {}).key || null; // the first page carries the Chief of Staff pin (§1.4); a later page keeps it
     // Conversations this person pinned (conversation-list-pins): the first page carries them; null ⇒ the feature is off here.
     if (!more) this.listPins = listPinnedRows(data);
-    if (more) { this.pagedMore = true; this.rows = mergeListPages(this.rows, rows); }
-    // A refresh of the first page replaces it; pages the operator opened with "Show more" are kept below.
-    else this.rows = this.pagedMore ? mergeListPages(rows, this.rows) : rows;
-    const meta = listMeta(data);
-    this.meta = more || !this.pagedMore ? meta : { ...meta, nextCursor: this.meta.nextCursor };
+    if (more) this.listDepth += LIST_PAGE_SIZE;
+    // For depths beyond the server's limit, keep the older rows and their cursor.
+    const firstPageOnly = !more && limit < this.listDepth;
+    this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : rows;
+    this.meta = firstPageOnly ? { ...meta, nextCursor: this.meta.nextCursor } : meta;
     this.paintList();
+    this.paintListReadState();
     if (!more) void this.loadHierarchy();
   }
 
@@ -488,6 +629,8 @@ class ChatsPage {
   }
   paintList() {
     if (!this.listEl) return;
+    const active = document.activeElement;
+    const focusedHref = this.listEl.contains(active) && active.matches?.('.chat-row') ? active.getAttribute('href') : null;
     const open = this.view ? refString(this.view.ref) : '';
     if (this.view && this.view.titleEl) {
       const row = this.rows.find((r) => r.key === open);
@@ -499,12 +642,16 @@ class ChatsPage {
       this.viewToggleEl.hidden = !this.hierarchy;
       for (const [view, chip] of Object.entries(this.viewChips)) chip.setAttribute('aria-pressed', String(view === (grouped ? 'grouped' : 'all')));
     }
-    if (!this.rows.length) { setKids(this.listEl, el('p', { class: 'card-line chat-muted', text: 'No conversations yet.' })); }
+    if (!this.rows.length && !(this.listPins?.length)) {
+      const text = !this.listHasLoaded || this.listFeatureOff ? '' : this.meta.nextCursor ? 'No conversations on this page. More pages are available.'
+        : this.meta.failed.length ? 'No conversations found on the machines that answered.' : 'No conversations yet. Use New conversation to start one.';
+      setKids(this.listEl, text ? el('p', { class: 'card-line chat-muted', text }) : null);
+    }
     else {
       const pinsOn = Array.isArray(this.listPins);
       const { pinned, rest } = splitPinned(this.rows, pinsOn ? this.listPins : []);
       const rowEl = (r, isPinned) => {
-        const link = el('a', { class: `row chat-row${r.key === open ? ' open' : ''}${r.key === this.pinnedKey ? ' chat-pinned' : ''} chat-depth-${isPinned ? 0 : Math.min(r.depth || 0, 3)}`, href: hashFor(r.ref), role: 'listitem' },
+        const link = el('a', { class: `row chat-row${r.key === open ? ' open' : ''}${r.key === this.pinnedKey ? ' chat-pinned' : ''} chat-depth-${isPinned ? 0 : Math.min(r.depth || 0, 3)}`, href: hashFor(r.ref), role: 'listitem', ...(this.listFeatureOff ? { 'aria-disabled': 'true', tabindex: '-1' } : {}), onclick: event => { if (this.listFeatureOff) event.preventDefault(); } },
           el('span', { class: 'chat-row-main' },
             el('span', { class: 'chat-row-top' }, el('span', { class: 'chat-row-title', text: r.title }), el('span', { class: `chat-kind chat-kind-${r.kind}`, text: r.kindLabel })),
             el('span', { class: 'chat-row-preview', text: r.preview || ' ' })),
@@ -513,7 +660,7 @@ class ChatsPage {
             // The conversation on screen is being read (and reported read, which clears the count on the phone too): no badge for it.
             r.unread > 0 && r.key !== open ? el('span', { class: 'chat-unread', text: String(r.unread), 'aria-label': `${r.unread} unread` }) : null));
         if (!pinsOn || !listPinRefOf(r)) return link;
-        const btn = el('button', { class: `btn-quiet chat-list-pin${isPinned ? ' chat-list-unpin' : ''}`, type: 'button', text: isPinned ? 'Unpin' : 'Pin', 'aria-label': `${isPinned ? 'Unpin' : 'Pin'} ${r.title}` });
+        const btn = el('button', { class: `btn-quiet chat-list-pin${isPinned ? ' chat-list-unpin' : ''}`, type: 'button', disabled: this.listFeatureOff, text: isPinned ? 'Unpin' : 'Pin', 'aria-label': `${isPinned ? 'Unpin' : 'Pin'} ${r.title}` });
         btn.addEventListener('click', () => this.setListPin(r, !isPinned, btn));
         return el('div', { class: 'chat-row-wrap' }, link, btn);
       };
@@ -566,10 +713,15 @@ class ChatsPage {
       } else for (const r of orderWithTree(rest, this.pinnedKey)) kids.push(rowEl(r, false));
       setKids(this.listEl, kids);
     }
-    this.moreBtn.hidden = !this.meta.nextCursor;
+    this.moreBtn.hidden = this.listFeatureOff || !this.meta.nextCursor;
     const failed = this.meta.failed || [];
     this.failedEl.hidden = failed.length === 0;
-    this.failedEl.textContent = failed.length ? `Not shown: conversations on ${failed.map((f) => f.machineId).join(', ')} (that machine did not answer).` : '';
+    const machines = failed.map((f) => f.machineId).join(', ');
+    this.failedEl.textContent = !machines ? '' : this.listError?.partial ? `Could not refresh conversations on ${machines}.` : `Not shown: conversations on ${machines} (that machine did not answer).`;
+    if (focusedHref) {
+      const target = [...this.listEl.querySelectorAll('.chat-row')].find(row => row.getAttribute('href') === focusedHref && row.getAttribute('aria-disabled') !== 'true');
+      (target || this.listEl).focus({ preventScroll: true });
+    }
   }
 
   /** Pin or unpin a whole conversation for this person (conversation-list-pins), then refresh the first page. */
@@ -650,6 +802,7 @@ class ChatsPage {
     this.view = null;
     if (!v) return;
     v.live = false;
+    if (v.attachmentSheet) closeSheet();
     if (v.historyWaitTimer) { clearTimeout(v.historyWaitTimer); this.timers.delete(v.historyWaitTimer); }
     if (v.abort) { try { v.abort.abort(); } catch { /* done */ } }
     this.revokeBlobs();
@@ -670,6 +823,11 @@ class ChatsPage {
       rename.addEventListener('click', () => this.rename(v, title));
       const del = el('button', { class: 'btn-quiet chat-delete', type: 'button', text: 'Delete' });
       del.addEventListener('click', () => this.remove(v));
+      if (this.status?.attachmentBrowse === true) {
+        const attachments = el('button', { class: 'btn-quiet', type: 'button', text: 'Attachments' });
+        attachments.addEventListener('click', () => this.openAttachmentSheet(v));
+        menu.append(attachments);
+      }
       menu.append(rename, del);
     }
     v.msgs = el('div', { class: 'chat-messages', role: 'log', 'aria-live': 'polite' });
@@ -689,14 +847,33 @@ class ChatsPage {
     v.nodes = new Map();
     v.pinBar = this.pinBar(v);
     v.appStrip = el('div', { class: 'chat-appstrip', hidden: true });
+    v.liveSession = el('p', { class: 'card-line chat-muted chat-live-session', role: 'status', hidden: true });
     setKids(this.viewEl, el('div', { class: 'chat-open' },
       el('div', { class: 'chat-bar' }, back, el('div', { class: 'chat-titles' }, title, el('p', { class: 'chat-sub', text: row ? row.kindLabel : ({ app: 'App', telegram: 'Telegram', slack: 'Slack' })[ref.kind] })), menu),
-      v.appStrip, v.pinBar, v.paused, v.sourceNotice, v.earlier, v.msgs, this.composer(v), v.statusLine));
+      v.appStrip, v.liveSession, v.pinBar, v.paused, v.sourceNotice, v.earlier, v.msgs, this.composer(v), v.statusLine));
     this.pageEl.classList.add('has-open');
     this.paintList();
     this.loadFirst(v, { recoverUnfinished: true });
     this.loadAppStrip(v);
+    this.loadLiveSession(v);
     this.announce();
+  }
+
+  /** "Watch the session" (Justin, topic 140618, 2026-11-14): the session answering this conversation, like the
+   *  app's Open session. Telegram and app conversations; Slack sessions are matched differently and come later. */
+  loadLiveSession(v) {
+    if (v.ref.kind !== 'telegram' && v.ref.kind !== 'app') return;
+    const key = refString(v.ref);
+    fetch('/sessions?scope=pool', { headers: { Authorization: `Bearer ${bearer()}` }, cache: 'no-store', signal: v.abort.signal })
+      .then(async (r) => ({ ok: r.ok, data: r.ok ? await r.json() : null }))
+      .catch(() => ({ ok: false }))
+      .then((res) => {
+        if (!v.live || this.view !== v) return;
+        const m = conversationSession(res, key);
+        if (!m) return;
+        setKids(v.liveSession, m.href ? el('a', { class: 'btn-quiet btn-inline', href: m.href, text: m.label }) : null, el('span', { text: m.href ? ` ${m.words}` : m.words }));
+        v.liveSession.hidden = false;
+      });
   }
 
   /** The project's app strip (headline + Open), drawn when the projects read lands; never awaited. */
@@ -727,7 +904,7 @@ class ChatsPage {
     if (kind === 'app') return `/mobile/chat/app/${encodeURIComponent(id)}/messages?limit=50${pool ? '&scope=pool' : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
     // Hashes describe rows we actually hold, not a time boundary that could skip late messages.
     const since = knownRows !== undefined && !before ? `&knownRows=${encodeURIComponent(knownRows)}` : '';
-    if (kind === 'telegram') return `/telegram/topics/${encodeURIComponent(id)}/messages?limit=50${pool ? '&scope=pool' : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}${since}`;
+    if (kind === 'telegram') return `/telegram/topics/${encodeURIComponent(id)}/messages?limit=50&includeOrigin=1${pool ? '&scope=pool' : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}${since}`;
     return `/mobile/chat/slack/${encodeURIComponent(id)}/messages?limit=50&machine=${encodeURIComponent(this.slackMachine(v.ref) || '')}${before ? `&before=${encodeURIComponent(before)}` : ''}${since}`;
   }
   /** Keep full quick pages for every tab; a leader change never inherits hashes without rows. */
@@ -874,7 +1051,7 @@ class ChatsPage {
     for (const [id, n] of v.nodes) if (!want.has(id)) { n.remove(); v.nodes.delete(id); }
     let prev = null;
     for (const b of v.list) {
-      const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.attachments.length, b.who, this.isPinned(v, b)]);
+      const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.originLine, b.attachments.length, b.who, this.isPinned(v, b)]);
       let n = v.nodes.get(b.id);
       if (!n || n.dataset.sig !== sig) {
         const fresh = this.bubbleNode(v, b);
@@ -911,6 +1088,7 @@ class ChatsPage {
       b.who ? el('div', { class: 'chat-who', text: b.who }) : null,
       b.text ? messageTextNode(b.text) : null,
       b.attachments.length ? el('div', { class: 'chat-files' }, b.attachments.map((a) => this.attachmentNode(v, a))) : null,
+      b.originLine ? el('div', { class: 'chat-origin-line', text: b.originLine }) : null,
       el('div', { class: 'chat-meta' }, meta));
   }
 
@@ -1150,7 +1328,9 @@ class ChatsPage {
     const chosen = el('div', { class: 'chat-chosen' });
     const progress = el('progress', { class: 'chat-progress', max: '100', value: '0', hidden: true });
     v.files = [];
-    const refresh = () => { send.disabled = !(text.value.trim() || v.files.length); };
+    v.textInput = text;
+    if (this.restorePendingText?.ref === refString(v.ref)) { text.value = this.restorePendingText.text; this.restorePendingText = null; }
+    const refresh = () => { send.disabled = Boolean(v.admitting) || !(text.value.trim() || v.files.length); };
     text.addEventListener('input', refresh);
     text.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); if (!send.disabled) send.click(); }
@@ -1183,16 +1363,29 @@ class ChatsPage {
       text.focus();
     });
     send.addEventListener('click', async () => {
-      const body = text.value.trim();
+      if (v.admitting) return;
+      const originalText = text.value;
+      const body = originalText.trim();
       const files = v.files.slice();
       if (!body && !files.length) return;
-      if (body && detectCredentialShape(body).detected) {
-        const choice = await credentialChoice();
-        if (choice === 'drop') { location.hash = '#/people/secrets'; return; }
-        if (choice !== 'send') return;
-      }
-      text.value = ''; v.files = []; setKids(chosen); refresh();
-      this.send(v, body, files, progress, box);
+      v.admitting = true; refresh();
+      try {
+        if (body && detectCredentialShape(body).detected) {
+          const choice = await credentialChoice();
+          if (choice === 'drop') { location.hash = '#/people/secrets'; return; }
+          if (choice !== 'send') return;
+        }
+        const saved = await this.send(v, body, files, progress, box);
+        if (!saved) return;
+        // A newer draft or attachment selection belongs to the person still typing.
+        if (text.value === originalText) text.value = '';
+        const queued = new Map();
+        for (const file of files) queued.set(file, (queued.get(file) || 0) + 1);
+        v.files = v.files.filter((file) => { const count = queued.get(file) || 0; if (!count) return true; queued.set(file, count - 1); return false; });
+        addFiles([]);
+      } catch (error) {
+        if (v.live) v.statusLine.textContent = String(error?.code || '').startsWith('live-stop-') ? error.message : 'This message could not be saved. Your draft and selected files are still here.';
+      } finally { v.admitting = false; refresh(); }
     });
     const box = el('div', { class: 'chat-composer' }, chosen, progress, el('div', { class: 'chat-compose-row' }, attach, pick, text, send));
     // Files dropped anywhere on the open conversation (its messages or the composer) join the tray.
@@ -1209,125 +1402,417 @@ class ChatsPage {
         if (files.length) { addFiles(files); text.focus(); }
       });
     }
+    refresh();
     return box;
   }
 
+  async ensureOutbox() {
+    if (this.outbox?.active) return this.outbox;
+    if (this.outboxStart) return this.outboxStart;
+    this.outboxStart = (async () => {
+      const controller = getConsoleOutbox() || await beginConsoleOutbox({ bearer });
+      if (!this.live) return controller;
+      this.outbox = controller;
+      this.outboxError = null;
+      this.outboxUnsubscribe?.();
+      this.outboxUnsubscribe = controller.subscribe((snapshot) => {
+        if (!this.live) return;
+        this.pendingSnapshot = snapshot;
+        this.paintPendingSends();
+        this.syncPending();
+      });
+      return controller;
+    })();
+    try { return await this.outboxStart; }
+    finally { this.outboxStart = null; }
+  }
   async send(v, text, files, progress, box) {
     const record = this.device.record;
-    const requestId = newRequestId(this.device.clock.now());
-    const entry = { requestId, ref: refString(v.ref), text, uploads: [], firstSentAt: now(), deviceId: record.deviceId, machineId: record.machineId };
-    const local = { id: `local:${requestId}`, messageId: null, side: 'right', who: null, text, at: new Date(this.device.clock.now()).toISOString(), attachments: files.map((f) => ({ sha256: '', filename: f.name, size: f.size, blobType: 'application/octet-stream', display: 'file' })), delivery: deliveryLabel('sending'), mark: null };
-    v.sending++;
-    box.setAttribute('data-interaction-open', '');
-    this.setBubbles(v, mergeBubbles(v.list, [local]));
-    this.scrollToEnd(v, true);
-    try {
-      if (files.length) {
-        progress.hidden = false;
-        const ups = await this.uploadAll(v, files, requestId, progress);
-        progress.hidden = true;
-        // warning-exempt: a delivery or signature state on the operator's own message, shown inside the open conversation where it is read and answered
-        if (!ups) { this.finishLocal(v, local, { label: 'not delivered — a file could not be sent', tone: 'bad' }); return; }
-        entry.uploads = ups;
+    let outbox;
+    try { outbox = await this.ensureOutbox(); }
+    catch (error) {
+      if (isOutboxStorageFailure(error) && !files.length && signInFenceMatches(this.authFence)) {
+        const ref = v.ref;
+        const path = ref.kind === 'app' ? `/mobile/chat/app/${encodeURIComponent(ref.id)}` : ref.kind === 'telegram' ? `/mobile/chat/${encodeURIComponent(ref.id)}` : `/mobile/chat/slack/${encodeURIComponent(ref.id)}`;
+        const accepted = await tryLiveStop({ device: this.device, record, path, text, requestId: newRequestId(this.device.clock.now()),
+          slackHolder: ref.kind === 'slack' ? this.slackMachine(ref) : null, isCurrent: () => this.live && v.live && signInFenceMatches(this.authFence) });
+        if (accepted) { rememberOwn(this.ownIds, record.deviceId, String(accepted.messageId)); this.refreshOpen(v); return { direct: accepted }; }
       }
-      saveUnfinished(entry);
-      await this.deliver(v, entry, local);
-    } finally {
-      v.sending--;
-      if (!v.sending) box.removeAttribute('data-interaction-open');
+      throw error;
     }
+    const result = await outbox.submit({ record, status: this.status, ref: refString(v.ref), text, files,
+      requestTime: this.device.clock.now(), slackHolder: v.ref.kind === 'slack' ? this.slackMachine(v.ref) : null,
+      mediaRef: mediaRefFor(v.ref, v.slackKey), isCurrent: () => this.live && v.live && outbox.active && signInFenceMatches(this.authFence) });
+    if (result.entry) {
+      this.syncPending();
+      this.scrollToEnd(v, true);
+    } else if (result.direct) {
+      rememberOwn(this.ownIds, record.deviceId, String(result.direct.messageId));
+      this.refreshOpen(v);
+    }
+    return result;
   }
-
-  sendPath(ref) {
-    if (ref.kind === 'app') return `/mobile/chat/app/${encodeURIComponent(ref.id)}`;
-    if (ref.kind === 'telegram') return `/mobile/chat/${encodeURIComponent(ref.id)}`;
-    return `/mobile/chat/slack/${encodeURIComponent(ref.id)}`;
+  syncPending() {
+    const v = this.view;
+    const snapshot = this.pendingSnapshot;
+    if (!v?.live || !snapshot) return;
+    const entries = snapshot.entries.filter((e) => e.ref === refString(v.ref));
+    const ids = new Set(entries.map((e) => `local:${e.requestId}`));
+    const accepted = snapshot.accepted;
+    let list = v.list.filter((b) => !b.outboxPending || ids.has(b.id));
+    if (accepted && accepted.entry.ref === refString(v.ref) && this.lastOutboxAcceptance !== accepted.entry.requestId) {
+      this.lastOutboxAcceptance = accepted.entry.requestId;
+      rememberOwn(this.ownIds, accepted.entry.actor.deviceId, String(accepted.data.messageId));
+      this.refreshOpen(v);
+    }
+    for (const e of entries) {
+      list = mergeBubbles(list, [{ id: `local:${e.requestId}`, messageId: null, side: 'right', who: null, text: e.text,
+        at: new Date(e.firstSentAt).toISOString(), attachments: (e.files || []).map((f) => ({ sha256: '', filename: f.filename, size: f.size, blobType: 'application/octet-stream', display: 'file' })),
+        // warning-exempt: the bubble has no control of its own; a held send is acted on with the Resume and Use text buttons in this page's saved-messages panel
+        delivery: { label: e.phase === 'held' ? e.reason || 'Saved here — needs review' : 'Saved here — waiting for acceptance', tone: e.phase === 'held' ? 'attn' : 'plain' },
+        mark: null, outboxPending: true, final: false }]);
+    }
+    this.setBubbles(v, list);
   }
-
-  /** Sends until a final answer; retried only under the device that signed it (§4.8). */
-  async deliver(v, entry, local) {
-    let wait = 2000;
-    for (;;) {
+  paintPendingSends() {
+    if (!this.pendingEl) return;
+    const snapshot = this.pendingSnapshot;
+    if (this.outboxError || snapshot?.error) {
+      this.pendingEl.hidden = false;
+      setKids(this.pendingEl, el('p', { class: 'card-line', text: 'Saved-message storage could not be read. New drafts stay in place if they cannot be saved.' }));
+      return;
+    }
+    const rows = snapshot?.entries || [];
+    this.pendingEl.hidden = !rows.length;
+    if (!rows.length) { setKids(this.pendingEl); return; }
+    const heading = el('p', { class: 'card-line', text: `${rows.length} saved ${rows.length === 1 ? 'message' : 'messages'} for this browser identity` });
+    const noLock = !this.outbox?.locks?.request;
+    const limit = noLock ? el('p', { class: 'card-line', text: 'Automatic recovery needs a browser update. To send a saved message now, use its Resume original request button.' }) : null;
+    const visible = this.pendingVisible || 25; // Presentation window only; all saved rows remain in the store.
+    const cards = rows.slice(0, visible).map((entry) => {
       const ref = parseConversationRef(entry.ref);
-      const json = { text: entry.text || '', requestId: entry.requestId, ...(entry.uploads.length ? { attachments: entry.uploads } : {}), ...(ref.kind === 'slack' ? { machine: this.slackMachine(ref) } : {}) };
-      const r = await this.call('POST', this.sendPath(ref), { json });
-      if (r.gone) { this.finishLocal(v, local, deliveryLabel('unknown')); return; }
-      const out = sendOutcome(r.status, r.data);
-      if (r.ok && r.data && r.data.messageId) { local.messageId = String(r.data.messageId); rememberOwn(this.ownIds, entry.deviceId, local.messageId); }
-      if (out.final) {
-        dropUnfinished(entry.requestId);
-        this.finishLocal(v, local, out.label);
-        this.refreshOpen(v);
-        return;
+      const open = el('a', { class: 'btn-quiet', href: hashFor(ref), text: 'Check conversation' });
+      const actions = el('div', { class: 'chat-list-actions' }, open);
+      const unsafe = ['stop', 'legacy', 'identity', 'expired', 'conflict', 'unknown', 'storage'].includes(entry.holdCode);
+      if (!unsafe) {
+        const resume = el('button', { class: 'btn-quiet', type: 'button', text: 'Resume original request' });
+        resume.addEventListener('click', async () => { resume.disabled = true; try { await this.outbox.resume(entry); } finally { if (this.live) resume.disabled = false; } });
+        actions.append(resume);
       }
-      // 202 in-progress: the server is still delivering the first copy of this requestId (a reload or a
-      // lost answer); ask again with the same requestId until a final answer names the message.
-      if (r.ok && r.status !== 202) { dropUnfinished(entry.requestId); this.finishLocal(v, local, out.label, true); this.refreshOpen(v); return; }
-      if (!this.live || !v.live) return; // kept in sessionStorage: retried when this conversation opens again here
-      const ms = r.retryAfterMs || wait;
-      wait = Math.min(wait * 2, 30_000);
-      await new Promise((res) => this.later(res, ms));
-      if (unfinishedAction(entry, { deviceId: this.device.record && this.device.record.deviceId, machineId: this.device.record && this.device.record.machineId, nowMs: this.device.clock.now() }) !== 'retry') {
-        dropUnfinished(entry.requestId);
-        this.finishLocal(v, local, deliveryLabel('unknown'));
-        return;
+      const predecessor = rows.find((e) => e.requestId === entry.predecessorId);
+      if (entry.holdCode === 'ordering' && predecessor?.phase === 'held') {
+        const first = el('button', { class: 'btn-quiet', type: 'button', text: 'Send before this held message' });
+        first.addEventListener('click', () => { void this.outbox.resume(entry, { bypassPredecessorIds: [predecessor.requestId] }); });
+        actions.append(first);
       }
-    }
+      if (unsafe) {
+        const use = el('button', { class: 'btn-quiet', type: 'button', text: 'Use text in composer' });
+        use.addEventListener('click', () => {
+          const apply = () => {
+            if (!this.live) return;
+            if (this.view?.live && refString(this.view.ref) === entry.ref) { this.view.textInput.value = entry.text; this.view.textInput.dispatchEvent(new window.Event('input')); this.view.textInput.focus(); }
+            else { this.restorePendingText = { ref: entry.ref, text: entry.text }; location.hash = hashFor(ref); }
+          };
+          const view = this.view;
+          const same = view?.live && refString(view.ref) === entry.ref;
+          const draft = view?.textInput?.value || '';
+          if ((draft.trim() && (!same || draft !== entry.text)) || (!same && view?.files?.length)) {
+            const keep = el('button', { class: 'btn-primary', type: 'button', text: 'Keep current draft' });
+            const replace = el('button', { class: 'btn-quiet', type: 'button', text: 'Use saved text' });
+            keep.addEventListener('click', closeSheet);
+            replace.addEventListener('click', () => { closeSheet(); apply(); });
+            sheet({ title: 'Replace your current draft?' }, el('p', { text: same
+              ? 'The saved text will replace your current unsent text. Your selected files stay in place.'
+              : 'Opening the saved text will leave this conversation and discard its unsent draft and selected files.' }), keep, replace);
+          } else apply();
+        });
+        actions.append(use);
+      }
+      if (entry.files?.length) {
+        const recover = el('button', { class: 'btn-quiet', type: 'button', text: 'Save file copies' });
+        recover.addEventListener('click', () => { void this.savePendingFiles(entry); });
+        actions.append(recover);
+      }
+      const remove = el('button', { class: 'btn-quiet', type: 'button', text: 'Remove saved copy' });
+      remove.addEventListener('click', () => {
+        const confirm = el('button', { class: 'btn-primary', type: 'button', text: 'Remove this saved copy' });
+        const result = el('p', { class: 'card-line', role: 'status' });
+        confirm.addEventListener('click', async () => {
+          confirm.disabled = true;
+          try {
+            if (await this.outbox.remove(entry)) closeSheet();
+            else result.textContent = 'The saved message changed while it was being removed. Retry removal.';
+          } catch { result.textContent = 'Removal could not be confirmed. Your saved copy may remain. Retry removal.'; }
+          finally { confirm.disabled = false; }
+        });
+        sheet({ title: 'Remove saved copy?' }, el('p', { text: 'This removes saved text and files from this browser. It does not recall a message already accepted by the agent.' }), confirm, result);
+      });
+      actions.append(remove);
+      return el('div', { class: 'chat-pending-entry' }, el('p', { class: 'card-line', text: entry.text || `${entry.files?.length || 0} selected files` }),
+        el('p', { class: 'card-line chat-muted', text: entry.reason || 'Saved here. It has not yet been accepted by the agent.' }), actions);
+    });
+    const m = snapshot.metrics;
+    const metrics = m && !m.unknown ? el('p', { class: 'card-line chat-muted', text: `${m.admitted} saved; ${m.accepted} accepted during this sign-in.` }) : null;
+    const more = rows.length > visible ? el('button', { class: 'btn-quiet', type: 'button', text: 'Show more saved messages' }) : null;
+    if (more) more.addEventListener('click', () => { this.pendingVisible = visible + 25; this.paintPendingSends(); });
+    setKids(this.pendingEl, heading, limit, ...cards, more, metrics);
   }
-  finishLocal(v, local, label, pending) {
-    local.delivery = label;
-    local.final = !pending;
-    if (v.live) this.setBubbles(v, mergeBubbles(v.list.filter((b) => b.id !== local.id), [{ ...local }]));
+  async savePendingFiles(entry) {
+    const status = el('p', { class: 'card-line', role: 'status', text: 'Preparing your saved files…' });
+    const links = el('div', { class: 'chat-list-actions' });
+    const urls = [];
+    let open = true;
+    const cleanup = () => {
+      open = false;
+      for (const url of urls) { URL.revokeObjectURL(url); this.blobUrls.delete(url); }
+    };
+    const fileSheet = sheet({ title: 'Save file copies', onClose: cleanup }, status, links);
+    fileSheet.classList.add('chat-file-recovery-sheet');
+    try {
+      for (let i = 0; i < entry.files.length; i++) {
+        const file = await this.outbox.recoverFile(entry, i);
+        if (!open || !this.live || !file) return;
+        const url = URL.createObjectURL(file.blob);
+        urls.push(url); this.blobUrls.add(url);
+        links.append(el('a', { class: 'btn-quiet', href: url, download: file.filename, text: `Save ${file.filename}` }));
+      }
+      if (open && this.live) status.textContent = 'These are your local file copies. Saving them does not send or remove the original message.';
+    } catch {
+      if (open && this.live) status.textContent = 'The saved files could not be opened. Check whether the original message was accepted, or retry opening the local copies.';
+    }
   }
   refreshOpen(v) { if (v.live) this.pollNow(v); }
+  resumeUnfinished(v) { this.syncPending(); }
+  clearUnfinished() { try { sessionStorage.removeItem(UNFINISHED_KEY); } catch { /* durable legacy retirement still applies */ } }
 
-  resumeUnfinished(v) {
-    const rec = this.device.record;
-    const mine = readUnfinished().filter((e) => e.ref === refString(v.ref));
-    for (const e of mine) {
-      const action = unfinishedAction(e, { deviceId: rec && rec.deviceId, machineId: rec && rec.machineId, nowMs: this.device.clock.now() });
-      const local = { id: `local:${e.requestId}`, messageId: null, side: 'right', who: null, text: e.text, at: new Date(e.firstSentAt || now()).toISOString(), attachments: [], delivery: deliveryLabel(action === 'retry' ? 'sending' : 'unknown'), mark: null, final: action !== 'retry' };
-      this.setBubbles(v, mergeBubbles(v.list, [local]));
-      if (action === 'retry') this.deliver(v, e, local);
-      else dropUnfinished(e.requestId); // shown as unknown, never re-sent
-    }
+  async catchupRead(path) {
+    const controller = this.abortable();
+    const timer = globalThis.setTimeout(() => controller.abort(), 20_000);
+    try { return await this.call('GET', path, { signal: controller.signal }); }
+    catch { return { ok: false, status: 0, data: null }; }
+    finally { globalThis.clearTimeout(timer); this.aborts.delete(controller); }
   }
-  clearUnfinished() { try { sessionStorage.removeItem(UNFINISHED_KEY); } catch { /* blocked */ } }
-
-  /** Uploads each file (one at a time, chunks one at a time) → the signed attachment list, or null. */
-  async uploadAll(v, files, requestId, progress) {
-    const ref = mediaRefFor(v.ref, v.slackKey);
-    if (!ref) { v.statusLine.textContent = 'Files cannot be sent here yet.'; return null; }
-    const total = files.reduce((s, f) => s + f.size, 0) || 1;
-    let done = 0;
-    const out = [];
-    for (const f of files) {
-      const bytes = new Uint8Array(await f.arrayBuffer());
-      const sha256 = await sha256Hex(bytes);
-      const declaredType = f.type || 'application/octet-stream';
-      const meta = { conversationRef: ref, size: f.size, sha256, declaredKind: declaredKindFor(declaredType), declaredType, filename: (f.name || 'file').slice(0, 255) };
-      const start = await this.call('POST', '/mobile/media/uploads', { json: { ...meta, requestId: newRequestId(this.device.clock.now()) } });
-      if (!start.ok || !start.data || !start.data.uploadId) { v.statusLine.textContent = (start.data && start.data.detail) || `${f.name} could not be sent.`; return null; }
-      const chunk = Number(start.data.chunkSize) || (1024 * 1024);
-      const have = new Set(Array.isArray(start.data.received) ? start.data.received : []);
-      const count = Math.max(1, Math.ceil(f.size / chunk));
-      for (let i = 0; i < count; i++) {
-        if (!this.live) return null;
-        if (!have.has(i)) {
-          for (let attempt = 0; ; attempt++) {
-            const part = bytes.subarray(i * chunk, Math.min(f.size, (i + 1) * chunk));
-            const r = await this.call('PUT', `/mobile/media/uploads/${encodeURIComponent(start.data.uploadId)}/chunks/${i}`, { bytes: part });
-            if (r.ok) break;
-            if (r.gone || attempt >= 6 || (r.status !== 429 && r.status !== 0 && r.status < 500)) { v.statusLine.textContent = (r.data && r.data.detail) || `${f.name} could not be sent.`; return null; }
-            await new Promise((res) => this.later(res, r.retryAfterMs || 2000));
-          }
-        }
-        done += Math.min(chunk, f.size - i * chunk);
-        progress.value = String(Math.round((done / total) * 100));
-      }
-      out.push({ uploadId: start.data.uploadId, ...meta });
+  catchupFinishedWith(r, view) {
+    const definite = (r.status > 0 && r.status < 500) || (r.status === 503 && ['native-conversations-off', 'browser-devices-off', 'slack-owner-unset', 'chat-unavailable'].includes(r.data?.error));
+    if (definite && !r.ok) {
+      const text = r.data?.detail || (r.status === 404 ? 'This conversation is not available here.' : 'Conversations are not available with this sign-in right now.');
+      if (view?.live) view.statusLine.textContent = text;
+      else if (this.failedEl) { this.failedEl.textContent = text; this.failedEl.hidden = false; }
     }
-    return out.map(({ conversationRef: _c, ...a }) => a);
+    return definite;
+  }
+  async reconnectPage() {
+    if (!this.live) return false;
+    if (!this.pageEl) {
+      await this.start();
+      if (!this.pageEl) return this.startOutcome !== 'network';
+    }
+    const view = this.view;
+    const list = await this.catchupRead('/mobile/conversations?scope=pool&limit=50');
+    if (!this.live) return false;
+    if (!list.ok) return this.catchupFinishedWith(list, view);
+    this.applyList(list.data, false);
+    if (view?.live) {
+      const history = await this.catchupRead(this.historyPath(view, { pool: view.ref.kind !== 'slack' }));
+      if (!this.live || this.view !== view || !view.live) return false;
+      if (!history.ok) return this.catchupFinishedWith(history, view);
+      this.applyHistory(view, history.data);
+      if (view.ref.kind === 'app') {
+        const ref = refString(view.ref);
+        let cursor = this.cursors.get(ref) || '';
+        for (;;) {
+          const events = await this.catchupRead(`/mobile/chat/app/${encodeURIComponent(view.ref.id)}/events?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+          if (!this.live || this.view !== view) return false;
+          if (events.status === 404) break; // Older servers use the actual history read above.
+          if (!events.ok) return this.catchupFinishedWith(events, view);
+          this.applyResult({ mode: 'events', ref, data: events.data });
+          const next = events.data?.cursor;
+          if (typeof next === 'string') this.cursors.set(ref, next);
+          if ((events.data?.events || []).length < 100) break;
+          if (!next || next === cursor) return false;
+          cursor = next;
+        }
+      }
+    }
+    void this.outbox?.reconnect(); // Upload duration is separate from received-history catch-up.
+    return true;
+  }
+
+  openAttachmentSheet(v) {
+    const path = `/mobile/chat/app/${encodeURIComponent(v.ref.id)}/attachments`;
+    const record = this.device.record;
+    const authorization = bearer();
+    let current = true;
+    let request = null;
+    let open = null;
+    let openButton = null;
+    let playback = null;
+    let kind = null;
+    let incomplete = false;
+    let incoming = null;
+    const controls = el('div', { class: 'chat-attachment-types', role: 'group', 'aria-label': 'Attachment type' });
+    const status = el('p', { role: 'status' });
+    const results = el('div', { class: 'chat-attachment-results' });
+    const preview = el('div', { class: 'chat-attachment-preview' });
+    const alive = () => current && v.live && this.view === v && this.device.record === record && bearer() === authorization;
+    const clearOpen = () => {
+      open?.abort();
+      open = null;
+      if (openButton) openButton.disabled = false;
+      openButton = null;
+      setKids(preview);
+      if (playback) URL.revokeObjectURL(playback);
+      playback = null;
+    };
+    const clear = () => {
+      request?.abort();
+      request = null;
+      clearOpen();
+      setKids(results);
+    };
+    const retry = (label, action) => el('button', { class: 'btn-quiet', type: 'button', text: label, onclick: action });
+
+    const openFile = async (page, file, button) => {
+      clearOpen();
+      const attempt = new AbortController();
+      open = attempt;
+      openButton = button;
+      const query = new URLSearchParams({ replicaBinding: page.replicaBinding, openToken: file.openToken });
+      button.disabled = true;
+      try {
+        const response = await this.device.signedFetch('GET', `${path}/${file.attachmentId}/content?${query}`, { signal: attempt.signal });
+        if (!alive() || open !== attempt) return;
+        if (response.status === 401 || response.status === 403) { closeSheet(); return; }
+        if (response.status === 409) {
+          clear();
+          status.textContent = 'The connected computer changed.';
+          setKids(results, retry('Refresh', () => load(null, true)));
+          return;
+        }
+        if (!response.ok) {
+          const failure = await response.json().catch(() => null);
+          if (!alive() || open !== attempt) return;
+          if (failure?.error === 'unknown-conversation' || failure?.error === 'attachment-browse-off' || failure?.error === 'media-off') {
+            closeSheet();
+            return;
+          }
+          const unavailable = failure?.error === 'attachment-unavailable';
+          button.textContent = unavailable ? 'File unavailable' : 'Retry';
+          button.setAttribute('aria-label', unavailable ? `File unavailable: ${file.filename}` : `Retry opening ${file.filename}`);
+          button.disabled = unavailable;
+          openButton = null;
+          return;
+        }
+        if (Number(response.headers.get('content-length')) !== file.size) throw new Error('Unexpected attachment length');
+        const bytes = await response.arrayBuffer();
+        if (!alive() || open !== attempt) return;
+        if (bytes.byteLength !== file.size) throw new Error('Incomplete attachment');
+        const media = attachmentView(file);
+        playback = URL.createObjectURL(new Blob([bytes], { type: media.blobType }));
+        const holder = el('span');
+        setKids(preview, holder);
+        this.showMedia(media, preview, holder, playback, { autoSave: false });
+        button.disabled = false;
+        openButton = null;
+      } catch {
+        if (alive() && open === attempt) {
+          button.textContent = 'Retry';
+          button.setAttribute('aria-label', `Retry opening ${file.filename}`);
+          button.disabled = false;
+        }
+      }
+    };
+
+    const load = async (cursor, reset = false) => {
+      clear();
+      if (reset) incomplete = false;
+      incoming = cursor;
+      const attempt = new AbortController();
+      request = attempt;
+      const requestedKind = kind;
+      status.textContent = 'Loading attachments…';
+      let page;
+      for (let read = 0; read < 3; read++) {
+        if (document.visibilityState !== 'visible') { pauseWalk(); return; }
+        const query = new URLSearchParams({ kind: requestedKind });
+        if (incoming) query.set('cursor', incoming);
+        let response;
+        try {
+          this.spent();
+          response = await this.device.call('GET', `${path}?${query}`, { signal: attempt.signal });
+        } catch {
+          response = null;
+        }
+        if (!alive() || request !== attempt) return;
+        if (response?.status === 401 || response?.status === 403 || ['unknown-conversation', 'media-off', 'attachment-browse-off'].includes(response?.data?.error)) {
+          closeSheet();
+          return;
+        }
+        page = response?.ok ? readAttachmentBrowsePage(response.data, requestedKind) : null;
+        if (!page) {
+          request = null;
+          status.textContent = response?.status === 429 ? 'Attachments are busy. Try again shortly.' : 'Attachments are unavailable right now.';
+          const retryCursor = incoming;
+          setKids(results, retry('Retry', () => load(retryCursor)));
+          return;
+        }
+        if (v.attachmentSheet.context !== page.attachmentContext) {
+          v.attachmentSheet.context = page.attachmentContext;
+          v.attachmentSheet.contextAt = now();
+        }
+        incomplete ||= page.coverage === 'incomplete';
+        incoming = page.nextCursor;
+        if (page.rows.length || !incoming) break;
+      }
+      request = null;
+      const entries = page.rows.flatMap(row => row.attachments.map(file => {
+        const button = retry('Open', () => openFile(page, file, button));
+        button.setAttribute('aria-label', `Open ${file.filename}`);
+        const box = el('div', { class: 'chat-file chat-attachment-entry' },
+          el('span', { class: 'chat-file-name', text: file.filename }),
+          el('time', { datetime: row.at, text: messageTime(row.at) }), button);
+        return box;
+      }));
+      status.textContent = incomplete ? 'Some records could not be checked.'
+        : entries.length ? '' : page.nextCursor ? 'No matching attachments found on this page.' : 'No matching attachments found during this browse.';
+      setKids(results, entries, page.nextCursor
+        ? retry('Older', () => load(page.nextCursor))
+        : retry('Refresh', () => load(null, true)));
+    };
+
+    const pauseWalk = () => {
+      if (!request) return;
+      request.abort();
+      request = null;
+      const retryCursor = incoming;
+      status.textContent = 'Attachment browsing paused.';
+      setKids(results, retry('Continue', () => load(retryCursor)));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') pauseWalk();
+    };
+
+    const kinds = [['photo', 'Photos'], ['video', 'Videos'], ['voice', 'Voice'], ['file', 'Files']];
+    const kindButtons = kinds.map(([value, label]) => retry(label, () => {
+      kind = value;
+      for (const [index, button] of kindButtons.entries()) button.setAttribute('aria-pressed', String(kinds[index][0] === kind));
+      void load(null, true);
+    }));
+    for (const button of kindButtons) button.setAttribute('aria-pressed', 'false');
+    controls.append(...kindButtons);
+    const onStorage = event => {
+      if ((event.key === TOKEN_KEY || event.key === null) && bearer() !== authorization) closeSheet();
+    };
+    sheet({ title: 'Attachments', onClose: () => {
+      current = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('storage', onStorage);
+      clear();
+      v.attachmentSheet = false;
+    } }, controls, status, results, preview);
+    v.attachmentSheet = { record, authorization, openedAt: now() };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('storage', onStorage);
   }
 
   // ── media display (§4.8) ──
@@ -1389,14 +1874,14 @@ class ChatsPage {
     v.media.set(a.sha256, url);
     this.showMedia(a, box, btn, url);
   }
-  showMedia(a, box, btn, url) {
+  showMedia(a, box, btn, url, { autoSave = true } = {}) {
     let node;
     if (a.display === 'image') node = el('img', { class: 'chat-img', src: url, alt: a.filename });
     else if (a.display === 'video') node = el('video', { class: 'chat-video', src: url, controls: true });
     else if (a.display === 'audio') node = el('audio', { class: 'chat-audio', src: url, controls: true });
     else node = el('a', { class: 'btn-quiet chat-download', href: url, download: a.filename, text: `Save ${a.filename}` });
     btn.replaceWith(node);
-    if (a.display === 'file') node.click();
+    if (a.display === 'file' && autoSave) node.click();
   }
 
   // ── one poller per browser (§4.8) ──
@@ -1438,7 +1923,19 @@ class ChatsPage {
     else if (m.type === 'withdraw' && m.tab) { this.announcements.delete(m.tab); if (this.leader) this.replan(); }
     else if (m.type === 'who') this.announce();
     else if (m.type === 'spent' && this.leader) this.scheduler.spend(Number(m.at) || now());
+    else if (m.type === 'attachment-access-unverified' || m.type === 'attachment-context-observed') this.clearUnverifiedAttachmentSheet(m);
     else if (m.type === 'result') this.applyResult(m);
+  }
+
+  clearUnverifiedAttachmentSheet(message) {
+    const v = this.view;
+    const sheet = v?.attachmentSheet;
+    if (sheet && this.device.record === sheet.record && bearer() === sheet.authorization
+      && message.ref === refString(v.ref) && message.machineId === sheet.record?.machineId
+      && message.deviceId === sheet.record?.deviceId && message.keyHash === sheet.record?.keyHash
+      && Number.isFinite(message.startedAt) && message.startedAt >= sheet.openedAt
+      && (message.type === 'attachment-access-unverified'
+        || (sheet.context && message.startedAt >= sheet.contextAt && message.context !== sheet.context))) closeSheet();
   }
 
   seekLeadership() {
@@ -1481,6 +1978,7 @@ class ChatsPage {
     if (!this.view) return;
     const mine = refString(this.view.ref);
     this.view.paused.hidden = !this.union.length || this.union.includes(mine);
+    if (this.view.attachmentSheet && !this.view.paused.hidden) closeSheet();
   }
 
   loop() {
@@ -1492,7 +1990,7 @@ class ChatsPage {
   }
 
   taskPath(task) {
-    if (task.mode === 'list') return '/mobile/conversations?scope=pool&limit=50';
+    if (task.mode === 'list') return this.listPath();
     const ref = parseConversationRef(task.ref);
     if (task.mode === 'events') { const c = this.cursors.get(task.ref); return `/mobile/chat/app/${encodeURIComponent(ref.id)}/events?limit=100${c ? `&cursor=${encodeURIComponent(c)}` : ''}`; }
     const v = { ref };
@@ -1503,19 +2001,41 @@ class ChatsPage {
   }
 
   async runTask(task) {
+    const listOwner = task.mode === 'list' ? this.listEl : null;
     const t0 = now();
-    this.scheduler.start(task, t0);
+    const sharedListRead = task.mode === 'list' && this.listRequest?.path === this.taskPath(task);
+    this.scheduler.start(task, t0, { spend: !sharedListRead });
     // Snapshot the exact baseline sent: another tab's result may arrive while this read waits.
     const previous = task.mode === 'newest' ? this.quickPages.get(task.ref) || null : null;
+    const attachmentView = this.view;
+    const attachmentSheet = attachmentView?.attachmentSheet;
+    const attachmentReader = this.device.record;
     let r;
     try {
       const path = this.taskPath(task);
       const v = this.view;
-      r = v?.live && task.ref === refString(v.ref) ? await this.readHistory(v, path) : await this.call('GET', path);
+      r = task.mode === 'list' ? await this.loadList(false, true)
+        : v?.live && task.ref === refString(v.ref) ? await this.readHistory(v, path) : await this.call('GET', path);
     } catch { r = { ok: false, status: 0 }; }
-    if (!this.live) return;
+    if (!this.live || task.mode === 'list' && this.listEl !== listOwner) return;
     this.scheduler.finish(task, now(), { status: r.status, retryAfterMs: r.retryAfterMs });
+    const contextUnverified = !r.ok || task.mode === 'fallback';
+    if (attachmentSheet && this.view === attachmentView && attachmentView.attachmentSheet === attachmentSheet
+      && task.ref === refString(attachmentView.ref)
+      && (this.device.record !== attachmentSheet.record || bearer() !== attachmentSheet.authorization
+        || (contextUnverified && t0 >= attachmentSheet.openedAt)
+        || (task.mode === 'events' && attachmentSheet.context && t0 >= attachmentSheet.contextAt
+          && r.data?.attachmentContext !== attachmentSheet.context))) closeSheet();
+    // A peer observation can clear a mismatched sheet. It never authorizes one.
+    if ((contextUnverified || task.mode === 'events') && task.ref && parseConversationRef(task.ref)?.kind === 'app' && attachmentReader?.keyHash) {
+      this.post({
+        type: contextUnverified ? 'attachment-access-unverified' : 'attachment-context-observed',
+        ref: task.ref, startedAt: t0, context: contextUnverified ? undefined : r.data?.attachmentContext,
+        machineId: attachmentReader.machineId, deviceId: attachmentReader.deviceId, keyHash: attachmentReader.keyHash,
+      });
+    }
     if (r.gone) return;
+    if (r.stale) { this.post({ type: 'result', backoff: this.scheduler.snapshot(), union: this.union }); this.loop(); return; }
     if (task.mode === 'events' && r.status === 404) {
       (this.fallbacks || (this.fallbacks = new Set())).add(task.ref);
       this.scheduler.fallBack(task.ref, now());
@@ -1526,6 +2046,11 @@ class ChatsPage {
     }
     if (r.ok) {
       const msg = { type: 'result', mode: task.mode, ref: task.ref, data: r.data, backoff: this.scheduler.snapshot(), union: this.union };
+      if (task.mode === 'list' && r.listLimit > LIST_PAGE_SIZE) {
+        // Tabs opened before this update treat every "list" result as a first page.
+        msg.mode = 'list-window';
+        msg.listLimit = r.listLimit;
+      }
       if (task.mode === 'newest') {
         const page = rebuildQuickPage(previous, r.data);
         this.rememberQuickPage(task.ref, page.cache);
@@ -1540,7 +2065,7 @@ class ChatsPage {
         if (Array.isArray(r.data.events) && r.data.events.length >= 100) this.scheduler.bump(task.ref, now());
       }
       this.post(msg);
-      this.applyResult(msg);
+      if (task.mode !== 'list') this.applyResult(msg);
     } else this.post({ type: 'result', backoff: this.scheduler.snapshot(), union: this.union });
     this.loop();
   }
@@ -1551,7 +2076,16 @@ class ChatsPage {
     if (m.cursor && m.ref) this.cursors.set(m.ref, m.cursor);
     if (m.resetQuickPage && m.ref) this.rememberQuickPage(m.ref, null);
     if (!m.mode || !m.data) return;
-    if (m.mode === 'list') { this.applyList(m.data, false); return; }
+    if (m.mode === 'list' || m.mode === 'list-window') {
+      if (!this.listEl?.isConnected || this.listRequest?.more) return;
+      const limit = m.mode === 'list' ? LIST_PAGE_SIZE : m.listLimit;
+      if (limit === this.listLimit()) this.applyList(m.data, false, limit);
+      else if (!this.listRequest && document.visibilityState === 'visible' && now() - this.followerListRefreshAt >= FOLLOWER_LIST_REFRESH_MS) {
+        this.followerListRefreshAt = now();
+        void this.loadList(false);
+      }
+      return;
+    }
     // Broadcasts carry full reconstructed pages. Even an unfocused tab/new leader learns rows
     // and hashes together, never an unseen hash that would suppress a missing message.
     if (m.mode === 'newest' && m.ref && m.quickFullPage) {
@@ -1573,9 +2107,17 @@ class ChatsPage {
   async pollNow(v) {
     if (!v || !v.live || v.historyPending) return;
     const ref = refString(v.ref);
-    if (this.leader && this.scheduler.tasks().some((t) => t.ref === ref && t.mode !== 'pool')) { this.scheduler.bump(ref, now()); this.loop(); return; }
+    if (!v.attachmentSheet && this.leader && this.scheduler.tasks().some((t) => t.ref === ref && t.mode !== 'pool')) { this.scheduler.bump(ref, now()); this.loop(); return; }
     this.spent();
-    const r = await this.readHistory(v, this.historyPath(v, { pool: v.ref.kind !== 'slack' }));
+    const attachmentSheet = v.attachmentSheet;
+    const context = attachmentSheet?.context;
+    // An open attachment sheet needs a read that starts now, so it never shares an in-flight
+    // history read begun before the sheet opened or its context changed (readHistory dedupes by path).
+    const historyPath = this.historyPath(v, { pool: !attachmentSheet && v.ref.kind !== 'slack' });
+    const r = attachmentSheet ? await this.call('GET', historyPath) : await this.readHistory(v, historyPath);
+    if (attachmentSheet && v.attachmentSheet === attachmentSheet && this.view === v
+      && (!r.ok || this.device.record !== attachmentSheet.record || bearer() !== attachmentSheet.authorization
+        || (context && context === attachmentSheet.context && r.data?.attachmentContext !== context))) closeSheet();
     if (r.ok && v.live) this.applyHistory(v, r.data);
   }
 }
@@ -1631,16 +2173,6 @@ export function pastedFiles(cd, at = new Date()) {
     const name = `Pasted image ${stamp}${files.length > 1 ? `-${i + 1}` : ''}.${ext || 'png'}`;
     try { return new File([f], name, { type: f.type, lastModified: f.lastModified }); } catch { return f; } // @silent-fallback-ok: no File constructor keeps the original name
   });
-}
-
-function readUnfinished() {
-  try { const v = JSON.parse(sessionStorage.getItem(UNFINISHED_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
-}
-function saveUnfinished(entry) {
-  try { const list = readUnfinished().filter((e) => e.requestId !== entry.requestId); list.push(entry); sessionStorage.setItem(UNFINISHED_KEY, JSON.stringify(list.slice(-50))); } catch { /* blocked: the send still runs */ }
-}
-function dropUnfinished(requestId) {
-  try { sessionStorage.setItem(UNFINISHED_KEY, JSON.stringify(readUnfinished().filter((e) => e.requestId !== requestId))); } catch { /* blocked */ }
 }
 
 function loadOwn(deviceId) {

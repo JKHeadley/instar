@@ -22,6 +22,7 @@ import os from 'node:os';
 import net from 'node:net';
 import { WakeSocketServer } from '../../src/threadline/WakeSocketServer.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ensureUnixSocketDir, unixSocketPath } from '../../src/core/unixSocketPath.js';
 
 const waitFor = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));
 
@@ -63,8 +64,15 @@ describe('WakeSocketServer — stale-socket EADDRINUSE recovery', () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wake-socket-recovery-'));
     stateDir = path.join(tmp, '.instar');
     fs.mkdirSync(stateDir, { recursive: true });
+    // A deep TMPDIR (macOS /private/var/folders/...) moves the socket to the short folder;
+    // the tests plant files there, so make sure it exists, as the server's start() would.
+    ensureUnixSocketDir(unixSocketPath(stateDir, 'listener.sock'));
   });
   afterEach(() => {
+    const moved = unixSocketPath(stateDir, 'listener.sock');
+    if (!moved.startsWith(tmp) && fs.existsSync(moved)) {
+      SafeFsExecutor.safeUnlinkSync(moved, { operation: 'tests/unit/wake-socket-server-stale-recovery.test.ts:moved-socket' });
+    }
     try {
       SafeFsExecutor.safeRmSync(tmp, {
         recursive: true,
@@ -75,7 +83,7 @@ describe('WakeSocketServer — stale-socket EADDRINUSE recovery', () => {
   });
 
   it('cleans up a stale socket file on start (pre-bind unlink path)', async () => {
-    const socketPath = path.join(stateDir, 'listener.sock');
+    const socketPath = unixSocketPath(stateDir, 'listener.sock');
     // Plant a stale file that is NOT a real socket bound to any process.
     fs.writeFileSync(socketPath, '');
     const server = new WakeSocketServer(stateDir);
@@ -87,7 +95,7 @@ describe('WakeSocketServer — stale-socket EADDRINUSE recovery', () => {
   });
 
   it('recovers from EADDRINUSE when no live peer is listening', async () => {
-    const socketPath = path.join(stateDir, 'listener.sock');
+    const socketPath = unixSocketPath(stateDir, 'listener.sock');
 
     // Create a "stale" net.Server but DO NOT close it explicitly — we
     // close its listening, then leave the file. This produces the
@@ -108,7 +116,7 @@ describe('WakeSocketServer — stale-socket EADDRINUSE recovery', () => {
   });
 
   it('refuses to clobber a live peer (surfaces EADDRINUSE)', async () => {
-    const socketPath = path.join(stateDir, 'listener.sock');
+    const socketPath = unixSocketPath(stateDir, 'listener.sock');
 
     // Bind a real net.Server to the socket path — simulates another live
     // instance on the same machine. The recovery probe should connect

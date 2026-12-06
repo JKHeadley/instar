@@ -1,0 +1,150 @@
+{
+  "ts": "2026-11-30T01:04:28.077Z",
+  "slug": "llm-auth-expired-label",
+  "headCommit": "3a104913a0b1f9c809f8b7bc506eee5da0b89686",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 8,
+  "loc": 326,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ClaudeCliIntelligenceProvider.ts",
+      "src/core/ClaudeKeyHealth.ts",
+      "src/core/claudeChildAuth.ts",
+      "src/core/claudeKeyProbe.ts",
+      "src/core/freshLoginProbe.ts",
+      "src/core/llmErrorClass.ts",
+      "src/monitoring/InternalCallLoginHealth.ts"
+    ],
+    "addedLines": 300,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A label fix and a notify-only monitor: no block, retry, swap or login change, and a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-30T00-58-56-789Z-llm-auth-expired-label-6c2ab3f0.json",
+      "hash": "653bb8a08c0f5a6261691010263bc82df651a241",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/llm-auth-expired-label.md",
+      "hash": "d44d6f19dabbb30b431340479256c39bb2bd5841",
+      "stagedHash": "d44d6f19dabbb30b431340479256c39bb2bd5841"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 291
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1220
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 403
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 404
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 206
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1210
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 457
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 691
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 201
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1153
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "fa5440d7f64d062445abb4730e9e85e41cd4d620",
+        "stagedBlob": "9547aa074f7d9ebb4e0c15b1160b3e0e420c6c7d"
+      },
+      {
+        "path": "src/core/ClaudeCliIntelligenceProvider.ts",
+        "added": 28,
+        "deleted": 4,
+        "baseBlob": "ba4bca4341de5c2408e84c656b608973cb5b2200",
+        "stagedBlob": "c15578596a78bcc4111f9da590f059da70f8c0d0"
+      },
+      {
+        "path": "src/core/ClaudeKeyHealth.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "8f94eea9a3e8435c03927c032bbb320c6a1867ab",
+        "stagedBlob": "e950480264c1c8e787cd48b3b0b5d0706a75fe3d"
+      },
+      {
+        "path": "src/core/claudeChildAuth.ts",
+        "added": 62,
+        "deleted": 11,
+        "baseBlob": "a8f7c12ecc2bab6a0621206c8a4842723ca50435",
+        "stagedBlob": "44bdb3d9f5b9916f02bd6264e385f84380561785"
+      },
+      {
+        "path": "src/core/claudeKeyProbe.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "3e3b9cdf3137e22211ef495b173b563c61cf0556",
+        "stagedBlob": "d81a03ae28b72bfd4922091b58eaaba241572c16"
+      },
+      {
+        "path": "src/core/freshLoginProbe.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "41359d59dbb6c76540cb1f4cf4092c2711c95d2b",
+        "stagedBlob": "97272df9cedb70ab0b854029e6f2a10d177e81c5"
+      },
+      {
+        "path": "src/core/llmErrorClass.ts",
+        "added": 27,
+        "deleted": 7,
+        "baseBlob": "0ea6ef1187858c9f0f0b6470f5f748a8b8792753",
+        "stagedBlob": "9206f1733d3052af928fa774cebb474ae7a47e89"
+      },
+      {
+        "path": "src/monitoring/InternalCallLoginHealth.ts",
+        "added": 156,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "87f2f419b410c10673af5cd9bbef7faca3b00ba1"
+      }
+    ]
+  }
+}

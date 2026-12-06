@@ -18,7 +18,7 @@ afterEach(() => { for (const root of roots.splice(0)) SafeFsExecutor.safeRmSync(
 function harness(onOpen?: () => void) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-diag-peer-'));
   roots.push(root);
-  let mode: 'off' | 'auto' = 'auto', fullBusy = false, alive = true, liveLease = ctx;
+  let mode: 'off' | 'auto' = 'auto', fullBusy = false, alive = true, liveLease = ctx, draining = false;
   let resolveExit!: (value: { status: number; signal: null }) => void;
   let resultPath = '';
   const killed: string[] = [];
@@ -27,7 +27,7 @@ function harness(onOpen?: () => void) {
     policyHash: req.policyHash, nodePath: '/usr/bin/node', childEntry: '/installed/runFailedFileDiagnosisMain.js',
     protectedList: ['.github/'], baseEnv: {} };
   const deps = {
-    now: () => 1000, mode: () => mode, fullVerifyBusy: () => fullBusy, updatePending: () => false,
+    now: () => 1000, mode: () => mode, fullVerifyBusy: () => fullBusy, updatePending: () => false, draining: () => draining,
     prView: async () => ({ headRefOid: req.headSha, baseRefName: req.baseRefName }),
     baseHead: async () => req.baseSha, isPrOpen: async () => { onOpen?.(); return true; },
     currentLease: () => liveLease,
@@ -50,7 +50,7 @@ function harness(onOpen?: () => void) {
       if (peer.busy()) throw new Error('diagnosis peer did not settle after child exit');
     },
     setMode: (v: typeof mode) => { mode = v; }, setFullBusy: (v: boolean) => { fullBusy = v; },
-    setLease: (v: typeof ctx) => { liveLease = v; } };
+    setLease: (v: typeof ctx) => { liveLease = v; }, setDraining: (v: boolean) => { draining = v; } };
 }
 
 const ctx = { holdsLease: false, holderMachineId: 'studio', leaseEpoch: 7 };
@@ -93,6 +93,28 @@ describe('peer failed-file diagnosis lifecycle', () => {
     expect(h.peer.busy()).toBe(false);
   });
 
+  it('a drained machine refuses a new diagnosis as busy, before and after its awaited reads (docs/specs/local-verify-peer-drain.md)', async () => {
+    const h = harness();
+    h.setDraining(true);
+    expect(await h.peer.accept(req, ctx)).toEqual({ accepted: false, reason: 'busy' });
+    expect(h.peer.busy()).toBe(false);
+    let drain!: () => void;
+    const h2 = harness(() => drain());
+    drain = () => h2.setDraining(true);
+    expect(await h2.peer.accept(req, ctx)).toEqual({ accepted: false, reason: 'busy' });
+    expect(h2.peer.busy()).toBe(false);
+  });
+
+  it('a diagnosis already running when the drain is set keeps running (the drain is not a full-verify preemption)', async () => {
+    const h = harness();
+    expect(await h.peer.accept(req, ctx)).toEqual({ accepted: true });
+    h.setDraining(true);
+    await h.peer.tick(); // tick() preempts only for a full verify; a drain is not one
+    expect(h.peer.busy()).toBe(true);
+    expect(h.killed).toEqual([]);
+    await h.exit();
+  });
+
   it('rechecks the lease after asynchronous PR validation before spawning', async () => {
     let move!: () => void;
     const h = harness(() => move());
@@ -126,10 +148,16 @@ describe('peer failed-file diagnosis lifecycle', () => {
       const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
       state.current.pid = null;
       fs.writeFileSync(statePath, JSON.stringify(state));
-      // Exercise the real execFile stream limits with a deterministic ps executable.
+      // Exercise the real execFile stream limits (8 MiB buffer, 2 s timeout) with a deterministic ps
+      // executable. The output is written ahead of time and served by /bin/cat: a node script that
+      // generated it had to cold-start inside the 2 s budget, which a busy verifier misses (the
+      // 100000-row case failed unrelated PRs #4057, #4071, #4040 and #4104 on 28-29 Nov with the scan
+      // read as unknown). The rows and both limits are unchanged; only the fake's start-up cost is.
       const bin = path.join(h.root, 'bin');
       fs.mkdirSync(bin);
-      fs.writeFileSync(path.join(bin, 'ps'), `#!${process.execPath}\nprocess.stdout.write(' 9999 9999 /bin/sleep\\n'.repeat(${rows}));\n`, { mode: 0o700 });
+      const psOutput = path.join(h.root, 'ps-output.txt');
+      fs.writeFileSync(psOutput, ' 9999 9999 /bin/sleep\n'.repeat(rows));
+      fs.writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\nexec /bin/cat ${JSON.stringify(psOutput)}\n`, { mode: 0o700 });
       const previousPath = process.env.PATH;
       process.env.PATH = `${bin}${path.delimiter}${previousPath ?? ''}`;
       try {

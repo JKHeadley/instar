@@ -81,7 +81,7 @@ A single `authorizedContacts` list governs both inbound AND outbound for each me
   "type": "imessage",
   "enabled": true,
   "config": {
-    "authorizedContacts": ["+12562833341"],  // gates BOTH directions
+    "authorizedContacts": ["+15555550100"],  // gates BOTH directions
     "sendEnabled": false,                     // default: read-only
     "proactiveSendEnabled": false,            // default: no cold-messaging
     "maxOutboundPerHour": 20,                // per-contact rate limit
@@ -103,7 +103,7 @@ A single `authorizedContacts` list governs both inbound AND outbound for each me
 5. Both config values and runtime values are normalized before comparison
 6. Comparison is exact string match on normalized form
 
-This prevents bypass via formatting tricks (e.g., `+1-256-283-3341` vs `12562833341` vs `+12562833341`).
+This prevents bypass via formatting tricks (e.g., `+1-555-555-0100` vs `15555550100` vs `+15555550100`).
 
 **Config conflict semantics**: When both `authorizedSenders` (legacy) and `authorizedContacts` (new) are present:
 - `authorizedContacts` takes precedence

@@ -1,3 +1,4 @@
+import { withSyncOp } from './InFlightSyncOpMarker.js';
 /**
  * Encrypted secret storage and forward-secret sync protocol.
  *
@@ -15,6 +16,7 @@
  * Part of Phase 4 (secret sync via tunnel).
  */
 
+import { writeMacKeychainKey } from './macKeychainWrite.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -268,12 +270,12 @@ export class MasterKeyManager {
   private readOsKeychain(service: string, account: string): Buffer | null {
     if (process.platform === 'darwin') {
       try {
-        const result = execFileSync('security', [
+        const result = withSyncOp(() => execFileSync('/usr/bin/security', [
           'find-generic-password',
           '-s', service,
           '-a', account,
           '-w', // Print password only
-        ], { encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+        ], { encoding: 'utf-8', timeout: 5000, stdio: ['pipe', 'pipe', 'pipe'] })).trim();
         return Buffer.from(result, 'base64');
       } catch (error) {
         // @silent-fallback-ok — platform keychain read
@@ -299,24 +301,10 @@ export class MasterKeyManager {
   private writeOsKeychain(service: string, account: string, key: Buffer): boolean {
     if (process.platform === 'darwin') {
       try {
-        // Delete existing entry first (ignore errors if it doesn't exist)
-        try {
-          execFileSync('security', [
-            'delete-generic-password',
-            '-s', service,
-            '-a', account,
-          ], { stdio: 'pipe', timeout: 5000 });
-        } catch {
-          // @silent-fallback-ok — entry may not exist
-        }
-        execFileSync('security', [
-          'add-generic-password',
-          '-s', service,
-          '-a', account,
-          '-w', key.toString('base64'),
-        ], { stdio: 'pipe', timeout: 5000 });
-        return true;
-      } catch (err) {
+        if (writeMacKeychainKey(execFileSync, () => this.readOsKeychain(service, account), service, account, key)) return true;
+        throw new Error('keychain-write-unconfirmed');
+      } catch {
+        // Child-process errors can include credential-bearing arguments or output.
         DegradationReporter.getInstance().report({
           feature: 'SecretStore.writeMacOSKeychain',
           primary: 'Persist master key to macOS keychain',
@@ -324,7 +312,7 @@ export class MasterKeyManager {
           // after an SSH join, which never happens): a new key goes to the owner-only key file, an
           // adopted legacy key stays in its existing slot.
           fallback: 'Key kept in the owner-only key file (or its existing keychain slot) instead',
-          reason: `Why: ${err instanceof Error ? err.message : String(err)}`,
+          reason: 'The OS keychain rejected the master-key write.',
           impact: 'The master key is not in the OS keychain on this machine; it is still persisted',
         });
         return false;
@@ -342,7 +330,8 @@ export class MasterKeyManager {
           stdio: ['pipe', 'pipe', 'pipe'],
         });
         return true;
-      } catch (err) {
+      } catch {
+        // Child-process errors can include credential-bearing arguments or output.
         DegradationReporter.getInstance().report({
           feature: 'SecretStore.writeLinuxKeychain',
           primary: 'Persist master key to Linux keychain',
@@ -350,7 +339,7 @@ export class MasterKeyManager {
           // after an SSH join, which never happens): a new key goes to the owner-only key file, an
           // adopted legacy key stays in its existing slot.
           fallback: 'Key kept in the owner-only key file (or its existing keychain slot) instead',
-          reason: `Why: ${err instanceof Error ? err.message : String(err)}`,
+          reason: 'The OS keychain rejected the master-key write.',
           impact: 'The master key is not in the OS keychain on this machine; it is still persisted',
         });
         return false;
