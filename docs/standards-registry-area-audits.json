@@ -52,10 +52,10 @@
       }
     },
     "The Substrate": {
-      "lastAuditedAt": "2026-12-01T00:02:43.000Z",
-      "auditRef": "docs/audits/ratified-security-articles-family-audit-2026-11-30.json",
-      "auditSha256": "47a8be33fbad85bbac442727aeec2c63f5051171b8064ca886e31f43854b3391",
-      "areaSha256": "50bc554ee7b4ffbe4e2c61f638983ed603ed5f3cf1b1fbbed928c45875f35756",
+      "lastAuditedAt": "2026-12-06T04:15:02.717Z",
+      "auditRef": "docs/audits/project-outcomes-substrate-family-audit-2026-12-05.json",
+      "auditSha256": "05c0e2193eb243b2be45cabb33b58fc5dc5ec8c58459acb3d3b7621f1eb62b5b",
+      "areaSha256": "d01c257ef8da07d6c6d9bc6e8f0d35979f5ce5644a3d20c6fc652fe1e30a6e62",
       "refResolutionFloor": {
         "enforced": 16,
         "total": 26
