@@ -24,9 +24,15 @@
  *   4. Server-assembled reminder text — the authority returns only a
  *      rule id + pointer; the server builds reminder prose from a
  *      fixed template. No free-text leak path to the agent.
- *   5. Hard client-side AbortController 2000ms; server LLM budget
- *      1400ms + 400ms post-verification = 1800ms total; timeouts
- *      fail-open with DegradationReport.
+ *   5. ONE time budget, derived from `monitoring.unjustifiedStopGate.timeBudgetMs`
+ *      (default 8000ms, see deriveStopGateTimeBudget): the client-side
+ *      AbortController fires at the budget; the LLM share is the budget minus
+ *      400ms reserved for post-verification; the Stop hook waits the budget
+ *      plus 500ms of transport margin (it reads that number from the hot-path
+ *      read, never a hardcoded value). A half-open breaker probe gets the full
+ *      budget. Timeouts fail-open with a DegradationReport. (Was a fixed 2000ms
+ *      client / 1400ms LLM / 2500ms hook, which a loaded machine's ~1.9s real
+ *      verdicts could not fit, so the breaker never closed.)
  *
  * This module owns the LLM call + parsing only. HTTP routing,
  * persistence, post-verification, and reminder assembly live in
@@ -44,6 +50,12 @@ import { resolveDevAgentGate, type DevAgentGateConfig } from './devAgentGate.js'
 import type { StopGateBreakerState, StopGateBreakerStateStore } from './StopGateBreakerState.js';
 import { emptyStopGateBreakerState, normalizeStopGateBreakerState } from './StopGateBreakerState.js';
 import { describeFailureSafely } from './safeErrorDetail.js';
+import {
+  DEFAULT_BREAKER_ALARM_AFTER_MS,
+  STOP_GATE_HOOK_TRANSPORT_MARGIN_MS,
+  deriveStopGateTimeBudget,
+  type StopGateTimeBudget,
+} from './stopGateTimeBudget.js';
 
 // ── Enumerated rule set (hard-coded, checked on every decision) ──────
 
@@ -219,6 +231,45 @@ export interface GateFailure {
     | 'breakerOpen';
   detail: string;
   latencyMs: number;
+  /**
+   * For `breakerOpen` only: which breaker path produced it. `open` = the
+   * cooldown is running and no provider call was made; `probe-leased` = another
+   * caller holds the single half-open probe; `reopened` = this call WAS a real
+   * provider attempt whose failure (re)opened the breaker (see `cause`).
+   */
+  breakerPhase?: 'open' | 'probe-leased' | 'reopened';
+  /** For a `reopened` breakerOpen: the provider failure that reopened it. */
+  cause?: 'timeout' | 'llmUnavailable' | 'malformed' | 'invalidRule' | 'invalidEvidence' | 'missingPointer';
+}
+
+/** The precise fail-open kind written to a stop-gate log row (one per evaluate outcome). */
+export type StopGateFailOpenKind =
+  | 'timeout'
+  | 'llmUnavailable'
+  | 'malformed'
+  | 'invalidRule'
+  | 'invalidEvidence'
+  | 'missingPointer'
+  | 'breakerOpen'
+  | 'probeLeased'
+  | 'routeError';
+
+/**
+ * Map a gate failure to the precise fail-open kind its log row carries. A
+ * `reopened` breakerOpen was a real provider attempt, so the row names the
+ * provider failure (e.g. `timeout`) — that is the trace a half-open probe used to
+ * leave nowhere. Pure.
+ */
+export function stopGateFailOpenKind(failure: Pick<GateFailure, 'kind' | 'breakerPhase' | 'cause'>): StopGateFailOpenKind {
+  if (failure.kind !== 'breakerOpen') return failure.kind;
+  if (failure.breakerPhase === 'probe-leased') return 'probeLeased';
+  if (failure.breakerPhase === 'reopened' && failure.cause) return failure.cause;
+  return 'breakerOpen';
+}
+
+/** True for a fail-open the breaker answered WITHOUT a provider call (bounded logging applies). */
+export function isStopGateShortCircuit(failure: Pick<GateFailure, 'kind' | 'breakerPhase'>): boolean {
+  return failure.kind === 'breakerOpen' && failure.breakerPhase !== 'reopened';
 }
 
 export type AuthorityOutcome =
@@ -320,9 +371,11 @@ export function buildSystemPromptTemplate(selfDeferralGuardEnabled: boolean): st
 
 export interface UnjustifiedStopGateConfig {
   intelligence: IntelligenceProvider;
-  /** Client-side hard AbortController budget (spec: 2000ms). */
+  /** Client-side hard AbortController budget. Default: the derived time budget
+   *  (8000ms); server.ts passes resolveStopGateTimeBudget(config).clientTimeoutMs. */
   clientTimeoutMs?: number;
-  /** Server-side LLM call budget (spec: 1400ms). */
+  /** Server-side LLM share of the budget (budget minus the post-verification
+   *  margin). Default 7600ms. Recorded and exposed; the client abort governs. */
   llmTimeoutMs?: number;
   /** Max tokens for the response. */
   maxTokens?: number;
@@ -349,6 +402,14 @@ export interface UnjustifiedStopGateConfig {
   breakerKey?: string;
   /** Persistence degradation signal; never allowed to affect the fail-open route. */
   onBreakerPersistenceError?: (error: unknown) => void;
+  /**
+   * Long-open breaker alarm (signal only). Called ONCE per breaker episode
+   * (keyed by firstOpenedAt) when the breaker has been open for more than
+   * `breakerAlarmAfterMs`. Checked on each evaluate. Never affects the verdict.
+   */
+  onBreakerLongOpen?: (info: StopGateLongOpenBreaker) => void;
+  /** Open time after which `onBreakerLongOpen` fires. Default 1 hour. */
+  breakerAlarmAfterMs?: number;
   /**
    * CMT-2204 replay-input capture (`monitoring.stopGateReplayInput`, dev-gated).
    * When true, each provenance row also keeps the credential-scrubbed stop
@@ -455,8 +516,34 @@ export function assessStopGateReplayEligibility(contextFull: unknown, opts: { ro
   return { eligible: true, prompt, exact: sha === ctx.promptSha256, selfDeferralGuardEnabled: ctx.selfDeferralGuardEnabled };
 }
 
-const DEFAULT_CLIENT_TIMEOUT_MS = 2_000;
-const DEFAULT_LLM_TIMEOUT_MS = 1_400;
+// ── Time budget (one number, derived) — lives in a dependency-free module so
+// the hook generator (PostUpdateMigrator) can bake its default without pulling
+// in this authority's import graph. Re-exported here for callers.
+export {
+  DEFAULT_STOP_GATE_TIME_BUDGET_MS,
+  MIN_STOP_GATE_TIME_BUDGET_MS,
+  MAX_STOP_GATE_TIME_BUDGET_MS,
+  STOP_GATE_POST_VERIFICATION_MARGIN_MS,
+  STOP_GATE_HOOK_TRANSPORT_MARGIN_MS,
+  DEFAULT_BREAKER_ALARM_AFTER_MS,
+  deriveStopGateTimeBudget,
+  resolveStopGateTimeBudget,
+  type StopGateTimeBudget,
+} from './stopGateTimeBudget.js';
+
+export interface StopGateLongOpenBreaker {
+  breakerKey: string;
+  /** firstOpenedAt of this episode (ms epoch). */
+  openSince: number;
+  openForMs: number;
+  consecutiveFailures: number;
+  /** The last provider failure kind this process saw, or 'unknown' (e.g. after a restart). */
+  lastFailureKind: string;
+}
+
+const DEFAULT_TIME_BUDGET = deriveStopGateTimeBudget(undefined);
+const DEFAULT_CLIENT_TIMEOUT_MS = DEFAULT_TIME_BUDGET.clientTimeoutMs;
+const DEFAULT_LLM_TIMEOUT_MS = DEFAULT_TIME_BUDGET.llmTimeoutMs;
 const DEFAULT_BREAKER_THRESHOLD = 3;
 const DEFAULT_BREAKER_COOLDOWN_MS = 5 * 60_000;
 const BREAKER_PROBE_LEASE_MARGIN_MS = 500;
@@ -485,8 +572,12 @@ const RATE_LIMIT_WAIT_MS = 8_000;
  *   - Kill-switch / mode=off short-circuit.
  */
 export class UnjustifiedStopGate {
-  private config: Required<Omit<UnjustifiedStopGateConfig, 'breakerStateStore' | 'onBreakerPersistenceError'>> &
-    Pick<UnjustifiedStopGateConfig, 'breakerStateStore' | 'onBreakerPersistenceError'>;
+  private config: Required<Omit<UnjustifiedStopGateConfig, 'breakerStateStore' | 'onBreakerPersistenceError' | 'onBreakerLongOpen'>> &
+    Pick<UnjustifiedStopGateConfig, 'breakerStateStore' | 'onBreakerPersistenceError' | 'onBreakerLongOpen'>;
+  /** Last provider failure kind this process saw (for the long-open alarm). */
+  private lastFailureKind: string | null = null;
+  /** firstOpenedAt of the episode the long-open alarm already fired for. */
+  private alarmedEpisode = 0;
   /** Circuit-breaker state: consecutive provider failures + open-until clock. */
   private consecutiveProviderFailures = 0;
   private breakerOpenUntil = 0;
@@ -510,6 +601,8 @@ export class UnjustifiedStopGate {
       breakerStateStore: config.breakerStateStore,
       breakerKey: config.breakerKey ?? 'unjustified-stop-gate:default',
       onBreakerPersistenceError: config.onBreakerPersistenceError,
+      onBreakerLongOpen: config.onBreakerLongOpen,
+      breakerAlarmAfterMs: config.breakerAlarmAfterMs ?? DEFAULT_BREAKER_ALARM_AFTER_MS,
       recordReplayInput: config.recordReplayInput === true,
     };
     this.hydrateBreakerState();
@@ -541,6 +634,21 @@ export class UnjustifiedStopGate {
       probeLeaseUntil: this.breakerProbeLeaseUntil,
       firstOpenedAt: this.breakerFirstOpenedAt,
       suppressedCount: this.breakerSuppressedCount + this.pendingSuppressions,
+    };
+  }
+
+  /**
+   * The time numbers this gate runs with (for the hot-path read the Stop hook
+   * uses, and tests). `hookTimeoutMs` is what the hook waits on evaluate.
+   */
+  timeBudget(): StopGateTimeBudget & { breakerCooldownMs: number } {
+    const clientTimeoutMs = this.config.clientTimeoutMs;
+    return {
+      timeBudgetMs: clientTimeoutMs,
+      clientTimeoutMs,
+      llmTimeoutMs: this.config.llmTimeoutMs,
+      hookTimeoutMs: clientTimeoutMs + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS,
+      breakerCooldownMs: this.config.breakerCooldownMs,
     };
   }
 
@@ -619,10 +727,37 @@ export class UnjustifiedStopGate {
     this.breakerOpenUntil = 0;
     this.breakerProbeLeaseUntil = 0;
     this.breakerProbeToken = null;
+    // A usable verdict ends the episode: the next opening is a new episode
+    // (the durable path gets the same from resetBreakerState's empty row).
+    this.breakerFirstOpenedAt = 0;
+  }
+
+  /**
+   * Long-open breaker alarm: fire `onBreakerLongOpen` once per episode when the
+   * breaker has been open longer than `breakerAlarmAfterMs`. Signal only.
+   */
+  private checkLongOpenBreaker(now: number): void {
+    const cb = this.config.onBreakerLongOpen;
+    if (!cb || this.config.breakerThreshold <= 0) return;
+    const openSince = this.breakerFirstOpenedAt;
+    if (openSince <= 0 || this.consecutiveProviderFailures < this.config.breakerThreshold) return;
+    if (now - openSince <= this.config.breakerAlarmAfterMs) return;
+    if (this.alarmedEpisode === openSince) return;
+    this.alarmedEpisode = openSince;
+    try {
+      cb({
+        breakerKey: this.config.breakerKey,
+        openSince,
+        openForMs: now - openSince,
+        consecutiveFailures: this.consecutiveProviderFailures,
+        lastFailureKind: this.lastFailureKind ?? 'unknown',
+      });
+    } catch { /* @silent-fallback-ok — an alarm callback must never change the fail-open verdict */ }
   }
 
   /** Record a provider failure (timeout/unavailable); open the breaker at threshold. */
-  private onProviderFailure(): boolean {
+  private onProviderFailure(kind?: string): boolean {
+    if (kind) this.lastFailureKind = kind;
     if (this.config.breakerThreshold <= 0) return false; // disabled
     try {
       if (this.config.breakerStateStore) {
@@ -670,6 +805,7 @@ export class UnjustifiedStopGate {
   ): Promise<AuthorityOutcome> {
     const start = this.config.now();
     const timeoutMs = this.effectiveTimeoutMs(options.timeoutMs);
+    this.checkLongOpenBreaker(start);
 
     // Circuit breaker: if open (after repeated provider failures), fail open
     // IMMEDIATELY without spawning an LLM subprocess. The caller fail-opens on
@@ -685,6 +821,7 @@ export class UnjustifiedStopGate {
           kind: 'breakerOpen',
           detail: `gate paused after ${this.consecutiveProviderFailures} consecutive provider failures; retrying after cooldown`,
           latencyMs: 0,
+          breakerPhase: 'open',
         },
       };
     }
@@ -708,6 +845,7 @@ export class UnjustifiedStopGate {
                 kind: 'breakerOpen',
                 detail: `gate probe already leased after ${this.consecutiveProviderFailures} consecutive failures`,
                 latencyMs: 0,
+                breakerPhase: 'probe-leased',
               },
             };
           }
@@ -715,7 +853,7 @@ export class UnjustifiedStopGate {
         } else {
           if (start < this.breakerProbeLeaseUntil) {
             this.scheduleSuppressionFlush();
-            return { ok: false, failure: { kind: 'breakerOpen', detail: 'local half-open probe already leased', latencyMs: 0 } };
+            return { ok: false, failure: { kind: 'breakerOpen', detail: 'local half-open probe already leased', latencyMs: 0, breakerPhase: 'probe-leased' } };
           }
           this.breakerProbeLeaseUntil = start + timeoutMs + BREAKER_PROBE_LEASE_MARGIN_MS;
         }
@@ -724,7 +862,7 @@ export class UnjustifiedStopGate {
         // Memory fallback: one process, one event loop. Mark a local lease.
         if (start < this.breakerProbeLeaseUntil) {
           this.scheduleSuppressionFlush();
-          return { ok: false, failure: { kind: 'breakerOpen', detail: 'local half-open probe already leased', latencyMs: 0 } };
+          return { ok: false, failure: { kind: 'breakerOpen', detail: 'local half-open probe already leased', latencyMs: 0, breakerPhase: 'probe-leased' } };
         }
         this.breakerProbeLeaseUntil = start + timeoutMs + BREAKER_PROBE_LEASE_MARGIN_MS;
       }
@@ -759,9 +897,10 @@ export class UnjustifiedStopGate {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const latencyMs = this.config.now() - start;
+      const cause: 'timeout' | 'llmUnavailable' = msg === 'timeout' ? 'timeout' : 'llmUnavailable';
       // A timeout or unavailable provider counts toward the breaker — if it
       // trips, subsequent stops short-circuit (no spawn) until the cooldown.
-      this.onProviderFailure();
+      this.onProviderFailure(cause);
       // If this failure (re)opened the breaker, report it AS breakerOpen rather
       // than timeout/llmUnavailable. The fail-open decision is identical, but
       // breakerOpen is suppressed from /health degradation reporting — so the
@@ -777,6 +916,8 @@ export class UnjustifiedStopGate {
             kind: 'breakerOpen',
             detail: `provider failure (re)opened breaker after ${this.consecutiveProviderFailures} consecutive failures; retrying after cooldown`,
             latencyMs,
+            breakerPhase: 'reopened',
+            cause,
           },
         };
       }
@@ -802,13 +943,15 @@ export class UnjustifiedStopGate {
       parsed = JSON.parse(responseText.trim());
     } catch {
       if (this.config.selfDeferralGuardEnabled) featureEvidence.record('monitoring.selfDeferralGuard', { kind: 'error', reason: 'authority-output-not-json', context: { latencyMs } });
-      const opened = this.onProviderFailure();
+      const opened = this.onProviderFailure('malformed');
       return opened ? {
         ok: false,
         failure: {
           kind: 'breakerOpen',
           detail: `malformed authority output opened breaker after ${this.consecutiveProviderFailures} consecutive failures`,
           latencyMs,
+          breakerPhase: 'reopened',
+          cause: 'malformed',
         },
       } : {
         ok: false,
@@ -823,9 +966,10 @@ export class UnjustifiedStopGate {
     const validation = this.validateResponse(parsed, input.evidenceMetadata);
     if (!validation.ok) {
       if (this.config.selfDeferralGuardEnabled) featureEvidence.record('monitoring.selfDeferralGuard', { kind: 'error', reason: `authority-output-invalid:${validation.failure.kind}`, context: { failureKind: validation.failure.kind, latencyMs } });
-      const opened = this.onProviderFailure();
+      const opened = this.onProviderFailure(validation.failure.kind);
+      const invalidCause = validation.failure.kind === 'timeout' || validation.failure.kind === 'breakerOpen' ? undefined : validation.failure.kind;
       return opened
-        ? { ok: false, failure: { kind: 'breakerOpen', detail: `${validation.failure.kind} opened breaker after ${this.consecutiveProviderFailures} consecutive failures`, latencyMs } }
+        ? { ok: false, failure: { kind: 'breakerOpen', detail: `${validation.failure.kind} opened breaker after ${this.consecutiveProviderFailures} consecutive failures`, latencyMs, breakerPhase: 'reopened', cause: invalidCause } }
         : { ok: false, failure: { ...validation.failure, latencyMs } };
     }
 
