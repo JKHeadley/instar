@@ -1,5 +1,6 @@
 // safe-git-allow: pre-push bootstrap helpers — read-only git only.
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 
 export const DEFAULT_SMOKE_LIMITS = Object.freeze({
@@ -83,6 +84,152 @@ export function resolvePrePushBase(opts = {}) {
   if (previousCommit) return { ref: previousCommit, reason: 'fallback HEAD~1' };
 
   return { ref: 'HEAD', reason: 'fallback HEAD' };
+}
+
+// `vitest --changed <ref>` diffs <ref> against the working tree (two-dot), so a
+// branch cut from an older main would list every file main changed since then
+// as "changed". A branch from f56a2687 pushed against main 1680e43f listed 197
+// files instead of its own 3, and the listing timed out (5 Dec 2026). Give
+// vitest the merge-base, the same point changedFilesSince measures from with
+// `...HEAD`. If the merge-base cannot be read, keep the ref so discovery still runs.
+export function smokeListBase(baseRef, opts = {}) {
+  const mergeBase = tryGit(['merge-base', baseRef, 'HEAD'], opts);
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(mergeBase) ? mergeBase : baseRef;
+}
+
+// A cheap static estimate of how many test files a change reaches, made BEFORE
+// `vitest list --changed`. That listing transforms the whole suite's import graph:
+// on 5 Dec 2026 it took ~10 min and 4.3 GB on a loaded Laptop for a 3-file change,
+// only to report 1082 affected test files and skip as too broad. A plain-text scan
+// of relative imports over src/, tests/ and scripts/ reached 1167 in ~3 s.
+//
+// The scan reads `import`/`export ... from` and `import('...')` with relative
+// specifiers, skips `import type` / `export type`, and walks importers back from
+// the changed files. It can overcount a little (an import whose bindings are only
+// used as types is erased at transform time), so it is used only to SKIP, and only
+// when it is far above the cap (STATIC_BREADTH_MARGIN x maxTestFiles). Anything
+// nearer the cap still gets the exact vitest listing.
+export const STATIC_BREADTH_MARGIN = 3;
+const STATIC_SCAN_DIRS = ['src', 'tests', 'scripts'];
+const STATIC_SOURCE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
+const STATIC_IMPORT = /(?:^|[;\n}])\s*(?:import|export)\s+(?!type[\s{])(?:[^'";]*?\sfrom\s*)?['"](\.{1,2}\/[^'"\n]+)['"]|\bimport\(\s*['"](\.{1,2}\/[^'"\n]+)['"]\s*\)/g;
+
+// Comments hold example imports (and commented-out code); drop them before matching.
+// `://` is kept so URLs inside strings are not cut. A glob string such as 'src/*.ts'
+// or a '//' inside a string can make this drop real code too; that only REMOVES
+// edges (lower count, less skipping), never adds one, so it cannot cause a wrong skip.
+function stripComments(text) {
+  return String(text).replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+}
+
+// `import { type A, type B } from` is erased at transform time just like `import type`.
+const TYPE_ONLY_BRACES = /(?:import|export)\s+\{\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?(?:\s*,\s*type\s+[\w$]+(?:\s+as\s+[\w$]+)?)*\s*,?\s*\}\s*from/;
+
+// A module with no runtime export can only be imported for its types, and esbuild
+// drops imports used only as types. The static scan cannot see that, so for such
+// a change it would overcount: the static gate stands aside and the exact listing decides.
+const RUNTIME_EXPORT = /\bexport\s+(?:async\s+)?(?:const|let|var|function|class|enum|abstract\s+class)\b|\bexport\s+default\b(?!\s+(?:interface|type)\b)|\bexport\s+\*\s+(?:as\s+[\w$]+\s+)?from\b|\bexport\s*\{(?!\s*type\s)\s*[\w$][^}]*\}|\bmodule\.exports\b/;
+
+export function hasRuntimeExport(text) {
+  return RUNTIME_EXPORT.test(stripComments(text));
+}
+
+function listStaticSources(root) {
+  const out = [];
+  const walk = (rel) => {
+    let entries;
+    try { entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+      const child = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(child);
+      else if (STATIC_SOURCE.test(e.name) && !e.name.endsWith('.d.ts')) out.push(child);
+    }
+  };
+  for (const d of STATIC_SCAN_DIRS) walk(d);
+  return out;
+}
+
+function resolveStaticImport(from, spec, known) {
+  const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
+  const candidates = [base, base.replace(/\.([mc]?)js$/, '.$1ts'), base.replace(/\.js$/, '.tsx'), `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.js`];
+  for (const c of candidates) if (known.has(c)) return c;
+  return null;
+}
+
+export function estimateRelatedTestFiles(changedFiles, opts = {}) {
+  const root = opts.cwd ?? process.cwd();
+  const stopAbove = opts.stopAbove ?? Infinity;
+  const read = opts.readFile ?? ((rel) => fs.readFileSync(path.join(root, rel), 'utf-8'));
+  const files = opts.files ?? listStaticSources(root);
+  const known = new Set(files);
+  const importers = new Map();
+  for (const file of files) {
+    let text;
+    try { text = read(file); } catch { continue; }
+    text = stripComments(text);
+    STATIC_IMPORT.lastIndex = 0;
+    let m;
+    while ((m = STATIC_IMPORT.exec(text))) {
+      if (TYPE_ONLY_BRACES.test(m[0])) continue;
+      const target = resolveStaticImport(file, m[1] ?? m[2], known);
+      if (!target || target === file) continue;
+      if (!importers.has(target)) importers.set(target, new Set());
+      importers.get(target).add(file);
+    }
+  }
+  const seen = new Set(changedFiles);
+  const queue = [...changedFiles];
+  let testFiles = 0;
+  while (queue.length > 0) {
+    const next = queue.shift();
+    if (SMOKE_TEST.test(next)) {
+      testFiles += 1;
+      if (testFiles > stopAbove) return { testFiles, stoppedEarly: true };
+    }
+    for (const importer of importers.get(next) ?? []) {
+      if (!seen.has(importer)) { seen.add(importer); queue.push(importer); }
+    }
+  }
+  return { testFiles, stoppedEarly: false };
+}
+
+export function evaluateStaticBreadth(estimatedTestFiles, limits = DEFAULT_SMOKE_LIMITS, margin = STATIC_BREADTH_MARGIN) {
+  const threshold = limits.maxTestFiles * margin;
+  if (Number.isFinite(estimatedTestFiles) && estimatedTestFiles > threshold) {
+    return {
+      skip: true,
+      reason: `static import scan reaches more than ${threshold} test files (${margin}x the local smoke cap ${limits.maxTestFiles}); exact listing not needed`,
+    };
+  }
+  return { skip: false, reason: 'static estimate near or under the cap; exact listing decides' };
+}
+
+// The whole pre-listing decision, with its inputs injectable for tests. It never
+// throws: any scan error returns { skip: false } so the exact listing still runs.
+export function decideStaticSkip(changedFiles, limits = DEFAULT_SMOKE_LIMITS, opts = {}) {
+  try {
+    const root = opts.cwd ?? process.cwd();
+    const read = opts.readFile ?? ((rel) => fs.readFileSync(path.join(root, rel), 'utf-8'));
+    // Seed the walk only from changes that can carry runtime edges: tests, non-source
+    // files, and sources with a runtime export (or that cannot be read). A types-only
+    // file's importers are mostly erased at transform time, so walking them overcounts.
+    const isSource = (f) => STATIC_SOURCE.test(f) && !SMOKE_TEST.test(f);
+    const seeds = changedFiles.filter((f) => {
+      if (!isSource(f)) return true;
+      try { return hasRuntimeExport(read(f)); } catch { return true; }
+    });
+    if (seeds.length === 0) {
+      return { skip: false, reason: 'changed sources export types only; exact listing decides' };
+    }
+    const estimate = (opts.estimate ?? estimateRelatedTestFiles)(seeds, {
+      ...opts,
+      stopAbove: limits.maxTestFiles * STATIC_BREADTH_MARGIN,
+    });
+    return evaluateStaticBreadth(estimate.testFiles, limits);
+  } catch (err) {
+    return { skip: false, reason: 'static scan failed; exact listing decides', error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 export function changedFilesSince(baseRef, opts = {}) {

@@ -1,3 +1,4 @@
+import { unixSocketPath } from '../core/unixSocketPath.js';
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
 import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
@@ -48806,7 +48807,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
 
     // Check if daemon socket is connected
-    const socketPath = path.join(ctx.config.stateDir, 'listener.sock');
+    const socketPath = unixSocketPath(ctx.config.stateDir, 'listener.sock');
     const socketConnected = fs.existsSync(socketPath);
 
     // Inbox stats
