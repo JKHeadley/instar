@@ -195,3 +195,51 @@ describe('soak ledger', () => {
     expect(t.status().ledgerWriteFailures).toBe(1);
   });
 });
+
+describe('status during and after a pass (Gap Fixes defect 11)', () => {
+  it('a read mid-pass says the pass is running, and the shown report is the previous one with its own times', async () => {
+    let clock = Date.parse('2026-12-05T23:07:00Z');
+    let release: (r: CheckInReminderPassReport) => void = () => {};
+    let calls = 0;
+    const t = ticker({
+      now: () => clock,
+      runPass: () => {
+        calls += 1;
+        if (calls === 1) { clock += 30_000; return Promise.resolve(report({ dryRun: true })); }
+        return new Promise<CheckInReminderPassReport>(res => { release = res; });
+      },
+    });
+    await t.tick();
+    const first = t.status();
+    // The start is stamped before any work in the pass, even work that moves the clock.
+    expect(first.lastReport?.startedAt).toBe('2026-12-05T23:07:00.000Z');
+    expect(first.inFlight).toBe(false);
+    expect(first.inFlightSince).toBeNull();
+    expect(first.lastReport).toMatchObject({ dryRun: true, startedAt: '2026-12-05T23:07:00.000Z', finishedAt: '2026-12-05T23:07:30.000Z' });
+
+    clock = Date.parse('2026-12-05T23:12:00Z');
+    const running = t.tick();
+    const mid = t.status();
+    // The 15:12 tick has started, but its result is not in: the report is still the 15:07 one, and says so.
+    expect(mid.lastTickAt).toBe('2026-12-05T23:12:00.000Z');
+    expect(mid.inFlight).toBe(true);
+    expect(mid.inFlightSince).toBe('2026-12-05T23:12:00.000Z');
+    expect(mid.lastReport?.dryRun).toBe(true);
+    expect(mid.lastReport?.finishedAt).toBe('2026-12-05T23:07:30.000Z');
+
+    clock = Date.parse('2026-12-05T23:12:57Z');
+    release(report({ dryRun: false, sent: 5, failed: 1, wouldSend: 0 }));
+    await running;
+    const after = t.status();
+    expect(after.inFlight).toBe(false);
+    expect(after.inFlightSince).toBeNull();
+    expect(after.lastReport).toMatchObject({ dryRun: false, sent: 5, startedAt: '2026-12-05T23:12:00.000Z', finishedAt: '2026-12-05T23:12:57.000Z' });
+  });
+
+  it('a route pass (pass()) is stamped the same way', async () => {
+    let clock = 1_000_000;
+    const t = ticker({ now: () => clock, runPass: async () => { clock += 2_000; return report(); } });
+    await t.pass({ quiet: false });
+    expect(t.status().lastReport).toMatchObject({ startedAt: new Date(1_000_000).toISOString(), finishedAt: new Date(1_002_000).toISOString() });
+  });
+});

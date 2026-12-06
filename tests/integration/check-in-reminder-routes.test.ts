@@ -241,6 +241,10 @@ describe('server tick status (CMT-1130)', () => {
     const res = await request(app).get('/commitments/check-in-reminder').set(auth).expect(200);
     expect(res.body.tick.lastReport).toMatchObject({ dryRun: true, wouldSend: 1, sent: 0, dueIds: ['CMT-1'] });
     expect(res.body.tick.intervalMs).toBe(300_000);
+    // Each report carries when it ran, and the read says whether a pass is running now.
+    expect(typeof res.body.tick.lastReport.startedAt).toBe('string');
+    expect(typeof res.body.tick.lastReport.finishedAt).toBe('string');
+    expect(res.body.tick).toMatchObject({ inFlight: false, inFlightSince: null });
     expect(sent).toHaveLength(0);
   });
 });
