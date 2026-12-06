@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-06T08:40:24.780Z",
+  "slug": "level1-reader-release",
+  "headCommit": "35152599c28465a37896a0b23135ba4da8a4a742",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 9,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts"
+    ],
+    "addedLines": 8,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reader-release repair: a type-only writer type (pin or presence) keeps human writes narrow while reads accept the wider proof set, with no runtime change",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T08-39-19-882Z-level1-reader-release-0cd01b71.json",
+      "hash": "0aae484591cfa3760a1b2f60971abe107ac0f859",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/level1-reader-release.md",
+      "hash": "d763c5792c7a86075c3c583a8994a4a5a67b0e1a",
+      "stagedHash": "d763c5792c7a86075c3c583a8994a4a5a67b0e1a"
+    },
+    "spec": {
+      "path": "docs/specs/level1-everyday-answers.md",
+      "hash": "021ea08547660c564c00cfd2e2845d038c439181",
+      "stagedHash": "021ea08547660c564c00cfd2e2845d038c439181",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/level1-everyday-answers-convergence.md",
+        "stagedHash": "c9bd289f8573f88495e260127941a2c92e4e27b8"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 606
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 828
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 853
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 722
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 292
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 871
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 475
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 615
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 384
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 549
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 387
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1240
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "0b155cce6baa05951cf78a1098c5516e27bf58a8",
+        "stagedBlob": "347142094eec72094a9a02e80615d8afebb02c88"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "a5dbcb72705875c3e5e435dfe07892fc2ae9c696",
+        "stagedBlob": "eb5ff25b4f277381ef4c2315e6636c43aac74d0b"
+      }
+    ]
+  }
+}

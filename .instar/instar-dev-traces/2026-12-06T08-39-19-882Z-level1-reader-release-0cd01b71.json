@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "level1-reader-release",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-06T08:39:19.882Z",
+  "artifactPath": "upgrades/side-effects/level1-reader-release.md",
+  "artifactSha256": "b4c79caf92bd9d17aafcea84b816ae0d2dfd12276a000d762fef983472471c67",
+  "specPath": "docs/specs/level1-everyday-answers.md",
+  "coveredFiles": [
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "upgrades/side-effects/level1-reader-release.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Reader-release repair: a type-only writer type (pin or presence) keeps human writes narrow while reads accept the wider proof set, with no runtime change",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

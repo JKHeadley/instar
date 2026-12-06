@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "level1-reader-release",
+  "sessionId": "c03ec9b5-bee1-4c69-b965-890acff33b70",
+  "timestamp": "2026-12-04T07:23:59.907Z",
+  "artifactPath": "upgrades/side-effects/level1-reader-release.md",
+  "artifactSha256": "d89cac21f8444bab1c2b19ab560aae43bd2da7b72902cda667a09be6883b1404",
+  "specPath": "docs/specs/level1-everyday-answers.md",
+  "coveredFiles": [
+    ".gitleaks.toml",
+    "site/src/content/docs/architecture/work-board.md",
+    "upgrades/side-effects/level1-reader-release.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "CI fix for the reader release: four exact public test values in the secret-scan exception list and one docs bullet; no code",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
