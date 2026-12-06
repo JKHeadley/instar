@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
-  agentMessageIdIn, attributeEarlierSessionCloseout, earlierSessionCloseoutNotice, recordCloseoutNoticesSent,
+  agentMessageIdIn, attributeEarlierSessionCloseout, queuedForSession, earlierSessionCloseoutNotice, recordCloseoutNoticesSent,
   recordEarlierSessionCloseout, replayEarlierSessionCloseouts, scanCloseLog,
 } from '../../src/messaging/earlierSessionCloseout.js';
 import { VALID_TRANSITIONS, type MessageEnvelope, type DeliveryPhase } from '../../src/messaging/types.js';
@@ -139,5 +139,30 @@ describe('earlierSessionCloseoutNotice', () => {
   it('groups closes into one plain notice with the count', () => {
     expect(earlierSessionCloseoutNotice(1)).toMatch(/^A message sent before this conversation restarted/);
     expect(earlierSessionCloseoutNotice(3)).toMatch(/^3 messages sent before this conversation restarted/);
+  });
+});
+
+describe('queuedForSession (both writers, exact session name)', () => {
+  it('matches the MessageRouter reason and the retry-lane reason', () => {
+    expect(queuedForSession('queued for session echo-a: accepted by its delivery queue, not typed yet', 'echo-a')).toBe(true);
+    expect(queuedForSession('queued for session echo-a (redirected from x via y): accepted by its delivery queue, not typed yet', 'echo-a')).toBe(true);
+    expect(queuedForSession('Retry attempt 3: queued for session echo-a, not typed yet', 'echo-a')).toBe(true);
+  });
+  it('never matches a session whose name only starts the same, or other text', () => {
+    expect(queuedForSession('queued for session echo-ab: accepted by its delivery queue, not typed yet', 'echo-a')).toBe(false);
+    expect(queuedForSession('Retry attempt 3: queued for session echo-ab, not typed yet', 'echo-a')).toBe(false);
+    expect(queuedForSession('injected into session echo-a', 'echo-a')).toBe(false);
+    expect(queuedForSession('note: someone queued for session echo-a.x', 'echo-a')).toBe(false);
+    expect(queuedForSession(undefined, 'echo-a')).toBe(false);
+  });
+  it('a retry-lane queued message closed for an earlier session is marked failed', async () => {
+    const e = env('delivered', 'unused');
+    e.delivery.transitions = [{ from: 'queued', to: 'delivered', at: new Date().toISOString(), reason: 'Retry attempt 2: queued for session codex-x, not typed yet' }];
+    const s = store(e);
+    expect(await attributeEarlierSessionCloseout(s, close())).toBe('recorded');
+    expect(s.read()!.delivery.phase).toBe('failed');
+    const other = env('delivered', 'unused');
+    other.delivery.transitions = [{ from: 'queued', to: 'delivered', at: new Date().toISOString(), reason: 'Retry attempt 2: queued for session codex-xy, not typed yet' }];
+    expect(await attributeEarlierSessionCloseout(store(other), close())).toBe('not-ours');
   });
 });

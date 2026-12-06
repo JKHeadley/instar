@@ -46,6 +46,18 @@ const closeReason = (incarnation: string): string =>
   `closed, never typed: it was queued for an earlier session of ${incarnation}, which has been replaced; resend it if it is still needed`;
 
 /**
+ * True when a transition reason records that the message was queued (not typed) for exactly this
+ * session. Both writers count: MessageRouter ("queued for session X: ...") and the retry lane
+ * ("Retry attempt N: queued for session X, not typed yet"). The name must end at a delimiter, so
+ * session "echo-a" never matches a reason for "echo-ab".
+ */
+export function queuedForSession(reason: unknown, incarnation: string): boolean {
+  if (typeof reason !== 'string' || !incarnation) return false;
+  const name = incarnation.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|: )queued for session ${name}(?=[ ,:]|$)`).test(reason);
+}
+
+/**
  * What a close means for the agent message it names:
  * - `recorded`: the envelope was the one queued for that session, and is now failed with the reason;
  * - `already`: it was recorded before (idempotent repeat);
@@ -60,8 +72,7 @@ export async function attributeEarlierSessionCloseout(
   if (!envelope) return 'not-ours';
   const reason = closeReason(closed.incarnation);
   if (envelope.delivery.phase === 'failed' && envelope.delivery.failureReason === reason) return 'already';
-  const queuedHere = envelope.delivery.transitions.some((t) =>
-    typeof t.reason === 'string' && t.reason.startsWith(`queued for session ${closed.incarnation}`));
+  const queuedHere = envelope.delivery.transitions.some((t) => queuedForSession(t.reason, closed.incarnation));
   if (envelope.delivery.phase !== 'delivered' || !queuedHere) return 'not-ours';
   envelope.delivery = {
     ...envelope.delivery,

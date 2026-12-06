@@ -89,3 +89,21 @@ describe('real captured Codex pane', () => {
     expect(sm.isMarkerStuckAtPrompt(live, marker)).toBe(true);
   });
 });
+
+describe('live input: prompt lines start with the prompt character; a multi-line draft is one run', () => {
+  const marker = 'Please check the transcript quoted below';
+  it('a sent message drawn in history with the banner stays not stuck', () => {
+    const pane = ['› ' + '━'.repeat(40), '  [AGENT MESSAGE] from: echo/x', '', '• Done.', '', '› Ask Codex to do anything', '  gpt-6 · 80% context left'].join('\n');
+    expect(isStuck(pane, SessionManager.extractInjectionMarker('━'.repeat(40) + '\n[AGENT MESSAGE] from: echo/x')!)).toBe(false);
+  });
+  it('a stuck multi-line draft whose later line quotes a prompt still reads stuck', () => {
+    const pane = ['• Earlier output', '', `› ${marker}`, '  the session said:', '  › run the tests', '  ❯ and then this', '', '  gpt-6 · 80% context left'].join('\n');
+    expect(isStuck(pane, marker)).toBe(true);
+  });
+  it('the plain stuck case', () => {
+    expect(isStuck(['• Earlier output', '', `› ${marker}`].join('\n'), marker)).toBe(true);
+  });
+  it('a prompt character in the middle of an output line is not a prompt line', () => {
+    expect(isStuck(['• Earlier output', `the arrow › then ${marker}`, '', '› '].join('\n'), marker)).toBe(false);
+  });
+});

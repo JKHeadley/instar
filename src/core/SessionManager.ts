@@ -12838,30 +12838,36 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (!marker || marker.length < 8) return false;
     const lines = pane.split('\n');
     const shortMarker = marker.slice(0, 30);
-    // Only the LIVE input line counts (CMT-2795). Codex draws every sent message
-    // in its history with the same `›` it uses for the input line, so a marker
-    // matched on any `›` line read a submitted message as still waiting. The
-    // input line is the last prompt-character line in the pane; earlier ones are
-    // history.
-    const isPromptLine = (line: string): boolean => line.includes('❯') || line.includes('›') || /│\s+\*/.test(line);
+    // Only the LIVE input counts (CMT-2795). Codex draws every sent message in its history with
+    // the same `›` it uses for the input line, so a marker matched on any `›` line read a submitted
+    // message as still waiting. A prompt line is one that STARTS (after spaces and box borders)
+    // with a prompt character; the live prompt is the last such line. A multi-line draft can carry
+    // a later line that itself starts with `›` or `❯` (a quoted transcript), which then reads as
+    // the last prompt line, so the marker also counts when it sits on an earlier prompt line whose
+    // run of non-blank lines reaches the live prompt without a gap: that run is one input box.
+    // History is separated from the input by blank lines, so it never joins the run.
+    const isPromptLine = (line: string): boolean => {
+      const t = line.replace(/^[\s│┃║|]+/, '');
+      return t.startsWith('❯') || t.startsWith('›') || /^│\s+\*/.test(line.trimStart());
+    };
+    const hasMarker = (i: number): boolean =>
+      lines[i].includes(marker) || Boolean(lines[i + 1] && lines[i + 1].includes(shortMarker));
     let livePromptIdx = -1;
     for (let i = lines.length - 1; i >= 0; i--) {
       if (isPromptLine(lines[i])) { livePromptIdx = i; break; }
     }
+    if (livePromptIdx >= 0) {
+      let start = livePromptIdx;
+      while (start > 0 && lines[start - 1].trim() !== '') start -= 1;
+      for (let i = start; i <= livePromptIdx; i++) {
+        if (isPromptLine(lines[i]) && hasMarker(i)) return true;
+      }
+    }
+    // Prompt characters: Claude Code `❯`, Codex `›`, and Gemini CLI's input line inside a
+    // rounded border, `│ * <text>`. The marker must still be on that line, so a bulleted output
+    // line cannot false-fire.
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      // Claude Code uses ❯, codex uses › as the input-prompt char. Gemini CLI has
-      // NEITHER — it renders its input inside a rounded border, and the active
-      // input line is "│ * <text>" (box pipe + bullet). Without recognizing that,
-      // an injected message sitting unsubmitted in a Gemini box was never detected
-      // as stuck, so verifyInjection's Enter-recovery never fired for Gemini and
-      // forwarded prompts stalled in the input box. The marker-in-line check below
-      // still gates it, so "│ *" only matches when the injected marker is on that
-      // line — a normal bulleted output line can't false-fire.
-      const hasPromptChar = i === livePromptIdx;
-      if (hasPromptChar && (line.includes(marker) || (lines[i + 1] && lines[i + 1].includes(shortMarker)))) {
-        return true;
-      }
       // pi has NO prompt char at all — its input box is a bare text line
       // SANDWICHED between two horizontal-rule lines (verified by live pane
       // capture, P0.1 eval pi 0.78.1):
