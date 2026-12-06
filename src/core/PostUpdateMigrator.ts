@@ -1,3 +1,4 @@
+import { isActionableApproval } from './trustJourney/approvalPresentation.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
@@ -22006,6 +22007,37 @@ except Exception:
   fi
 fi
 
+# ORDERS injection — Orders come back (docs/specs/orders-come-back.md). Fetches
+# what this conversation owes and what its own orders say now, so a session that
+# was not running when the order pass sent its list still sees it. Fixed text
+# from the order pass, fenced as data. Fail-open: route 503 (feature off) /
+# unreachable / nothing listed -> silent skip.
+if [ -n "\$PORT" ] && [ -n "\$TOKEN" ]; then
+  ORDERS_QS=""
+  if [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then ORDERS_QS="conversation=telegram:\${INSTAR_TELEGRAM_TOPIC}";
+  elif [ -n "\$INSTAR_SESSION_ID" ]; then ORDERS_QS="session=\${INSTAR_SESSION_ID}"; fi
+  if [ -n "\$ORDERS_QS" ]; then
+    ORDERS_RESPONSE=\$(curl -sf --max-time 4 -H "Authorization: Bearer \$TOKEN" \\
+      "http://localhost:\${PORT}/follow-through/digest?\${ORDERS_QS}" 2>/dev/null)
+    if [ -n "\$ORDERS_RESPONSE" ]; then
+      ORDERS_BLOCK=\$(echo "\$ORDERS_RESPONSE" | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    if d.get('present') and d.get('block'):
+        print(d['block'])
+except Exception:
+    pass
+" 2>/dev/null)
+      if [ -n "\$ORDERS_BLOCK" ]; then
+        echo ""
+        echo "\$ORDERS_BLOCK"
+        echo ""
+      fi
+    fi
+  fi
+fi
+
 # TOPIC OPERATOR injection — Know Your Principal (#898, increment 2c). Fetches the
 # VERIFIED operator binding for THIS topic from /topic-operator/session-context and
 # injects the <topic-operator> block so the agent reasons with its authenticated
@@ -25692,6 +25724,7 @@ process.stdin.on('end', async () => {
 
     const service = parts[1];
     const action = parts.slice(2).join('_');
+    const isActionableApproval = ${isActionableApproval.toString()};
 
     // Playwright's logged-in operator profile is one physical, host-wide seat.
     // Acquire/renew its lease before EVERY browser tool, including snapshots and
@@ -25880,9 +25913,8 @@ process.stdin.on('end', async () => {
         body: postData,
         signal: controller.signal,
       });
-      clearTimeout(timeout);
-
       const decision = await res.json();
+      clearTimeout(timeout);
 
       const actionDecision = decision.action;
       const permitsOperation = actionDecision === 'proceed' || actionDecision === 'allow';
@@ -25894,6 +25926,10 @@ process.stdin.on('end', async () => {
         process.exit(2);
       }
 
+      if (actionDecision === 'ask' && !isActionableApproval(decision.approval)) {
+        process.stderr.write('APPROVAL REQUEST UNCONFIRMED: Delivery of an actionable request to the owner could not be confirmed. The action remains refused.\\n');
+        process.exit(2);
+      }
       if (actionDecision === 'ask') {
         // A governed action waits for the person: the server has sent (or tried to send) the card.
         process.stderr.write('WAITING FOR APPROVAL: ' + (decision.reason || 'This action needs approval from the person.') + '\\n');

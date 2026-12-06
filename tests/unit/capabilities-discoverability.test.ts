@@ -43,6 +43,7 @@ const ROUTE_SOURCE_FILES = [
   'src/server/usherRoutes.ts',
   'src/server/queuePaceRoutes.ts',
   'src/server/intentAlignmentRoutes.ts',
+  'src/server/orderRoutes.ts',
   'src/server/quotaPacingRoutes.ts',
   'src/server/maturationLadderRoutes.ts',
   'src/server/neverSilentRoutes.ts',
