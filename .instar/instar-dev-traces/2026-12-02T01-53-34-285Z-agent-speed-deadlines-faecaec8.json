@@ -1,0 +1,36 @@
+{
+  "version": 3,
+  "slug": "agent-speed-deadlines",
+  "sessionId": "a147cf61-76e1-42c5-a26b-645d51e3b1c0",
+  "timestamp": "2026-12-02T01:53:34.285Z",
+  "artifactPath": "upgrades/side-effects/agent-speed-deadlines.md",
+  "artifactSha256": "065ccbe8953a824b29bac02676d98214f450b58d609b9758d3682d67079fbf9a",
+  "specPath": "docs/specs/agent-speed-deadlines.md",
+  "coveredFiles": [
+    "docs/specs/agent-speed-deadlines.eli16.md",
+    "docs/specs/agent-speed-deadlines.md",
+    "docs/specs/reports/agent-speed-deadlines-convergence.md",
+    "src/core/IdentityRenderer.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/scaffold/agentSpeedDeadlines.ts",
+    "src/scaffold/claudeMdLayout.ts",
+    "src/scaffold/templates.ts",
+    "tests/e2e/claude-md-reference-layout-init-lifecycle.test.ts",
+    "tests/integration/claude-md-reference-layout-migration.test.ts",
+    "tests/unit/agent-speed-deadlines.test.ts",
+    "upgrades/next/agent-speed-deadlines.md",
+    "upgrades/side-effects/agent-speed-deadlines.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Fleet instruction updates run through PostUpdateMigrator, which raises the risk floor. The projected change is a shared read-only instruction with no new authority.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/agent-speed-deadlines-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  }
+}
