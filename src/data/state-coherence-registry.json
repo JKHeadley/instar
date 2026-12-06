@@ -3120,6 +3120,23 @@
       }
     },
     {
+      "category": "maturation-ladder-state",
+      "description": "The maturation ladder's saved state per feature: rung and rung age, the raw values a rung was read from, the silence clock and newest counted run, the harm-watch start, raise times and the last move (gap-fix-ladder-truth section 2.2). Per machine, like the evidence logs and audit it summarises; rebuilt from the audit when absent.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/maturation-ladder-state.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "fixed-cardinality",
+        "maxRecords": 1024,
+        "note": "One replace-in-place file, one record per ladder entry; ids no longer in the registry are dropped on write, and a write past 1024 records is refused and reported."
+      }
+    },
+    {
       "category": "conversation-graph-intake",
       "description": "Sealed sequence-free owner intents are local custody until signed forwarding and actual native-writer admission; frozen admitted reservations retain their exact original sequence through crash recovery. Neither is independent custody or shared commitment by itself.",
       "scope": "machine-local",

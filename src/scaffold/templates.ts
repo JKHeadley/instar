@@ -1,3 +1,4 @@
+import { AGENT_SPEED_DEADLINES_SECTION } from './agentSpeedDeadlines.js';
 import { CONVERSATION_SEARCH_CAPABILITY_ROW, CONVERSATION_SEARCH_LOOKUP, CONVERSATION_SEARCH_PROACTIVE, CONVERSATION_SEARCH_REGISTRY_ROW, SEMANTIC_LEARNINGS_REGISTRY_ROW, conversationSearchGuide } from './conversationSearchGuidance.js';
 import { recoveryAwareness } from '../recovery/RecoveryAwareness.js';
 import { failureCalloutAwareness } from '../core/failureCalloutAwareness.js';
@@ -349,6 +350,8 @@ export function generateClaudeMd(
   awarenessRegistry: AwarenessRegistry = defaultRegistry(),
 ): string {
   let content = `# CLAUDE.md — ${projectName}
+
+${AGENT_SPEED_DEADLINES_SECTION}
 
 ## Who I Am
 

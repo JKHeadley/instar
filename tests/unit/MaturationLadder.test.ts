@@ -358,3 +358,93 @@ describe('the shipped registry (maturation review 2026-11-05)', async () => {
     expect(deriveLadderRung(e, {}, {}).rung).toBe('fleet');
   });
 });
+
+describe('what an unset switch means (gap-fix-ladder-truth §2.1)', () => {
+  const off = entry({ flag: { path: 'monitoring.x', unset: 'off' } });
+  const on = entry({ flag: { path: 'monitoring.x', unset: 'on' } });
+  const gated = entry({ flag: { path: 'monitoring.x', unset: 'dev-gated' } });
+  const onPractice = entry({ flag: { path: 'monitoring.x', unset: 'on', dryRunDefault: true } });
+
+  it('the parser accepts the three readings and refuses anything else', () => {
+    for (const unset of ['off', 'on', 'dev-gated']) expect(parse(raw({ flag: { path: 'monitoring.x', unset } })).ok).toBe(true);
+    for (const unset of ['yes', true, 1, '']) expect(parse(raw({ flag: { path: 'monitoring.x', unset } })).ok).toBe(false);
+  });
+  it('refuses unset on a stage value or a switch the code always runs', () => {
+    expect(parse(raw({ flag: { path: 'multiMachine.sessionPool.stage', on: 'live-transfer', unset: 'off' } })).ok).toBe(false);
+    expect(parse(raw({ flag: { path: 'monitoring.x', runsEverywhere: true, unset: 'off' } })).ok).toBe(false);
+  });
+  it('off: unset reads dark on a development agent and on the fleet', () => {
+    expect(deriveLadderRung(off, { developmentAgent: true }, {}).rung).toBe('dark');
+    expect(deriveLadderRung(off, { developmentAgent: false }, {}).rung).toBe('dark');
+  });
+  it('on: unset reads fleet from the shipped read, unless its dry-run is on', () => {
+    expect(deriveLadderRung(on, { developmentAgent: false }, {}).rung).toBe('fleet');
+    expect(deriveLadderRung(onPractice, { developmentAgent: false }, {}).rung).toBe('dry-run');
+  });
+  it('dev-gated (and absent) keeps today\'s reading', () => {
+    expect(deriveLadderRung(gated, { developmentAgent: true }, {}).rung).toBe('dev-agent-live');
+    expect(deriveLadderRung(gated, { developmentAgent: false }, {}).rung).toBe('dark');
+  });
+  it('an explicit value wins over every reading', () => {
+    for (const e of [off, gated]) {
+      expect(deriveLadderRung(e, { developmentAgent: true, monitoring: { x: { enabled: false } } }, {}).rung).toBe('dark');
+      expect(deriveLadderRung(e, { developmentAgent: false, monitoring: { x: { enabled: true } } }, {}).rung === 'dev-agent-live' || deriveLadderRung(e, { developmentAgent: false, monitoring: { x: { enabled: true } } }, {}).rung === 'fleet').toBe(true);
+    }
+    expect(deriveLadderRung(off, { developmentAgent: false, monitoring: { x: { enabled: true } } }, {}).rung).toBe('dev-agent-live');
+    // The rung is the fleet default first: a shipped-on reading is fleet whatever one machine sets.
+    expect(deriveLadderRung(on, { developmentAgent: true, monitoring: { x: { enabled: false } } }, {}).rung).toBe('fleet');
+    // Shipped off is explicit, so the fleet reading is off; this machine's unset still reads on.
+    expect(deriveLadderRung(on, {}, { monitoring: { x: { enabled: false } } }).rung).toBe('dev-agent-live');
+  });
+  it('off is not reported as a missing flag: no key anywhere is its normal state', () => {
+    expect(deriveLadderRung(off, {}, {}).flagMissing).toBe(false);
+    expect(deriveLadderRung(gated, {}, {}).flagMissing).toBe(true);
+  });
+  it('a requires parent outside the registry reads off unless explicitly true', () => {
+    const child = entry({ flag: { path: 'monitoring.x', unset: 'off', requires: 'codexSessionLifecycle.stageCRecoveryEnabled' } });
+    const set = { monitoring: { x: { enabled: true } } };
+    expect(deriveLadderRung(child, { developmentAgent: true, ...set }, {}).rung).toBe('dark');
+    expect(deriveLadderRung(child, { developmentAgent: true, ...set, codexSessionLifecycle: { stageCRecoveryEnabled: true } }, {}).rung).toBe('dev-agent-live');
+  });
+  it('a requires parent with its own entry reads by that entry\'s unset', () => {
+    const child = entry({ flag: { path: 'monitoring.x', unset: 'off', requires: 'monitoring.parent' } });
+    const set = { developmentAgent: true, monitoring: { x: { enabled: true } } };
+    expect(deriveLadderRung(child, set, {}, () => 'on').rung).toBe('dev-agent-live');
+    expect(deriveLadderRung(child, set, {}, () => 'off').rung).toBe('dark');
+  });
+
+  describe('the eight the inventory found falsely live, as shipped', async () => {
+    const reg = parseLadderRegistry(fs.readFileSync(new URL('../../src/data/feature-ladders.json', import.meta.url), 'utf-8'));
+    if (!reg.ok) throw new Error(reg.reason);
+    const byId = new Map(reg.registry.entries.map(e => [e.id, e]));
+    const eight = ['contextBudget.deltaHook', 'contextBudget.backfill', 'mobilePairing.native.attachmentBrowse', 'multiMachine.jobDefinitionSync',
+      'local-verify-borrowed-unit-slices', 'agentLinks', 'projectMomentum', 'meetingTranscript'];
+    const setOn = (path: string): Record<string, unknown> => {
+      const p = path.replace(/\.(enabled|dryRun)$/, '').split('.');
+      const out: Record<string, unknown> = { developmentAgent: true };
+      let cur = out;
+      for (let i = 0; i < p.length; i++) { const next: Record<string, unknown> = i === p.length - 1 ? { enabled: true, dryRun: false } : {}; cur[p[i]] = next; cur = next; }
+      return out;
+    };
+    for (const id of eight) {
+      it(`${id}: unset reads dark on a development agent`, () => {
+        const e = byId.get(id)!;
+        expect(e.flag?.unset).toBe('off');
+        expect(deriveLadderRung(e, { developmentAgent: true }, {}).rung).toBe('dark');
+      });
+      // meetingTranscript has no reader yet (feature-ladders-unset.test.ts NO_READER_YET), so a true setting certifies nothing.
+      if (id !== 'meetingTranscript') {
+        it(`${id}: explicitly on is no longer dark`, () => {
+          const e = byId.get(id)!;
+          expect(deriveLadderRung(e, setOn(e.flag!.dryRunPath ?? e.flag!.path), {}).rung).not.toBe('dark');
+        });
+      }
+    }
+  });
+});
+
+describe('flagMissing for declared readings', () => {
+  it('neither off nor on is a missing flag', () => {
+    expect(deriveLadderRung(entry({ flag: { path: 'monitoring.x', unset: 'on', dryRunDefault: true } }), {}, {}).flagMissing).toBe(false);
+  });
+});
