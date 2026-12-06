@@ -94,7 +94,7 @@ describe('Telegram message injection logic', () => {
     const sendInputMatch = source.match(/sendInput\(tmuxSession: string[\s\S]*?(?=\n\s{2}\w|\n\s{2}\/\*\*)/);
     if (sendInputMatch) {
       const sendInputBody = sendInputMatch[0];
-      expect(sendInputBody).toMatch(/return this\.rawInject\(tmuxSession, input\)/);
+      expect(sendInputBody).toMatch(/return this\.rawInject\(tmuxSession, input, undefined, undefined, onSubmitted\)/);
     }
   });
 });

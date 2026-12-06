@@ -18,7 +18,7 @@
 
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { FailureEvidence, FAILURE_EVIDENCE_FILE } from './failureEvidence.js';
+import { FailureEvidence, FAILURE_EVIDENCE_FILE, keepRawReports } from './failureEvidence.js';
 import type { UnitProcessOutput } from './unitProcessOutput.js';
 
 export interface UnitProcessTranscript {
@@ -42,10 +42,12 @@ import { boundedTail } from '../core/boundedInput.js';
 import { evaluateSkipRatchet, loadTypescript, type ChangedTestFile, type TsModule } from './skipRatchet.js';
 import { classifyHarness, harnessReasonPaths, protectedPath as isProtectedPath, protectedPathMatches } from './harnessClassifier.js';
 import { independentReviewProblem, isTracePath } from '../../scripts/lib/instar-dev-trace.mjs';
-import { FLAKY_RETRIED_MAX, isValidSha, validateRecord, type FlakyRetry, type LocalVerifyRecord, type PreflightEvidence } from './record.js';
+import { FLAKY_RETRIED_MAX, isValidSha, validateRecord, type FlakyRetry, type LocalVerifyRecord, type PreflightEvidence, type RuleTestsEvidence } from './record.js';
 import { effectivePreflightMode, PREFLIGHT_LIMITS } from './preflight.js';
 import { PreflightCleanupError, runFocusedPreflight } from './runFocusedPreflight.js';
-import { measureSwitchedOff, parseUniverseOutput, universeScript, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
+import { effectiveRuleTestsMode, RULE_TESTS_LIMITS, RULE_TESTS_LIST_PATH } from './ruleTestsFirst.js';
+import { runRuleTestsFirst } from './runRuleTestsFirst.js';
+import { measureSwitchedOff, parseUniverseOutput, universeScript, withOneRetry, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
 import { DURATIONS_MAX_BYTES, mergeDurations, planShards, type FileDurations } from './shardPlan.js';
@@ -96,7 +98,7 @@ export interface GitCallOpts {
 export interface OrchestratorFs {
   exists(p: string): boolean;
   mkdirp(p: string): void;
-  writeFile(p: string, data: string, options?: { mode: number; flag: 'wx' }): void;
+  writeFile(p: string, data: string | Uint8Array, options?: { mode: number; flag: 'wx' }): void;
   /** null when absent or unreadable. */
   readFile(p: string): string | null;
   /** Size in bytes, null when absent or unreadable. Absent seam ⇒ the duration history is never read. */
@@ -117,6 +119,12 @@ export interface OrchestratorFs {
   inUse?(dir: string): boolean | null;
   /** Bytes under `dir` (every file, recursively); null when that cannot be read. Absent seam ⇒ kept entries are listed without a size. */
   treeSize?(dir: string): number | null;
+  /**
+   * Reads at most `maxBytes` of a regular file, never blocking on a FIFO or device and never
+   * following a symlink. `over: true` when the file holds more than `maxBytes` (judged on bytes
+   * actually read, so a file growing while it is read is caught). Absent seam ⇒ raw reports are not kept.
+   */
+  readRegularBounded?(p: string, maxBytes: number): { data: Uint8Array; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' };
 }
 
 export interface OrchestratorSeams {
@@ -236,6 +244,12 @@ export interface VerifyRunInput {
   preflightMode?: 'off' | 'observe' | 'enforce';
   /** True only for an automatic watcher candidate that can be rediscovered after a lease move. */
   preflightRediscoverable?: boolean;
+  /**
+   * Host-local rule-tests-first posture (`monitoring.localVerify.ruleTestsFirst`), read once when
+   * this attempt starts (spec local-verify-rule-tests-first.md). Absent or 'off' ⇒ the step never
+   * runs. PR verifies only. Slice 1: 'enforce' is recorded but behaves exactly like 'observe'.
+   */
+  ruleTestsFirst?: 'off' | 'observe' | 'enforce';
   /**
    * A `main` verify only: also report each test file's counts and its names-and-outcomes digest
    * (`fileCounts` in the result), for the baseline results of borrowed helpers (spec
@@ -479,9 +493,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   const ourPids = new Set<number>();
   const laneRuns: LaneRunInput[] = [];
   const tempDirs: string[] = [];
+  /** Raw lane and re-run reports written this run; a red run keeps them (bounded) beside its record. */
+  const rawReportFiles: string[] = [];
   let mergeTree = '';
   let mergeCommit = '';
   let worktreeCreated = false;
+  let measurementWorktree: string | null = null;
+  let mainMeasurement: EvalResult = { ok: false, reason: 'base measurement did not run', retryable: false };
   let flags: Flags = { harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false };
   // fix-classification §4: the switched-off set, measured after the lanes once the install succeeded.
   let installed = false;
@@ -490,8 +508,11 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   let preflight: PreflightEvidence | undefined;
   let preflightStartedAt: number | null = null;
   let preflightEnded = false;
+  let enteredRuleTests = false;
+  let ruleTests: RuleTestsEvidence | undefined;
 
-  const remaining = () => d.totalActiveMs + (enteredPreflight ? PREFLIGHT_LIMITS.totalMs : 0) - (seams.now() - startedAtMs);
+  const remaining = () => d.totalActiveMs + (enteredPreflight ? PREFLIGHT_LIMITS.totalMs : 0)
+    + (enteredRuleTests ? RULE_TESTS_LIMITS.totalMs : 0) - (seams.now() - startedAtMs);
   /** Deadline for a step: its own budget, capped by what is left of the total. */
   const budget = (stepMs: number) => {
     const left = remaining();
@@ -603,6 +624,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       'commit-tree',
     )).trim();
 
+    // Evaluate the base while its checkout, lockfile and dependencies are still
+    // outside PR command custody. Keep only the result in memory for the comparison.
+    mainMeasurement = await measureTrustedBase();
+
     if (seams.fs.exists(p.runDir)) await removeWorktree(seams, p, p.runDir);
     await gitOk(['worktree', 'add', '--detach', p.runDir, mergeCommit], 'worktree-add');
     worktreeCreated = true;
@@ -692,6 +717,38 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         changedFiles: preflight.changedFiles, selectedFiles: preflight.selectedFiles.length, selectedCases: preflight.selectedCases,
         headSha: input.headSha, baseSha: input.baseSha, baseRefName: input.baseRefName });
       if (mode === 'enforce' && preflight.outcome === 'red') throw new RunFailure('preflight-red');
+    }
+
+    // Rule tests first (spec local-verify-rule-tests-first.md): PR verifies only, read from the
+    // merged tree (the run worktree). The active-work clock is extended by exactly
+    // RULE_TESTS_LIMITS.totalMs only when the step runs. Diagnostic in slice 1: every outcome,
+    // including a stable red, continues to the full lanes (enforcement lands with the red mark
+    // and tombstone in slice 2).
+    const ruleTestsMode = effectiveRuleTestsMode(input.ruleTestsFirst, input.kind === 'main' ? 'main' : 'pr');
+    if (ruleTestsMode !== 'off') {
+      const ruleTestsStartedAt = seams.now();
+      enteredRuleTests = true;
+      const ruleTestsGitBudget = () => {
+        const left = RULE_TESTS_LIMITS.totalMs - (seams.now() - ruleTestsStartedAt);
+        if (left <= 0) throw new RunError('deadline:rule-tests', 'rule-tests budget exhausted');
+        return Math.min(d.gitStepMs, left);
+      };
+      const rt = await runRuleTestsFirst({
+        seams, runDir: p.runDir, reportsDir: p.reportsDir, binDir, baseEnv: runEnv,
+        baseSha: input.baseSha, headSha: input.headSha, mode: ruleTestsMode,
+        startedAtMs: ruleTestsStartedAt,
+        listChanged: changedForIsolation?.has(RULE_TESTS_LIST_PATH) ?? false, reporter,
+        activeRemainingMs: remaining, onPid: (pid) => { ourPids.add(pid); },
+      });
+      const rtGitDir = worktreeGitDir(seams, p);
+      if (!rtGitDir) throw new RunError('rule-tests-porcelain', 'run worktree admin dir unreadable');
+      const clean = await git(['status', '--porcelain'], 'rule-tests-porcelain', { gitDir: rtGitDir, workTree: p.runDir }, ruleTestsGitBudget());
+      if (clean.status !== 0 || clean.stdout.trim()) throw new RunError('rule-tests-dirty-tree', 'rule tests changed the merge worktree');
+      rt.elapsedMs = Math.min(RULE_TESTS_LIMITS.totalMs, Math.max(0, seams.now() - ruleTestsStartedAt));
+      // Only a step whose processes, artifacts and worktree were confirmed clean is recorded.
+      ruleTests = rt;
+      seams.log({ event: 'rule-tests-first', mode: ruleTestsMode, outcome: rt.outcome, reason: rt.reason,
+        elapsedMs: rt.elapsedMs, files: rt.filesRun, headSha: input.headSha, baseSha: input.baseSha });
     }
 
     // The inventory comes first: the isolation re-run needs each lane's assigned files.
@@ -882,6 +939,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const runPart = async (key: string, fileArgs: readonly string[], afterFirst: boolean): Promise<Part> => {
         const reportPath = path.join(p.reportsDir, `${key}.json`);
         const errorsPath = path.join(p.reportsDir, `${key}.errors.json`);
+        rawReportFiles.push(reportPath, errorsPath);
         const pTmp = seams.fs.mkdtemp('lv-tmp-');
         const pTmux = seams.fs.mkdtemp('lv-tmux-');
         tempDirs.push(pTmp, pTmux);
@@ -1320,7 +1378,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       failureReason = evaluationReasons[0];
     }
     flags = await classify();
-    if (installed && worktreeCreated) switchedOff = await measureSwitchedOffForRun();
+    if (installed && worktreeCreated) {
+      switchedOff = await measureSwitchedOff({
+        main: mainMeasurement,
+        evaluateHead: () => evaluateUniverse(p.runDir, runEnv),
+        log: seams.log,
+      });
+    }
   } catch (e) {
     if (preflight && preflightStartedAt !== null && !preflightEnded) {
       preflight.elapsedMs = Math.min(PREFLIGHT_LIMITS.totalMs, Math.max(0, seams.now() - preflightStartedAt));
@@ -1337,7 +1401,9 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       flags = await classify().catch(() => ({ ...flags, harnessChanging: true }));
     } else {
       outcome = 'error';
-      errorStep = e instanceof RunError ? e.step : e instanceof PreflightCleanupError ? 'preflight-cleanup' : 'crash';
+      errorStep = e instanceof RunError ? e.step
+        // The rule-tests step reuses the preflight's cleanup error, prefixed 'rule-tests '.
+        : e instanceof PreflightCleanupError ? (e.message.startsWith('rule-tests ') ? 'rule-tests-cleanup' : 'preflight-cleanup') : 'crash';
       evaluationReasons = [e instanceof Error ? e.message : String(e)];
     }
   }
@@ -1392,6 +1458,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   if (input.attempt && typeof input.deadlineScale === 'number' && input.deadlineScale > 1) record.effectiveLimits = { scale: input.deadlineScale, deadlines: d };
   if (flakyRetried.length > 0) record.flakyRetried = flakyRetried.slice(0, FLAKY_RETRIED_MAX);
   if (preflight) record.preflight = preflight;
+  if (ruleTests) record.ruleTests = ruleTests;
   if (outcome === 'failure' && input.kind !== 'main' && boundedFailedFiles) {
     record.failedFiles = boundedFailedFiles;
     const cut = boundedFailedFiles.filter((f) => rerunCutOff.has(f));
@@ -1533,6 +1600,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         }
         const out = path.join(p.reportsDir, `${namePrefix}-rerun-${k}-${n}.json`);
         const errs = path.join(p.reportsDir, `${namePrefix}-rerun-${k}-${n}.errors.json`);
+        rawReportFiles.push(out, errs);
         // A fresh TMPDIR and TMUX_TMPDIR for each re-run (nothing from the lane run, or an earlier solo run, leaks in).
         const rTmp = seams.fs.mkdtemp('lv-tmp-');
         const rTmux = seams.fs.mkdtemp('lv-tmux-');
@@ -1648,76 +1716,69 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     throw new Requeue('foreign-suite-at-start');
   }
 
-  /**
-   * fix-classification §4: maturationUniverse() on current main (its own extracted tree and its own
-   * install, never the PR's) and on the run worktree. Never throws and never changes the outcome:
-   * it calls seams.exec directly with fixed deadlines (not budget(), which can throw).
-   */
-  async function measureSwitchedOffForRun(): Promise<SwitchedOff> {
-    const EVAL_MS = 60_000;
-    // Every step is capped by what the run has left (second pass, finding 5): the step may make a
-    // set unmeasurable, never stretch the run past totalActiveMs.
-    const MIN_STEP_MS = 5_000;
-    const left = (fixed: number): number | null => { const r = Math.min(fixed, remaining()); return r >= MIN_STEP_MS ? r : null; };
-    let mainReady: { dir: string; env: NodeJS.ProcessEnv } | null = null;
-    const evaluate = async (treeDir: string, env: NodeJS.ProcessEnv): Promise<EvalResult> => {
-      const evalMs = left(EVAL_MS);
-      if (evalMs === null) return { ok: false, reason: 'out of run time', retryable: false };
-      const viteNode = path.join(treeDir, 'node_modules', 'vite-node', 'vite-node.mjs');
-      if (!seams.fs.exists(viteNode)) return { ok: false, reason: 'vite-node is not installed in the tree', retryable: false };
-      const scriptDir = seams.fs.mkdtemp('lv-universe-');
-      tempDirs.push(scriptDir);
-      const script = path.join(scriptDir, 'universe.mts');
-      seams.fs.writeFile(script, universeScript(treeDir));
-      const r = await seams.exec(process.execPath, [viteNode, script], { cwd: treeDir, env, deadlineMs: evalMs, onPid: (pid) => ourPids.add(pid) });
-      if (r.deadlineKilled) return { ok: false, reason: 'timeout', retryable: true };
-      if (r.status !== 0) return { ok: false, reason: `exit ${r.status ?? r.signal}: ${String(r.stderr).slice(-200)}`, retryable: true };
-      const keys = parseUniverseOutput(r.stdout);
-      return keys ? { ok: true, keys } : { ok: false, reason: 'unparseable output', retryable: true };
-    };
-    const cacheFile = path.join(p.verifyRoot, 'switched-off-main-cache.json');
+  /** The measurement may use only the time still available to the run. */
+  function measurementDeadline(stepMs: number): number | null {
+    const ms = Math.min(stepMs, remaining());
+    return ms >= 5_000 ? ms : null;
+  }
+
+  async function evaluateUniverse(treeDir: string, env: NodeJS.ProcessEnv): Promise<EvalResult> {
+    const evalMs = measurementDeadline(60_000);
+    if (evalMs === null) return { ok: false, reason: 'out of run time', retryable: false };
+    const viteNode = path.join(treeDir, 'node_modules', 'vite-node', 'vite-node.mjs');
+    if (!seams.fs.exists(viteNode)) return { ok: false, reason: 'vite-node is not installed in the tree', retryable: false };
+    const scriptDir = seams.fs.mkdtemp('lv-universe-');
+    tempDirs.push(scriptDir);
+    const script = path.join(scriptDir, 'universe.mts');
+    seams.fs.writeFile(script, universeScript(treeDir));
+    const r = await seams.exec(process.execPath, [viteNode, script], {
+      cwd: treeDir, env, deadlineMs: evalMs, onPid: (pid) => ourPids.add(pid),
+    });
+    if (r.deadlineKilled) return { ok: false, reason: 'timeout', retryable: true };
+    if (r.status !== 0) return { ok: false, reason: `exit ${r.status ?? r.signal}: ${String(r.stderr).slice(-200)}`, retryable: true };
+    const keys = parseUniverseOutput(r.stdout);
+    return keys ? { ok: true, keys } : { ok: false, reason: 'unparseable output', retryable: true };
+  }
+
+  async function measureTrustedBase(): Promise<EvalResult> {
+    const failed = (reason: string): EvalResult => ({ ok: false, reason, retryable: false });
     try {
-      return await measureSwitchedOff({
-        evaluateHead: () => evaluate(p.runDir, runEnv),
-        evaluateMain: async () => {
-          // A re-measure reuses main's extracted and installed tree; only the evaluation reruns.
-          if (mainReady) return evaluate(mainReady.dir, mainReady.env);
-          const mainDir = seams.fs.mkdtemp('lv-main-');
-          tempDirs.push(mainDir);
-          const tarDir = seams.fs.mkdtemp('lv-main-tar-');
-          tempDirs.push(tarDir);
-          const tar = path.join(tarDir, 'main.tar');
-          const archiveMs = left(d.gitStepMs);
-          if (archiveMs === null) return { ok: false, reason: 'out of run time', retryable: false };
-          const archive = await seams.git(['archive', '--format=tar', '-o', tar, input.baseSha], { cwd: p.verifyRoot, operation: 'switched-off-archive', timeoutMs: archiveMs, gitDir: p.bare });
-          if (archive.status !== 0) return { ok: false, reason: 'git archive of main failed', retryable: false };
-          // Main's install never sees the PR's tools: the run's node_modules/.bin is not on PATH.
-          const mainBin = path.join(mainDir, 'node_modules', '.bin');
-          const mainEnv: NodeJS.ProcessEnv = { ...runEnv, HUSKY: '0', PATH: [mainBin, input.baseEnv.PATH ?? ''].filter(Boolean).join(path.delimiter) };
-          const untarMs = left(2 * 60_000);
-          if (untarMs === null) return { ok: false, reason: 'out of run time', retryable: false };
-          const untar = await seams.exec('tar', ['-xf', tar, '-C', mainDir], { cwd: mainDir, env: mainEnv, deadlineMs: untarMs, onPid: (pid) => ourPids.add(pid) });
-          if (untar.status !== 0) return { ok: false, reason: 'extracting main failed', retryable: false };
-          const installMs = left(d.npmCiMs);
-          if (installMs === null) return { ok: false, reason: 'out of run time', retryable: false };
-          const install = await seams.exec('npm', ['ci', '--no-audit', '--no-fund'], { cwd: mainDir, env: mainEnv, deadlineMs: installMs, onPid: (pid) => ourPids.add(pid) });
-          if (install.status !== 0) return { ok: false, reason: install.deadlineKilled ? 'main install timed out' : 'main install failed', retryable: false };
-          mainReady = { dir: mainDir, env: mainEnv };
-          return evaluate(mainDir, mainEnv);
-        },
-        cache: {
-          get: () => {
-            try {
-              const c = JSON.parse(seams.fs.readFile(cacheFile) ?? 'null') as { baseSha?: string; verifierVersion?: string; keys?: unknown } | null;
-              return c && c.baseSha === input.baseSha && c.verifierVersion === input.verifierVersion && Array.isArray(c.keys) ? (c.keys as string[]) : null;
-            } catch { /* @silent-fallback-ok: an unreadable cache is a cache miss */ return null; }
-          },
-          set: (keys) => seams.fs.writeFile(cacheFile, JSON.stringify({ baseSha: input.baseSha, verifierVersion: input.verifierVersion, keys })),
-        },
-        log: (event) => seams.log(event),
+      const checkoutMs = measurementDeadline(d.gitStepMs);
+      if (checkoutMs === null) return failed('out of run time');
+      const mainDir = path.join(p.runsDir, crypto.randomBytes(6).toString('hex'));
+      if (seams.fs.exists(mainDir)) return failed('base worktree path already exists');
+      measurementWorktree = mainDir; // Clean up even if the guarded add fails partway through.
+      const checkout = await seams.git(['worktree', 'add', '--detach', mainDir, input.baseSha], {
+        cwd: p.verifyRoot, operation: 'switched-off-base-worktree', timeoutMs: checkoutMs, gitDir: p.bare,
       });
-    } catch (e) { /* @silent-fallback-ok: the step must never change the run's outcome; unmeasurable is the safe direction */
-      return { status: 'unmeasurable', added: [], left: [], reason: e instanceof Error ? e.message.slice(0, 200) : String(e) };
+      if (checkout.status !== 0) return failed('worktree checkout of main failed');
+
+      const installMs = measurementDeadline(d.npmCiMs);
+      if (installMs === null) return failed('out of run time');
+      const mainBin = path.join(mainDir, 'node_modules', '.bin');
+      const mainEnv: NodeJS.ProcessEnv = {
+        ...runEnv, HUSKY: '0', PATH: [mainBin, input.baseEnv.PATH ?? ''].filter(Boolean).join(path.delimiter),
+      };
+      const install = await seams.exec('npm', ['ci', '--no-audit', '--no-fund'], {
+        cwd: mainDir, env: mainEnv, deadlineMs: installMs, onPid: (pid) => ourPids.add(pid),
+      });
+      if (install.status !== 0) return failed(install.deadlineKilled ? 'main install timed out' : 'main install failed');
+      return await withOneRetry(() => evaluateUniverse(mainDir, mainEnv), 'main', seams.log);
+    } catch (e) {
+      return failed(e instanceof Error ? e.message.slice(0, 200) : 'base measurement failed');
+    } finally {
+      if (measurementWorktree) await cleanMeasurementWorktree();
+    }
+  }
+
+  async function cleanMeasurementWorktree(): Promise<void> {
+    if (!measurementWorktree) return;
+    try {
+      await removeWorktree(seams, p, measurementWorktree);
+      measurementWorktree = null;
+    } catch (e) {
+      // Keep the path for a second cleanup attempt after the verifier reaps leftovers.
+      seams.log({ event: 'switched-off-base-cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
     }
   }
 
@@ -1846,7 +1907,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     // is a leftover. Before the folders go, so nothing still holds them open.
     if (seams.reapLeftovers) {
       try {
-        const r = await seams.reapLeftovers(runLeftoverPrefixes(p.runDir, tempDirs), { startedBeforeMs: seams.now() });
+        const paths = measurementWorktree ? [...tempDirs, measurementWorktree] : tempDirs;
+        const r = await seams.reapLeftovers(runLeftoverPrefixes(p.runDir, paths), { startedBeforeMs: seams.now() });
         if (r.matched > 0) seams.log({ event: 'leftovers-reaped', where: 'run-end', matched: r.matched, killed: r.killed, sample: r.sample });
       } catch (e) {
         seams.log({ event: 'leftovers-reap-failed', where: 'run-end', detail: e instanceof Error ? e.message : String(e) });
@@ -1877,6 +1939,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           } catch {
             seams.log({ event: 'failure-evidence-write-failed', path: evidencePath });
           }
+          try {
+            const raw = await keepRawReports(seams.fs, p.runDir, rawReportFiles);
+            seams.log({ event: 'raw-reports-kept', path: raw.dir, files: raw.kept, bytes: raw.bytes, ...(raw.skipped.length > 0 ? { skipped: raw.skipped } : {}) });
+          } catch (e) {
+            seams.log({ event: 'raw-reports-write-failed', detail: e instanceof Error ? e.message : String(e) });
+          }
           await keepFailed(seams, p);
         } else {
           await removeWorktree(seams, p, p.runDir);
@@ -1885,6 +1953,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     } catch (e) {
       seams.log({ event: 'cleanup-failed', detail: e instanceof Error ? e.message : String(e) });
     }
+    if (measurementWorktree) await cleanMeasurementWorktree();
     for (const dir of [...tempDirs, p.reportsDir]) {
       await seams.fs.removeTree(dir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ });
     }

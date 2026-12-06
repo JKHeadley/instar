@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "updates-enabled-false-disables-autoapply",
+  "sessionId": "befa5ed4-0ffc-4be7-b2c5-1f807c6e18b1",
+  "timestamp": "2026-11-29T04:41:24.474Z",
+  "artifactPath": "upgrades/side-effects/updates-enabled-false-disables-autoapply.md",
+  "artifactSha256": "931d3d1bf72ab5956d3434a477be69ea044cc95675c23f05a1952c3e152b6b74",
+  "coveredFiles": [
+    "docs/specs/updates-enabled-false-disables-autoapply.eli16.md",
+    "src/commands/server.ts",
+    "src/core/AutoUpdater.ts",
+    "src/core/AutonomyProfileManager.ts",
+    "src/core/effectiveAutoApply.ts",
+    "src/core/types.ts",
+    "src/monitoring/CoherenceMonitor.ts",
+    "src/server/routes.ts",
+    "tests/unit/AutoUpdater-updates-enabled.test.ts",
+    "upgrades/next/updates-enabled-false-disables-autoapply.md",
+    "upgrades/side-effects/updates-enabled-false-disables-autoapply.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow reversible config-precedence bug fix: updates.enabled false forces auto-apply off and status reports follow; no new gate, no migration, revert fully undoes it.",
+  "eli16Path": "docs/specs/updates-enabled-false-disables-autoapply.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/updates-enabled-false-disables-autoapply.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

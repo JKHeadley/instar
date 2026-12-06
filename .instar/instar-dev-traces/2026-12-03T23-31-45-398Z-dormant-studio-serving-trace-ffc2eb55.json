@@ -1,0 +1,65 @@
+{
+  "version": 3,
+  "slug": "dormant-studio-serving-trace",
+  "sessionId": "734d15ee-d6be-4f9f-a89d-164ae2cf1c34",
+  "timestamp": "2026-12-03T23:31:45.398Z",
+  "artifactPath": "upgrades/side-effects/dormant-studio-serving-trace.md",
+  "artifactSha256": "0aca3d8771b728ae0fc3b283b3d133ace7f617e8f835ff38464517100d2e3aa8",
+  "specPath": "docs/specs/dormant-studio-serving-trace.md",
+  "coveredFiles": [
+    "docs/specs/dormant-studio-serving-trace.eli16.md",
+    "docs/specs/dormant-studio-serving-trace.md",
+    "docs/specs/reports/dormant-studio-serving-trace-convergence.md",
+    "src/commands/server.ts",
+    "src/core/BackupManager.ts",
+    "src/core/SessionManager.ts",
+    "src/core/WorktreeManager.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/MessageStore.ts",
+    "src/messaging/messageDeliveryTmuxOps.ts",
+    "src/monitoring/StudioServingTrace.ts",
+    "src/server/fileRoutes.ts",
+    "tests/e2e/file-viewer-e2e.test.ts",
+    "tests/integration/studio-serving-trace-file-routes.test.ts",
+    "tests/unit/confined-send-keys-chokepoints.test.ts",
+    "tests/unit/studio-serving-trace.test.ts",
+    "upgrades/next/dormant-studio-serving-trace.md",
+    "upgrades/side-effects/dormant-studio-serving-trace.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "New dormant serving observer with a privacy boundary and current delivery wiring",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 4
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/dormant-studio-serving-trace-convergence.md",
+      "iterations": 4,
+      "verified": true
+    }
+  },
+  "duplicateBuildCheck": {
+    "verdict": "clear",
+    "cause": null,
+    "causes": [],
+    "decision": "proceed",
+    "reason": "auto: verdict clear",
+    "acknowledgedEvidenceIds": [],
+    "checkedAt": "2026-12-03T22:51:01.129Z",
+    "specSlug": "dormant-studio-serving-trace"
+  }
+}

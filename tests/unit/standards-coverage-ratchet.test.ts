@@ -1301,7 +1301,9 @@ describe('standards-coverage ratchet script', () => {
     ];
     const presentTitles = new Set(report.measurement.articles.map(({ name }) => name));
     const presentRatifiedAdditions = ratifiedAdditions.filter(title => presentTitles.has(title));
-    expect(report.total).toBe(103 + presentRatifiedAdditions.length);
+    // 2026-11-29: 103 -> 104. Operator approval [source: telegram 144201 2026-11-29 13:43 PST, "yes"]: *A Design Composes With Instar's Shipped and In-Progress Designs*, a judgment-bound child of *Occam's Razor — Simplest Robust Route* (Building).
+    expect(presentTitles.has("A Design Composes With Instar's Shipped and In-Progress Designs")).toBe(true);
+    expect(report.total).toBe(104 + presentRatifiedAdditions.length);
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([
       'Building', 'Interaction', 'Shipping', 'The Fractal', 'The Root', 'The Substrate',

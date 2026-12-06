@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "internal-call-pool-login",
+  "sessionId": "c1620fde-7c14-440c-a47b-8b1a6c078f26",
+  "timestamp": "2026-12-04T05:20:45.802Z",
+  "artifactPath": "upgrades/side-effects/internal-call-pool-login.md",
+  "artifactSha256": "da74d41b62f69d1a49f68e1db368d20fe4a65bac88e8d1db54071537f9efe65d",
+  "specPath": "docs/specs/internal-call-pool-login.md",
+  "coveredFiles": [
+    "scripts/lint-fold-call-marker-imports.mjs",
+    "tests/unit/lint-fold-call-marker-imports.test.ts",
+    "upgrades/side-effects/internal-call-pool-login.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Closes the tooling reviewer's non-blocking residual (echo-gemini-support re-read 21:21, concur): the marker lint also flags a wildcard export-star barrel of the module. Lint-only.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

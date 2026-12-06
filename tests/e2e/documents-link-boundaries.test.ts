@@ -428,6 +428,93 @@ describe('a linked computer — privilege boundaries on a real server', () => {
     expect(w.server.mobilePairing!.teamLog()!.state().browserLinks.get([...w.server.mobilePairing!.teamLog()!.state().browserLinks.keys()][0]!)!.unbound).toBe(true);
   });
 
+  it('a team-on server that cannot confirm a conversation\'s audience refuses owner-reach documents there and hides content (CMT-2752)', async () => {
+    const w = await world();
+    const pairing = w.server.mobilePairing!;
+    // Proven owner-only while the team log is healthy: the owner-reach create succeeds and reads back.
+    const made = await w.auth(request(w.app).post('/docs')).send({ title: 'Owner notes', markdown: '# Notes\n\nPrivate.\n', primary: 'telegram:9' });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect((await w.auth(request(w.app).get(`/docs/${made.body.id}/data`))).status).toBe(200);
+    // The team log is being re-checked (the puller refuses): the audience is unknown, never owner-only.
+    const realPuller = pairing.teamPuller;
+    pairing.teamPuller = { refusing: () => true } as unknown as typeof realPuller;
+    try {
+      const refused = await w.auth(request(w.app).post('/docs')).send({ title: 'x', markdown: '# x\n', primary: 'telegram:10' });
+      expect(refused.status).toBe(409);
+      expect(refused.body.error).toBe('audience-unknown');
+      expect((await w.auth(request(w.app).get('/docs?conversation=telegram:10'))).body.documents ?? []).toHaveLength(0);
+      // Content of the owner's document is held back while unknown: the route answers owner-reach with metadata only.
+      const held = await w.auth(request(w.app).get(`/docs/${made.body.id}/data`));
+      expect(held.status).toBe(200);
+      expect(held.body).toMatchObject({ metadataOnly: true, title: null });
+      expect(held.body.markdown).toBeUndefined();
+      expect(held.body.projection).toBeUndefined();
+    } finally {
+      pairing.teamPuller = realPuller;
+    }
+    // The two original fail-opens, on the same real wiring: team on with no team log, and an unreadable confined list.
+    const log = pairing.teamLog()!;
+    const refuses = async () => {
+      const r = await w.auth(request(w.app).post('/docs')).send({ title: 'x', markdown: '# x\n', primary: 'telegram:11' });
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      expect(r.body.error).toBe('audience-unknown');
+    };
+    const realTeamLog = pairing.teamLog;
+    (pairing as unknown as { teamLog: () => unknown }).teamLog = () => null;
+    try { await refuses(); } finally { pairing.teamLog = realTeamLog; }
+    const realIsConfined = log.isConfined;
+    (log as unknown as { isConfined: () => null }).isConfined = () => null;
+    try { await refuses(); } finally { log.isConfined = realIsConfined; }
+    // Readable again: content is back and the document was never marked shared.
+    const back = await w.auth(request(w.app).get(`/docs/${made.body.id}/data`));
+    expect(back.status).toBe(200);
+    expect(back.body.markdown).toBe('# Notes\n\nPrivate.\n');
+    expect((w.server as unknown as { documents: { service: { facts(id: string): { everShared: boolean } | null } } | null }).documents?.service.facts(made.body.id)?.everShared).toBe(false);
+  });
+
+  it('a team switched off after use keeps its sharing history: a once-shared conversation never reads as owner-only (CMT-2752)', async () => {
+    const w = await world();
+    const pairing = w.server.mobilePairing!;
+    const log = pairing.teamLog()!;
+    // The grant put the shared conversation on the confined list, which survives team-off.
+    expect(log.isConfined(w.shared)).toBe(true);
+    const realTeamOn = pairing.teamOn;
+    // An open, healthy log whose state says the team is off (state().on false).
+    (pairing as unknown as { teamOn: () => boolean }).teamOn = () => false;
+    try {
+      // The owner's own conversation is still owner-only with the team off.
+      expect((await w.auth(request(w.app).post('/docs')).send({ title: 'Mine', markdown: '# m\n', primary: 'telegram:12' })).status).toBe(201);
+      // The once-shared conversation stays shared: owner-reach cannot create there...
+      const r = await w.auth(request(w.app).post('/docs')).send({ title: 'x', markdown: '# x\n', primary: `app:${w.shared}` });
+      expect(r.status, JSON.stringify(r.body)).toBe(409);
+      expect(r.body.error).toBe('primary-wider-than-caller');
+      // ...and the document that lived there is still once-shared, so owner-reach sees metadata only.
+      const held = await w.auth(request(w.app).get(`/docs/${w.docId}/data`));
+      expect(held.status).toBe(200);
+      expect(held.body).toMatchObject({ metadataOnly: true, title: null });
+      expect(held.body.markdown).toBeUndefined();
+      expect((w.server as unknown as { documents: { service: { facts(id: string): { everShared: boolean } | null } } | null }).documents?.service.facts(w.docId)?.everShared).toBe(true);
+      // An unreadable confined list with the team off is not proof of no history: unknown, refused.
+      const realIsConfined = log.isConfined;
+      (log as unknown as { isConfined: () => null }).isConfined = () => null;
+      try {
+        const u = await w.auth(request(w.app).post('/docs')).send({ title: 'x', markdown: '# x\n', primary: 'telegram:13' });
+        expect(u.status, JSON.stringify(u.body)).toBe(409);
+        expect(u.body.error).toBe('audience-unknown');
+      } finally { log.isConfined = realIsConfined; }
+      // A gapped history with the team off cannot prove sharing absent: unknown, refused.
+      const realGaps = log.gaps;
+      (log as unknown as { gaps: () => unknown[] }).gaps = () => [{ origin: 'x' }];
+      try {
+        const g = await w.auth(request(w.app).post('/docs')).send({ title: 'x', markdown: '# x\n', primary: 'telegram:14' });
+        expect(g.status, JSON.stringify(g.body)).toBe(409);
+        expect(g.body.error).toBe('audience-unknown');
+      } finally { log.gaps = realGaps; }
+    } finally {
+      pairing.teamOn = realTeamOn;
+    }
+  });
+
   it('with documents off, the link routes answer 503', async () => {
     const w = await world();
     const { app, mia, config } = w;

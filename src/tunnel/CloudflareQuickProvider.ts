@@ -27,7 +27,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { bin, install, Tunnel } from 'cloudflared';
-import type {
+import {
+  createExitRelay,
   TunnelProvider,
   TunnelProviderHandle,
   ProviderName,
@@ -137,6 +138,7 @@ export class CloudflareQuickProvider implements TunnelProvider {
       return;
     }
 
+    const exitRelay = createExitRelay();
     let resolved = false;
     let urlEmitted: string | null = null;
     let stderrTail = '';
@@ -194,6 +196,7 @@ export class CloudflareQuickProvider implements TunnelProvider {
       resolve({
         url,
         stop: () => this.stopHandle(tunnel),
+        onExit: exitRelay.onExit,
       });
     });
 
@@ -218,9 +221,11 @@ export class CloudflareQuickProvider implements TunnelProvider {
           ? 'process-exit: cloudflared exited cleanly before URL emission'
           : `process-exit code ${code}: ${stderrTail || 'no stderr captured'}`;
         reject(this.classifyError(msg, stderrTail));
+        return;
       }
-      // Post-resolution exits are surfaced to the manager via the
-      // handle's lifecycle. (The handle itself doesn't reconnect.)
+      // The connector died after it was up: the handle reports it and the
+      // manager owns what follows. (The handle itself doesn't reconnect.)
+      exitRelay.fire({ code, signal: null, detail: stderrTail });
     });
 
     // urlEmitted is referenced only inside the closure above; this

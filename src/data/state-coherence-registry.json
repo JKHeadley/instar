@@ -3489,6 +3489,44 @@
       }
     },
     {
+      "category": "local-verify-planned-gaps",
+      "description": "Planned gaps on a test machine (src/localVerify/PlannedGapStore.ts): declared windows during which Local Verify admits no new verify run, each with its id, machine, window, drain start, whether it holds main, purpose, the booking session's approval message id, how the window was sized (duration, its source, margin) and an optional early release time. Written only by the booking session's helper, atomically (temp file, fsync, rename); read by GET /local-verify/planned-gaps and, once the dispatcher calls isAdmissionBlocked, at each admission decision. A row binds only when its approval message resolves in this machine's message store, was delivered from the configured booking session and names the exact gap id, machine and window. Machine-local by construction: the file lives where the booking session writes it (each row names its target machine, which may be a peer), and the approval it is checked against lives in this machine's message store; it binds only where the coordinator that reads it runs.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/local-verify/planned-gaps.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "time-window",
+        "access": "whole-sync",
+        "maxResults": 500,
+        "maxAgeMs": 604800000,
+        "note": "Rows whose effective end is more than 7 days old are pruned by the helper on every booking and prune call; at most 500 rows (a booking past that is refused). Rewritten whole and replaced atomically."
+      }
+    },
+    {
+      "category": "local-verify-planned-gaps-log",
+      "description": "The change log of planned gaps: one metadata row per booking, refusal, release, prune and ignored (non-binding) gap. Written beside the record by PlannedGapStore; never read by a decision.",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "state/local-verify/planned-gaps.log.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "A",
+        "access": "streamed",
+        "maxBytes": 1048576,
+        "keepSegments": 3,
+        "note": "Segment-rotated at 1 MB; 3 old segments kept."
+      }
+    },
+    {
       "category": "local-verify-steward-peer",
       "description": "Line Steward peer half state (docs/specs/test-machine-version-self-heal.md Part B): the one pending repair this machine has staged (episode, lead epoch, target version, the fence records to lift inside the committed restart, whether the restart committed), read back after boot to re-check or roll back; and this machine's bounded local attempt log (reservations, outcomes, waits), the fallback budget source when the lead's skew row cannot be read. Machine-local by construction: it describes an install staged on this machine's own shadow directory; a copy on another machine would describe nothing real. Excluded from backup for the same reason.",
       "scope": "machine-local",
@@ -3505,6 +3543,7 @@
         "maxRecords": 50,
         "note": "One pending repair at a time (cleared after the post-boot re-check); the attempt log keeps the newest 50 entries. Machine-local justification: physical-credential-locality of the shadow install and the verifier role config bit."
       }
-    }
-  ]
+    },
+    {"category": "internal-call-login-readback", "description": "What login each of the fold's three Claude calls last used on this machine (docs/specs/internal-call-pool-login.md section 4): per call kind the last attempt, counts and successes by login source, and the pool accounts whose last managed attempt failed. Account ids only, never a config home. machine-local-justification: physical-credential-locality (a Claude login lives on one disk; the pool scope of GET /subscription-pool/internal-login reads each machine's own copy). Observability only: nothing reads it to act.", "scope": "machine-local", "freshness": "live", "conflictShape": "single-writer", "transport": "none", "paths": ["state/internal-call-login.json"], "grandfathered": false, "retention": {"class": "fixed-cardinality", "maxRecords": 3, "note": "One replace-in-place record per fold call kind (audit, probe, grade) with bounded per-source counters and at most one unresolved entry per pool account; rewritten whole through tmp+rename, no event rows accumulate."}}
+]
 }

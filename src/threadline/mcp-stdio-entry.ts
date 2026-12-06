@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import { ThreadlineMCPServer } from './ThreadlineMCPServer.js';
 import { AgentDiscovery } from './AgentDiscovery.js';
 import { ThreadResumeMap } from './ThreadResumeMap.js';
-import { AgentTrustManager } from './AgentTrustManager.js';
+import { createServerOwnedTrustClient } from './serverOwnedTrustClient.js';
 import { IdentityManager } from './client/IdentityManager.js';
 import { RegistryRestClient } from './client/RegistryRestClient.js';
 import type { RegistryClient } from './ThreadlineMCPServer.js';
@@ -129,7 +129,6 @@ async function main(): Promise<void> {
 
   // Instantiate dependencies from disk state
   const threadResumeMap = new ThreadResumeMap(stateDir, stateDir);
-  const trustManager = new AgentTrustManager({ stateDir });
   const discovery = new AgentDiscovery({
     stateDir,
     selfPath: stateDir,
@@ -151,7 +150,11 @@ async function main(): Promise<void> {
     {
       discovery,
       threadResumeMap,
-      trustManager,
+      trustManager: null,
+      callServerOwnedTrustTool: createServerOwnedTrustClient({
+        stateDir, agentName, serverPort, listenHost: resolvedAuth.listenHost,
+        sessionName: process.env.INSTAR_SESSION_NAME,
+      }),
       auth: null, // No auth for stdio
       // The helper's own environment carries the session name (stdio behaviour unchanged).
       sendMessage: (params) => sendMessageViaHttp(params, serverPort, agentToken, process.env.INSTAR_SESSION_NAME || undefined),
@@ -171,8 +174,6 @@ async function main(): Promise<void> {
       startPairing: (peerFp) => startPairingViaHttp(peerFp, serverPort, agentToken),
       // Pairing by invite: make an invite on the server (a2a-pairing-invite-link).
       createInvite: (opts) => createPairingInviteViaHttp(opts, serverPort, agentToken),
-      // This process holds its own trust-manager copy; re-read it before pairing status reads.
-      reloadTrustBeforePairingRead: true,
       registry: registryClient,
       relayClient: createHttpRelayDiscoverer(serverPort, agentToken),
       agentRelayStatus: async () => {

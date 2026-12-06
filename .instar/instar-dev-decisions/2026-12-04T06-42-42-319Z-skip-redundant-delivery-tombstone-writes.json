@@ -1,0 +1,67 @@
+{
+  "ts": "2026-12-04T06:42:42.319Z",
+  "slug": "skip-redundant-delivery-tombstone-writes",
+  "headCommit": "3a58287662b646d7f5ae98b136ee4516f81dcdf1",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PendingInjectStore.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Document the deliberate readback and retry handling in the previously reviewed downgrade-evidence repair, with no change to executable statements.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T06-41-33-903Z-skip-redundant-delivery-tombstone-writes-44a66a2b.json",
+      "hash": "0cfeaeb3ff445174b8311a4c6a1c652fed421867",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/skip-redundant-delivery-tombstone-writes.md",
+      "hash": "7c563c6564b696c99b5c02a44a80706833d2fb95",
+      "stagedHash": "7c563c6564b696c99b5c02a44a80706833d2fb95"
+    },
+    "spec": {
+      "path": "docs/specs/codex-session-lifecycle-reliability.md",
+      "hash": "c3fd09fb74c5dc82816d4481c6dcdb4fedfb2432",
+      "stagedHash": "c3fd09fb74c5dc82816d4481c6dcdb4fedfb2432",
+      "staged": false,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PendingInjectStore.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "ca3f6ee1fd7251e9c4611c8f216c061d57675a52",
+        "stagedBlob": "784d5916e3d10cc2227e00e0a16b24ac36bad80f"
+      }
+    ]
+  }
+}

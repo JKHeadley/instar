@@ -49,6 +49,7 @@ describe('Memory privacy — real spawn path (integration)', () => {
   let origHome: string | undefined;
   let messaging: Array<{ type: string; config: Record<string, unknown> }>;
   let sandbox: boolean;
+  let privateGroups: string[];
 
   const lastLaunch = (): string[] => {
     const calls = vi.mocked(execFileSync).mock.calls.filter((c) => Array.isArray(c[1]) && (c[1] as string[])[0] === 'new-session');
@@ -59,7 +60,7 @@ describe('Memory privacy — real spawn path (integration)', () => {
   async function wire() {
     const wiring = wireMemoryPrivacy({
       projectDir, stateDir: path.join(projectDir, '.instar'), projectName: 'proof', instarRoot: path.join(home, '.instar'),
-      framework: () => 'claude-code', memoryPrivacy: () => ({ enabled: true }), messaging: () => messaging,
+      framework: () => 'claude-code', memoryPrivacy: () => ({ enabled: true, privateGroups }), messaging: () => messaging,
       sessionManager: manager, probe: async () => sandbox, slackBotUserId: () => 'B',
     });
     await wiring.ready;
@@ -78,6 +79,7 @@ describe('Memory privacy — real spawn path (integration)', () => {
     vi.mocked(execFileSync).mockClear();
     messaging = [{ type: 'slack', config: { authorizedUserIds: ['U1', 'U2'] } }];
     sandbox = true;
+    privateGroups = [];
     const config = {
       tmuxPath: '/usr/bin/tmux', claudePath: '/usr/bin/claude', projectDir, projectName: 'proof',
       port: 4999, authToken: 'agent-token', maxSessions: 5, protectedSessions: [], completionPatterns: [],
@@ -92,6 +94,125 @@ describe('Memory privacy — real spawn path (integration)', () => {
     process.env.HOME = origHome;
     manager.stopMonitoring();
     SafeFsExecutor.safeRmSync(home, { recursive: true, force: true, operation: 'tests/integration/memory-privacy-spawn.test.ts' });
+  });
+
+  it('rechecks Telegram readers before deciding whether to sandbox and announces only a scoped launch', async () => {
+    messaging = [{ type: 'telegram', config: { chatId: '-100124', ownerUserId: 8, authorizedUserIds: [8] } }];
+    const group = 'telegram:-100124';
+    const { privacy, tracker } = await wire();
+    expect(privacy.placeFor({ memoryPlaceKey: group }, null)).toMatchObject({ kind: 'shared', soleReaderId: 'operator' });
+    const count = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    const announce = vi.fn(async (_topicId: number, _sessionId: string) => {
+      expect(lastLaunch()).toContain('dontAsk');
+    });
+    manager.setTelegramPrivacyLaunch({
+      placeKey: () => group,
+      refresh: async (topicId, placeKey) => {
+        await tracker.refreshTelegramReaders({ telegramTopicId: topicId, memoryPlaceKey: placeKey }, placeKey, count, async () => 8);
+      },
+      announceLimited: announce,
+    });
+    await manager.spawnInteractiveSession(undefined, 'renewed', { telegramTopicId: 51 });
+    expect(count).toHaveBeenCalledTimes(1);
+    expect(lastLaunch()).not.toContain('dontAsk');
+    expect(announce).not.toHaveBeenCalled();
+
+    // Lose the cached proof and leave the short inbound/launch coalescing window.
+    privacy.recordSoleReader(group, null);
+    const originalNow = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => originalNow() + 6 * 60_000);
+    try {
+      await manager.spawnInteractiveSession(undefined, 'scoped', { telegramTopicId: 52 });
+      expect(count).toHaveBeenCalledTimes(2);
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(announce).toHaveBeenCalledWith(52, expect.any(String));
+    } finally {
+      vi.mocked(Date.now).mockRestore();
+    }
+  });
+
+  it('scopes a legacy automatically confirmed forum on its first two-reader count', async () => {
+    messaging = [{ type: 'telegram', config: { chatId: '-100124', ownerUserId: 8, authorizedUserIds: [8] } }];
+    const group = 'telegram:-100124';
+    const { tracker } = await wire();
+    const count = vi.fn().mockResolvedValue(2);
+    manager.setTelegramPrivacyLaunch({
+      placeKey: () => group,
+      refresh: (topicId, placeKey) => tracker.refreshTelegramReaders(
+        { telegramTopicId: topicId, memoryPlaceKey: placeKey }, placeKey, count, async () => 8,
+      ),
+      announceLimited: async () => {},
+    });
+    await manager.spawnInteractiveSession(undefined, 'legacy', { telegramTopicId: 51 });
+    expect(count).toHaveBeenCalledOnce();
+    expect(lastLaunch()).toContain('dontAsk');
+  });
+
+  it('keeps a private forum limited when a live non-owner sender has no local profile', async () => {
+    messaging = [{ type: 'telegram', config: { chatId: '-100124', ownerUserId: 8, authorizedUserIds: [8] } }];
+    const group = 'telegram:-100124';
+    privateGroups = [group];
+    const { tracker, privacy } = await wire();
+    expect(privacy.audienceFor(privacy.placeFor({ memoryPlaceKey: group }, null)).kind).toBe('open');
+    await tracker.onInbound({
+      placeKey: group, placeKind: 'shared', senderKey: 'telegram:9', personId: null,
+      readerCount: async () => null, verifiedTelegramOwner: async () => null, telegramNonOwnerReader: true,
+    });
+    expect(privacy.audienceFor(privacy.placeFor({ memoryPlaceKey: group }, null)).kind).toBe('place');
+  });
+
+  it.each([1, 2])('rechecks the audience before replaying a pending Telegram bootstrap (%i readers)', async (readerCount) => {
+    messaging = [{ type: 'telegram', config: { chatId: '-100124', ownerUserId: 8, authorizedUserIds: [8] } }];
+    const group = 'telegram:-100124';
+    const { privacy, tracker } = await wire();
+    const internal = manager as unknown as {
+      pendingInjects: { record(entry: unknown): void };
+      handleReadyAndInject(): Promise<void>;
+    };
+    vi.mocked(internal.pendingInjects.record).mockRestore();
+    const count = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(readerCount);
+    manager.setTelegramPrivacyLaunch({
+      placeKey: () => group,
+      refresh: (topicId, placeKey) => tracker.refreshTelegramReaders(
+        { telegramTopicId: topicId, memoryPlaceKey: placeKey }, placeKey, count, async () => 8,
+      ),
+      announceLimited: async () => {},
+    });
+    const name = await manager.spawnInteractiveSession('Fixture bootstrap', 'recover', { telegramTopicId: 51 });
+    vi.mocked(internal.handleReadyAndInject).mockClear();
+    privacy.recordSoleReader(group, null);
+    const originalNow = Date.now.bind(Date);
+    vi.spyOn(Date, 'now').mockImplementation(() => originalNow() + 6 * 60_000);
+    try {
+      const result = await manager.recoverPendingInjects();
+      expect(count).toHaveBeenCalledTimes(2);
+      if (readerCount === 1) {
+        expect(result.redelivered).toEqual([name]);
+        expect(internal.handleReadyAndInject).toHaveBeenCalledOnce();
+      } else {
+        expect(result.failed).toEqual([name]);
+        expect(internal.handleReadyAndInject).not.toHaveBeenCalled();
+      }
+    } finally {
+      vi.mocked(Date.now).mockRestore();
+    }
+  });
+
+  it('refuses a prepared Telegram bootstrap if the audience changes while the engine starts', async () => {
+    messaging = [{ type: 'telegram', config: { chatId: '-100124', ownerUserId: 8, authorizedUserIds: [8] } }];
+    const group = 'telegram:-100124';
+    const { privacy } = await wire();
+    const internal = manager as unknown as {
+      handleReadyAndInject(session: string, name: string, text: string, timeout: number, options?: { assertBootstrapAudience?: () => void }): Promise<void>;
+    };
+    vi.mocked(internal.handleReadyAndInject).mockImplementation(async (_session, _name, _text, _timeout, options) => {
+      expect(options?.assertBootstrapAudience).toBeTypeOf('function');
+      privacy.dropGroupConfirmation(group);
+      options?.assertBootstrapAudience?.();
+    });
+    await expect(manager.spawnInteractiveSession('Fixture bootstrap', 'tg-stale-audience', {
+      telegramTopicId: 61, memoryPlaceKey: group, awaitInitialInjection: true,
+    })).rejects.toThrow(MemoryPrivacyUnavailableError);
   });
 
   it('starts a channel session inside the boundary with no agent token', async () => {

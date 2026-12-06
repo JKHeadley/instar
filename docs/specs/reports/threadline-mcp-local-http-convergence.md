@@ -55,3 +55,11 @@ Round-by-round reviewer outputs (internal: security+adversarial, scalability+int
 ## Convergence verdict
 
 Converged at round 6 (the Tier-2 cap). The final internal round found no design-class issue; the final external round's two design findings were concrete, non-safety corrections with obvious fixes, applied and recorded above. Zero open user decisions. Spec is ready for build.
+
+## Related work maintenance
+
+related-work-review-sha256: c8667a9292df58e7e2e6e09ddf7dbc79d8ff60b59a7035631742d8807599d172
+
+An independent source reviewer confirmed that the only addition to the approved specification body is the Related work evidence. The original convergence and approval dates remain as recorded above.
+
+The standards conformance check ran for the metadata backfill and reported seven advisory findings on the existing design. No design decision or earlier convergence date was changed by this backfill.

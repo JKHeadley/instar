@@ -132,7 +132,7 @@ function executorEdge(root: string, clock: { now: number }) {
     },
     deps: {
       ensure: async () => { const dir = path.join(root, '.worktrees', '.feedback-deps', '0123456789abcdef0123'); fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true }); return { ok: true as const, dir, hash: '0123456789abcdef0123' }; },
-      evict: () => 0, sizeBytes: () => 0,
+      evict: () => 0, sizeSnapshot: () => ({ bytes: 0, state: 'current' }),
     },
     sessions: {
       spawnConfined: async (input: { name: string; prompt: string; cwd: string; settingsPath: string }) => {
@@ -261,7 +261,9 @@ describe('feedback executor — production lifecycle (live on a development agen
   it('ingest → readiness → Initiative → triage work → executor claim → confined spawn → PR → approved head merged → released + quiet → Initiative completed', async () => {
     const app = server.getApp();
     // The execute routes are alive (200, not 503).
-    expect((await request(app).get('/feedback-factory/execute/status').set(H)).status).toBe(200);
+    const initialStatus = await request(app).get('/feedback-factory/execute/status').set(H);
+    expect(initialStatus.status).toBe(200);
+    expect(initialStatus.body).toMatchObject({ depsCacheBytes: 0, depsCacheSizeState: 'current' });
 
     expect((await request(app).post('/feedback-factory/readiness-authorities').set(HX).send({
       pin: PIN, action: 'create', operatorDecisionRef: 'operator-readiness', authorityId: 'feedback-readiness-default', agentId: 'e2e', ownerMachineId: 'e2e', ownerEpoch: 1,

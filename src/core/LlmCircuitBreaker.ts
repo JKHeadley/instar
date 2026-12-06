@@ -392,6 +392,18 @@ export class LlmCircuitBreaker {
     }
   }
 
+  /**
+   * Give back an admitted slot WITHOUT changing the breaker's state (spec internal-call-pool-login
+   * §2.2). Used when the call never reached a provider for a reason that says nothing about rate
+   * limits: no eligible login, or one pool account's own usage limit. A half-open breaker stays
+   * half-open and frees its probe slot; an open or closed breaker is untouched. Unlike onResolved,
+   * it never takes credit for a recovery.
+   */
+  release(): void {
+    if (!this.enabled) return;
+    if (this.state === 'half-open') this.probeInFlight = false;
+  }
+
   onResolved(): void {
     if (!this.enabled) return;
     const wasOpen = this.state !== 'closed';

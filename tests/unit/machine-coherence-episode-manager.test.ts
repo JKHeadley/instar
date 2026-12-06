@@ -14,6 +14,7 @@ import { MachineCoherenceEpisodeManager, type EpisodeReconcileInput } from '../.
 import { resolveMachineCoherenceConfig } from '../../src/monitoring/MachineCoherenceSentinel.js';
 import { skewRowIdentity } from '../../src/monitoring/machineCoherenceEvaluate.js';
 import { readEpisodeFile, episodeStatePath } from '../../src/monitoring/machineCoherenceEpisode.js';
+import { parseLadderRegistry } from '../../src/monitoring/MaturationLadder.js';
 
 const NOW = 1_751_500_000_000;
 let dir: string;
@@ -108,7 +109,7 @@ describe('join / suspend / resume / restore (§4.3)', () => {
   });
 
   it('resume is silent, then a clean pass for resolveTicks closes RESTORED', () => {
-    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, resolveTicks: 2 } } });
+    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, resolveTicks: 2, resolveHoldMs: 0 } } });
     m.reconcile(input());
     m.reconcile(input({ onlineMachineIds: new Set(['m_laptop']) })); // suspend
     m.reconcile(input()); // resume + 1st clean tick (rows still present? no — pass confirmedRows empty for clean)
@@ -121,7 +122,7 @@ describe('join / suspend / resume / restore (§4.3)', () => {
   });
 
   it('only `restored` claims restoration — resolve note names the held ticks', () => {
-    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, resolveTicks: 1 } } });
+    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, resolveTicks: 1, resolveHoldMs: 0 } } });
     m.reconcile(input());
     const effects = m.reconcile(input({ confirmedRows: [] }));
     const res = effects.find((e) => e.kind === 'resolve');
@@ -190,7 +191,7 @@ function distinctRow(n: number) {
 
 describe('§4.5 per-day cap (maxEpisodeItemsPerDay)', () => {
   it('caps NEW items per rolling 24h and gives up loudly ONCE, further episodes jsonl-only', () => {
-    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, maxEpisodeItemsPerDay: 2, resolveTicks: 1 } } });
+    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, maxEpisodeItemsPerDay: 2, resolveTicks: 1, resolveHoldMs: 0 } } });
     let raises = 0; let capNotes = 0;
     const openThenClose = (n: number) => {
       const eff = m.reconcile(input({ confirmedRows: [distinctRow(n)] }));
@@ -207,7 +208,7 @@ describe('§4.5 per-day cap (maxEpisodeItemsPerDay)', () => {
 
 describe('§4.5 recurrence reopen (same item, no new item)', () => {
   it('calm gate LIVE: a reopen is a visible APPEND on the SAME item (the swallowed-raise fix) — no new item, no cap count', () => {
-    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, resolveTicks: 1, maxEpisodeItemsPerDay: 1 } } });
+    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, resolveTicks: 1, resolveHoldMs: 0, maxEpisodeItemsPerDay: 1 } } });
     const first = m.reconcile(input()); // open item #1
     const itemId = first.find((e) => e.kind === 'raise')?.kind === 'raise' ? (first.find((e) => e.kind === 'raise') as { itemId: string }).itemId : '';
     m.reconcile(input({ confirmedRows: [] })); // close restored
@@ -222,7 +223,7 @@ describe('§4.5 recurrence reopen (same item, no new item)', () => {
   });
 
   it('calm gate DARK: the legacy reopen raise shape is bit-identical (calmEnabled: false)', () => {
-    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, resolveTicks: 1, maxEpisodeItemsPerDay: 1, calmEnabled: false } } });
+    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, resolveTicks: 1, resolveHoldMs: 0, maxEpisodeItemsPerDay: 1, calmEnabled: false } } });
     const first = m.reconcile(input());
     const itemId = first.find((e) => e.kind === 'raise')?.kind === 'raise' ? (first.find((e) => e.kind === 'raise') as { itemId: string }).itemId : '';
     m.reconcile(input({ confirmedRows: [] }));
@@ -377,6 +378,22 @@ describe('§4.2.1 pendingFix state machine', () => {
   });
 });
 
+describe('§4.2.1-v after a same-key shift (CMT-2635)', () => {
+  it('an executing fix whose key is STILL divergent under new values fails loudly, not silently cleared', () => {
+    const m = mgr({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, fixVerifyTicks: 2 } } });
+    const who = { selfMachineId: 'm_mini', raiserMachineId: 'm_mini', leaseHolderMachineId: 'm_laptop' };
+    m.reconcile(input(who));
+    const hash = m.status().openEpisode!.pendingFix!.proposalHash;
+    m.approveFix({ proposalHash: hash, verifiedOperator: true, now: NOW });
+    // The mini moved from dark to dry-run: same key, still divergent, new identity.
+    const shifted = flagRow('live', 'dry-run');
+    m.reconcile(input({ ...who, confirmedRows: [shifted] }));
+    const eff = m.reconcile(input({ ...who, confirmedRows: [shifted] }));
+    expect(eff.find((e) => e.kind === 'append' && e.text.includes("the fix didn't take"))).toBeDefined();
+    expect(m.status().openEpisode).not.toBeNull();
+  });
+});
+
 describe('§4.2 verbatim body render', () => {
   it('divergent == raiser (self): impact-first, fix-it/leave-it, failover named when holding the lease', () => {
     const m = mgr();
@@ -405,5 +422,140 @@ describe('§4.2 verbatim body render', () => {
     const raise = effects.find((e) => e.kind === 'raise');
     expect(raise?.kind === 'raise' && raise.description).toContain('here on the mini');
     expect(raise?.kind === 'raise' && raise.description).toContain('restart my own server');
+  });
+});
+
+// ── Sustained agreement + same-disagreement reopen (CMT-2635) ──────────────
+// The 2026-12 grading of logs/machine-coherence.jsonl: 370 of 387 opens began
+// within 2 minutes of a "restored" close, and in all 367 checkable pairs the pool
+// still disagreed on the same key — one machine had only moved to another value. The row
+// identity embeds each machine's value, so the old row "cleared" while the
+// disagreement continued.
+describe('sustained agreement + same-disagreement reopen (CMT-2635)', () => {
+  function versionRow(vc: Record<string, string>) {
+    return { identity: skewRowIdentity('version', 'instarVersion', vc), dimension: 'version' as const, key: 'instarVersion', participants: Object.keys(vc).sort(), valueClasses: vc };
+  }
+  const A = versionRow({ m_laptop: '1-3-2170', m_mini: '1-3-2175' });
+  const B = versionRow({ m_laptop: '1-3-2175', m_mini: '1-3-2215' }); // both moved; still disagree
+  // A state dir one level down so the jsonl lands in this test's own temp dir.
+  function logMgr(mc: Record<string, unknown>) {
+    const stateDir = path.join(dir, '.instar');
+    fs.mkdirSync(stateDir, { recursive: true });
+    return new MachineCoherenceEpisodeManager(stateDir, resolveMachineCoherenceConfig({ developmentAgent: true, monitoring: { machineCoherence: { dryRun: false, ...mc } } }));
+  }
+  function logRows(): Array<Record<string, unknown>> {
+    const p = path.join(dir, 'logs', 'machine-coherence.jsonl');
+    return fs.existsSync(p) ? fs.readFileSync(p, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+  }
+
+  it('a machine changing version while the pool still disagrees is a row SHIFT, never a close + new open', () => {
+    const m = logMgr({ resolveTicks: 1, resolveHoldMs: 0 });
+    m.reconcile(input({ confirmedRows: [A] }));
+    const eff = m.reconcile(input({ confirmedRows: [B], now: NOW + 30_000 }));
+    expect(eff.some((e) => e.kind === 'resolve' || e.kind === 'resolve-status')).toBe(false);
+    expect(eff.some((e) => e.kind === 'raise' || e.kind === 'append')).toBe(false); // not narrated
+    m.reconcile(input({ confirmedRows: [B], now: NOW + 60_000 }));
+    const rows = logRows();
+    expect(rows.filter((r) => r.t === 'close')).toHaveLength(0);
+    expect(rows.filter((r) => r.t === 'open')).toHaveLength(1);
+    const shift = rows.find((r) => r.t === 'row-shift');
+    expect(shift?.keys).toEqual(['version|instarVersion']);
+    expect(shift?.to).toEqual([B.identity]);
+  });
+
+  it('a `restored` close needs the agreement to HOLD for resolveHoldMs, not only resolveTicks', () => {
+    const m = logMgr({ resolveTicks: 1, resolveHoldMs: 600_000 });
+    m.reconcile(input({ confirmedRows: [A] }));
+    expect(m.reconcile(input({ confirmedRows: [], now: NOW + 30_000 })).some((e) => e.kind === 'resolve')).toBe(false);
+    expect(m.status().openEpisode).not.toBeNull();
+    // The disagreement returns before the hold elapses: the clean clock restarts.
+    m.reconcile(input({ confirmedRows: [A], now: NOW + 300_000 }));
+    m.reconcile(input({ confirmedRows: [], now: NOW + 330_000 }));
+    expect(m.reconcile(input({ confirmedRows: [], now: NOW + 330_000 + 599_000 })).some((e) => e.kind === 'resolve')).toBe(false);
+    const closed = m.reconcile(input({ confirmedRows: [], now: NOW + 330_000 + 600_000 }));
+    expect(closed.some((e) => e.kind === 'resolve')).toBe(true);
+    expect(m.status().openEpisode).toBeNull();
+  });
+
+  it('the shipped default holds agreement 15 minutes', () => {
+    expect(resolveMachineCoherenceConfig({ developmentAgent: true }).resolveHoldMs).toBe(900_000);
+  });
+
+  it('a raw (not yet confirmed) divergence on the episode key is not agreement: the episode stays open', () => {
+    const m = logMgr({ resolveTicks: 1, resolveHoldMs: 0 });
+    m.reconcile(input({ confirmedRows: [A] }));
+    const eff = m.reconcile(input({ confirmedRows: [], rawRows: [B], now: NOW + 30_000 }));
+    expect(eff.some((e) => e.kind === 'resolve' || e.kind === 'resolve-status')).toBe(false);
+    expect(m.status().openEpisode).not.toBeNull();
+    // A raw divergence on an UNRELATED key does not hold it open.
+    const other = m.reconcile(input({ confirmedRows: [], rawRows: [flagRow()], now: NOW + 60_000 }));
+    expect(other.some((e) => e.kind === 'resolve')).toBe(true);
+  });
+
+  it('an episode held open only by a raw divergence still escalates at escalateAfterMs', () => {
+    const m = logMgr({ resolveTicks: 1, resolveHoldMs: 0, escalateAfterMs: 1000 });
+    m.reconcile(input({ confirmedRows: [A] }));
+    const eff = m.reconcile(input({ confirmedRows: [], rawRows: [B], now: NOW + 2000 }));
+    expect(eff.some((e) => e.kind === 'append' && e.text.includes('after 24h'))).toBe(true);
+  });
+
+  it('the same disagreement back within the reopen window (different values) is logged as a REOPEN; every start carries episodeStart', () => {
+    const m = logMgr({ resolveTicks: 1, resolveHoldMs: 0, reopenWindowMs: 3_600_000 });
+    m.reconcile(input({ confirmedRows: [A] }));
+    m.reconcile(input({ confirmedRows: [], now: NOW + 30_000 })); // close restored
+    m.reconcile(input({ confirmedRows: [B], now: NOW + 60_000 })); // same key, new values
+    const rows = logRows();
+    const starts = rows.filter((r) => r.episodeStart === true);
+    expect(starts.map((r) => r.t)).toEqual(['open', 'reopen']);
+    const reopen = rows.find((r) => r.t === 'reopen');
+    expect(reopen?.sameDisagreement).toBe(true);
+    expect(reopen?.sinceCloseMs).toBe(30_000);
+  });
+
+  it('a cap give-up row carries episodeBar (the ladder give-up-share numerator)', () => {
+    const m = logMgr({ resolveTicks: 1, resolveHoldMs: 0, maxEpisodeItemsPerDay: 1 });
+    m.reconcile(input({ confirmedRows: [distinctRow(1)] }));
+    m.reconcile(input({ confirmedRows: [], now: NOW + 30_000 }));
+    m.reconcile(input({ confirmedRows: [distinctRow(2)], now: NOW + 60_000 }));
+    const give = logRows().filter((r) => r.t === 'cap-giveup');
+    expect(give).toHaveLength(1);
+    expect(give[0].episodeBar).toBe(true);
+  });
+
+  it('the same disagreement back AFTER the reopen window is a fresh open', () => {
+    const m = logMgr({ resolveTicks: 1, resolveHoldMs: 0, reopenWindowMs: 3_600_000 });
+    m.reconcile(input({ confirmedRows: [A] }));
+    m.reconcile(input({ confirmedRows: [], now: NOW + 30_000 }));
+    m.reconcile(input({ confirmedRows: [B], now: NOW + 30_000 + 3_600_000 }));
+    expect(logRows().filter((r) => r.episodeStart === true).map((r) => r.t)).toEqual(['open', 'open']);
+  });
+
+  it('a DIFFERENT disagreement inside the window is a fresh open, not a reopen', () => {
+    const m = logMgr({ resolveTicks: 1, resolveHoldMs: 0, reopenWindowMs: 3_600_000 });
+    m.reconcile(input({ confirmedRows: [A] }));
+    m.reconcile(input({ confirmedRows: [], now: NOW + 30_000 }));
+    m.reconcile(input({ confirmedRows: [flagRow()], now: NOW + 60_000 }));
+    expect(logRows().filter((r) => r.episodeStart === true).map((r) => r.t)).toEqual(['open', 'open']);
+  });
+});
+
+describe('maturation ladder bar reads the corrected episode starts (CMT-2635)', () => {
+  it('fleet reopen-share = reopens / all episode starts; opened counts every start', () => {
+    // Through the REAL reader: a field it refuses (e.g. an over-long plan)
+    // would null the whole registry, which a raw JSON.parse cannot see.
+    const parsed = parseLadderRegistry(fs.readFileSync(path.join(process.cwd(), 'src/data/feature-ladders.json'), 'utf8'));
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const list = parsed.registry.entries as unknown as Array<Record<string, any>>;
+    const row = list.find((f) => f.id === 'monitoring.machineCoherence');
+    const metrics = row!.rungs.fleet.metrics as Array<Record<string, any>>;
+    const byId = Object.fromEntries(metrics.map((x) => [x.id, x]));
+    expect(byId['reopen-share'].ref.where).toEqual({ t: 'reopen', episodeStart: true });
+    expect(byId['reopen-share'].ref.of).toEqual({ episodeStart: true });
+    expect(byId['reopen-share'].threshold).toBe(0.2);
+    expect(byId['episodes-opened'].ref.where).toEqual({ episodeStart: true });
+    expect(byId['give-up-share'].ref.of).toEqual({ episodeStart: true });
+    expect(byId['give-up-share'].ref.where).toEqual({ t: 'cap-giveup', episodeBar: true });
+    expect(row!.final).toBe('default-on');
+    expect(row!.rungs.fleet.advance.kind).toBe('code'); // still a code change to go default-on — not flipped here
   });
 });

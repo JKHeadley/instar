@@ -112,7 +112,7 @@ export function agyCanaryRecordsFromQuotaBody(body: unknown, nowMs: number): Agy
 }
 
 const defaultPost = (url: string, init: { headers: Record<string, string>; body: string; signal?: AbortSignal }): Promise<unknown> =>
-  fetch(url, { method: 'POST', headers: init.headers, body: init.body, signal: init.signal });
+  fetch(url, { method: 'POST', headers: init.headers, body: init.body, signal: init.signal, redirect: 'manual' }); // a token-carrying POST never follows a redirect
 
 let activePeerReadings: AntigravityPeerReadings | null = null;
 

@@ -6,6 +6,7 @@ import { TelegramOriginRuntime } from '../../src/messaging/telegram-origin/Teleg
 import { OriginConfigReader } from '../../src/messaging/telegram-origin/OriginConfigReader.js';
 import * as nativeCanary from '../../src/messaging/telegram-origin/OriginCodexModelCanary.js';
 import { detectorFixture, detectorWorkers } from '../helpers/originDetectorBoot.js';
+import { unixSocketPath } from '../../src/core/unixSocketPath.js';
 let workers: Awaited<ReturnType<typeof detectorWorkers>>;
 beforeAll(async () => { workers = await detectorWorkers(); });
 const cleanup: Array<() => Promise<void>> = [];
@@ -58,5 +59,5 @@ it('closes actual runtime workers, source watchers and owner socket when profile
   const runtime = closeRuntime.mock.contexts[0];
   await expect(runtime.store.getMetrics()).rejects.toThrow(); await expect(runtime.spool.getMetrics()).rejects.toThrow();
   expect(runtime.observer.getHealth().state).toBe('closed');
-  await expect(access(path.join(fixture.stateDir, 'origin-notice.sock'))).rejects.toThrow();
+  await expect(access(unixSocketPath(fixture.stateDir, 'origin-notice.sock'))).rejects.toThrow();
 });

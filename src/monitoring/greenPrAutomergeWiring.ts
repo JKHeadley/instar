@@ -528,7 +528,11 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       if (title.trim().toLowerCase().startsWith('[hold')) return true; // already held
       const safeReason = reason.replace(/[\]\n\r]/g, ' ').slice(0, 80);
       const newTitle = `[HOLD: ${safeReason || 'held'}] ${title}`.slice(0, 256);
-      const edit = await exec(['pr', 'edit', String(pr), '--repo', opts.repo, '--title', newTitle]);
+      // REST, not `gh pr edit`: `gh pr edit` also queries organization and team
+      // fields, which need the read:org scope this agent's token does not carry,
+      // so every hold failed with 502 (5 Dec 2026, #4288). The REST pull-request
+      // update needs only the repo scope. `-f` sends the title as a literal string.
+      const edit = await exec(['api', '-X', 'PATCH', `repos/${opts.repo}/pulls/${pr}`, '-f', `title=${newTitle}`]);
       return edit.code === 0;
     },
     runner,

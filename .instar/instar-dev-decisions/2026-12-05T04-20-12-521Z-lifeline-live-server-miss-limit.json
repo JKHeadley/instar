@@ -1,0 +1,81 @@
+{
+  "ts": "2026-12-05T04:20:12.521Z",
+  "slug": "lifeline-live-server-miss-limit",
+  "headCommit": "9c2951f0d8f1c1d9d87f43289aea9e9c90fdffcc",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 28,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/types.ts",
+      "src/lifeline/ServerSupervisor.ts",
+      "src/lifeline/TelegramLifeline.ts"
+    ],
+    "addedLines": 21,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Reuses existing restart attempt, deferral cap and circuit-breaker bounds; introduces no recurring action."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Bounded opt-in adjustment to the existing live-server supervisor, with unchanged fleet default and no new recovery action.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T04-19-44-084Z-lifeline-live-server-miss-limit-fe63df91.json",
+      "hash": "400ccf738bdcb94fe4582796ad51e9a9d75dfb27",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/lifeline-live-server-miss-limit.md",
+      "hash": "2bdeeb4a3d4ab5612de1384e7d3cc24194a79de4",
+      "stagedHash": "2bdeeb4a3d4ab5612de1384e7d3cc24194a79de4"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/core/types.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "5d8ed4632a91d7ce7c6c9d98051edcc1deddcc63",
+        "stagedBlob": "2457db70d4aae7cdac6c338ef6f481dea3d78842"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 18,
+        "deleted": 7,
+        "baseBlob": "4fe42dd636217d63779eb805934551be11e3a185",
+        "stagedBlob": "db21044857bca7292a0b817e8ec0163090473c2e"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "efc0e1cc727e7d5bbb9ffb80097cf3478de555ba",
+        "stagedBlob": "38dd21f426106ff51af38cc0353899316cfeca96"
+      }
+    ]
+  }
+}

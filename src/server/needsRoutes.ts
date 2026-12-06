@@ -173,9 +173,11 @@ export interface NeedsAnswer {
   notes: string[];
 }
 
+export type NeedsReadOrigin = 'needs' | 'mobile-needs';
+
 export interface NeedsDeps {
   /** GET one of this server's own routes with its own token. */
-  read: (path: string) => Promise<NeedsSelfRead>;
+  read: (path: string, origin?: NeedsReadOrigin) => Promise<NeedsSelfRead>;
   bearerOk: (req: Request) => boolean;
   /** The work board read as this request's caller (a team person sees only their cards). */
   boardFor: (req: Request) => NeedsSelfRead;
@@ -246,6 +248,9 @@ function loadModels(dir: string): Promise<ConsoleModels> {
 export function consoleResult(r: NeedsSelfRead): Rec {
   // A 503 that says the feature is still starting (or not ready) is not "off": the list must not read it as nothing waiting.
   if (r.status === 503) {
+    if ((r.body as Rec | null)?.reason === 'chief-of-staff-read-unavailable') {
+      return { ok: false, reason: 'the Chief of Staff status could not be read' };
+    }
     const err = String(((r.body && typeof r.body === 'object' ? (r.body as Rec).error : '') ?? '')) + ' ' + String(((r.body && typeof r.body === 'object' ? (r.body as Rec).reason : '') ?? ''));
     // A 503 that says it is disabled ("enabled is false", "disabled", "off") is off, whatever else it says.
     if (/enabled[^a-z]{0,3}(is[ -])?false|disabled|switched off|not enabled|\boff\b/i.test(err)) return { ok: false, reason: 'switched off on this agent' };
@@ -334,7 +339,7 @@ export type NeedsContract = 'v1' | 'v2';
 
 export interface NeedsComposer {
   /** The owner's full list (every source). */
-  owner: (request?: Request, contract?: NeedsContract) => Promise<Omit<NeedsAnswer, 'viewer'>>;
+  owner: (request?: Request, contract?: NeedsContract, origin?: NeedsReadOrigin) => Promise<Omit<NeedsAnswer, 'viewer'>>;
   /** A team person's list: their work board only. */
   team: (board: NeedsSelfRead | null) => Promise<Omit<NeedsAnswer, 'viewer'>>;
 }
@@ -396,7 +401,7 @@ function suppressCoveredWaits(items: NeedItem[], shownRows: Map<NeedItem, { row:
 export function createNeedsComposer(deps: ComposerDeps): NeedsComposer {
   const full = createFullComposer(deps);
   return {
-    owner: async (request, contract) => page(await full.owner(request, contract), 0),
+    owner: async (request, contract, origin) => page(await full.owner(request, contract, origin), 0),
     team: async (board) => page(await full.team(board), 0),
   };
 }
@@ -527,24 +532,24 @@ function createFullComposer(deps: ComposerDeps): NeedsComposer {
     return { ...base(), ...(mode === 'strict' ? { schemaVersion: 2, divertedCount, couldNotCheckApprovalCount } : {}), count: items.length, complete: couldNotCheck.length === 0, items, truncated: items.length > NEEDS_MAX_ITEMS, sources: withPosture, couldNotCheck, notes: ownerNotes };
   };
 
-  const owner = async (request?: Request, contract?: NeedsContract) => {
+  const owner = async (request?: Request, contract?: NeedsContract, origin?: NeedsReadOrigin) => {
     const mode: ComposeMode = !deps.ownerCardCandidate ? 'legacy' : (contract ?? 'v2') === 'v2' ? 'strict' : 'filtered';
-    if (mode !== 'strict') return compose(mode, request);
+    if (mode !== 'strict') return compose(mode, request, origin);
     const principalKey = strictPrincipal(request);
     strictInFlight.set(principalKey, (strictInFlight.get(principalKey) ?? 0) + 1);
-    try { return await compose(mode, request, principalKey, ++strictReadSeq); } finally {
+    try { return await compose(mode, request, origin, principalKey, ++strictReadSeq); } finally {
       const n = (strictInFlight.get(principalKey) ?? 1) - 1;
       if (n > 0) strictInFlight.set(principalKey, n); else { strictInFlight.delete(principalKey); sweepStrictGrace(now()); }
     }
   };
 
-  const compose = async (mode: ComposeMode, request?: Request, principalKey = '', seq = 0) => {
+  const compose = async (mode: ComposeMode, request?: Request, origin?: NeedsReadOrigin, principalKey = '', seq = 0) => {
     const strict = mode === 'strict';
     const known = strict ? {} as Record<string, Rec> : legacyKnown;
     const { needs: N, home: H } = await loadModels(dir);
     const t = now();
     const cache = new Map<string, Promise<Rec>>();
-    const get = (p: string) => { let r = cache.get(p); if (!r) { r = deps.read(p).then(consoleResult, () => ({ ok: false, reason: 'the server could not be reached' })); cache.set(p, r); } return r; };
+    const get = (p: string) => { let r = cache.get(p); if (!r) { r = deps.read(p, origin).then(consoleResult, () => ({ ok: false, reason: 'the server could not be reached' })); cache.set(p, r); } return r; };
     const readSource = async (s: Rec) => {
       const reads = s.reads as Record<string, string>;
       const keys = Object.keys(reads);
@@ -975,7 +980,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
   // Keep only the first page and its digest after a build. Concurrent fresh reads share the build.
   let inFlight: Promise<Snapshot> | null = null;
   let last: { at: number; first: Snapshot } | null = null;
-  const ownerFresh = () => {
+  const ownerFresh = (origin: NeedsReadOrigin) => {
     if (!inFlight) {
       // Schema 1 (gate off, or the gate's noise filter) is the same for every owner: whether a row is hidden
       // never depends on who asks, so this shared answer and its cache serve every schema 1 owner read.
@@ -984,7 +989,7 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
       // reads the device principal (who is asking, which device, which person) must bypass this cache and compose
       // per request, as the in-place-v2 path does; otherwise one reader's verdict would be served to another.
       // E2E-PAIRING: EXEMPT — comment only at this seam; the cache behaviour is proven in tests/unit/needs-owner-source-adapters.test.ts.
-      inFlight = composer.owner(undefined, 'v1').then(snapshot).then((full) => {
+      inFlight = composer.owner(undefined, 'v1', origin).then(snapshot).then((full) => {
         last = { at: now(), first: { ...full, answer: page(full.answer, 0) } };
         return full;
       }).finally(() => { inFlight = null; });
@@ -1008,10 +1013,11 @@ export function mountNeedsRoutes(router: Router, deps: NeedsDeps & { canary?: Ne
         res.status(400).json({ error: 'needs-cursor-invalid' }); return;
       }
       const canaryRow = cursor === undefined && role === 'owner' && deps.canary && !deps.ownerCardCandidate ? deps.canary.synthetic(req.query.canary) : null;
+      const origin: NeedsReadOrigin = req.path.toLowerCase().startsWith('/mobile/') ? 'mobile-needs' : 'needs';
       const full = role === 'owner'
         ? strict
-          ? snapshot(await composer.owner(req, 'v2'))
-          : (!cursorBytes && !canaryRow && last && now() - last.at < NEEDS_CACHE_MS ? last.first : await ownerFresh())
+          ? snapshot(await composer.owner(req, 'v2', origin))
+          : (!cursorBytes && !canaryRow && last && now() - last.at < NEEDS_CACHE_MS ? last.first : await ownerFresh(origin))
         : snapshot(await composer.team(teamMayReadBoard(req) ? deps.boardFor(req) : null));
       const device = deviceAdmissionIdentity(req);
       // A cursor is bound to its reader and its contract: a schema 1 cursor never pages a schema 2 list.

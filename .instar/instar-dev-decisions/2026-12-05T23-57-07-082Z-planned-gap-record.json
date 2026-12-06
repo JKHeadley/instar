@@ -1,0 +1,152 @@
+{
+  "ts": "2026-12-05T23:57:07.082Z",
+  "slug": "planned-gap-record",
+  "headCommit": "e2c90e49c8b9b5f5693ca47d37fc2363f4ab238b",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 1127,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-planned-gaps.md",
+      "src/data/state-coherence-registry.json",
+      "src/localVerify/PlannedGapStore.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/plannedGapRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 1127,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A new capability with persistent state and an admission decision function that a later dispatcher change will call; inert until a booking session is configured, but it holds approval checks and a write lock, so it went through full spec convergence.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T23-56-13-142Z-planned-gap-record-06dfbb34.json",
+      "hash": "46665854af72beb515660294d47d8ab083c837c7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/planned-gap-record.md",
+      "hash": "b22eac0004d43eb06c4652d09b1834419cab1259",
+      "stagedHash": "b22eac0004d43eb06c4652d09b1834419cab1259"
+    },
+    "spec": {
+      "path": "docs/specs/planned-gap-record.md",
+      "hash": "6e62b10e4c15ebc4788d81b5861a20e5ff3d141a",
+      "stagedHash": "6e62b10e4c15ebc4788d81b5861a20e5ff3d141a",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/planned-gap-record-convergence.md",
+        "stagedHash": "ef630e56adb72b981e70642bcd3558a2817a4a95"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 940
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1007
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 709
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 1244
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 571
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 778
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 775
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 943
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 379
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 42
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 191
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 492
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-planned-gaps.md",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9e335adf510c7d03acc613d2d344d99521a2cca8"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": "3a20913670d241190e1cf9d37486d61c68bb622a",
+        "stagedBlob": "a0f25099728b1215ed241a536a1edc9c3f339953"
+      },
+      {
+        "path": "src/localVerify/PlannedGapStore.ts",
+        "added": 963,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "179686b60df9ea58fe0b29de2effcd6b2e3618a4"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "dd9e510bac70728637f39630d43b715b2bbf8f73",
+        "stagedBlob": "62a4543c81e785fe41d69034a1969e7eff99b508"
+      },
+      {
+        "path": "src/localVerify/plannedGapRoutes.ts",
+        "added": 80,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "c6a350b15f28acdf8bb027c1d0c30ca74bcd64a9"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 29,
+        "deleted": 0,
+        "baseBlob": "15d0ca4813e2c6cb252e8ff168da6258b494bb83",
+        "stagedBlob": "5999571946bd278063938cb2f226daa1db090cbc"
+      }
+    ]
+  }
+}
