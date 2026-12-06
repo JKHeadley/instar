@@ -1531,9 +1531,9 @@ const ecosystemIdeaReview: SelfActionController = {
 const maturationLadderRaise: SelfActionController = {
   id: 'maturation-ladder-raise',
   actionVerb: 'notify-review-by-commitment',
-  models: 'src/monitoring/MaturationLadderService.ts raise() (raiseDue cooldown from the durable audit log, 5 per pass, lease only, no beacon: a record, never a message)',
+  models: 'src/monitoring/MaturationLadderService.ts raise() (raiseDue cooldown and the silent reason\'s own cooldown, from the durable audit log and saved ladder state, 5 per pass with harmed first and the rest shared round-robin, lease only, no beacon: a record, never a message)',
   modelsPath: 'src/monitoring/MaturationLadderService.ts',
-  delegatedGiveUp: 'raiseDue: at most once a day per harmed feature and once a week per ready feature, read back from the audit log across restarts, and capped at 5 per pass',
+  delegatedGiveUp: 'raiseDue: at most once a day per harmed feature and once a week per ready feature; a silent feature at most once per open commitment under maturation-silent:<id>, and again only after one more freshness bound (at most 7 days) once closed; read back from the audit log and saved ladder state across restarts, and capped at 5 per pass',
   boundK: Number.POSITIVE_INFINITY,
   perTargetBoundK: Number.POSITIVE_INFINITY,
   ticks: 4 * 60,
