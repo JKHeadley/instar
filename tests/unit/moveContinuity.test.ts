@@ -182,7 +182,7 @@ describe('proveResumable — Claude / Codex', () => {
   it('source file not found in the session home → source-file-not-found, carrier untouched', async () => {
     const { deps } = makeDeps(null);
     const r = await proveResumable(deps, session(), TG);
-    expect(r).toMatchObject({ kind: 'unproved', why: 'source-file-not-found' });
+    expect(r).toMatchObject({ kind: 'unproved', why: 'source-file-not-found', sourceLookup: null });
     expect(deps.carrierSave).not.toHaveBeenCalled();
   });
 
@@ -209,9 +209,11 @@ describe('proveResumable — Claude / Codex', () => {
   });
 
   it('placement not ok → placement-error naming the outcome', async () => {
-    const { deps } = makeDeps(writeSource(), { placeIntoTarget: vi.fn(async () => ({ ok: false, outcome: 'not-found' })) });
+    const src = writeSource();
+    const { deps } = makeDeps(src, { placeIntoTarget: vi.fn(async () => ({ ok: false, outcome: 'not-found' })) });
     const r = await proveResumable(deps, session(), TG);
-    expect(r).toEqual({ kind: 'unproved', why: 'placement-error', detail: 'placement not-found' });
+    // A proof that got past the source lookup hands that lookup back (reused by the §3 evidence check).
+    expect(r).toEqual({ kind: 'unproved', why: 'placement-error', detail: 'placement not-found', sourceLookup: src });
   });
 
   it('target home unknown → placement-error, placement never attempted', async () => {
