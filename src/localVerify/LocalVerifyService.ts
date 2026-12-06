@@ -383,6 +383,7 @@ export interface LocalVerifyServiceSeams {
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string): Promise<CommitInfo | null>;
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
+  readMainForDispatch?(): Promise<string | null>;
   firstPartHistory?(green: string, red: string): Promise<Array<{ head: string; message: string }> | null>;
   now?(): number;
   setTimer?(fn: () => void, ms: number): void;
@@ -3510,6 +3511,13 @@ export class LocalVerifyService {
         if (picked === null) return;
         if (picked === 'skip-peer') continue;
         const entry: QueueEntry = picked;
+        let mainAtDispatch: string | null = null;
+        if (entry.kind === 'main' && this.seams.readMainForDispatch) {
+          this.dispatching = entry;
+          try { mainAtDispatch = await this.readQueuedMainTarget(entry); }
+          finally { this.dispatching = null; }
+          if (mainAtDispatch === null) continue;
+        }
         // Today's base first: the same conditional refresh a local start uses.
         if (entry.kind !== 'main' && decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt })) {
           this.dispatching = entry;
@@ -3573,7 +3581,8 @@ export class LocalVerifyService {
         if (trial && (JSON.stringify(this.smallPeerPolicy(peer.machineId)) !== JSON.stringify(trial)
           || !this.peerFitFn?.(peer.machineId, peer).smallPeerHeadroom || entry.kind === 'main')) continue;
         // The head is fixed here, before the snapshot: a reserved entry is never retargeted.
-        if (entry.kind === 'main') this.retargetStaleMain(entry);
+        if (mainAtDispatch !== null) this.applyQueuedMainTarget(entry, mainAtDispatch);
+        else if (entry.kind === 'main') this.retargetStaleMain(entry);
         // Computed ONCE, before the marker exists: the list that is sent is the list the marker remembers.
         const iso = entry.kind === 'main' ? null : this.isolationInput();
         const marker: RemoteMarker = {
@@ -4773,15 +4782,60 @@ export class LocalVerifyService {
       void this.refreshBaseThenPump(next);
       return;
     }
-    // A pending `main` entry starts on main's head as observed NOW, never the head it was queued
-    // for. It can wait up to MAIN_FAIR_SHARE_MS behind PRs, so the queued head is usually stale by
-    // the time it starts, and a green run of a stale head leaves the newer merges uncovered: a
-    // second main run was due at once (2026-11-16: 80 minutes of back-to-back main runs). Healthy
-    // only: while suspect or red the queued head (the re-run of a failed head) runs as queued.
-    // Head unreadable (null) ⇒ as queued. One read is not trusted to move the run BACKWARD: a
-    // head this machine already verified, the last green head, or a head already seen replaced
-    // (a stale read, or main reset to an older head) never becomes the target.
+    if (next.kind === 'main' && this.seams.readMainForDispatch) {
+      this.starting = next;
+      void this.refreshMainThenStart(next);
+      return;
+    }
     if (next.kind === 'main') this.retargetStaleMain(next);
+    this.startQueuedEntry(next);
+  }
+
+  private async readQueuedMainTarget(entry: QueueEntry): Promise<string | null> {
+    const observed = this.mainObs.head;
+    const fresh = await this.seams.readMainForDispatch!().catch(() => null);
+    if (!this.queue.includes(entry)) return null;
+    if (!isValidSha(fresh)
+      || (this.mainObs.head !== observed && this.mainObs.head !== fresh)
+      || this.mainSupersededAt.has(fresh)) {
+      entry.notBefore = this.now() + 60_000;
+      this.audit({ event: 'main-dispatch-deferred', headSha: entry.headSha, reason: 'main-read-unconfirmed' });
+      return null;
+    }
+    return fresh;
+  }
+
+  private applyQueuedMainTarget(entry: QueueEntry, fresh: string): void {
+    if (entry.headSha !== fresh) {
+      this.audit({ event: 'main-replaced', oldHead: entry.headSha, newHead: fresh, why: 'protected-read-at-start' });
+      entry.headSha = fresh;
+      entry.baseSha = fresh;
+      entry.errorRetries = 0;
+    }
+    if (this.mainObs.head === fresh) {
+      this.mainObs.handled = fresh;
+      this.mainObs.firstUnverifiedAt = null;
+    }
+  }
+
+  private async refreshMainThenStart(entry: QueueEntry): Promise<void> {
+    const lease = this.leaseState();
+    let fresh: string | null;
+    try { fresh = await this.readQueuedMainTarget(entry); }
+    finally { this.starting = null; }
+    const currentLease = this.leaseState();
+    if (!currentLease.holds || currentLease.epoch !== lease.epoch) return;
+    if (fresh !== null && this.nextRunnableQueuedEntry() === entry &&
+      this.seams.foreignSuiteHolders().length === 0 &&
+      !this.failedFileDiagnosisPeer?.busy()) {
+      this.applyQueuedMainTarget(entry, fresh);
+      this.startQueuedEntry(entry);
+    } else {
+      this.pump();
+    }
+  }
+
+  private startQueuedEntry(next: QueueEntry): void {
     const [entry] = this.queue.splice(this.queue.indexOf(next), 1);
     this.lastStartWasMain = entry.kind === 'main';
     // SEC-113: a main verify started here while peers could have served it, because D2.3 kept it local.

@@ -58,6 +58,12 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
       return null; // @silent-fallback-ok: an unreadable PR refuses the request (pr-unreadable)
     }
   };
+  const branchHead = async (baseRefName: string): Promise<string | null> => {
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(baseRefName)) return null;
+    const out = await gh(['api', `repos/${opts.repo}/branches/${baseRefName}`, '--jq', '.commit.sha']);
+    const sha = out?.trim() ?? '';
+    return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+  };
   return {
     setSuitePriority(active: boolean): void {
       if (!opts.priorityKey) return;
@@ -76,12 +82,8 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
         return { ...v, files, labels };
       } catch { return null; }
     },
-    async baseHead(baseRefName: string): Promise<string | null> {
-      if (!/^[A-Za-z0-9._/-]{1,200}$/.test(baseRefName)) return null;
-      const out = await gh(['api', `repos/${opts.repo}/branches/${baseRefName}`, '--jq', '.commit.sha']);
-      const sha = out?.trim() ?? '';
-      return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
-    },
+    baseHead: branchHead,
+    readMainForDispatch: () => branchHead('main'),
     async commitInfo(sha) {
       if (!/^[0-9a-f]{40}$/.test(sha)) return null;
       const out = await gh(['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], tree: .commit.tree.sha, files: [(.files // [])[] | {filename, patch}]}']);
