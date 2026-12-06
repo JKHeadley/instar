@@ -391,4 +391,4 @@ will see 404 and set its status to \`pending\` — merges will NOT be
 blocked by the gate. This is safe to flip at any time.
 `;
 
-export const PR_GATE_SETUP_MD_SHA256 = '6ed0533f23a2fca994e16663391cd4186ecf9e1faff2868e8b07b1776ab93f1c';
+export const PR_GATE_SETUP_MD_SHA256 = 'c0831a30b9c2535a7aa4996da87cf9e5a80d229b312e946165b834b05ef71e82';
