@@ -56,6 +56,20 @@ describe('maturation ladder — production wiring', () => {
     expect(d.d7).not.toBeNull();
     expect(typeof (d.commitments as { record: unknown }).record).toBe('function');
     expect(typeof d.setConfig).toBe('function');
+    // gap-fix-ladder-truth: the silence counts are served, and the state file and silent topic are wired.
+    expect(res.body.counts).toMatchObject({ silentPastWindow: expect.any(Number), silentInPractice: expect.any(Number), notStartedSensitive: expect.any(Number) });
+    expect(String(d.stateFile)).toMatch(/maturation-ladder-state\.json$/);
+    expect(typeof d.silentTopic).toBe('function');
+  });
+
+  it('reads a switch the code treats as off when unset as dark, and the twelve gap fixes have rows', async () => {
+    const { server } = await boot(true);
+    const res = await request(server.getApp()).get('/maturation/ladder');
+    const byId = new Map((res.body.features as Array<{ id: string; rung: string }>).map(f => [f.id, f]));
+    expect(byId.get('agentLinks')).toMatchObject({ rung: 'dark' });
+    for (const id of ['commitments.checkInReminder', 'monitoring.codexWedgeRecovery', 'remediator', 'intelligence.spawnCap.interactivePriority']) {
+      expect(byId.get(id), id).toBeDefined();
+    }
   });
 
   it('lists the features the 2026-11-05 review found on no ladder, with a real state', async () => {

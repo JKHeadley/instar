@@ -13,6 +13,7 @@
  */
 
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
+import { DEV_GATED_FEATURES } from '../core/devGatedFeatures.js';
 import type { MaturationEvaluationContract } from '../core/InitiativeTracker.js';
 import { parseMaturationOutcome, type MaturationOutcomeContract } from './MaturationOutcome.js';
 
@@ -82,8 +83,13 @@ export interface LadderEntry {
    * `requires`: the path of a parent switch the code also checks before this one runs
    * (for example the growth analyst around its dark-flag inventory). Its `enabled`, read
    * with the same development-agent gate, must be on too, or the rung is dark.
+   * `unset`: what the code does when the switch has no explicit boolean
+   * (docs/specs/gap-fix-ladder-truth.md section 2.1). `off` and `on` read as written in
+   * both the live and the shipped read; `dev-gated` (and absent) goes through the
+   * development-agent gate, as before. Every plain switch outside
+   * DEV_GATED_FEATURES must declare it (enforced by a registry test).
    */
-  flag: { path: string; on?: string | boolean; dryRunPath?: string; dryRunDefault?: boolean; runsEverywhere?: boolean; requires?: string } | null;
+  flag: { path: string; on?: string | boolean; dryRunPath?: string; dryRunDefault?: boolean; runsEverywhere?: boolean; requires?: string; unset?: UnsetReading } | null;
   disposition: 'ladder' | 'composed' | 'retire' | 'finished';
   composedInto?: string;
   retire?: { reason: string; ref: string };
@@ -106,6 +112,10 @@ export interface LadderEntry {
   tracking: { state: 'measured' | 'needed'; plan: string };
   rungs: Partial<Record<TargetRung, LadderRung>>;
 }
+
+/** What an unset plain switch means in the code that reads it. */
+export type UnsetReading = 'off' | 'on' | 'dev-gated';
+export const UNSET_READINGS: readonly UnsetReading[] = ['off', 'on', 'dev-gated'];
 
 export interface LadderRegistry { schema: typeof LADDERS_SCHEMA; entries: LadderEntry[] }
 
@@ -282,6 +292,11 @@ export function parseLadderRegistry(text: string): LadderParseResult {
       if (f.dryRunDefault !== undefined && typeof f.dryRunDefault !== 'boolean') return { ok: false, reason: `${at}.flag.dryRunDefault` };
       if (f.runsEverywhere !== undefined && typeof f.runsEverywhere !== 'boolean') return { ok: false, reason: `${at}.flag.runsEverywhere` };
       if (f.requires !== undefined && (typeof f.requires !== 'string' || !/^[A-Za-z][A-Za-z0-9.]{0,200}$/.test(f.requires) || f.requires === f.path)) return { ok: false, reason: `${at}.flag.requires` };
+      if (f.unset !== undefined) {
+        if (!UNSET_READINGS.includes(f.unset as UnsetReading)) return { ok: false, reason: `${at}.flag.unset` };
+        // A stage value has no "unset", and a switch the code always runs has no switch.
+        if (f.on !== undefined || f.runsEverywhere === true) return { ok: false, reason: `${at}.flag.unset-needs-a-plain-switch` };
+      }
     }
     if (e.risk !== 'standard' && e.risk !== 'sensitive') return { ok: false, reason: `${at}.risk` };
     const t = e.tracking as Record<string, unknown> | undefined;
@@ -377,20 +392,45 @@ function dryRunOf(flag: NonNullable<LadderEntry['flag']>, root: unknown, obj: Re
   return typeof raw === 'boolean' ? raw : flag.dryRunDefault === true;
 }
 
-/** A parent switch's own `enabled` (object or bare boolean), through the same dev-agent gate. */
-function requiredOn(path: string, root: unknown, gateConfig: { developmentAgent?: boolean } | null): boolean {
+/** Paths the development-agent gate governs, without a trailing `.enabled`. */
+const DEV_GATED_PATHS: ReadonlySet<string> = new Set(DEV_GATED_FEATURES.map(f => f.configPath.replace(/\.enabled$/, '')));
+
+export function isDevGatedPath(path: string): boolean {
+  return DEV_GATED_PATHS.has(path.replace(/\.enabled$/, ''));
+}
+
+/** How the parent switches named by `requires` read when unset, by path. Set from the registry. */
+export type ParentUnsetLookup = (path: string) => UnsetReading | undefined;
+
+/** Read an explicit boolean through a declared unset reading. `gateConfig` null is the shipped read. */
+function readUnset(explicit: boolean | undefined, unset: UnsetReading | undefined, gateConfig: { developmentAgent?: boolean } | null): boolean {
+  if (typeof explicit === 'boolean') return explicit;
+  if (unset === 'off') return false;
+  if (unset === 'on') return true;
+  return gateConfig ? resolveDevAgentGate(undefined, gateConfig) : false;
+}
+
+/**
+ * A parent switch's own `enabled` (object or bare boolean). Read by its own ladder entry's
+ * `unset` when it has one; otherwise through the development-agent gate when the parent is
+ * in the dev-gated registry; otherwise only an explicit `true` is on.
+ */
+function requiredOn(path: string, root: unknown, gateConfig: { developmentAgent?: boolean } | null, parentUnset?: ParentUnsetLookup): boolean {
   const raw = readPath(root, path);
   const explicit = raw && typeof raw === 'object'
     ? ((raw as Record<string, unknown>).enabled as boolean | undefined)
     : typeof raw === 'boolean' ? raw : undefined;
   const value = typeof explicit === 'boolean' ? explicit : undefined;
-  return gateConfig ? resolveDevAgentGate(value, gateConfig) : value === true;
+  const declared = parentUnset?.(path);
+  if (declared) return readUnset(value, declared, gateConfig);
+  if (isDevGatedPath(path)) return gateConfig ? resolveDevAgentGate(value, gateConfig) : value === true;
+  return value === true;
 }
 
-function readFlag(entry: LadderEntry, root: unknown, gateConfig: { developmentAgent?: boolean } | null): FlagRead {
+function readFlag(entry: LadderEntry, root: unknown, gateConfig: { developmentAgent?: boolean } | null, parentUnset?: ParentUnsetLookup): FlagRead {
   const flag = entry.flag!;
   // The code will not run this one while the switch above it is off, whatever its own setting says.
-  if (flag.requires && !requiredOn(flag.requires, root, gateConfig)) return { fullyOn: false, dryRun: dryRunOf(flag, root, null) };
+  if (flag.requires && !requiredOn(flag.requires, root, gateConfig, parentUnset)) return { fullyOn: false, dryRun: dryRunOf(flag, root, null) };
   const raw = readPath(root, flag.path);
   if (flag.runsEverywhere) {
     return { fullyOn: true, dryRun: dryRunOf(flag, root, raw && typeof raw === 'object' ? raw as Record<string, unknown> : null) };
@@ -402,8 +442,11 @@ function readFlag(entry: LadderEntry, root: unknown, gateConfig: { developmentAg
     return { fullyOn: value === flag.on, dryRun: dryRunOf(flag, root, obj) };
   }
   const obj = raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
-  const explicit = obj ? obj.enabled as boolean | undefined : typeof raw === 'boolean' ? raw : undefined;
-  const on = gateConfig ? resolveDevAgentGate(explicit, gateConfig) : explicit === true;
+  const rawExplicit = obj ? obj.enabled : raw;
+  const explicit = typeof rawExplicit === 'boolean' ? rawExplicit : undefined;
+  const on = flag.unset === undefined || flag.unset === 'dev-gated'
+    ? (gateConfig ? resolveDevAgentGate(explicit, gateConfig) : explicit === true)
+    : readUnset(explicit, flag.unset, gateConfig);
   return { fullyOn: on, dryRun: dryRunOf(flag, root, obj) };
 }
 
@@ -416,6 +459,7 @@ export function deriveLadderRung(
   entry: LadderEntry,
   liveConfig: unknown,
   shippedDefaults: unknown,
+  parentUnset?: ParentUnsetLookup,
 ): { rung: ObservedRung; flagMissing: boolean } {
   if (entry.disposition === 'finished') return { rung: 'fleet', flagMissing: false };
   if (!entry.flag) return { rung: 'dark', flagMissing: true };
@@ -423,11 +467,12 @@ export function deriveLadderRung(
   if (entry.shippedOn) return { rung: 'fleet', flagMissing: false };
   const shippedRaw = readPath(shippedDefaults, entry.flag.path);
   const liveRaw = readPath(liveConfig, entry.flag.path);
-  const flagMissing = !entry.flag.runsEverywhere && shippedRaw === undefined && liveRaw === undefined
+  // A switch declared off or on when unset has no key anywhere as its normal state.
+  const flagMissing = !entry.flag.runsEverywhere && entry.flag.unset !== 'off' && entry.flag.unset !== 'on' && shippedRaw === undefined && liveRaw === undefined
     && !(liveConfig as { developmentAgent?: boolean } | null)?.developmentAgent;
-  const shipped = readFlag(entry, shippedDefaults, null);
+  const shipped = readFlag(entry, shippedDefaults, null, parentUnset);
   if (shipped.fullyOn && !shipped.dryRun) return { rung: 'fleet', flagMissing: false };
-  const live = readFlag(entry, liveConfig, (liveConfig ?? {}) as { developmentAgent?: boolean });
+  const live = readFlag(entry, liveConfig, (liveConfig ?? {}) as { developmentAgent?: boolean }, parentUnset);
   if (live.fullyOn && !live.dryRun) return { rung: 'dev-agent-live', flagMissing };
   if (live.fullyOn) return { rung: 'dry-run', flagMissing };
   return { rung: 'dark', flagMissing };
@@ -488,6 +533,8 @@ export interface MetricReading {
   newestAt: number | null;
   /** Days of the window the log actually covers, when rotation may have cut it. */
   coverageDays?: number;
+  /** Rows inside the window were dropped, so a zero here cannot prove silence. */
+  cut?: boolean;
   /** Why no number exists (a read failed, the file is too big, or the data was cut). */
   reason?: string;
 }

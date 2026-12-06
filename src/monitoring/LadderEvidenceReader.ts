@@ -33,6 +33,8 @@ export interface JsonlReading {
   samples: number;
   newestAt: number | null;
   coverageDays?: number;
+  /** Rows inside the window were dropped by rotation, so a zero cannot prove silence. */
+  cut?: boolean;
   reason?: string;
 }
 
@@ -157,15 +159,16 @@ function finish(t: Tally, dropped: boolean, now: number): JsonlReading {
   }
   const { ref, direction, freshWithinMs } = t.q;
   const newestAt = t.newest;
-  if (freshWithinMs !== undefined && (newestAt === null || now - newestAt > freshWithinMs)) {
-    return { value: 0, samples: 0, newestAt };
-  }
   const covered = t.oldest === null ? 0 : (now - t.oldest) / DAY_MS;
   // Cut only when rows were really dropped and the window reaches past what is kept.
   const cut = dropped && t.oldest !== null && t.oldest > t.q.sinceMs;
+  if (freshWithinMs !== undefined && (newestAt === null || now - newestAt > freshWithinMs)) {
+    // A stale ran reads as nothing; it still says when rows were dropped, so silence is never claimed from a cut log.
+    return { value: 0, samples: 0, newestAt, ...(cut ? { cut: true } : {}) };
+  }
   // A young log (nothing dropped) is complete, but still says how much history it holds.
   const short = t.oldest !== null && t.oldest > t.q.sinceMs;
-  const coverage = cut || short ? { coverageDays: Math.floor(covered * 10) / 10 } : {};
+  const coverage = cut || short ? { coverageDays: Math.floor(covered * 10) / 10, ...(cut ? { cut: true } : {}) } : {};
   const isCount = ref.value === 'count';
   // A cut read can only be trusted when missing rows cannot flip the answer: an at-least count.
   if (cut && !(isCount && direction === 'at-least')) {

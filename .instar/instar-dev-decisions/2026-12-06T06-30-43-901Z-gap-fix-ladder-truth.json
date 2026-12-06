@@ -1,0 +1,207 @@
+{
+  "ts": "2026-12-06T06:30:43.901Z",
+  "slug": "gap-fix-ladder-truth",
+  "headCommit": "5675aa1cd72e3ae1b84eb731ee996d1996055ccd",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 1364,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/config-read-scan.mjs",
+      "scripts/lint-unladdered-code-default.mjs",
+      "src/data/awareness/maturation-ladder-silent.md",
+      "src/data/feature-ladders.json",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/LadderEvidenceReader.ts",
+      "src/monitoring/MaturationLadder.ts",
+      "src/monitoring/MaturationLadderService.ts",
+      "src/monitoring/MaturationLadderState.ts",
+      "src/server/AgentServer.ts",
+      "src/server/maturationBoardRoutes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 1215,
+    "deletedLines": 149
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "src/testing/selfActionRegistry.ts#maturation-ladder-raise",
+      "howCaught": "the silent reason fires at most once per open commitment under maturation-silent:<id> and again only one freshness bound (at most 7 days) after its last raise, read back from the audit and saved state across restarts, inside the unchanged five-per-pass cap on the lease holder; the convergence ratchet re-checks the controller entry"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New commit-time check that can refuse commits, new persisted ladder state, and a change to how every ladder entry reads; a revert restores behaviour, but the lint holds blocking authority, so Tier 2 with a converged spec.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T06-26-42-502Z-gap-fix-ladder-truth-bf0225ee.json",
+      "hash": "5530210648753ccde024537ccf3ccfbd92126c2c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/gap-fix-ladder-truth.md",
+      "hash": "e9b9d1b242d23bd4c05cd566f7e3bbabc62c897d",
+      "stagedHash": "e9b9d1b242d23bd4c05cd566f7e3bbabc62c897d"
+    },
+    "spec": {
+      "path": "docs/specs/gap-fix-ladder-truth.md",
+      "hash": "cadddfbb3450c2618ec382a853808d1c02297249",
+      "stagedHash": "cadddfbb3450c2618ec382a853808d1c02297249",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/gap-fix-ladder-truth-convergence.md",
+        "stagedHash": "ec0fcbb8a32798d2598e72912d9344b4553650fc"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 572
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 569
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 340
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 508
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 210
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 659
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 895
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 560
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 497
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 124
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1614
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/config-read-scan.mjs",
+        "added": 359,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9e7786936ead74ee822abb3a5eb4812f0c6f649d"
+      },
+      {
+        "path": "scripts/lint-unladdered-code-default.mjs",
+        "added": 190,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "89a19a776fdac9fa6c1db4e4a32d57548ea9e63d"
+      },
+      {
+        "path": "src/data/awareness/maturation-ladder-silent.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2c8d9de996f2994040a24a7abf2f08dbcb15cd7e"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 103,
+        "deleted": 91,
+        "baseBlob": "36fd6f841cf0fc26cf30bbab8c931843c85a9461",
+        "stagedBlob": "f2c635303e5c617d0d897a7da9d475e5df57259d"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": "896827ba12882e8b73c68ea3efa4d4cacdc7bb15",
+        "stagedBlob": "7f517bbbef54801fd0de48fd8fee326df8a408a0"
+      },
+      {
+        "path": "src/monitoring/LadderEvidenceReader.ts",
+        "added": 7,
+        "deleted": 4,
+        "baseBlob": "e8c23193cf04915f173039f1571e9fba916d5223",
+        "stagedBlob": "1a90b77b0268d4c9700dcbeaefa46362c738141e"
+      },
+      {
+        "path": "src/monitoring/MaturationLadder.ts",
+        "added": 58,
+        "deleted": 11,
+        "baseBlob": "a44b79a69e05350278c4add1bfdd34a4a14a07b6",
+        "stagedBlob": "472bd6231445f99cd75a5ea39d8b1a38b913b662"
+      },
+      {
+        "path": "src/monitoring/MaturationLadderService.ts",
+        "added": 339,
+        "deleted": 41,
+        "baseBlob": "71ee2555e63f9303ec0c0b6b5ecdfab599c59b3a",
+        "stagedBlob": "1747f04e091dfe75db44bbc3aec879e91f008908"
+      },
+      {
+        "path": "src/monitoring/MaturationLadderState.ts",
+        "added": 126,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "432c2a4fadc69f79f63991f46e276781e8dc073a"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "c94be1c43b7d5a6a2f8c00a8436e4010d035f825",
+        "stagedBlob": "4d80fe03203e3e8f9a020eb599f521baf8796a76"
+      },
+      {
+        "path": "src/server/maturationBoardRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7b139373ce3ad6c52f8db8b2ecc0fc970f7d7d80",
+        "stagedBlob": "f6b1155e51018303ec412058edc3c86e1f2ca100"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "8f59f71b4a8bc510ffba4df20d33b1bab623c40b",
+        "stagedBlob": "9d116a63683db17f2e6651bd3d0e7f0cb58429a6"
+      }
+    ]
+  }
+}
