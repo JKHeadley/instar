@@ -73,3 +73,58 @@ export function makeOrchestratorDeps(opts: {
 export function newRecorder(): OrchestratorRecorder {
   return { sessions: new Map(), kills: [], spawns: [], disclosures: [], audits: [] };
 }
+
+const trackedStores = new WeakMap<TopicProfileStore, Set<Promise<unknown>>>();
+
+/**
+ * Record every operation the store runs under its per-topic lock, so a test
+ * can wait for them before deleting its temp folder.
+ *
+ * The orchestrator starts some durable writes without awaiting them (a failed
+ * kill or spawn bumps the breaker count in the background). Each such write
+ * drops a temp file into the store's folder. Deleting the folder while one
+ * lands fails with ENOTEMPTY. Store methods reach the lock through
+ * `this.withTopicLock`, so wrapping it on the instance sees every write.
+ * Calling this twice on one store returns the same set.
+ */
+export function trackStoreOperations(store: TopicProfileStore): Set<Promise<unknown>> {
+  const existing = trackedStores.get(store);
+  if (existing) return existing;
+  const pending = new Set<Promise<unknown>>();
+  const withTopicLock = store.withTopicLock.bind(store);
+  store.withTopicLock = function <T>(
+    topicKey: number | string,
+    fn: () => Promise<T> | T,
+    timeoutMs?: number,
+  ): Promise<T> {
+    const operation = withTopicLock(topicKey, fn, timeoutMs);
+    pending.add(operation);
+    const settled = () => pending.delete(operation);
+    void operation.then(settled, settled);
+    return operation;
+  };
+  trackedStores.set(store, pending);
+  return pending;
+}
+
+/**
+ * Teardown for a test that built an orchestrator over a temp folder: dispose
+ * the orchestrators, then wait until the store has no write in flight. A
+ * settled write can start a follow-up (a breaker trip), so loop, and dispose
+ * again after each round. Call this BEFORE deleting the folder.
+ */
+export async function drainAndDispose(
+  orchestrators: ReadonlyArray<{ dispose(): void } | null | undefined> | { dispose(): void } | null | undefined,
+  pending: Set<Promise<unknown>>,
+): Promise<void> {
+  const list = Array.isArray(orchestrators) ? orchestrators : [orchestrators];
+  const disposeAll = () => {
+    for (const o of list) o?.dispose();
+  };
+  disposeAll();
+  while (pending.size > 0) {
+    await Promise.allSettled([...pending]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    disposeAll();
+  }
+}
