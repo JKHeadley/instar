@@ -18,13 +18,20 @@
  * skill on PATH.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { SessionManager } from '../../src/core/SessionManager.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import type { SessionManagerConfig } from '../../src/core/types.js';
+import { configureClaudeChildAuth } from '../../src/core/claudeChildAuth.js';
+import { FileClassifier } from '../../src/core/FileClassifier.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
+import { readProjectRoundDiagnostic } from '../../src/core/ProjectRoundDiagnostics.js';
 import { ProjectRoundLock } from '../../src/core/ProjectRoundLock.js';
-import { runRound, type MergedVerificationResult } from '../../src/core/ProjectRoundExecution.js';
+import { createProjectRoundExecutor, runRound, type MergedVerificationResult } from '../../src/core/ProjectRoundExecution.js';
 import { ProjectRoundWorktrees } from '../../src/core/ProjectRoundWorktrees.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
@@ -103,8 +110,342 @@ describe('ProjectRoundExecution.runRound', () => {
     tracker = new InitiativeTracker(stateDir);
   });
   afterEach(() => {
+    vi.unstubAllEnvs();
+    configureClaudeChildAuth(null);
     try { SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/ProjectRoundExecution.test.ts:state' }); } catch { /* ignore */ }
     try { SafeFsExecutor.safeRmSync(targetRepo, { recursive: true, force: true, operation: 'tests/unit/ProjectRoundExecution.test.ts:repo' }); } catch { /* ignore */ }
+  });
+
+  it('classifies the child diagnostic root as excluded from sync', () => {
+    const classifier = new FileClassifier({ projectDir: targetRepo });
+    const diagnostic = path.join(targetRepo, '.instar', 'logs', 'project-round-diagnostics', 'latest.json');
+    expect(classifier.classify(diagnostic).strategy).toBe('exclude');
+  });
+
+  it.each([false, true])('launches the selected Codex model and records the child exit and stderr (leased=%s)', async (leased) => {
+    await newProject(tracker, 'p-profile', ['i1'], targetRepo);
+    const binaryPath = path.join(targetRepo, 'codex-fixture');
+    fs.writeFileSync(binaryPath, [
+      '#!/bin/sh',
+      'if [ "$1" = "--version" ]; then echo "codex-cli 0.170.0"; exit 0; fi',
+      'case "$*" in *INSTAR_STOP_CONDITION*) ;; *) exit 0 ;; esac',
+      'printf "%s\\n" "$@" > argv.log',
+      'printf "%s" "$CODEX_HOME" > login.log',
+      'printf "%s" "${OPENAI_API_KEY}${OPENAI_BASE_URL}${OPENAI_ORG_ID}${OPENAI_PROJECT_ID}${INSTAR_DISABLE_RULE1_OPENAI}" > auth.log',
+      'echo "subscription unavailable" >&2',
+      'exit 23',
+    ].join('\n'), { mode: 0o755 });
+
+    const manager = new SessionManager({
+      tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
+      maxSessions: 1, protectedSessions: [], completionPatterns: [],
+    } as SessionManagerConfig, new StateManager(stateDir));
+    const configHome = path.join(stateDir, 'codex-login');
+    vi.stubEnv('OPENAI_API_KEY', 'fixture-key');
+    vi.stubEnv('OPENAI_BASE_URL', 'fixture-url');
+    vi.stubEnv('OPENAI_ORG_ID', 'fixture-org');
+    vi.stubEnv('OPENAI_PROJECT_ID', 'fixture-project');
+    vi.stubEnv('INSTAR_DISABLE_RULE1_OPENAI', 'fixture-override');
+    const account = { accountId: 'fixture-account', configHome };
+    const resolveAccount = vi.fn(() => leased ? { ...account, validUntil: Date.now() + 60_000 } : account);
+    manager.setCodexSpawnAccountResolver(resolveAccount);
+
+    const result = await runRound({
+      tracker,
+      projectId: 'p-profile',
+      roundIndex: 0,
+      targetRepoPath: targetRepo,
+      initialWorkdir: targetRepo,
+      launchProfile: { framework: 'codex-cli', model: 'gpt-6.2-sol', binaryPath },
+      pollIntervalMs: 25,
+      maxResumeAttempts: 1,
+      verifyMergedItems: async (ids) => notLanded(ids),
+    }, { stateDir, prepareLaunch: (profile, cwd) => manager.prepareProjectRoundLaunch(profile, cwd) });
+
+    expect(result.outcome).toBe('failed');
+    const args = fs.readFileSync(path.join(targetRepo, 'argv.log'), 'utf8').trim().split('\n');
+    expect(fs.readFileSync(path.join(targetRepo, 'login.log'), 'utf8')).toBe(configHome);
+    expect(args[0]).toBe('exec');
+    expect(args.includes('cli_auth_credentials_store="file"')).toBe(leased);
+    expect(resolveAccount).toHaveBeenCalledWith({ routine: true, model: 'gpt-6.2-sol' });
+    expect(resolveAccount).toHaveBeenCalledTimes(leased ? 2 : 1);
+    expect(fs.readFileSync(path.join(targetRepo, 'auth.log'), 'utf8'))
+      .toBe(leased ? '' : 'fixture-urlfixture-orgfixture-projectfixture-override');
+    expect(args[args.indexOf('-m') + 1]).toBe('gpt-6.2-sol');
+    const exit = tracker.get('p-profile')?.rounds?.[0]?.lastChildExit;
+    expect(exit).toMatchObject({
+      framework: 'codex-cli', model: 'gpt-6.2-sol', code: 23, signal: null,
+    });
+    expect(exit).not.toHaveProperty('stderr');
+    expect(readProjectRoundDiagnostic(stateDir, 'p-profile', 0, exit?.diagnosticRef)?.stderr)
+      .toBe('subscription unavailable');
+  });
+
+  it.each([
+    { changed: false, label: 'starts with the selected Codex lease' },
+    { changed: true, label: 'refuses to start after the selected Codex lease changes' },
+  ])('$label', async ({ changed }) => {
+    await newProject(tracker, 'p-stale-lease', ['i1'], targetRepo);
+    const binaryPath = path.join(targetRepo, 'codex-fixture');
+    const launchMarker = path.join(stateDir, 'codex-round-launched');
+    const shellMarker = "'" + launchMarker.replaceAll("'", "'\"'\"'") + "'";
+    fs.writeFileSync(binaryPath, [
+      '#!/bin/sh',
+      'if [ "$1" = "--version" ]; then echo "codex-cli 0.170.0"; exit 0; fi',
+      'if [ "$1" != "exec" ]; then exit 64; fi',
+      `printf 'actual launch' > ${shellMarker}`,
+      'exit 23',
+    ].join('\n'), { mode: 0o755 });
+    const manager = new SessionManager({
+      tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
+      maxSessions: 1, protectedSessions: [], completionPatterns: [],
+    } as SessionManagerConfig, new StateManager(stateDir));
+    let selected = 'first';
+    manager.setCodexSpawnAccountResolver(() => ({
+      accountId: selected, configHome: path.join(stateDir, selected), validUntil: Date.now() + 60_000,
+    }));
+    const result = await runRound({
+      tracker, projectId: 'p-stale-lease', roundIndex: 0, targetRepoPath: targetRepo,
+      initialWorkdir: targetRepo,
+      launchProfile: { framework: 'codex-cli', model: 'gpt-6.2-sol', binaryPath },
+      verifyMergedItems: async (ids) => notLanded(ids),
+    }, {
+      stateDir,
+      prepareLaunch: async (profile, cwd) => {
+        const launch = await manager.prepareProjectRoundLaunch(profile, cwd);
+        if (changed) selected = 'second';
+        return launch;
+      },
+    });
+    expect(result.outcome).toBe('failed');
+    if (changed) {
+      expect(result.reason).toContain('account placement changed before launch');
+      expect(fs.existsSync(launchMarker)).toBe(false);
+    } else {
+      expect(fs.readFileSync(launchMarker, 'utf8')).toBe('actual launch');
+      expect(tracker.get('p-stale-lease')?.rounds?.[0]?.lastChildExit?.code).toBe(23);
+    }
+  });
+
+  it('keeps local Codex rounds outside subscription placement', async () => {
+    const manager = new SessionManager({
+      tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
+      maxSessions: 1, protectedSessions: [], completionPatterns: [],
+    } as SessionManagerConfig, new StateManager(stateDir));
+    const resolveAccount = vi.fn(() => ({ refused: 'subscription unavailable' }));
+    manager.setCodexSpawnAccountResolver(resolveAccount);
+    const launch = await manager.prepareProjectRoundLaunch({
+      framework: 'codex-cli', binaryPath: '/usr/bin/false', codexLocalProvider: 'ollama', model: 'fixture',
+    }, targetRepo);
+    expect(launch.args).toEqual(expect.arrayContaining(['--oss', '--local-provider', 'ollama']));
+    expect(launch.args).not.toContain('cli_auth_credentials_store="file"');
+    expect(resolveAccount).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { pinned: true, configured: true },
+    { pinned: true, configured: false },
+    { pinned: false, configured: true },
+    { pinned: false, configured: false },
+  ])('uses the Claude pool login only when selected ($pinned, $configured)', async ({ pinned, configured }) => {
+    const manager = new SessionManager({
+      tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
+      maxSessions: 1, protectedSessions: [], completionPatterns: [],
+    } as SessionManagerConfig, new StateManager(stateDir));
+    const configHome = path.join(stateDir, 'claude-login');
+    if (pinned) manager.setSpawnAccountResolver(() => ({ accountId: 'fixture-account', configHome }));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(stateDir, 'ambient-login'));
+    vi.stubEnv('ANTHROPIC_API_KEY', 'fixture-api-key');
+    vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'fixture-ambient-token');
+    vi.stubEnv('ANTHROPIC_BASE_URL', 'https://ambient.example');
+    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'fixture-auth-token');
+    vi.stubEnv('CLAUDE_API_KEY', 'fixture-claude-api-key');
+    vi.stubEnv('ANTHROPIC_CUSTOM_HEADERS', 'fixture-custom-headers');
+    vi.stubEnv('CLAUDE_CODE_USE_BEDROCK', '1');
+    if (configured) configureClaudeChildAuth(() => 'sk-ant-oat-fixture', () => 'https://configured.example');
+
+    const { env } = await manager.prepareProjectRoundLaunch({
+      framework: 'claude-code', binaryPath: '/usr/bin/false', model: 'sonnet',
+    }, targetRepo);
+    if (pinned) {
+      expect(env.CLAUDE_CONFIG_DIR).toBe(configHome);
+      expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+      expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+      expect(env.CLAUDE_API_KEY).toBeUndefined();
+      expect(env.ANTHROPIC_CUSTOM_HEADERS).toBeUndefined();
+      expect(env.CLAUDE_CODE_USE_BEDROCK).toBeUndefined();
+    } else {
+      expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(configured ? 'sk-ant-oat-fixture' : 'fixture-ambient-token');
+      expect(env.ANTHROPIC_API_KEY).toBe(configured ? undefined : 'fixture-api-key');
+      expect(env.ANTHROPIC_AUTH_TOKEN).toBe('fixture-auth-token');
+      expect(env.CLAUDE_API_KEY).toBe('fixture-claude-api-key');
+      expect(env.ANTHROPIC_CUSTOM_HEADERS).toBe('fixture-custom-headers');
+      expect(env.CLAUDE_CODE_USE_BEDROCK).toBe('1');
+      expect(env.ANTHROPIC_BASE_URL).toBe(configured ? 'https://configured.example' : 'https://ambient.example');
+    }
+  });
+
+  it('treats a missing local diagnostic as normal and reports a malformed one safely', () => {
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    try {
+      expect(readProjectRoundDiagnostic(stateDir, 'p-diagnostic', 0, 'fixture-ref')).toBeUndefined();
+      expect(report).not.toHaveBeenCalled();
+      const read = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce('fixture-private-text');
+      const stat = vi.spyOn(fs, 'statSync').mockReturnValueOnce({ size: 20 } as fs.Stats);
+      try {
+        expect(readProjectRoundDiagnostic(stateDir, 'p-diagnostic', 0, 'fixture-ref')).toBeUndefined();
+      } finally {
+        read.mockRestore();
+        stat.mockRestore();
+      }
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'project-round-diagnostics' }));
+      expect(JSON.stringify(report.mock.calls)).not.toContain('fixture-private-text');
+    } finally {
+      report.mockRestore();
+    }
+  });
+
+  it('withholds truncated stderr and records a signal exit', async () => {
+    await newProject(tracker, 'p-signal', ['i1'], targetRepo);
+    await runRound({
+      tracker, projectId: 'p-signal', roundIndex: 0, targetRepoPath: targetRepo,
+      spawnCommand: 'bash',
+      spawnArgs: ['-c', 'printf "partial record\\n%20000s" x >&2; kill -TERM "$$"'],
+      pollIntervalMs: 25,
+      maxResumeAttempts: 1,
+      verifyMergedItems: async (ids) => notLanded(ids),
+    }, { stateDir });
+
+    const exit = tracker.get('p-signal')?.rounds?.[0]?.lastChildExit;
+    expect(exit).toMatchObject({ code: null, signal: 'SIGTERM', stderrTruncated: true });
+    expect(readProjectRoundDiagnostic(stateDir, 'p-signal', 0, exit?.diagnosticRef)?.stderr)
+      .toBe('[stderr withheld because the capture was incomplete]');
+  });
+
+  it('records the Claude billing-policy refusal without starting a child', async () => {
+    await newProject(tracker, 'p-billing', ['i1'], targetRepo);
+    const manager = new SessionManager({
+      tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
+      maxSessions: 1, protectedSessions: [], completionPatterns: [], subscriptionPathMode: 'force',
+    } as SessionManagerConfig, new StateManager(stateDir));
+    const result = await runRound({
+      tracker, projectId: 'p-billing', roundIndex: 0, targetRepoPath: targetRepo,
+      launchProfile: { framework: 'claude-code', model: 'sonnet' },
+      verifyMergedItems: async (ids) => notLanded(ids),
+    }, { stateDir, prepareLaunch: (profile, cwd) => manager.prepareProjectRoundLaunch(profile, cwd) });
+
+    expect(result.resumeAttempts).toBe(0);
+    const exit = tracker.get('p-billing')?.rounds?.[0]?.lastChildExit;
+    expect(exit).toMatchObject({ framework: 'claude-code', code: null, startFailed: true });
+    expect(readProjectRoundDiagnostic(stateDir, 'p-billing', 0, exit?.diagnosticRef)?.spawnError)
+      .toContain('requires the interactive subscription lane');
+  });
+
+  it('gives the child only unfinished items in a mixed round', async () => {
+    await newProject(tracker, 'p-mixed', ['finished', 'unfinished'], targetRepo);
+    const result = await runRound({
+      tracker, projectId: 'p-mixed', roundIndex: 0, targetRepoPath: targetRepo,
+      initialWorkdir: targetRepo,
+      spawnCommand: 'bash',
+      spawnArgs: ['-c', 'printf "%s" "$INSTAR_ROUND_ITEM_IDS" > item-ids.json'],
+      pollIntervalMs: 25,
+      verifyMergedItems: async () => someVerified(['finished'], ['unfinished']),
+    }, { stateDir });
+
+    expect(result.outcome).toBe('partially-complete');
+    expect(JSON.parse(fs.readFileSync(path.join(targetRepo, 'item-ids.json'), 'utf8'))).toEqual(['unfinished']);
+  });
+
+  it('checks again when work completes during asynchronous launch preparation', async () => {
+    await newProject(tracker, 'p-launch-race', ['i1'], targetRepo);
+    let completed = false;
+    const result = await runRound({
+      tracker, projectId: 'p-launch-race', roundIndex: 0, targetRepoPath: targetRepo,
+      initialWorkdir: targetRepo, pollIntervalMs: 25,
+      verifyMergedItems: async (ids) => completed ? allVerified(ids) : notLanded(ids),
+    }, {
+      stateDir,
+      prepareLaunch: async () => {
+        const item = tracker.get('i1')!;
+        await tracker.update(item.id, { title: 'Completion was recorded', ifMatch: item.version });
+        completed = true;
+        return { command: 'bash', args: ['-c', 'touch launched'], env: process.env };
+      },
+    });
+
+    expect(result.outcome).toBe('complete');
+    expect(fs.existsSync(path.join(targetRepo, 'launched'))).toBe(false);
+    expect(tracker.get('p-launch-race')?.rounds?.[0]?.lastChildExit).toBeUndefined();
+  });
+
+  it('a rebind during launch preparation re-resolves the engine from the new linked topic', async () => {
+    // Second-pass review of #3791: the retry must not start in the old conversation's engine profile.
+    await newProject(tracker, 'p-rebind', ['i1'], targetRepo);
+    const p = tracker.get('p-rebind')!;
+    await tracker.update(p.id, { telegramTopicId: 'old-topic', ifMatch: p.version });
+    const resolvedFor: Array<string | undefined> = [];
+    const launchedWith: Array<string | undefined> = [];
+    let rebound = false;
+    await runRound({
+      tracker, projectId: 'p-rebind', roundIndex: 0, targetRepoPath: targetRepo,
+      initialWorkdir: targetRepo, pollIntervalMs: 25, maxResumeAttempts: 1,
+      verifyMergedItems: async (ids) => notLanded(ids),
+      resolveLaunchProfile: (topicId) => { resolvedFor.push(topicId); return { framework: 'claude-code', model: `model-for-${topicId}` }; },
+    }, {
+      stateDir,
+      prepareLaunch: async (profile) => {
+        launchedWith.push(profile.model);
+        if (!rebound) {
+          rebound = true;
+          const cur = tracker.get('p-rebind')!;
+          await tracker.update(cur.id, { telegramTopicId: 'new-topic', ifMatch: cur.version });
+        }
+        return {
+          command: 'bash',
+          args: ['-c', 'printf "%s\n" "$1" >> launches.log', 'fixture', profile.model ?? 'unset'],
+          env: process.env,
+          model: profile.model,
+        };
+      },
+    });
+
+    expect(resolvedFor.slice(0, 2)).toEqual(['old-topic', 'new-topic']);
+    expect(launchedWith.slice(0, 2)).toEqual(['model-for-old-topic', 'model-for-new-topic']);
+    expect(fs.readFileSync(path.join(targetRepo, 'launches.log'), 'utf8').trim()).toBe('model-for-new-topic');
+    expect(tracker.get('p-rebind')?.rounds?.[0]?.lastChildExit?.model).toBe('model-for-new-topic');
+  });
+
+  it('refuses a stale owner admission before preparing a child', async () => {
+    await newProject(tracker, 'p-owner-change', ['i1'], targetRepo);
+    const project = tracker.get('p-owner-change')!;
+    await tracker.update(project.id, { ownerMachineId: 'new-owner', ifMatch: project.version });
+    const prepareLaunch = vi.fn();
+    const executor = createProjectRoundExecutor(tracker, { stateDir, prepareLaunch }, () => ({
+      framework: 'claude-code',
+    }));
+    await expect(executor({
+      projectId: project.id, roundIndex: 0, admission: { ownerMachineId: 'old-owner', targetRepoPath: targetRepo },
+    })).rejects.toThrow('Project ownership or target repository changed');
+    expect(prepareLaunch).not.toHaveBeenCalled();
+  });
+
+  it('does not start the prepared child after the target repository changes', async () => {
+    await newProject(tracker, 'p-target-change', ['i1'], targetRepo);
+    const prepareLaunch = vi.fn(async () => {
+      const project = tracker.get('p-target-change')!;
+      await tracker.update(project.id, { targetRepoPath: path.join(targetRepo, 'other'), ifMatch: project.version });
+      return { command: 'bash', args: ['-c', 'touch launched-against-stale-target'], env: process.env };
+    });
+    const result = await runRound({
+      tracker, projectId: 'p-target-change', roundIndex: 0, targetRepoPath: targetRepo,
+      admission: {}, initialWorkdir: targetRepo, verifyMergedItems: async (ids) => notLanded(ids),
+    }, { stateDir, prepareLaunch });
+
+    expect(result.outcome).toBe('unverifiable');
+    expect(prepareLaunch).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(path.join(targetRepo, 'launched-against-stale-target'))).toBe(false);
   });
 
   it('lock-already-held returns failed without spawning anything', async () => {
@@ -335,7 +676,7 @@ describe('ProjectRoundExecution.runRound', () => {
         spawnArgs: ['-c', 'exit 0'],
         pollIntervalMs: 50,
         sigtermGraceMs: 100,
-        verifyMergedItems: async (ids) => allVerified(ids), // instant complete
+        verifyMergedItems: async (ids) => notLanded(ids),
       },
       { stateDir }
     );
@@ -355,7 +696,7 @@ describe('ProjectRoundExecution.runRound', () => {
         spawnArgs: ['-c', 'exit 0'],
         pollIntervalMs: 50,
         sigtermGraceMs: 100,
-        verifyMergedItems: async (ids) => allVerified(ids),
+        verifyMergedItems: async (ids) => notLanded(ids),
       },
       { stateDir }
     );
@@ -417,6 +758,9 @@ describe('ProjectRoundExecution.runRound — child that cannot start', () => {
       { stateDir }
     );
     expect(r.outcome).toBe('failed');
+    expect(tracker.get('p-nospawn')?.rounds?.[0]?.lastChildExit).toMatchObject({
+      code: null, signal: null, startFailed: true,
+    });
   });
 
   it('DISCRIMINATING: the reason NAMES the start failure rather than reporting exhausted attempts', async () => {
