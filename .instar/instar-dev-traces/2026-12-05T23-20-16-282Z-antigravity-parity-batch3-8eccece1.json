@@ -1,0 +1,52 @@
+{
+  "version": 3,
+  "slug": "antigravity-parity-batch3",
+  "sessionId": "16fbc81e-d8ba-4fbd-9d68-c647e93766d6",
+  "timestamp": "2026-12-05T23:20:16.282Z",
+  "artifactPath": "upgrades/side-effects/antigravity-parity-batch3.md",
+  "artifactSha256": "088fd4786cd0fc295a614d5da3bb8b3205a8a353ac3872ee72a24eaa5bbc9d3b",
+  "specPath": "docs/specs/antigravity-parity-batch3.md",
+  "coveredFiles": [
+    "docs/eli16/antigravity-parity-batch3.eli16.md",
+    "docs/specs/antigravity-parity-batch3.md",
+    "docs/specs/carriers/antigravity-parity-batch3.json",
+    "docs/specs/reports/antigravity-parity-batch3-convergence.md",
+    "scripts/framework-name-ratchet-baseline.json",
+    "src/commands/reflect.ts",
+    "src/commands/route.ts",
+    "src/core/internalCommandProvider.ts",
+    "tests/unit/internalCommandProvider.test.ts",
+    "upgrades/next/antigravity-parity-batch3.md",
+    "upgrades/side-effects/antigravity-parity-batch3.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Changes which AI engine two operator commands use for their internal checks, including the rule that never builds a Claude the agent forbids; the precommit risk floor rated it Tier 2, driven by a converged, approved spec.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "spec-converge",
+        "outcome": "converged",
+        "verified": false,
+        "iterations": 6
+      }
+    ],
+    "convergence": {
+      "reportPath": "docs/specs/reports/antigravity-parity-batch3-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: these are operator-invoked commands choosing a provider for one call; nothing repeats or schedules itself."
+  }
+}

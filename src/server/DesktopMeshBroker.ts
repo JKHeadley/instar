@@ -6,6 +6,62 @@ import type { RopeResultRecorder } from './poolPeerFetch.js';
 import { desktopPeerRopes, signedDesktopPeerFetch, type DesktopRope } from './desktopPeerRopeFetch.js';
 import { peerKeyOrEmpty } from './machineAuth.js';
 
+// E2E-PAIRING: EXEMPT — error text only: a final 403 anti-replay answer gets a fixed sentence instead of the generic refused text; no new route, status code, signing or admission change; covered through DesktopMeshBroker.begin by tests/unit/desktop-mesh-broker.test.ts
+/** The fixed text a front shows when the target's anti-replay check refused a request. */
+export const DESKTOP_REPLAY_REFUSED = 'Remote desktop request was refused by the target\'s replay check: it did not accept the request\'s number, time or one-time value (for example because requests arrived out of order). Try again.';
+
+/** Longest the replay sniff may wait for a 403 body before keeping the generic text. */
+const REPLAY_SNIFF_MS = 1_000;
+/** Most bytes the replay sniff keeps; a longer body is not the receiver's short answer. */
+const REPLAY_SNIFF_BYTES = 1_024;
+/** Most reads the sniff makes, so a stream of empty chunks cannot spin it. */
+const REPLAY_SNIFF_READS = 64;
+/** The receiver's own anti-replay answer starts with exactly this (src/server/machineAuth.ts). */
+const REPLAY_ERROR_PREFIX = 'Anti-replay check failed: ';
+
+/**
+ * True only when a 403 body is, in full, the receiver's own anti-replay answer
+ * (`{"error":"Anti-replay check failed: ..."}`). Keeps at most REPLAY_SNIFF_BYTES and
+ * needs the whole body inside that, waits at most REPLAY_SNIFF_MS, never waits on
+ * cancel, and never returns the body: the caller shows only a fixed sentence.
+ */
+async function isReplayRefusal(response: Response): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    reader = response.body?.getReader();
+    if (!reader) return false;
+    const active = reader;
+    const read = (async (): Promise<string | null> => {
+      const kept: Buffer[] = [];
+      let size = 0;
+      for (let reads = 0; reads < REPLAY_SNIFF_READS; reads++) {
+        const { value, done } = await active.read();
+        if (done) return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(kept, size)); // invalid UTF-8 throws: generic text
+        if (!value || value.byteLength === 0) continue;
+        if (size + value.byteLength > REPLAY_SNIFF_BYTES) return null; // too long to be the receiver's answer
+        kept.push(Buffer.from(value)); // a copy: a small view must not pin a large allocation
+        size += value.byteLength;
+      }
+      return null;
+    })();
+    read.catch(() => { /* @silent-fallback-ok — a read error after the sniff gave up changes nothing */ });
+    const text = await Promise.race([read, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), REPLAY_SNIFF_MS); })]);
+    if (text === null) return false;
+    const parsed = JSON.parse(text) as unknown;
+    const error = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as { error?: unknown }).error : undefined;
+    return typeof error === 'string' && error.startsWith(REPLAY_ERROR_PREFIX) && error.slice(REPLAY_ERROR_PREFIX.length).trim().length > 0;
+  } catch {
+    // @silent-fallback-ok — a locked, unreadable, cut or non-JSON body keeps the generic refused text.
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+    // Not awaited: a pending cancel must never hold the broker.
+    try { reader?.cancel().catch(() => { /* @silent-fallback-ok — the body was only sniffed for a fixed word */ }); }
+    catch { /* @silent-fallback-ok — cancel on a released reader changes nothing */ }
+  }
+}
+
 interface DesktopPeer {
   machineId: string; url: string; kind: PeerEndpointKind;
   ropes?: DesktopRope[]; ropeRefusals?: Array<{ url: string; kind: PeerEndpointKind }>;
@@ -273,8 +329,13 @@ export class DesktopMeshBroker {
       }
       throw error;
     }
-    if (!response.ok) throw new Error(response.status === 503 ? 'Remote desktop is unavailable on this machine.'
-      : 'Remote desktop request was refused by the target.');
+    if (!response.ok) {
+      if (response.status === 503) throw new Error('Remote desktop is unavailable on this machine.');
+      // A replay refusal is not a permission answer: say so, so nobody hunts for an
+      // authorization problem (2026-11-29: an hour lost to the generic text).
+      if (response.status === 403 && await isReplayRefusal(response)) throw new Error(DESKTOP_REPLAY_REFUSED);
+      throw new Error('Remote desktop request was refused by the target.');
+    }
     const length = Number(response.headers.get('content-length'));
     if (Number.isFinite(length) && length > 8_192) throw new Error('desktop target response too large');
     const reader = response.body?.getReader();

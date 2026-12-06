@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-05T04:07:42.096Z",
+  "slug": "operator-only-antigravity-cli-path",
+  "headCommit": "9c2951f0d8f1c1d9d87f43289aea9e9c90fdffcc",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/routes.ts"
+    ],
+    "addedLines": 6,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action: one name joins a settings fence list and two tests are added; nothing restarts, retries, spawns or notifies on its own."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Adds one alternate spelling of the Antigravity program setting to the list of session settings the settings API refuses, so it is file-only like its main spelling, plus a class test that every program, folder or address setting the config loader reads under sessions is fenced or exempt with a reason.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T04-03-26-678Z-operator-only-antigravity-cli-path-ce409cea.json",
+      "hash": "99c0709816ad03f3d96d119151c4e2ade55841b6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/operator-only-antigravity-cli-path.md",
+      "hash": "0c82515f96ee2078ee934c737af9b3e89f073981",
+      "stagedHash": "0c82515f96ee2078ee934c737af9b3e89f073981"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 409
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1660
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 255
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 680
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 154
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 440
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 375
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 217
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 188
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1324
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/routes.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "f4f34281f1ff59fceef9f898308486528d621d62",
+        "stagedBlob": "beb42a0f7ffb1c6302c94f11ea998136eb9277fc"
+      }
+    ]
+  }
+}

@@ -73,6 +73,12 @@ export interface SentinelState {
     lastDigestedAt: string;
     lastActivityAt?: string;
     digestCount: number;
+    /** Fingerprint of the pane capture last digested (hashPaneOutput). */
+    lastOutputHash?: string;
+    /** Timestamp of the newest linked message already digested (the message cursor). */
+    lastMessageAt?: string;
+    /** Consecutive scans whose digest attempt failed (bounded retry before the pending queue). */
+    failedScans?: number;
   }>;
 }
 
@@ -398,6 +404,11 @@ export class EpisodicMemory {
   }
 
   // ─── Helpers ────────────────────────────────────────────────────
+
+  /** The digest already stored for exactly this window, if any. */
+  findDigestForWindow(sessionId: string, startedAt: string, endedAt: string): ActivityDigest | null {
+    return this.findDigestByKey(sessionId, this.digestKey(sessionId, startedAt, endedAt));
+  }
 
   private digestKey(sessionId: string, startedAt: string, endedAt: string): string {
     return crypto.createHash('sha256')

@@ -1,0 +1,18 @@
+{
+  "generatedAt": "2026-12-03T22:55:14.199Z",
+  "slug": "internal-call-pool-login",
+  "carriers": {
+    "CMT-2109": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Widening spec to the Chief by Wed 9 Dec 2026 18:00 PT"
+    },
+    "CMT-2111": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "PR B open by Mon 7 Dec 2026 12:00 PT"
+    }
+  }
+}

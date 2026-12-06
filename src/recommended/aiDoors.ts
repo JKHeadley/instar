@@ -30,10 +30,16 @@ export interface AiDoorSurface {
   disable(door: InstallDoor): boolean;
 }
 
-/** The agent's main door: its first switched-on framework, or Claude when none is listed (the default shape). */
-export function mainDoor(enabled: readonly string[]): InstallDoor {
+/**
+ * The agent's main door: its first switched-on framework when that is a door, Claude when none is
+ * listed (the default shape), or null when the main framework is not a door (an Antigravity-,
+ * Gemini-, Grok- or Pi-primary agent). Then every door is a second-door candidate and none is
+ * protected as the main one.
+ */
+export function mainDoor(enabled: readonly string[]): InstallDoor | null {
   const first = enabled[0];
-  return first === 'codex-cli' ? 'codex-cli' : 'claude-code';
+  if (first === undefined) return AI_DOORS[0]!;
+  return (AI_DOORS as readonly string[]).includes(first) ? (first as InstallDoor) : null;
 }
 
 /** The doors that could be this agent's second one: every known door except the main one. */

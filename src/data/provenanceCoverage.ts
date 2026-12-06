@@ -272,6 +272,12 @@ export const DP_MOMENTUM_WAIT_JUDGMENT = 'momentum-wait-judgment';
 export const DP_MOMENTUM_DONE_JUDGMENT = 'momentum-done-judgment';
 export const DP_MOMENTUM_PRIORITY_SUGGESTION = 'momentum-priority-suggestion';
 
+/** Project Momentum S11: does each project's work serve its owner's verified purpose? (the verdict predicates and item classes, signal only). */
+export const DP_MOMENTUM_PURPOSE_REVIEW = 'momentum-purpose-review';
+export const DP_MOMENTUM_PURPOSE_RECORDS = 'momentum-purpose-records';
+export const DP_MOMENTUM_PURPOSE_WINDOW = 'momentum-purpose-window';
+export const DP_MOMENTUM_PURPOSE_SELF_REVIEW = 'momentum-purpose-self-review';
+
 /** Project spec + referenced committed files → drift signal. */
 export const DP_PROJECT_DRIFT_CHECK = 'project-drift-check';
 
@@ -609,6 +615,46 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
     gradingPosture: 'measurement-only',
     gradingReason: 'Suggestions are graded by the owner\'s own verdict on each one (priority-suggestion-verdict records, spec §2); a suggestion never sets a priority.',
     reason: 'One daily call over server-derived evidence and fenced project titles; strict JSON or couldn\'t-check; provenance stores the prompt identity and size, never the text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_PURPOSE_REVIEW,
+    component: 'purpose-daily',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Verdicts are graded through purpose-outcome records against owner corrections and the paired run with the prototype (docs/specs/project-momentum-s11-purpose-review.md §10, Maturation plan).',
+    reason: 'Calls one at a time over fenced evidence and verified owner spans; strict JSON, a fixed precedence and floors decide the value; provenance stores the prompt identity and size, never the text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_PURPOSE_RECORDS,
+    component: 'purpose-records',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Measurement only: later owner corrections can assess record extraction, while prototype verdict comparison is downstream evidence; no per-point grade is wired yet.',
+    reason: 'Builds purpose records from verified owner spans and fenced evidence; the runtime records prompt identity and size without storing the source text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_PURPOSE_WINDOW,
+    component: 'purpose-window',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Measurement only: later owner correction and paired prototype verdicts can assess the window call; no per-point outcome grade is wired yet.',
+    reason: 'Judges a bounded project window using verified owner purpose and fenced evidence; provenance stores prompt identity and size, never source text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_PURPOSE_SELF_REVIEW,
+    component: 'purpose-self-review',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Measurement only: an independent lead and later owner correction can assess self-review; neither the lead nor a per-point outcome grade reaches the model call.',
+    reason: 'Checks the standing project against its verified purpose using fenced evidence; provenance stores prompt identity and size, never source text.',
   },
   {
     decisionPoint: DP_MOMENTUM_WAIT_CHECK,

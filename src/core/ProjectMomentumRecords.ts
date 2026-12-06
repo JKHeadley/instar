@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import type { StoreFieldSchema, StoreValidateContext, ReplicatedOp } from './ReplicatedRecordEnvelope.js';
 import type { HlcTimestamp } from './HybridLogicalClock.js';
 import { isValidConversationKey } from './ChiefOfStaffStore.js';
+import { isPurposeRecordType, validatePurposeBody, purposeKeyOk, validatePurposeStateKind, PURPOSE_RECORD_TYPES, PURPOSE_COMPONENTS, type PurposeRecordType } from './PurposeReviewRecords.js';
 
 export const PROJECT_MOMENTUM_RECORD_KIND = 'project-momentum-record';
 export const PROJECT_MOMENTUM_STORE_KEY = 'projectMomentum';
@@ -42,7 +43,10 @@ export type MomentumRecordType =
   | 'momentum-state'
   // S12 (docs/specs/project-momentum-s12-states.md, Version gate): server-only, each with its own body validator,
   // written only while every pool machine advertises `stateSync.projectMomentumS12`.
-  | S12RecordType;
+  | S12RecordType
+  // S11 (docs/specs/project-momentum-s11-purpose-review.md §11): server-only, each with its own field table, written only
+  // while every pool machine advertises `stateSync.projectMomentumPurposeReview` (PurposeReviewRecords.ts).
+  | PurposeRecordType;
 
 /** The record types S12 adds. None is session-writable; each is written only under the version gate. */
 export const S12_RECORD_TYPES = [
@@ -111,6 +115,8 @@ export const WRITERS_BY_TYPE: Readonly<Record<MomentumRecordType, ReadonlyArray<
   'fix-wake-delivered': ['server'],
   'handoff-ack': ['server'],
   'owner-reported-done': ['server'],
+  // S11: every purpose-review record is server-written (the lease holder, or a machine about itself).
+  ...(Object.fromEntries(PURPOSE_RECORD_TYPES.map((t) => [t, ['server'] as ReadonlyArray<MomentumWriterRole>])) as unknown as Record<PurposeRecordType, ReadonlyArray<MomentumWriterRole>>),
 };
 
 /** Session-writable types. Every other type is refused on every session write route (§7). */
@@ -166,6 +172,11 @@ export interface MilestoneNodeRevision {
   doneItemId?: string;
   /** The node fixes a known failure: its check is accepted only if it reproduces the failure, then shows it gone (§5.2). */
   isFix?: boolean;
+  /**
+   * S11 §8: the purpose-review deliverable this node confirms. Session-writable, but the write route accepts it only while
+   * the purpose-review capability gate holds; a replica keeps it so every machine sees the same confirmation.
+   */
+  purposeDeliverableId?: string;
 }
 
 export interface EvidenceRef { type: EvidenceType; ref: string }
@@ -271,6 +282,7 @@ export function validateNodeRevision(raw: unknown): MilestoneNodeRevision {
     if (typeof r.isFix !== 'boolean') throw new MomentumValidationError('isFix', 'a boolean');
     if (r.isFix) node.isFix = true;
   }
+  if (r.purposeDeliverableId !== undefined) node.purposeDeliverableId = id(r.purposeDeliverableId, 'purposeDeliverableId');
   if (node.parentId === nodeId) throw new MomentumValidationError('parentId', 'a node cannot be its own parent');
   return node;
 }
@@ -348,7 +360,8 @@ export function validateSpendBlock(b: unknown): Record<string, unknown> {
     && typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)
     && typeof o.blockId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(o.blockId)
     && typeof o.holder === 'string' && o.holder.length > 0 && o.holder.length <= 128
-    && (o.component === 'momentum-wait-check' || o.component === 'momentum-judge')
+    // S11 §12: the purpose review's four components ride the same ledger, counted apart from the judge and wait-check.
+    && (o.component === 'momentum-wait-check' || o.component === 'momentum-judge' || (PURPOSE_COMPONENTS as ReadonlyArray<unknown>).includes(o.component))
     && typeof o.reservedCents === 'number' && Number.isFinite(o.reservedCents) && o.reservedCents > 0 && o.reservedCents <= 100
     && (o.usedCents === null || (typeof o.usedCents === 'number' && Number.isFinite(o.usedCents) && o.usedCents >= 0))
     && typeof o.settled === 'boolean';
@@ -359,6 +372,8 @@ export function validateSpendBlock(b: unknown): Record<string, unknown> {
 /** Agent-wide Momentum state under the agent-wide key: the judge outage (§5.3) or a tripwire trip (§10). */
 export function validateOutageState(b: unknown): Record<string, unknown> {
   const o = b as Record<string, unknown>;
+  // S11 (§11): the cutover, purpose-timezone and purpose-pool kinds.
+  if (o && typeof o === 'object') { const s11 = validatePurposeStateKind(o); if (s11) return s11; }
   if (o && typeof o === 'object' && o.kind === 'priority-assessment') {
     // S8: the day's priority assessment ran (one card per assessment; none on a day with nothing to suggest).
     const okA = typeof o.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.date) && typeof o.at === 'string' && Number.isFinite(Date.parse(o.at))
@@ -620,7 +635,6 @@ export function validateS12Body(type: S12RecordType, b: unknown): Record<string,
 export const projectMomentumStoreSchema: StoreFieldSchema = {
   knownFields: KNOWN as unknown as ReadonlyArray<string>,
   validate(raw: Readonly<Record<string, unknown>>, ctx: StoreValidateContext): Record<string, unknown> | null {
-    void ctx;
     if (raw.op === 'delete') return null; // momentum records are never deleted; compaction is additive (§1 Retention)
     const type = raw.recordType;
     if (typeof type !== 'string' || !(type in WRITERS_BY_TYPE)) return null;
@@ -628,6 +642,7 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
     if (typeof writer !== 'string' || !WRITERS_BY_TYPE[type as MomentumRecordType].includes(writer as MomentumWriterRole)) return null;
     // Spend records sit under the fixed agent-wide key, and only they may.
     if (type === 'momentum-spend') { if (raw.conversationKey !== MOMENTUM_SPEND_KEY) return null; }
+    else if (isPurposeRecordType(type)) { if (!purposeKeyOk(type, raw.conversationKey)) return null; }
     else if (raw.conversationKey === MOMENTUM_AGENT_KEY) { if (type !== 'momentum-state') return null; }
     else if (!isValidConversationKey(raw.conversationKey)) return null;
     const body = raw.body;
@@ -644,6 +659,9 @@ export const projectMomentumStoreSchema: StoreFieldSchema = {
       // S12 §0: the judge's answers are checked on receive too; an out-of-list answer drops the whole record.
       if (type === 'wait-judgment') validatedBody = validateWaitJudgmentBody(writer, body);
       if (isS12RecordType(type)) validatedBody = validateS12Body(type, body);
+      // S11 §11: the self-describing writers are checked against the entry's origin (the envelope's `origin`, carried
+      // on the context); a body naming another machine is refused.
+      if (isPurposeRecordType(type)) validatedBody = validatePurposeBody(type, body, ctx.origin ?? (typeof raw.origin === 'string' ? raw.origin : undefined));
     } catch {
       // @silent-fallback-ok — a body that fails its validator is refused by contract: the validator returns null and the envelope refuses the row (null drops it)
       return null;

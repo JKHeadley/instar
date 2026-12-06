@@ -555,6 +555,14 @@ export interface SessionManagerConfig {
   anthropicApiKey?: string;
   /** Off switch for handing the sign-in key to server-side `claude` children (spec cloud-key-internal-calls). */
   claudeChildAuth?: { enabled?: boolean };
+  /**
+   * Which login the fold's three Claude calls use (spec internal-call-pool-login). Omitted ⇒ the pool
+   * login resolver is live on a development agent and dark on the fleet (resolveDevAgentGate); the
+   * locked-down launch applies whatever this says. Off returns the calls to today's login choice.
+   */
+  internalCallLogin?: { enabled?: boolean };
+  /** The pool account the fold's calls use first, by id (operator-only: it chooses who pays). */
+  internalCallLoginAccount?: string;
   /** Off switch for dead-key detection and recovery (spec cloud-key-internal-calls). */
   claudeKeyHealth?: { enabled?: boolean };
   /**
@@ -6930,6 +6938,8 @@ export interface DispatchConfig {
 }
 
 export interface UpdateConfig {
+  /** false turns automatic installs off regardless of autoApply (see effectiveAutoApply). */
+  enabled?: boolean;
   /** Whether to auto-apply updates without user confirmation (default: true) */
   autoApply: boolean;
   /** Preferred restart window (24h local time). Restarts deferred until this window.
@@ -6957,6 +6967,8 @@ export interface MessagingAdapterConfig {
 }
 
 export interface MonitoringConfig {
+  /** Optional consecutive failed Lifeline probes for a still-live server, including wake. Integer 2–29. */
+  lifelineLiveServerMissLimit?: number;
   /** Enable quota tracking */
   quotaTracking: boolean;
   /**
@@ -8272,6 +8284,10 @@ export interface MonitoringConfig {
     minDistinctDaysPreference?: number;
     /** Distinct context-reset sessions required for the preference path's second prong. */
     minDistinctSessionsPreference?: number;
+    /** Preference spread path: fewer than minSupport occurrences still cross with at least this many (default one below minSupport)… */
+    minSupportPreferenceSpread?: number;
+    /** …when they came up in at least this many distinct topics (default 2), plus the day and session prongs. */
+    minDistinctTopicsPreferenceSpread?: number;
     /**
      * Group reworded records of the same preference by meaning (Jev pair
      * question, Luna referee for unsure pairs) before the recurrence gate.

@@ -31,7 +31,7 @@ export interface MessageDeliverySessionManager {
   isSessionAlive(tmuxSession: string): boolean;
   isConfinedWriteRefused(tmuxSession: string): boolean;
   frameworkForSession(tmuxSession: string): string | undefined;
-  sendInput(tmuxSession: string, input: string): boolean;
+  sendInput(tmuxSession: string, input: string, onSubmitted?: () => void): boolean;
   /** Run a short pane write in turn with that pane's in-flight message submits (CMT-2537).
    *  Optional so narrow fakes keep working; without it the write runs directly. */
   runPaneWrite?(tmuxSession: string, label: string, write: () => boolean): boolean;
@@ -65,7 +65,7 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
       // Agent sessions don't have human input — safe to inject
       return false;
     },
-    sendKeys(tmuxSession: string, text: string): boolean {
+    sendKeys(tmuxSession: string, text: string, onSubmitted?: () => void): boolean {
       // D3 (docs/specs/confined-spawn-subscription-reroute.md): no Instar writer types into a confined session.
       if (sessionManager.isConfinedWriteRefused(tmuxSession)) return false;
       // SEC-137: peer-authored text is typed key-by-key, so a CR, Ctrl-U or ESC inside it would act
@@ -75,7 +75,7 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
       // framework-aware inject waits longer, presses Enter twice and records the stranded-draft
       // marker StuckInputSentinel rescues. It returns false (never throws) when the send fails.
       if (sessionManager.frameworkForSession(tmuxSession) === CODEX_CLI_FRAMEWORK) {
-        return sessionManager.sendInput(tmuxSession, typed);
+        return onSubmitted ? sessionManager.sendInput(tmuxSession, typed, onSubmitted) : sessionManager.sendInput(tmuxSession, typed);
       }
       const typeAndSubmit = (): boolean => {
         const span = studioTraceBegin('delivery-effect', () => ({
@@ -96,11 +96,16 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
           return false;
         }
       };
+      const write = (): boolean => {
+        if (sessionManager.isConfinedWriteRefused(tmuxSession) || !typeAndSubmit()) return false;
+        onSubmitted?.();
+        return true;
+      };
       // Same keystrokes as before, but never between another message's paste and its Enter:
       // the server thread is free during that wait now, so the write takes its turn (CMT-2537).
       return sessionManager.runPaneWrite
-        ? sessionManager.runPaneWrite(tmuxSession, 'peer message', typeAndSubmit)
-        : typeAndSubmit();
+        ? sessionManager.runPaneWrite(tmuxSession, 'peer message', write)
+        : write();
     },
     getOutputLineCount(tmuxSession: string): number {
       try {

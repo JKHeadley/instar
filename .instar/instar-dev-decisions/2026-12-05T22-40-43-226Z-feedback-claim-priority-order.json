@@ -1,0 +1,73 @@
+{
+  "ts": "2026-12-05T22:40:43.226Z",
+  "slug": "feedback-claim-priority-order",
+  "headCommit": "1680e43f29810e183b8b9cd6b8876bd53cff66e5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 160,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/pre-push-scope.mjs",
+      "scripts/pre-push-smoke.mjs"
+    ],
+    "addedLines": 159,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Claim order priority-first shared with the promotion preview; the performance fixture reconciled to assert the full rank-then-age order; spec criteria 13 and 16 updated.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T09-53-19-246Z-feedback-claim-priority-order-e350dd79.json",
+      "hash": "9226686b9d01a983f3480c1ae4e6e5b968186ecc",
+      "staged": false
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-claim-priority-order.md",
+      "hash": "a684e6ac2d0dcae2fc65f98f8136548293c83a11",
+      "stagedHash": "a684e6ac2d0dcae2fc65f98f8136548293c83a11"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 2587
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/pre-push-scope.mjs",
+        "added": 147,
+        "deleted": 0,
+        "baseBlob": "b533b8b7b1a6a2ef786bf6b6e3c53fb51e18ffd3",
+        "stagedBlob": "9218af6eb83152c89302445a36a7ce741e5f145a"
+      },
+      {
+        "path": "scripts/pre-push-smoke.mjs",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "e65993de9439f06139a3ccc5ece446d524ff4240",
+        "stagedBlob": "994c9c242a0356834c17d92b87f8b3df63057a79"
+      }
+    ]
+  }
+}

@@ -51,6 +51,10 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'commitment-mutate': { cls: 'authority', why: 'changes a commitment' },
   'notification-preference': { cls: 'authority', why: "changes the owner's notification settings" },
   'telegram-origin': { cls: 'conversation', why: "a standby's replies (submit) go through the holder's bot; from a below machine only for a topic it actively owns; its other actions are reads" },
+  // ── Project Momentum purpose review ──
+  purposeBrief: { cls: 'authority', why: 'the lease holder authorizes taking a brief into custody for later injection' },
+  purposeBriefCurrent: { cls: 'read', why: 'checks a held brief with the current lease holder' },
+  purposeSpendHeld: { cls: 'read', why: 'checks committed reservation blocks; never creates or renews a reservation' },
   // ── reads ──
   'capacity-report': { cls: 'read', why: 'reports load' },
   'session-status': { cls: 'read', why: 'reports session state' },

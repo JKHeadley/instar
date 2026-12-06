@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "4317-seven-member-review",
+  "sessionId": "76dc6f01-1520-49a6-a50e-e76a2f7a3aa1",
+  "timestamp": "2026-12-05T23:44:17.839Z",
+  "artifactPath": "upgrades/side-effects/4317-seven-member-review.md",
+  "artifactSha256": "f0e90165f0094b640c2bd77cae23c226e41c9f4a2580602a1c0e43d90d636779",
+  "specPath": "docs/specs/local-verify-merge-authority.md",
+  "coveredFiles": [
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "tests/e2e/telegram-origin-detector-canary.test.ts",
+    "tests/integration/PostUpdateMigrator-packageTemplateShape.test.ts",
+    "tests/integration/npm-pack-json-helper.test.ts",
+    "tests/integration/npm-pack-templates-smoke.test.ts",
+    "tests/setup/real-embedding-model.globalSetup.ts",
+    "tests/unit/green-pr-automerge-wiring.test.ts",
+    "tests/unit/listener-daemon.test.ts",
+    "tests/unit/notification-silent-by-default-ratchet.test.ts",
+    "tests/unit/package-completeness.test.ts",
+    "tests/unit/real-embedding-offline.test.ts",
+    "tests/unit/scripts/pre-push-scope.test.ts",
+    "tests/unit/test-setup-embedding-cache-env.test.ts",
+    "tests/unit/unixSocketPath.test.ts",
+    "tests/unit/wake-socket-error-handling.test.ts",
+    "tests/unit/wake-socket-server-stale-recovery.test.ts",
+    "tests/vitest-setup.ts",
+    "upgrades/side-effects/4317-seven-member-review.md",
+    "vitest.push.config.ts"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

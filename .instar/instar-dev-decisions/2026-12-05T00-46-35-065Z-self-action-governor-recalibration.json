@@ -1,0 +1,124 @@
+{
+  "ts": "2026-12-05T00:46:35.065Z",
+  "slug": "self-action-governor-recalibration",
+  "headCommit": "e7e9ef0fe4e21ca3ba45587d40ca0cf444e55d9f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 188,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/feature-ladders.json",
+      "src/monitoring/selfaction/governor.ts",
+      "src/monitoring/selfaction/policies.ts"
+    ],
+    "addedLines": 160,
+    "deletedLines": 28
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "the convergence ratchet proves every registered controller settles under its own brake; this change touches the governor's accounting and one ceiling, not a controller's loop: the age-kill control-loop edge (request, KEEP veto, back-off re-ask), its steady-state bound (one request per back-off per session) and its settling brake (AgeKillBackoff plus the P19 breaker) are unchanged, and tests/unit/self-action-governor-recalibration.test.ts pins both sides of the recalibrated ceiling"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Correction inside an existing observe-only guard: counting fixes and one recalibrated ceiling, verified on live evidence with tests on both sides of each boundary. No class changes mode and no blocking power is added. The size signal suggests tier 2 (mostly tests and docs); the only risk-floor-type change, the snapshot format, is additive and readable both ways (an old build reads windowTotal and ignores the bucket ring and window start; the new build reads old scalar snapshots), so a revert restores the previous behaviour exactly.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T00-44-55-338Z-self-action-governor-recalibration-a652148a.json",
+      "hash": "fcde45eeded1e552ec68e67629236d415536b81e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/self-action-governor-recalibration.md",
+      "hash": "87a44c41aa421d26a7ee28d169e3dec80c8da27c",
+      "stagedHash": "87a44c41aa421d26a7ee28d169e3dec80c8da27c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 536
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 2038
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 286
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 456
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 227
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 882
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 593
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 380
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 319
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 127
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1760
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "002ce1a7f50c76963402089e86d894c0d9d0b3dc",
+        "stagedBlob": "dc4772cb6c141d69799208b24fe25450241a3878"
+      },
+      {
+        "path": "src/monitoring/selfaction/governor.ts",
+        "added": 145,
+        "deleted": 25,
+        "baseBlob": "73ad7adc709c56da4e66ce0ff158686288dfa735",
+        "stagedBlob": "ebc92cc862b8d520201b0fb38a2037e71725c153"
+      },
+      {
+        "path": "src/monitoring/selfaction/policies.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "9f3249294ffa72fe490c9969162c8ac44ea00be8",
+        "stagedBlob": "37c5a3d245420b9ff67e43e2dd242ec73adcc81d"
+      }
+    ]
+  }
+}
