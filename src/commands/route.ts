@@ -29,6 +29,7 @@ import {
   type IntelligenceFramework,
 } from '../core/intelligenceProviderFactory.js';
 import { createCodexExecJsonConfigResolver } from '../core/CodexCliIntelligenceProvider.js';
+import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
 import { PreferenceStore } from '../providers/uxConfirm/PreferenceStore.js';
 import { TaskClassifier } from '../providers/uxConfirm/TaskClassifier.js';
 import { OverrideDetector } from '../providers/uxConfirm/OverrideDetector.js';
@@ -37,7 +38,8 @@ import { StaticCatalogProvider } from '../providers/uxConfirm/StaticCatalogProvi
 import { FrameworkModelRouter } from '../providers/uxConfirm/FrameworkModelRouter.js';
 import { CostStateTracker } from '../providers/costAwareRouting.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
-import { resolveFrameworkAlias } from '../core/frameworkFacts.js';
+import { CLAUDE_CODE_FRAMEWORK, PI_CLI_FRAMEWORK, resolveFrameworkAlias } from '../core/frameworkFacts.js';
+import { agentFrameworkAsServerSees, fallbackBinaryPath, internalFallbackNote, messageFramework, noInternalProviderMessage, resolveCliInternalProvider } from '../core/internalCommandProvider.js';
 
 export interface RouteCommandOptions {
   user?: string;
@@ -129,21 +131,50 @@ export async function route(taskPrompt: string, options: RouteCommandOptions): P
   configureClaudeChildAuth(() => (config.sessions?.claudeChildAuth?.enabled === false ? undefined : config.sessions?.anthropicApiKey), () => config.sessions?.anthropicBaseUrl);
 
   const framework = resolveFramework(options.framework, config.sessions.framework);
-  const intelligence = buildIntelligenceProvider({
-    framework,
-    // See resolveFramework above: NEVER `sessions.claudePath`, whose value is the
-    // configured framework's binary rather than Claude's on a non-Claude agent.
-    binaryPath: config.sessions.frameworkBinaryPaths?.[framework],
-    workingDirectory: config.stateDir,
-    // codex exec-json kill-switch — read from this project's config.json.
-    resolveExecJson: createCodexExecJsonConfigResolver(
-      path.join(options.dir ?? process.cwd(), '.instar', 'config.json'),
-    ),
+  // The provider only classifies the task (TaskClassifier, OverrideDetector): an
+  // internal decision. When `framework` builds none (Antigravity by its terms, Grok
+  // by its pool, a missing binary), the server's own fallback candidates serve it,
+  // each on its OWN binary. The routing target stays `framework`.
+  // The agent's OWN engine decides widening, never --framework.
+  const agentFramework = agentFrameworkAsServerSees({ stateDir: config.stateDir, enabledFrameworks: config.enabledFrameworks, loaded: config.sessions.framework });
+  const fencedClaude = resolveFrameworkBinaryPath({
+    framework: CLAUDE_CODE_FRAMEWORK,
+    frameworkBinaryPaths: config.sessions.frameworkBinaryPaths,
+    claudePath: config.sessions.claudePath,
+    // The engine claudePath was built from (the loaded one, shell override included):
+    // the fence trusts claudePath only when that engine is Claude.
+    configuredFramework: config.sessions.framework,
+  }) ?? undefined;
+  const internal = resolveCliInternalProvider({
+    primary: framework,
+    agentFramework,
+    enabledFrameworks: config.enabledFrameworks,
+    configuredPiModel: config.sessions.frameworkDefaultModels?.[PI_CLI_FRAMEWORK] ?? null,
+    // The parameter shadows on purpose: each candidate is built on its OWN binary.
+    build: (framework, o) => buildIntelligenceProvider({
+      framework,
+      // See resolveFramework above: NEVER `sessions.claudePath`, whose value is the
+      // configured framework's binary rather than Claude's on a non-Claude agent.
+      binaryPath: config.sessions.frameworkBinaryPaths?.[framework],
+      // A fallback door is built the way the server builds it (this spread replaces
+      // the line above): Claude on the fenced Claude binary, any other engine on its
+      // own detection, never a configured path that could name another engine.
+      ...(o.fallback ? { binaryPath: fallbackBinaryPath(framework, fencedClaude) } : {}),
+      workingDirectory: config.stateDir,
+      // codex exec-json kill-switch — read from this project's config.json.
+      resolveExecJson: createCodexExecJsonConfigResolver(
+        path.join(options.dir ?? process.cwd(), '.instar', 'config.json'),
+      ),
+      ...(o.piModel ? { piModel: o.piModel } : {}),
+    }),
   });
+  const intelligence = internal.provider;
+  const fallbackNote = internalFallbackNote(framework, internal);
+  if (fallbackNote) console.error(pc.dim(fallbackNote));
 
   if (!intelligence) {
     console.error(pc.red(`Error: no IntelligenceProvider available for framework "${framework}".`));
-    console.error('Check that the framework binary is installed and resolvable.');
+    console.error(noInternalProviderMessage(messageFramework(framework, agentFramework, config.enabledFrameworks), 'route'));
     process.exit(1);
   }
 

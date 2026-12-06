@@ -74,7 +74,10 @@ instar whatsapp                 # WhatsApp adapter management (QR pairing, statu
 ```bash
 instar dev:claim-check <paths...>   # Before a build: open and recent PRs touching these paths
 instar design:inspect --repo PATH --base BASE_COMMIT --head HEAD_COMMIT   # Compare design rules and screen registration between two commits (read-only, no merge authority)
+instar spec conformance <path>       # Ask the local server to check a draft against registered standards
 ```
+
+The `spec` command reports standards conformance as advice; its findings do not block a draft. The `devOpenPr` path, exposed as `instar dev:open-pr`, attempts a project worktree reading before pushing and links the opened pull request to the project when the server accepts the link. A metadata failure is reported without cancelling the push or pull request.
 
 ## Users
 

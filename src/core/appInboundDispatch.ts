@@ -77,7 +77,7 @@ export type AppInboundDispatch = ((input: AppDispatchInput) => Promise<AppDispat
 export interface AppDispatchSessions {
   listRunningSessions(): Array<{ id: string; tmuxSession: string }>;
   waitForClaudeReady?(tmuxSession: string, timeoutMs?: number): Promise<boolean>;
-  injectMessage(tmuxSession: string, text: string, opts?: { conversationId?: string }): boolean;
+  injectMessage(tmuxSession: string, text: string, opts?: { conversationId?: string; onSubmitted?: () => void }): boolean;
   killSession?(sessionId: string): boolean;
   spawnInteractiveSession(initialMessage?: string, name?: string, options?: { memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator'; agyOwnerInbound?: boolean }): Promise<string>;
 }
@@ -96,6 +96,11 @@ export interface AppProfile {
 }
 
 export interface AppInboundDispatchDeps {
+  /**
+   * Project Momentum S11 §5: a message was injected into a live session (it joins that session's current turn for the
+   * `purposeReplyOf` reply link). Metadata only; a throw is ignored and never changes the delivery.
+   */
+  onInjected?: (tmuxSession: string, input: AppDispatchInput) => void;
   /** Is this stored message held from any current reader of the conversation? */
   heldFromAReader?: (conversationKey: string, message: BrowsedMessage) => boolean;
   sessions: AppDispatchSessions;
@@ -280,7 +285,7 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
       if (alive) {
         const ready = deps.sessions.waitForClaudeReady ? await deps.sessions.waitForClaudeReady(existing, deps.readyTimeoutMs ?? 15_000) : true;
         if (ready) {
-          const ok = deps.sessions.injectMessage(existing, bootstrap, { conversationId: String(input.alias) });
+          const ok = deps.sessions.injectMessage(existing, bootstrap, { conversationId: String(input.alias), onSubmitted: () => noteInjected(deps, existing, input) });
           if (ok) { log(`[app→session] injected into ${existing}`); return { outcome: 'injected' }; }
         }
         // A system brief never replaces a session a person may be using; it is retried by its own controller.
@@ -309,7 +314,7 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
       const started = liveSession(deps, input.alias);
       if (started) {
         const ready = deps.sessions.waitForClaudeReady ? await deps.sessions.waitForClaudeReady(started, deps.readyTimeoutMs ?? 15_000) : true;
-        if (ready && deps.sessions.injectMessage(started, bootstrap, { conversationId: String(input.alias) })) {
+        if (ready && deps.sessions.injectMessage(started, bootstrap, { conversationId: String(input.alias), onSubmitted: () => noteInjected(deps, started, input) })) {
           log(`[app→session] injected into ${started} (started while this message waited)`);
           return { outcome: 'injected' };
         }
@@ -345,6 +350,11 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
 }
 
 /** Tell the orchestrator what landed, except while its own start is under way (it records that one). */
+/** S11 §5: tell the reply-link tracker a message reached a live session. Never throws. */
+function noteInjected(deps: AppInboundDispatchDeps, tmuxSession: string, input: AppDispatchInput): void {
+  try { deps.onInjected?.(tmuxSession, input); } catch { /* @silent-fallback-ok — the reply link is metadata; the message is already injected */ }
+}
+
 function reportSpawned(deps: AppInboundDispatchDeps, conversationKey: string, tmuxSession: string, engine: SpawnEngine): AppProfile {
   const applied = deps.launchedOn?.(tmuxSession) ?? { framework: engine.framework ?? null, model: engine.defaultModel ?? null };
   const key = `app:${conversationKey}`;
