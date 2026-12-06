@@ -1,0 +1,29 @@
+{
+  "version": 3,
+  "slug": "github-approval-from-the-app",
+  "sessionId": "bafba2e0-30bb-4a97-aac8-fd370c0319f3",
+  "timestamp": "2026-12-06T18:17:27.553Z",
+  "artifactPath": "upgrades/side-effects/github-approval-from-the-app.md",
+  "artifactSha256": "8b3b871c393a1600654ca1b1d243f5bfd5503b0541f2af249668c437dfb9b460",
+  "specPath": "docs/specs/github-approval-from-the-app.md",
+  "coveredFiles": [
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "upgrades/side-effects/github-approval-from-the-app.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "convergence": {
+      "reportPath": "docs/specs/reports/github-approval-from-the-app-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  }
+}

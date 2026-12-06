@@ -99,3 +99,13 @@ Concur with the review: approval needs the owner's phone with Face ID and has no
 
 - `defectClass`: `unbounded-self-action` (the change adds a spawn and bounded retries).
 - `closure`: `n/a` — not a self-triggered controller: every spawn is caller-driven (one per owner Face ID tap, serialized by a per-profile lock), the HOLD is retried exactly once, verification reads are capped at 3, and attempts expire after an hour. Nothing fires on its own.
+
+## December 6 evidence refresh for pull request #3824
+
+The source at commit `0c71239d472a8c9ba1ece59834807df4977b1781` adds six lines to the architecture guide. The integration projection on main `22bbc7ac` is checkout `212b0aaba337df3810851500317402eb11fb29e8` and tree `3f9e4dc270e75222445b9f87385b41389ebb494e`.
+
+The independent r2 reviewer concurred on that exact projection. The review found that the additions to GreenPrAutoMerger expose snapshot fields and reuse the existing ownership predicate. Approval still goes through the authenticated flow and binds to the live pull request head. The watcher retains the existing review and test gates. Stale or failed inputs refuse or remain pending for reconciliation. Review receipt SHA-256 `9b0410dd28976086dd9c8bf7c8b6e6fa04bbae7ef1cced36c1505dc38deebbfa`.
+
+The effective GitHub rules for main dismiss stale reviews after pushes. Repository ruleset 15247386 also requires code-owner review for matching paths. The diff leaves both paths listed in the base CODEOWNERS file untouched.
+
+A separate executor ran the docs coverage gate on the exact projection. It exited zero with 57 percent overall coverage and 55 percent class coverage. Receipt SHA-256 `a87a705dcce66a61fe30133012114e99546b93d8594704b379d531897d913dec`. On the source commit, the hooked push passed 291 rule tests and 110 smoke tests. A protected full run is still pending.
