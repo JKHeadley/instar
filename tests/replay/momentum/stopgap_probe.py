@@ -18,8 +18,12 @@ if cfg.get("cacheKeys") is not None:
 for row in cfg.get("pending") or []:
     open(m.MOMENTUM_PENDING, "a").write(json.dumps(row) + "\n")
 posts = []
+topic = cfg.get("topic", 5)
+session = {"remote": False, "machineId": "replay-owner"}
 
 def call(method, path, body=None):
+    if path.startswith("/pool/ownership-view?"):
+        return (200, {"key": str(topic), "status": "active", "owner": session["machineId"]})
     if path.endswith("/enrolled"):
         return (200, cfg["enrolled"]) if cfg.get("enrolled") is not None else (0, None)
     if path.endswith("/coverage"):
@@ -47,7 +51,7 @@ if cfg.get("flushOnly"):
     out["outcome"] = "flushed"
 else:
     sent = []
-    out["outcome"] = m.momentum_dispatch(cfg.get("topic", 5), cfg.get("since", 1_800_000_000), lambda s: sent.append(s))
+    out["outcome"] = m.momentum_dispatch(topic, cfg.get("since", 1_800_000_000), sent.append, session)
     out["sent"] = sent
 out["posts"] = posts
 out["pending"] = [json.loads(l) for l in open(m.MOMENTUM_PENDING)] if os.path.exists(m.MOMENTUM_PENDING) else []
