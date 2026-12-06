@@ -16,7 +16,7 @@ import {
 } from '../core/memorySandboxProbe.js';
 import { MemoryInboundTracker } from './MemoryInboundTracker.js';
 import { memoryFixText, MemoryPrivacyRecovery, type RecoveryFacts } from './MemoryPrivacyRecovery.js';
-import { MemoryPrivacy, type MemoryPrivacyConfig, type ReachableLists } from './MemoryPrivacy.js';
+import { MemoryPrivacy, audienceKey, type MemoryPrivacyConfig, type ReachableLists, type SessionPlaceInput } from './MemoryPrivacy.js';
 import { ReachablePeople, type PhoneFact } from './ReachablePeople.js';
 import { TeamConfinement } from './TeamConfinement.js';
 
@@ -69,6 +69,12 @@ export function wireMemoryPrivacy(input: WireMemoryPrivacyInput): {
   recovery: MemoryPrivacyRecovery;
   sandboxReady: () => boolean;
   reachablePeople: ReachablePeople;
+  /**
+   * Account-move continuity §2: the conversation's audience key, the same value a
+   * spawn compares (SessionManager's audience check), so a move can refuse when
+   * who may read the conversation changed while it was being proved.
+   */
+  audienceKeyFor: (input: SessionPlaceInput) => string;
 } {
   const users = (): UserProfile[] => readJson(path.join(input.stateDir, 'users.json'), input.initialUsers ?? []);
   const entry = (type: string) => input.messaging().find((m) => m.type === type && (m as { enabled?: boolean }).enabled !== false)?.config ?? {};
@@ -227,5 +233,7 @@ export function wireMemoryPrivacy(input: WireMemoryPrivacyInput): {
     });
   });
 
-  return { privacy, tracker, users, ready, recovery, reachablePeople, sandboxReady: () => sandboxReady };
+  const audienceKeyFor = (placeInput: SessionPlaceInput): string =>
+    audienceKey(privacy.audienceFor(privacy.placeFor(placeInput, telegramKey())));
+  return { privacy, tracker, users, ready, recovery, reachablePeople, sandboxReady: () => sandboxReady, audienceKeyFor };
 }

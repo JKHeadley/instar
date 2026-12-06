@@ -30,6 +30,9 @@
  * byte, R2-M1/R3-m4) attached to every forced kill.
  */
 
+import { readCodexTurnState } from './codexTurnState.js';
+import { CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
+
 export type SwapWorkGateCallerClass =
   | 'proactive-swap' // optimization — defer, ceiling-drop
   | 'reactive-swap' // continuity guarantee — grace, then proceed + mitigations
@@ -66,6 +69,20 @@ export interface SwapWorkGateDeps {
   hasActiveSubagents: (claudeSessionId: string) => boolean;
   /** SubagentTracker.getActiveSubagents — enumeration for mitigation payloads. */
   getActiveSubagents: (claudeSessionId: string) => Array<{ agentType: string; startedAt: string; transcriptPath?: string }>;
+  /**
+   * The session's framework ('claude-code' | 'codex-cli' | …), null when
+   * unknown. Optional: absent ⇒ every session uses checkSessionWorkState
+   * (today's Claude behaviour). account-move-continuity-repair §5.
+   */
+  frameworkFor?: (tmuxSession: string) => string | null;
+  /**
+   * The Codex rollout JSONL path for a codex-cli session, null when unknown.
+   * For a codex-cli session the turn leg reads this rollout instead of the
+   * on-screen indicators; an unknown path ⇒ the turn leg is 'indeterminate'.
+   */
+  codexRolloutFor?: (tmuxSession: string) => string | null;
+  /** Injectable Codex turn reader (defaults to codexTurnState.readCodexTurnState). */
+  readCodexTurnState?: (rolloutPath: string) => Promise<WorkLegState>;
   now?: () => number;
 }
 
@@ -83,7 +100,7 @@ export class SwapWorkGate {
   async probe(tmuxSession: string): Promise<WorkProbeResult> {
     let turnLeg: WorkLegState;
     try {
-      turnLeg = await this.deps.checkSessionWorkState(tmuxSession);
+      turnLeg = await this.probeTurnLeg(tmuxSession);
     } catch {
       // @silent-fallback-ok: leg-probe failure resolves to indeterminate,
       // which the gate reads as BUSY (I7) — the safe direction (defer, never
@@ -102,7 +119,15 @@ export class SwapWorkGate {
       // leg reads STRUCTURALLY absent (R3-L1 pin) — same as the null return.
       claudeSessionId = null;
     }
-    if (claudeSessionId === null) {
+    let isCodex = false;
+    try { isCodex = this.deps.frameworkFor?.(tmuxSession) === CODEX_CLI_FRAMEWORK; } catch { isCodex = false; } // @silent-fallback-ok: unknown framework keeps the Claude legs (busy when absent)
+    if (isCodex) {
+      // Account-move continuity §2: Codex runs no Claude subagents. Its open tool calls and
+      // spawned work are part of the turn, which the rollout-based turn leg already reads, so
+      // the subagent leg is affirmatively empty (otherwise every Codex session read busy).
+      subagentLeg = 'ok';
+      subagents = [];
+    } else if (claudeSessionId === null) {
       // STRUCTURALLY unavailable — no id to probe against (R3-L1 pin).
       subagentLeg = 'absent';
     } else {
@@ -145,6 +170,23 @@ export class SwapWorkGate {
       subagents,
       reason,
     };
+  }
+
+  /**
+   * The turn leg. A codex-cli session reads its rollout's turn state (the
+   * Claude on-screen indicators are unproven for Codex panes); every other
+   * session — and every session when frameworkFor is not wired — uses
+   * checkSessionWorkState exactly as before. A framework lookup that throws
+   * resolves indeterminate (I7).
+   */
+  private async probeTurnLeg(tmuxSession: string): Promise<WorkLegState> {
+    if (!this.deps.frameworkFor) return this.deps.checkSessionWorkState(tmuxSession);
+    const framework = this.deps.frameworkFor(tmuxSession);
+    if (framework !== CODEX_CLI_FRAMEWORK) return this.deps.checkSessionWorkState(tmuxSession);
+    const rolloutPath = this.deps.codexRolloutFor ? this.deps.codexRolloutFor(tmuxSession) : null;
+    if (!rolloutPath) return 'indeterminate';
+    const reader = this.deps.readCodexTurnState ?? readCodexTurnState;
+    return reader(rolloutPath);
   }
 }
 

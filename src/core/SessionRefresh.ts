@@ -48,6 +48,20 @@ import type { Session } from './types.js';
 import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import type { TopicResumeMap } from './TopicResumeMap.js';
 import {
+  proveResumable,
+  evidenceHolds,
+  locateSourceForEvidence,
+  continuityAfterRespawn,
+  type MoveContinuityDeps,
+  type SourceCannotServe,
+  type ContinuityState,
+  type CarrierTarget,
+  type ProvedMove,
+  type StrandedDeferralCounter,
+} from './moveContinuity.js';
+import type { SwapContinuityStore } from './SwapContinuityStore.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
+import {
   buildMitigationPayload,
   type MitigationInbound,
   type SubagentSnapshot,
@@ -167,6 +181,17 @@ export interface SessionRefreshDeps {
   workGateCtx?: SwapContinuityGateContext | null;
   /** Injectable clock for tests. Defaults to Date.now. */
   clock?: () => number;
+  /**
+   * Account-move continuity §2–§4: the pre-stop proof's environment. Absent ⇒
+   * a move is not proved and reports no continuity (legacy behaviour).
+   */
+  moveContinuity?: MoveContinuityDeps | null;
+  /** §4 record of recent moves (and the refusal/deferral counts kept out of the swap ledger). */
+  continuityStore?: SwapContinuityStore | null;
+  /** §3 consecutive reactive deferrals per session (stranded notice on the third). */
+  strandedCounter?: StrandedDeferralCounter | null;
+  /** §3 the one attention item raised when a session may be stranded. */
+  raiseStranded?: (info: { sessionName: string; deferrals: number }) => void;
 }
 
 /** The work-gate context SessionRefresh consumes (§4.2/§4.3/§4.5). */
@@ -221,6 +246,14 @@ export type RefreshResult =
       platform?: 'slack';
       /** §10.5 conversation key (`slack:<channel>[:<thread>]`). Slack only. */
       conversationKey?: string;
+      /**
+       * Account-move continuity §4: what actually happened to the conversation on
+       * an account move (absent on refreshes that are not moves). `unknown` never
+       * reads as success.
+       */
+      continuity?: ContinuityState;
+      /** §4 the account the respawn actually landed on. */
+      accountId?: string;
     }
   | {
       ok: false;
@@ -245,7 +278,11 @@ export type RefreshFailureCode =
   // swap-continuity-antithrash §4.5 — one spelling everywhere: the wire code
   // and the ledger reason are BOTH the hyphenated `session-busy`.
   | 'session-busy'
-  | 'refresh_intent_changed';
+  | 'refresh_intent_changed'
+  // Account-move continuity §3: refused before stopping (the source is untouched),
+  // or a reactive move without source-cannot-serve evidence, waiting.
+  | `placement-failed:${string}`
+  | 'deferred:no-wall-evidence';
 
 export interface RefreshOptions {
   /** Internal consistency veto only; never accepted from request JSON and never skips work/rate gates. */
@@ -282,6 +319,17 @@ export interface RefreshOptions {
    * (the safest class: nothing is killed, the caller is told why).
    */
   callerClass?: SwapWorkGateCallerClass;
+  /**
+   * Account-move continuity §3: evidence the source account cannot serve this
+   * conversation. Set ONLY by server-side callers (never from a request body);
+   * re-checked live at the stop.
+   */
+  sourceCannotServe?: SourceCannotServe;
+  /**
+   * §3: this reactive caller (usage-wall rescue, login-expired, device-limit)
+   * counts toward the stranded notice. Never-silent and targeted moves do not.
+   */
+  strandedEligible?: boolean;
   /**
    * §4.5 — interactive override of the work gate ONLY (never the rate guard).
    * Bearer-level authority, recorded as such in the ledger. A `force` over
@@ -604,15 +652,7 @@ export class SessionRefresh {
         }
       }
 
-      // The work gate can await. A manual balance selection must still name the same
-      // source and eligible target at the last synchronous boundary before the kill.
-      if (opts.beforeKill) {
-        let current = false;
-        try { current = opts.beforeKill(); } catch { /* @silent-fallback-ok: an unreadable intent refuses refresh */ }
-        if (!current) return { ok: false, code: 'refresh_intent_changed', message: 'The account move changed while it was waiting; no session was stopped.' };
-      }
-
-      // ── rate guard ───────────────────────────────────────────────────
+      // ── rate guard (read only: a refusal below costs no rate budget) ──
       if (!this.checkRateLimit(sessionName)) {
         this.logRateLimit(sessionName, reason);
         return {
@@ -622,19 +662,92 @@ export class SessionRefresh {
         };
       }
 
-      // ── attempt ──────────────────────────────────────────────────────
-      // Record the attempt against the rate guard window BEFORE the work —
-      // we count attempts, not successes, so a flapping respawner can't
-      // bypass the cap. (`force` overrides ONLY the work gate, never the
-      // rate guard — a forced refresh still consumes rate budget, §4.5.)
-      this.recordRefresh(sessionName);
-      // Kill via sessionManager so the beforeSessionKill listener fires
-      // and persists the resume UUID using session.claudeSessionId. This
-      // replaces the previous SessionRefresh-side findUuidForSession+save
-      // dance, which would silently no-op (findUuidForSession requires
-      // claudeSessionId as second arg; without it, the mtime fallback was
-      // removed deliberately and the call returns null).
-      this.deps.sessionManager.killSession(stateSession.id);
+      // ── Account-move continuity §2/§3: prove resumability BEFORE the stop ──
+      const mc = this.deps.moveContinuity ?? null;
+      const callerClass: SwapWorkGateCallerClass = opts.callerClass ?? 'interactive-refresh';
+      const isMove = !!opts.accountId && opts.accountId !== (stateSession.subscriptionAccountId ?? null) && !fresh;
+      const carrier: CarrierTarget | null = topicId !== null
+        ? { platform: 'telegram', topicId }
+        : slackRoutingKey !== null ? { platform: 'slack', routingKey: slackRoutingKey } : null;
+      const moveFramework = stateSession.framework ?? CLAUDE_CODE_FRAMEWORK;
+      let proved: ProvedMove | null = null;
+      let proceedOnEvidence = false;
+      // §3: after the stranded notice, reactive callers stop attempting a move for this
+      // session until a predicate holds (evidence) or a person acts (a non-reactive caller).
+      // Offered evidence lifts the pause only when its live predicate holds now (a cheap,
+      // synchronous re-check), so evidence that keeps failing cannot re-run the proof every tick.
+      const evidenceLiveNow = (): boolean => {
+        if (!opts.sourceCannotServe || !mc) return false;
+        try { return mc.recheckEvidence(opts.sourceCannotServe, stateSession.subscriptionAccountId ?? null); }
+        catch { return false; } // @silent-fallback-ok: an unreadable predicate keeps the pause (the conservative side)
+      };
+      if (isMove && callerClass === 'reactive-swap' && opts.strandedEligible
+          && this.deps.strandedCounter?.suppressed(sessionName) && !evidenceLiveNow()) {
+        return { ok: false, code: 'deferred:no-wall-evidence', message: `The move of "${sessionName}" is still waiting; a notice about it was already raised. Nothing was stopped.` };
+      }
+      if (isMove && mc && carrier) {
+        const moveSession = {
+          sessionName,
+          framework: moveFramework,
+          liveId: stateSession.claudeSessionId ?? null,
+          sourceAccountId: stateSession.subscriptionAccountId ?? null,
+          targetAccountId: opts.accountId!,
+        };
+        const proof = await proveResumable(mc, moveSession, carrier);
+        if (proof.kind === 'proved') {
+          proved = proof;
+        } else if (opts.sourceCannotServe
+          && await evidenceHolds(mc, opts.sourceCannotServe, moveSession, await locateSourceForEvidence(mc, moveSession, carrier))) {
+          // The source cannot serve: staying also loses the conversation. Move, and say so.
+          proceedOnEvidence = true;
+          try { mc.raiseLostResume({ sessionName, target: carrier, framework: moveFramework, why: proof.why }); }
+          catch { /* @silent-fallback-ok: the notice is additive; the result below still reports the loss */ }
+          console.warn(`[SessionRefresh] account move proceeds WITHOUT proof on ${opts.sourceCannotServe!.kind} evidence: ${proof.why} (${proof.detail}) session=${sessionName}`);
+        } else {
+          return this.refuseMove(sessionName, callerClass, opts, proof.why, proof.detail);
+        }
+
+        // ── busy re-probe, only where the work gate is live, for interactive and proactive callers ──
+        if (!proceedOnEvidence && (callerClass === 'interactive-refresh' || callerClass === 'proactive-swap')) {
+          const busy = await this.reprobeBusy(sessionName);
+          if (busy) return this.refuseMove(sessionName, callerClass, opts, 'busy-at-stop', 'a turn or subagent started while the move was being proved');
+        }
+      }
+
+      // ── The stop: everything from here to the kill is synchronous. Under the
+      // audience lock when proved on a locked conversation (§2), released right
+      // after the kill (the respawn takes the same non-re-entrant lock). ──
+      const stopNow = (): RefreshResult | null => {
+        if (proved && mc && carrier) {
+          if (mc.audience && mc.audience.key(carrier) !== proved.audienceKey) {
+            return this.refuseMove(sessionName, callerClass, opts, 'resume-save-refused', 'who may see this conversation changed during the move');
+          }
+          if (moveFramework !== ANTIGRAVITY_CLI_FRAMEWORK && mc.carrierRead(carrier, moveFramework) !== proved.id) {
+            return this.refuseMove(sessionName, callerClass, opts, 'resume-save-refused', 'the saved resume id changed during the move');
+          }
+        }
+        // A manual balance selection must still name the same source and eligible
+        // target at the last synchronous boundary before the kill.
+        if (opts.beforeKill) {
+          let current = false;
+          try { current = opts.beforeKill(); } catch { /* @silent-fallback-ok: an unreadable intent refuses refresh */ }
+          if (!current) return { ok: false, code: 'refresh_intent_changed', message: 'The account move changed while it was waiting; no session was stopped.' };
+        }
+        // ── attempt ──────────────────────────────────────────────────────
+        // Record the attempt against the rate guard window BEFORE the work —
+        // we count attempts, not successes, so a flapping respawner can't
+        // bypass the cap. (`force` overrides ONLY the work gate, never the
+        // rate guard — a forced refresh still consumes rate budget, §4.5.)
+        this.recordRefresh(sessionName);
+        // Kill via sessionManager so the beforeSessionKill listener fires
+        // and persists the resume UUID using session.claudeSessionId.
+        this.deps.sessionManager.killSession(stateSession.id);
+        return null;
+      };
+      const stopRefusal = proved && mc?.audience && carrier && topicId !== null
+        ? await mc.audience.withLock(carrier, async () => stopNow())
+        : stopNow();
+      if (stopRefusal) return stopRefusal;
 
       // Fresh respawn: drop the resume UUID that beforeSessionKill just saved,
       // so the respawner finds no entry and spawns a brand-new conversation
@@ -745,6 +858,7 @@ export class SessionRefresh {
       if (topicId === null && slackRoutingKey !== null) {
         const newSessionName = await this.deps.slackRespawner!(sessionName, slackRoutingKey, followUpWithMitigations, accountSwap);
         const conversationKey = slackConversationKey(slackRoutingKey);
+        const continuity = isMove && mc ? await this.finishMove(mc, proved, proceedOnEvidence, moveFramework, sessionName, newSessionName, `slack:${slackRoutingKey}`, stateSession, opts) : null;
         // ── verify + finalize (Slack) ──────────────────────────────────
         console.log(`[SessionRefresh] Refreshed "${sessionName}" → "${newSessionName}" (${conversationKey})${reason ? ` reason="${reason}"` : ''}`);
         return {
@@ -754,17 +868,117 @@ export class SessionRefresh {
           platform: 'slack',
           conversationKey,
           ...(proceededOverBusy ? { proceededOverBusy: true } : {}),
+          ...(continuity ? { continuity, accountId: opts.accountId } : {}),
         };
       }
 
       const newSessionName = await this.deps.respawner(sessionName, topicId!, followUpWithMitigations, accountSwap);
+      const continuity = isMove && mc ? await this.finishMove(mc, proved, proceedOnEvidence, moveFramework, sessionName, newSessionName, String(topicId), stateSession, opts) : null;
 
       // ── verify + finalize ────────────────────────────────────────────
-      console.log(`[SessionRefresh] Refreshed "${sessionName}" → "${newSessionName}" (topic ${topicId})${reason ? ` reason="${reason}"` : ''}`);
-      return { ok: true, newSessionName, topicId: topicId!, ...(proceededOverBusy ? { proceededOverBusy: true } : {}) };
+      console.log(`[SessionRefresh] Refreshed "${sessionName}" → "${newSessionName}" (topic ${topicId})${reason ? ` reason="${reason}"` : ''}${continuity ? ` continuity=${continuity}` : ''}`);
+      return {
+        ok: true, newSessionName, topicId: topicId!,
+        ...(proceededOverBusy ? { proceededOverBusy: true } : {}),
+        ...(continuity ? { continuity, accountId: opts.accountId } : {}),
+      };
     } finally {
       this.inFlight.delete(sessionName);
     }
+  }
+
+  /**
+   * Account-move continuity §3: the session serving `topicId` completed a turn
+   * (its reply went out), so its consecutive-deferral count starts over.
+   */
+  noteTopicTurnCompleted(topicId: number): void {
+    const counter = this.deps.strandedCounter;
+    if (!counter) return;
+    try {
+      const name = this.deps.telegram?.getSessionForTopic?.(topicId) ?? null;
+      if (name) counter.reset(name);
+    } catch { /* @silent-fallback-ok: counter bookkeeping only */ }
+  }
+
+  /**
+   * Account-move continuity §3: a move that could not be proved, with no live
+   * source-cannot-serve evidence. Interactive and proactive callers are refused;
+   * reactive callers wait (`deferred:*`). Nothing has been stopped. Counted in
+   * the continuity store, never in swap-ledger.jsonl.
+   */
+  private refuseMove(
+    sessionName: string,
+    callerClass: SwapWorkGateCallerClass,
+    opts: RefreshOptions,
+    why: string,
+    detail: string,
+  ): Extract<RefreshResult, { ok: false }> {
+    const deferred = callerClass === 'reactive-swap' && why !== 'busy-at-stop';
+    const code: RefreshFailureCode = deferred ? 'deferred:no-wall-evidence' : `placement-failed:${why}`;
+    try { this.deps.continuityStore?.noteRefusal(code); } catch { /* @silent-fallback-ok: counts are observability only */ }
+    if (deferred && opts.strandedEligible && this.deps.strandedCounter) {
+      if (this.deps.strandedCounter.noteDeferral(sessionName) === 'notify') {
+        try { this.deps.raiseStranded?.({ sessionName, deferrals: this.deps.strandedCounter.count(sessionName) }); }
+        catch { /* @silent-fallback-ok: the notice is additive; the deferral itself is returned */ }
+      }
+    }
+    console.warn(`[SessionRefresh] account move ${deferred ? 'deferred' : 'refused'} before stopping: ${code} (${detail}) session=${sessionName}`);
+    return {
+      ok: false,
+      code,
+      message: deferred
+        ? `The move of "${sessionName}" is waiting: its conversation could not be proved resumable on the new account (${detail}) and the current account can still serve it. Nothing was stopped.`
+        : `The move of "${sessionName}" was refused before stopping anything: ${detail}. The conversation keeps running on its current account${why === 'busy-at-stop' ? '; retry once the reply lands' : ''}.`,
+    };
+  }
+
+  /** §2 busy re-probe: only where the work gate is live (enabled and not dry-run). */
+  private async reprobeBusy(sessionName: string): Promise<boolean> {
+    const ctx = this.deps.workGateCtx;
+    if (!ctx) return false;
+    let knobs: { enabled: boolean; dryRun: boolean };
+    try { knobs = ctx.getKnobs(); } catch { return false; } // @silent-fallback-ok: gate-dark reads as no re-probe (today's behaviour)
+    if (!knobs.enabled || knobs.dryRun) return false;
+    try { return (await ctx.probe(sessionName)).busy; } catch { return true; } // I7: uncertainty is busy
+  }
+
+  /** §4 the honest result of a move, recorded in the continuity store. */
+  private async finishMove(
+    mc: MoveContinuityDeps | null,
+    proved: ProvedMove | null,
+    proceedOnEvidence: boolean,
+    framework: string,
+    oldSessionName: string,
+    newSessionName: string,
+    key: string,
+    stateSession: Session,
+    opts: RefreshOptions,
+  ): Promise<ContinuityState> {
+    let state: ContinuityState = 'unknown';
+    if (mc) {
+      try { state = await continuityAfterRespawn(mc, proceedOnEvidence ? null : proved, framework, newSessionName, opts.accountId!); }
+      catch { state = 'unknown'; }
+      if (proceedOnEvidence && state !== 'fresh') state = 'unknown';
+    }
+    try { this.deps.strandedCounter?.reset(oldSessionName); } catch { /* @silent-fallback-ok: counter bookkeeping only */ }
+    try {
+      this.deps.continuityStore?.record({
+        key,
+        sessionName: newSessionName,
+        framework,
+        resumeId: proved?.id ?? null,
+        sourceAccountId: stateSession.subscriptionAccountId ?? '',
+        landedAccountId: opts.accountId ?? null,
+        preStopSize: proved?.preStopSize ?? null,
+        preStopSha256: proved?.preStopSha256 ?? null,
+        movedAt: new Date(this.clock()).toISOString(),
+        state,
+        respawnAt: new Date(this.clock()).toISOString(),
+      });
+    } catch (err) {
+      console.warn(`[SessionRefresh] could not record move continuity for ${newSessionName}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return state;
   }
 
   /**

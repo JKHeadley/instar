@@ -62,12 +62,12 @@ describe('placeCodexResumeRollout', () => {
     expect(fs.readFileSync(path.join(home('headley'), REL), 'utf8')).toBe('current\n');
   });
 
-  it('replaces a stale copy in the target with the newer one and keeps the stale copy set aside, never deleted', async () => {
+  it('replaces a shorter, diverging copy in the target with the newer one and keeps the stale copy set aside, never deleted', async () => {
     write(home('headley'), 'stale\n', 1_000);
-    write(home('default'), 'newer\n', 2_000);
+    write(home('default'), 'newer-and-longer\n', 2_000);
     const r = await placeCodexResumeRollout(THREAD, home('headley'), [home('default')]);
     expect(r.outcome).toBe('replaced');
-    expect(fs.readFileSync(path.join(home('headley'), REL), 'utf8')).toBe('newer\n');
+    expect(fs.readFileSync(path.join(home('headley'), REL), 'utf8')).toBe('newer-and-longer\n');
     const dayDir = path.dirname(path.join(home('headley'), REL));
     const aside = fs.readdirSync(dayDir).filter((n) => n.includes('.set-aside-'));
     expect(aside).toHaveLength(1);
@@ -89,7 +89,7 @@ describe('placeCodexResumeRollout', () => {
 
   it('leaves no partial copy behind: only the real name and the set-aside name remain', async () => {
     write(home('headley'), 'stale\n', 1_000);
-    write(home('default'), 'newer\n', 2_000);
+    write(home('default'), 'newer-and-longer\n', 2_000);
     await placeCodexResumeRollout(THREAD, home('headley'), [home('default')]);
     const dayDir = path.dirname(path.join(home('headley'), REL));
     expect(fs.readdirSync(dayDir).filter((n) => n.includes('.partial-'))).toEqual([]);

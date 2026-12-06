@@ -9,6 +9,7 @@
  * account is still benched, so simultaneous benches never pile every displaced session onto one
  * account in one burst. Job sessions and protected sessions are never moved.
  */
+import type { SourceCannotServe, ContinuityState } from './moveContinuity.js';
 import {
   decideLoginExpiredSwap,
   INTERACTIVE_LOGIN_SWAP_COOLDOWN_MS,
@@ -29,8 +30,14 @@ export interface DeviceLimitSessionMoverDeps {
   listSessions: () => DeviceLimitMoverSession[];
   /** Live check of the bench predicate on the pool record. */
   isBenched: (accountId: string) => boolean;
-  swap: (args: { sessionName: string; exhaustedAccountId: string; nowMs: number }) =>
-    Promise<{ swapped: boolean; toAccountId?: string | null; reason?: string }>;
+  /** When the bench began (ISO), for the §3 answered-since check; null when unknown. */
+  benchedSince?: (accountId: string) => string | null;
+  swap: (args: {
+    sessionName: string; exhaustedAccountId: string; nowMs: number;
+    /** Account-move continuity §3: the device-limit bench (re-checked at the stop). */
+    sourceCannotServe?: SourceCannotServe; strandedEligible?: boolean;
+  }) =>
+    Promise<{ swapped: boolean; toAccountId?: string | null; reason?: string; outcome?: 'deferred'; continuity?: ContinuityState }>;
   enabled?: () => boolean;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -95,11 +102,20 @@ export class DeviceLimitSessionMover {
     this.attempts.set(session, { count: (prior?.count ?? 0) + 1, lastAt: nowMs });
     this.lastMoveAt = nowMs;
     try {
-      const r = await this.deps.swap({ sessionName: session, exhaustedAccountId: accountId, nowMs });
+      const r = await this.deps.swap({
+        sessionName: session, exhaustedAccountId: accountId, nowMs,
+        sourceCannotServe: { kind: 'device-limit', observedAt: observedAtOr(this.deps.benchedSince?.(accountId), nowMs) },
+        strandedEligible: true,
+      });
       if (r.swapped) {
         this.attempts.delete(session);
         this.counters.moved++;
-        this.logger.log(`[DeviceLimit] ${session}: moved off benched ${accountId} → ${r.toAccountId ?? 'another account'} (conversation resumed)`);
+        this.logger.log(`[DeviceLimit] ${session}: moved off benched ${accountId} → ${r.toAccountId ?? 'another account'} (continuity: ${r.continuity ?? 'unknown'})`);
+      } else if (r.outcome === 'deferred') {
+        // Account-move continuity §3: nothing was stopped; a wait spends no retry budget.
+        if (prior) this.attempts.set(session, prior); else this.attempts.delete(session);
+        this.counters.skipped++;
+        this.logger.log(`[DeviceLimit] ${session}: move off benched ${accountId} is waiting (${r.reason ?? 'unknown'}); nothing was stopped`);
       } else {
         this.counters.refused++;
         this.logger.warn(`[DeviceLimit] ${session}: move off benched ${accountId} refused (${r.reason ?? 'unknown'})`);
@@ -112,4 +128,10 @@ export class DeviceLimitSessionMover {
       for (const [k, v] of this.attempts) if (nowMs - v.lastAt > 24 * 60 * 60_000) this.attempts.delete(k);
     }
   }
+}
+
+/** A valid ISO time from the evidence source, or now when it is missing or unreadable. */
+function observedAtOr(iso: string | null | undefined, nowMs: number): string {
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) && t <= nowMs ? new Date(t).toISOString() : new Date(nowMs).toISOString();
 }

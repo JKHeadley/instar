@@ -24,6 +24,7 @@ import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js'
  * that actually restarts a session is injected (`refreshFn`) so tests stay pure.
  */
 
+import type { ContinuityState, SourceCannotServe } from './moveContinuity.js';
 import type {
   SubscriptionAccount,
   AccountQuotaSnapshot,
@@ -321,7 +322,18 @@ export type RefreshFn = (opts: {
   callerClass?: 'proactive-swap' | 'reactive-swap' | 'interactive-refresh';
   /** Final synchronous consistency check after refresh work gates and before any kill. */
   beforeKill?: () => boolean;
-}) => Promise<boolean | { ok: boolean; code?: string; /** Round 2: the account the respawn actually runs on (a gated re-place may differ). */ accountId?: string }>;
+  /** Account-move continuity §3: server-side evidence the source cannot serve (re-checked at the stop). */
+  sourceCannotServe?: SourceCannotServe;
+  /** §3: this reactive caller counts toward the stranded notice. */
+  strandedEligible?: boolean;
+}) => Promise<boolean | {
+  ok: boolean;
+  code?: string;
+  /** Round 2: the account the respawn actually runs on (a gated re-place may differ). */
+  accountId?: string;
+  /** Account-move continuity §4: what happened to the conversation (absent/legacy = unknown). */
+  continuity?: ContinuityState;
+}>;
 
 export interface SwapResult {
   swapped: boolean;
@@ -332,6 +344,24 @@ export interface SwapResult {
   replaced?: true;
   /** Round 2: with `replaced`, the account the swap asked for. */
   requestedAccountId?: string;
+  /**
+   * Account-move continuity §3: `deferred` = the move waited (`deferred:*` or
+   * `placement-failed:busy-at-stop`) — a wait, never a failure: callers neither
+   * count it toward a failure breaker nor send a gave-up notice.
+   */
+  outcome?: 'deferred';
+  /** §4 on a swap: the conversation's continuity (resumed / pending / fresh / unknown). */
+  continuity?: ContinuityState;
+}
+
+/** Account-move continuity §3: a refusal or deferral from the pre-stop proof (kept out of swap-ledger.jsonl). */
+export function isContinuityRefusal(code: string | undefined): boolean {
+  return !!code && (code.startsWith('placement-failed:') || code.startsWith('deferred:'));
+}
+
+/** §3: the codes that are waits, not failures. */
+export function isContinuityWait(code: string | undefined): boolean {
+  return !!code && (code.startsWith('deferred:') || code === 'placement-failed:busy-at-stop');
 }
 
 /**
@@ -507,7 +537,12 @@ export class QuotaAwareScheduler {
      * never a silent brake bypass.
      */
     targetAccountId?: string;
-    callerClass?: 'proactive-swap' | 'reactive-swap';
+    /** 'interactive-refresh' = the operator's plain swap route (account-move continuity §5). */
+    callerClass?: 'proactive-swap' | 'reactive-swap' | 'interactive-refresh';
+    /** Account-move continuity §3: server-side source-cannot-serve evidence (never from a request body). */
+    sourceCannotServe?: SourceCannotServe;
+    /** §3: this reactive caller counts toward the stranded notice. */
+    strandedEligible?: boolean;
     /** Framework of the session being moved. Falls back to the exhausted account. */
     framework?: SubscriptionFramework;
     /** True when the evaluated source came from the default-login resolver. */
@@ -533,6 +568,10 @@ export class QuotaAwareScheduler {
     const isRepair = args.repairTargetAccountId !== undefined;
     if ((isManual ? 1 : 0) + (isProactive ? 1 : 0) + (isRepair ? 1 : 0) > 1) return { swapped: false, toAccountId: null, reason: 'conflicting-swap-intent' };
     const callerClass = isManual || isRepair ? 'interactive-refresh' : args.callerClass ?? (isProactive ? 'proactive-swap' : 'reactive-swap');
+    // Account-move continuity §3 bookkeeping: reactive ledger rows are written only for a true
+    // reactive move (class reactive-swap, no explicit target): operator and legacy-proactive
+    // moves, and the monitor's targeted wall escalation (it records its own row), write none.
+    const writesReactiveRows = callerClass === 'reactive-swap' && !isProactive && !isManual && !isRepair;
     const accounts = this.cfg.listAccounts();
     const sourceAccount = accounts.find((a) => a.id === exhaustedAccountId);
     const framework = args.framework ?? sourceAccount?.framework;
@@ -636,7 +675,7 @@ export class QuotaAwareScheduler {
       return { swapped: false, toAccountId: next.id, reason: AGY_SWAP_TARGET_NOT_ADMITTED };
     }
     if (isManual && !args.manualBalanceSourceCurrent?.()) return { swapped: false, toAccountId: next.id, reason: 'manual-balance-source-changed' };
-    let refreshOutcome: boolean | { ok: boolean; code?: string; accountId?: string };
+    let refreshOutcome: boolean | { ok: boolean; code?: string; accountId?: string; continuity?: ContinuityState };
     try {
       refreshOutcome = await this.cfg.refreshFn({
         sessionName,
@@ -645,12 +684,14 @@ export class QuotaAwareScheduler {
         accountId: next.id,
         callerClass,
         ...(isManual ? { beforeKill: args.manualBalanceSourceCurrent } : {}),
+        ...(args.sourceCannotServe ? { sourceCannotServe: args.sourceCannotServe } : {}),
+        ...(args.strandedEligible ? { strandedEligible: true } : {}),
       });
     } catch (err) {
       // §3.1/§3.6 fix-alongside: reactive execution failures were previously a
       // silent discarded promise — now observed (failed rows, kind 'reactive')
       // before the error propagates exactly as before.
-      if (!isProactive && !isManual && !isRepair) {
+      if (writesReactiveRows) {
         this.cfg.antiThrash?.onReactiveFailed?.({
           session: sessionName,
           from: exhaustedAccountId,
@@ -667,7 +708,15 @@ export class QuotaAwareScheduler {
       this.cfg.logger?.warn(
         `[QuotaAwareScheduler] ${sessionName}: swap to ${next.id} — refresh reported failure${code ? ` (${code})` : ''}`,
       );
-      if (!isProactive && !isManual && !isRepair) {
+      if (isContinuityRefusal(code)) {
+        // Nothing was stopped. Not a ledger row (no ladder metric sees it); counted
+        // in the continuity store. A wait is reported as `deferred`.
+        return {
+          swapped: false, toAccountId: next.id, reason: code!,
+          ...(isContinuityWait(code) ? { outcome: 'deferred' as const } : {}),
+        };
+      }
+      if (writesReactiveRows) {
         if (code === 'rate_limited') {
           // The one state where a session is stranded on a walled account with
           // no further mechanical rescue this window (§3.1 trigger 2).
@@ -686,10 +735,12 @@ export class QuotaAwareScheduler {
     // Round 2: report the account the respawn actually runs on (a gated re-place may differ).
     const actualId = typeof refreshOutcome === 'object' && refreshOutcome.accountId ? refreshOutcome.accountId : next.id;
     const replaced = actualId !== next.id;
+    // Account-move continuity §4: "preserved" only when the move was confirmed resumed.
+    const continuity: ContinuityState = typeof refreshOutcome === 'object' && refreshOutcome.continuity ? refreshOutcome.continuity : 'unknown';
     this.cfg.logger?.log(
-      `[QuotaAwareScheduler] ${sessionName}: resumed on ${actualId}${replaced ? ` (asked for ${next.id}; the gates placed it on ${actualId})` : ''} (was ${exhaustedAccountId}) — conversation preserved via --resume`,
+      `[QuotaAwareScheduler] ${sessionName}: moved to ${actualId}${replaced ? ` (asked for ${next.id}; the gates placed it on ${actualId})` : ''} (was ${exhaustedAccountId}) — ${continuity === 'resumed' ? 'conversation preserved via --resume' : `continuity: ${continuity}`}`,
     );
-    if (!isProactive && !isManual && !isRepair) {
+    if (writesReactiveRows) {
       this.cfg.antiThrash?.onReactiveExecuted?.({
         session: sessionName,
         from: exhaustedAccountId,
@@ -697,6 +748,12 @@ export class QuotaAwareScheduler {
         nowMs,
       });
     }
-    return { swapped: true, toAccountId: actualId, reason: 'swapped-and-resumed', ...(replaced ? { replaced: true as const, requestedAccountId: next.id } : {}) };
+    return {
+      swapped: true,
+      toAccountId: actualId,
+      reason: continuity === 'resumed' ? 'swapped-and-resumed' : `swapped-${continuity}`,
+      continuity,
+      ...(replaced ? { replaced: true as const, requestedAccountId: next.id } : {}),
+    };
   }
 }

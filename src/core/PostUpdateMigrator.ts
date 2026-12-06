@@ -131,6 +131,7 @@ import {
   REROUTED_LOGIN_EXPIRED_POOL_SENTENCE_V1,
   INTERACTIVE_LOGIN_EXPIRED_BULLET,
   INTERACTIVE_LOGIN_EXPIRED_BULLET_V1,
+  INTERACTIVE_LOGIN_EXPIRED_BULLET_V2,
   INTERACTIVE_LOGIN_EXPIRED_MARKER,
   CLAUDE_KEY_HEALTH_BULLET,
   CLAUDE_KEY_HEALTH_MARKER,
@@ -13142,7 +13143,7 @@ Rule: I do not state that work landed inside another agent's state unless I have
 **Subscription Pool (multi-account quota + auto-swap + enrollment)** — Hold ALL of your subscriptions for a provider (e.g. several Claude logins) and use them as one pool: I read each account's live quota, drain each before its reset, and when a session hits an account's limit I resume it on another account instead of letting it die. The registry stores each account's login LOCATION (its config home), NEVER a token.
 - See the pool + each account's live quota: \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/subscription-pool\` · one account's quota + burn: \`GET /subscription-pool/:id/quota\` · poll all now: \`POST /subscription-pool/poll\`.
 - **Quota across ALL my machines** (pool-scope read) — \`GET /subscription-pool?scope=pool\` fans out to every ONLINE peer's plain pool, tags each account with the machine holding it (\`machineId\`/\`machineNickname\`/\`remote:true\`), and merges into ONE dark-peer-tolerant object \`{ enabled, accounts:[...], pool:{ selfMachineId, peersQueried, peersOk, failed }, scope:'pool' }\`. A down/slow/unauth peer is a classified \`pool.failed\` row (normalized reason — never a peer URL or token), never a silent omission and never a 500. Per-machine seat is meaningful, so the SAME account on two machines stays individually visible (never coalesced). Single-machine → the plain self-only view tagged \`scope:'pool'\`. Use this when the operator asks "how much quota is left across ALL my machines?".
-- **Continuity guarantee** — a long session that hits its account's quota resumes on another eligible account (conversation preserved via \`--resume\`), never dies. Manual lever: \`POST /subscription-pool/swap\` \`{"sessionName":"...","exhaustedAccountId":"..."}\`. **Usage-wall rescue is ON by default when the pool holds 2+ usable accounts:** a session that sits at its account's usage wall — tagged, or riding the default login untagged — moves to an account with room and continues; new sessions are tagged with a pool account; a new session never launches on a default login the pool knows is walled. The user is told only when no account has room. Switch: \`subscriptionPool.wallRescue.enabled\` (an explicit \`false\` turns it off; with 0 or 1 usable accounts it does nothing). Swapping on a server-throttle escalation stays opt-in (\`subscriptionPool.autoSwapOnRateLimit: true\`).
+- **Continuity guarantee** — a long session that hits its account's quota resumes on another eligible account (the conversation carries over when the move can prove it is resumable; otherwise the move is refused or waits while the account can still answer, or says the session started fresh), never dies. Manual lever: \`POST /subscription-pool/swap\` \`{"sessionName":"...","exhaustedAccountId":"..."}\`. **Usage-wall rescue is ON by default when the pool holds 2+ usable accounts:** a session that sits at its account's usage wall — tagged, or riding the default login untagged — moves to an account with room and continues; new sessions are tagged with a pool account; a new session never launches on a default login the pool knows is walled. The user is told only when no account has room. Switch: \`subscriptionPool.wallRescue.enabled\` (an explicit \`false\` turns it off; with 0 or 1 usable accounts it does nothing). Swapping on a server-throttle escalation stays opt-in (\`subscriptionPool.autoSwapOnRateLimit: true\`).
 - **Conversation follows its login** — when a Telegram or Slack topic restarts under a different pool account, its conversation is copied into that account's login folder first (never deleting or overwriting a divergent copy), so \`--resume\` finds it. If no copy exists, the topic starts from recent messages and I'm told so. A resume that crashes at startup is detected from the pane's exit and retried fresh once, with the crash output in the server log. Off switch: \`sessions.resumeFollowsAccount.enabled: false\` (applies on restart). User asks "why did my topic lose its memory / show 'No conversation found'?" → check the server log for \`Resume placement\` and \`exited during startup\` lines.
 - **Pre-limit (proactive) swap** — beyond the reactive swap above, I can move a session OFF an account BEFORE it walls, at a lag-aware measured threshold (default 80% — the polled reading trails real usage, so the swap completes with margin). It does NOT move untagged sessions (no account tag, riding the default login): those are reached before the wall only by the default-slot repoint, and at the wall by the usage-wall rescue — and with 2+ usable accounts new sessions are tagged, so few stay untagged. Opt-in via \`subscriptionPool.proactiveSwap.enabled\` (same authority as auto-swap, earlier trigger). Status: \`GET /subscription-pool/proactive-swap\`; run a pass now: \`POST /subscription-pool/proactive-swap/check\`.
 - **Anti-thrash brakes + in-flight work protection on swaps** — the proactive swap carries brakes so it can never ping-pong sessions between hot accounts: when EVERY account is hot it STAYS PUT (\`all-hot\` refusal), a just-swapped session dwells ~45 min before it can be moved again (restart-safe via \`state/swap-ledger.jsonl\`), and a swap only executes onto a target that is MATERIALLY cooler on a fresh quota reading. A session mid-turn or carrying live subagents is never killed by an optimization — the swap DEFERS until the work lands (a forced/reactive kill carries a mitigation note enumerating interrupted subagents + re-injecting the last unanswered message). Brakes ship dry-run first (\`subscriptionPool.proactiveSwap.antiThrash.dryRun\`); the work gate's \`subscriptionPool.swapContinuity.enabled\` is restart-required. "Why didn't my session swap?" → \`GET /subscription-pool/proactive-swap\` \`brakes\`/\`deferrals\` blocks name the refusal; "why did my refresh get a session-busy error?" → the work gate refused to kill in-flight work — wait, or re-issue with \`force:true\`.
@@ -16001,6 +16002,23 @@ A silent **decision audit** records every keep/kill decision *change* (logged on
       content = content.replace(INTERACTIVE_LOGIN_EXPIRED_BULLET_V1, INTERACTIVE_LOGIN_EXPIRED_BULLET);
       patched = true;
       result.upgraded.push('CLAUDE.md: interactive expired-login bullet describes the stored-login check');
+    }
+    // Account-move continuity: the bullet no longer promises the conversation is preserved.
+    if (content.includes(INTERACTIVE_LOGIN_EXPIRED_BULLET_V2)) {
+      content = content.replace(INTERACTIVE_LOGIN_EXPIRED_BULLET_V2, INTERACTIVE_LOGIN_EXPIRED_BULLET);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: interactive expired-login bullet says a move reports whether the conversation continued');
+    }
+    // Account-move continuity: the continuity-guarantee sentence said every move kept the
+    // conversation via --resume. Rewrite only that parenthetical, wherever the line still has it.
+    {
+      const oldMoveClaim = 'resumes on another eligible account (conversation preserved via `--resume`), never dies.';
+      const newMoveClaim = 'resumes on another eligible account (the conversation carries over when the move can prove it is resumable; otherwise the move is refused or waits while the account can still answer, or says the session started fresh), never dies.';
+      if (content.includes(oldMoveClaim)) {
+        content = content.split(oldMoveClaim).join(newMoveClaim);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: continuity guarantee no longer claims every move keeps the conversation');
+      }
     }
     // CMT-1008: interactive (topic) sessions stuck at an expired login — placed right after the
     // rerouted-job bullet when present, else appended. Idempotent via its marker.

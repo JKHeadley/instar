@@ -1,0 +1,402 @@
+{
+  "ts": "2026-12-06T12:16:18.260Z",
+  "slug": "account-move-continuity-repair",
+  "headCommit": "08fc2c7c6014d57bc82052059662ab452f482479",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 36,
+  "loc": 3212,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AgyTopicSessions.ts",
+      "src/core/BackupManager.ts",
+      "src/core/CodexResumeMap.ts",
+      "src/core/DeviceLimitSessionMover.ts",
+      "src/core/InteractiveLoginExpiredRecovery.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/ProactiveSwapMonitor.ts",
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/QuotaPoller.ts",
+      "src/core/ResumeHeartbeat.ts",
+      "src/core/SessionRefresh.ts",
+      "src/core/SwapAntiThrash.ts",
+      "src/core/SwapContinuityStore.ts",
+      "src/core/SwapWorkGate.ts",
+      "src/core/TopicResumeMap.ts",
+      "src/core/UsageWallRescue.ts",
+      "src/core/claudeResumeTranscript.ts",
+      "src/core/codexDeviceLimitWiring.ts",
+      "src/core/codexResumeRollout.ts",
+      "src/core/codexTurnState.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/core/moveContinuity.ts",
+      "src/core/moveContinuityWiring.ts",
+      "src/data/awareness/account-move-continuity.md",
+      "src/data/feature-ladders.json",
+      "src/messaging/slack/SlackAdapter.ts",
+      "src/monitoring/guardManifest.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/monitoring/neverSilent/neverSilentWiring.ts",
+      "src/providers/adapters/openai-codex/observability/sessionPaths.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts",
+      "src/users/wireMemoryPrivacy.ts"
+    ],
+    "addedLines": 2918,
+    "deletedLines": 294
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "control-loop edge: a refused or deferred account move feeds the next tick's offer; steady-state bound: the account-move-continuity-deferral controller allows at most three proof attempts and one stranded notice per session under permanent pressure, and the changed swap callers keep their registered move budgets (a deferral spends none, so the stranded pause bounds what a deferral repeats); settling brake: after the notice the session is short-circuited before any proof until live evidence holds or a person acts, and no session is stopped without proof or live evidence"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes session-killing account moves fleet-wide (stop, restart, resume ids), adds durable state and switches an existing gate to acting: per-move consequences are irreversible, so the full chain.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T12-15-07-117Z-account-move-continuity-repair-bdaa6349.json",
+      "hash": "9623481cffd183342678df670426da7ac1233c8b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/account-move-continuity-repair.md",
+      "hash": "dc0d8822964c93539178816d548fff845bd957f9",
+      "stagedHash": "dc0d8822964c93539178816d548fff845bd957f9"
+    },
+    "spec": {
+      "path": "docs/specs/account-move-continuity-repair.md",
+      "hash": "83c88fe9ddba3bc84bfcc3785f814414d52efc69",
+      "stagedHash": "83c88fe9ddba3bc84bfcc3785f814414d52efc69",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/account-move-continuity-repair-convergence.md",
+        "stagedHash": "a05befb4256b765365ea6b70389ee437ec9006cd"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1691
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1328
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 642
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 543
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 323
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2136
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 996
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1125
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 806
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 172
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 694
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 257,
+        "deleted": 43,
+        "baseBlob": "80216dd91ee59983333f7f87b8fe3aeab4637373",
+        "stagedBlob": "5b0ce2f95626b6ddcb31f915c9f6faa0db131fce"
+      },
+      {
+        "path": "src/core/AgyTopicSessions.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": "a78d086187aa35749c7a61b5379cf9966bdc0971",
+        "stagedBlob": "f9e62fbefaac8fff8818ac4be4d242ed3f28590c"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "7f89ee39fa22a8fe75620027bd1270510fda44ac",
+        "stagedBlob": "f90cdda2ffe0eac1bca934dd65fa53fc1f6c8c56"
+      },
+      {
+        "path": "src/core/CodexResumeMap.ts",
+        "added": 19,
+        "deleted": 2,
+        "baseBlob": "213c0a91d45e9b24b684319b83c46fff03cf0521",
+        "stagedBlob": "e8d514515581837a56b96cb92dbc505a58e0c3d4"
+      },
+      {
+        "path": "src/core/DeviceLimitSessionMover.ts",
+        "added": 26,
+        "deleted": 4,
+        "baseBlob": "9ae8ecf00444ed520c6b51cdb765cd265a378783",
+        "stagedBlob": "955a571a49a38b699491dc1d6a08caa9ccfb3ea2"
+      },
+      {
+        "path": "src/core/InteractiveLoginExpiredRecovery.ts",
+        "added": 21,
+        "deleted": 3,
+        "baseBlob": "90ff5a784caabdfc78a68ee63947962fe8c709d5",
+        "stagedBlob": "fcefc57ba6a3f350e08ea700d7c358384612886d"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 19,
+        "deleted": 1,
+        "baseBlob": "835e2417fda7f5094157c3b1345d5cbc146def8b",
+        "stagedBlob": "5a8c8937bea18ade78e75ef710e740d9772fc072"
+      },
+      {
+        "path": "src/core/ProactiveSwapMonitor.ts",
+        "added": 46,
+        "deleted": 3,
+        "baseBlob": "809596d7db5919420fc29b9f9564bfc89e357782",
+        "stagedBlob": "906d931042167c1836d1cd55a20829a300289039"
+      },
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 65,
+        "deleted": 8,
+        "baseBlob": "fe95cb3cdab88e55f123ed17b520a14f82f0608f",
+        "stagedBlob": "e9fe3ffe4e173cb56eff210935854e352737af92"
+      },
+      {
+        "path": "src/core/QuotaPoller.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "8b3bb56920b794726f439e94a0ab9792fc8243d8",
+        "stagedBlob": "f50d67e7f801869a218dde8eea53e405bd8c74e2"
+      },
+      {
+        "path": "src/core/ResumeHeartbeat.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "ae492a76b0afabd0e983c408a6c00402a59cc751",
+        "stagedBlob": "e2db6d5b8ba5c1284944bfe19e7a279e664c6cbe"
+      },
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 239,
+        "deleted": 25,
+        "baseBlob": "a28c6bbb33f3c7cdcf629d830c5af32c3e7c557a",
+        "stagedBlob": "a1fe56edee3820cdd63701883dc93d04fbe04a31"
+      },
+      {
+        "path": "src/core/SwapAntiThrash.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "8487ad1e256aee829bd0630b76d309911c495fa9",
+        "stagedBlob": "be2fa7d138eac30c86f6d790bcd7a9effe6b75d9"
+      },
+      {
+        "path": "src/core/SwapContinuityStore.ts",
+        "added": 460,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "25640be1852272826e5ee0910d5951cbe21d84f5"
+      },
+      {
+        "path": "src/core/SwapWorkGate.ts",
+        "added": 44,
+        "deleted": 2,
+        "baseBlob": "b3f1ab02e5f88776b3cc1bc8993818c034054d4a",
+        "stagedBlob": "2552af2a3bb9bebe87fcd7b29fce3ee20632d174"
+      },
+      {
+        "path": "src/core/TopicResumeMap.ts",
+        "added": 359,
+        "deleted": 155,
+        "baseBlob": "d6989ffeb0370492c364fbba96b049bacd5d42e1",
+        "stagedBlob": "0f6742b40134608f28da074208236cdad0bf5455"
+      },
+      {
+        "path": "src/core/UsageWallRescue.ts",
+        "added": 21,
+        "deleted": 1,
+        "baseBlob": "89fd3b227b20f04753c59f9917f96aff91a5691b",
+        "stagedBlob": "70621d98711642d422d006366316ab3444953a2e"
+      },
+      {
+        "path": "src/core/claudeResumeTranscript.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "ad2d14b55efd49e2ce013dca18ed2558556216c9",
+        "stagedBlob": "3e00e4f5a130e54cbfcf4777a446e3779632e7db"
+      },
+      {
+        "path": "src/core/codexDeviceLimitWiring.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "8b2b270a91b5a1cf3381f3f85f0875d5e89c29b7",
+        "stagedBlob": "f6c012a5c9279787a69279c7f1f7411df694cda2"
+      },
+      {
+        "path": "src/core/codexResumeRollout.ts",
+        "added": 65,
+        "deleted": 6,
+        "baseBlob": "9d1eca954084926be418c1a412f067b5c971e4ef",
+        "stagedBlob": "4012c80a4ff4431c83decdf69d8a63f767a73c0e"
+      },
+      {
+        "path": "src/core/codexTurnState.ts",
+        "added": 321,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cdc678d6a6f4f28657ccd3f34c7844043e4d9c1f"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "51a3be53f9b98cc837c552705dea529e55481b60",
+        "stagedBlob": "e7cf06ceefd20caeb214e06caa180cb3db10d9bf"
+      },
+      {
+        "path": "src/core/moveContinuity.ts",
+        "added": 310,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cab0dea1d06d37f9195fe8f6108fd07666409516"
+      },
+      {
+        "path": "src/core/moveContinuityWiring.ts",
+        "added": 352,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "229840ca166da7314e1c80faa86065a4e59acd2d"
+      },
+      {
+        "path": "src/data/awareness/account-move-continuity.md",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2342c96f54233f3547eed710906853895fc209d3"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "36fd6f841cf0fc26cf30bbab8c931843c85a9461",
+        "stagedBlob": "9f77913b8f628b5fd4e9c1603bd532a593c401e0"
+      },
+      {
+        "path": "src/messaging/slack/SlackAdapter.ts",
+        "added": 9,
+        "deleted": 4,
+        "baseBlob": "41e6c6d676ff7128686c868fddf9b898c4c110eb",
+        "stagedBlob": "5425b1e3052808f460bcffbb39a05de529de3cda"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "472e01a53a648b83a8352bf2cd9b65472b918c23",
+        "stagedBlob": "c3c9b32cdbb28d4d0fd345aeb1f406b2b5937970"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 25,
+        "deleted": 6,
+        "baseBlob": "1b40ba8b100486620ddb737ffabfca34b1ef5b5f",
+        "stagedBlob": "0f058ee51fb48ce958ff12a2356f202a7147ef1d"
+      },
+      {
+        "path": "src/monitoring/neverSilent/neverSilentWiring.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "824432c5415d3d1dec563971511391e6a6f022eb",
+        "stagedBlob": "836be6e4b47dc8923aec7517f310bb1faab04712"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/observability/sessionPaths.ts",
+        "added": 69,
+        "deleted": 3,
+        "baseBlob": "25548f94501f288036b70b59a4f182502b54230a",
+        "stagedBlob": "b0b8c11bd9d7b438bc668a87b8246a237cbab591"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 4,
+        "deleted": 2,
+        "baseBlob": "7520e184015f4a97ab929ad5bef83c11c39231b0",
+        "stagedBlob": "8024d8ea3b7a52e3f438f078d67fa061f713d522"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "c94be1c43b7d5a6a2f8c00a8436e4010d035f825",
+        "stagedBlob": "40f62865f7c81cd530ad009d3f02ea2d22f4ec71"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 37,
+        "deleted": 12,
+        "baseBlob": "5f4c5efc72c73115840165933e29254fc8abc6be",
+        "stagedBlob": "51d12919ca823095f3d368d8d5387719560e0295"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 36,
+        "deleted": 0,
+        "baseBlob": "8f59f71b4a8bc510ffba4df20d33b1bab623c40b",
+        "stagedBlob": "539e55f392f803e7a4af3481ddfa9a75151ec800"
+      },
+      {
+        "path": "src/users/wireMemoryPrivacy.ts",
+        "added": 10,
+        "deleted": 2,
+        "baseBlob": "f6a9333b6b0f5024cb1d2bee2ad4f556468410a5",
+        "stagedBlob": "16d017b3857dbbc9d18757340f1bfdc93760175f"
+      }
+    ]
+  }
+}

@@ -20,6 +20,7 @@ import { findGeminiSessionFileSync } from '../providers/adapters/gemini-cli/obse
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { claudeConfigHomes } from './claudeResumeTranscript.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 
 /** §8 provenance tag — gates the none-loss claim (TOPIC-PROFILE-SPEC §7/§8). */
 export type ResumeProvenance = 'hook' | 'mtime-fallback';
@@ -44,9 +45,53 @@ export interface ResumeEntry {
   parked?: string | null;
 }
 
-interface ResumeMap {
-  [topicId: string]: ResumeEntry;
+/**
+ * Account-move continuity repair §1: a framework slot. The Claude slot is
+ * stored in the entry's top-level (legacy) fields, so an older build that is
+ * rolled back still reads and writes every Claude id; every other framework's
+ * slot lives under `slots[framework]`, which an older build ignores.
+ */
+export interface ResumeSlot {
+  uuid: string;
+  savedAt: string;
+  sessionName: string;
+  provenance?: ResumeProvenance | 'fence';
+  parked?: string | null;
+  /** The subscription-pool account the session ran on (its login home holds the transcript). */
+  accountId?: string;
+  /**
+   * Account-move continuity §1 (strict Codex path): the id a spawn attempted
+   * to resume and failed on. The strict path throws without a failure event
+   * and keeps the id on purpose for recovery, so the slot is parked (never
+   * deleted) on the topic's NEXT spawn when this still matches its id.
+   */
+  failedAttempt?: { uuid: string; sessionName: string; at: string };
 }
+
+/** Stored per topic: legacy top-level fields = the claude-code slot; `slots` = the others. */
+interface StoredEntry extends Partial<ResumeEntry> {
+  accountId?: string;
+  failedAttempt?: ResumeSlot['failedAttempt'];
+  slots?: { [framework: string]: ResumeSlot };
+}
+
+interface ResumeMap {
+  [topicId: string]: StoredEntry;
+}
+
+/** Frameworks this map keeps a slot for (others keep no resume id here, as before). */
+export const RESUME_SLOT_FRAMEWORKS = [CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK] as const;
+export type ResumeSlotFramework = (typeof RESUME_SLOT_FRAMEWORKS)[number];
+const CLAUDE: ResumeSlotFramework = CLAUDE_CODE_FRAMEWORK;
+/** Reserved key for file-level metadata (never a topic id). */
+const META_KEY = '__meta__';
+
+function isSlotFramework(fw: string | null | undefined): fw is ResumeSlotFramework {
+  return fw === CLAUDE_CODE_FRAMEWORK || fw === CODEX_CLI_FRAMEWORK;
+}
+
+/** Resolve a pool account id to that account's login home for a framework (null = unknown). */
+export type AccountHomeResolver = (accountId: string, framework: string) => string | null;
 
 /**
  * §8 resume-writer gate (TOPIC-PROFILE-SPEC round-3 adversarial): EVERY
@@ -59,7 +104,7 @@ interface ResumeMap {
  * suppression marker. Without it, the heartbeat would re-poison the map
  * within a minute of a framework switch.
  */
-export type ResumeWriteGate = (topicId: number) => { allowed: boolean; reason?: string };
+export type ResumeWriteGate = (topicId: number, framework: string) => { allowed: boolean; reason?: string };
 
 /** Entries older than 24 hours are pruned */
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -69,6 +114,7 @@ export class TopicResumeMap {
   private projectDir: string;
   private tmuxPath: string;
   private writeGate: ResumeWriteGate | null = null;
+  private accountHome: AccountHomeResolver | null = null;
 
   constructor(stateDir: string, projectDir: string, tmuxPath?: string) {
     this.filePath = path.join(stateDir, 'topic-resume-map.json');
@@ -143,8 +189,8 @@ export class TopicResumeMap {
    * contamination when multiple sessions are active — it always picks
    * the most recent JSONL file regardless of which session it belongs to.
    */
-  findUuidForSession(tmuxSession: string, claudeSessionId?: string, framework?: string): string | null {
-    if (claudeSessionId && this.jsonlExists(claudeSessionId, framework)) {
+  findUuidForSession(tmuxSession: string, claudeSessionId?: string, framework?: string, accountId?: string): string | null {
+    if (claudeSessionId && this.jsonlExists(claudeSessionId, framework, accountId)) {
       return claudeSessionId;
     }
 
@@ -163,10 +209,15 @@ export class TopicResumeMap {
     this.writeGate = gate;
   }
 
-  private gateAllows(topicId: number): boolean {
+  /** Account-move continuity §1: resolve the recorded account's login home for the existence check. */
+  setAccountHomeResolver(resolver: AccountHomeResolver | null): void {
+    this.accountHome = resolver;
+  }
+
+  private gateAllows(topicId: number, framework: string = CLAUDE): boolean {
     if (!this.writeGate) return true;
     try {
-      return this.writeGate(topicId).allowed;
+      return this.writeGate(topicId, framework).allowed;
     } catch {
       // A broken gate must not silence resume capture (the safe direction
       // for an ungateable read is today's behavior).
@@ -175,151 +226,211 @@ export class TopicResumeMap {
   }
 
   /**
-   * Persist a resume mapping before killing an idle session.
-   * Entries are framework-tagged ('claude-code' — this map only ever holds
-   * Claude JSONL UUIDs) and provenance-tagged (§8). A refused (gated) write
-   * is a silent no-op — the gate's caller owns disclosure.
+   * Persist a resume mapping before killing an idle session, into the slot of
+   * the session's framework (account-move continuity §1). An untagged caller
+   * writes the claude-code slot and is gated as a claude-code write, so it can
+   * never touch a Codex id. Frameworks with no slot are not saved, as before.
+   * A refused (gated) write is a silent no-op — the gate's caller owns disclosure.
+   * Returns whether the slot now holds the id.
    */
-  save(topicId: number, uuid: string, sessionName: string, provenance: ResumeProvenance = 'hook'): void {
+  save(
+    topicId: number,
+    uuid: string,
+    sessionName: string,
+    provenance: ResumeProvenance | 'fence' = 'hook',
+    framework: string = CLAUDE,
+    accountId?: string,
+  ): boolean {
     // It came from a hook event: never store what could become a flag or a path at the next launch.
-    if (!isSafeSessionRef(uuid)) { console.warn(`[TopicResumeMap] refused a resume id for topic ${topicId}`); return; }
-    if (!this.gateAllows(topicId)) return;
+    if (!isSafeSessionRef(uuid)) { console.warn(`[TopicResumeMap] refused a resume id for topic ${topicId}`); return false; }
+    if (!isSlotFramework(framework)) return false;
+    if (!this.gateAllows(topicId, framework)) return false;
     const map = this.load();
-
-    map[String(topicId)] = {
+    this.writeSlot(map, String(topicId), framework, {
       uuid,
       savedAt: new Date().toISOString(),
       sessionName,
-      framework: 'claude-code',
       provenance,
-    };
-
-    // Prune old entries
-    const now = Date.now();
-    for (const key of Object.keys(map)) {
-      const entry = map[key];
-      if (now - new Date(entry.savedAt).getTime() > MAX_AGE_MS) {
-        delete map[key];
-      }
-    }
-
-    try {
-      fs.writeFileSync(this.filePath, JSON.stringify(map, null, 2));
-    } catch (err) {
-      console.error(`[TopicResumeMap] Failed to save: ${err}`);
-    }
+      ...(accountId ? { accountId } : {}),
+    });
+    this.prune(map, new Set());
+    return this.persist(map, 'save');
   }
 
   /**
-   * Look up a resume UUID for a topic. Returns null if not found,
-   * expired, or the JSONL file no longer exists.
+   * The claude-code slot's resume id (untyped callers have only ever meant
+   * Claude: this map held only Claude ids before slots). Null when absent,
+   * parked, expired, or the transcript no longer exists.
    */
   get(topicId: number): string | null {
-    const map = this.load();
-    const entry = map[String(topicId)];
-    if (!entry) return null;
-
-    // §8 — parked entries are ignored by resolution (recoverable via unpark).
-    if (entry.parked) return null;
-    // Resume Follows the Account §3.3: a pointer saved by the removed
-    // newest-file guess was never trustworthy (it resumed internal one-shot
-    // transcripts on sagemind 2026-09-16). Ignore it; it expires on its own.
-    if (entry.provenance === 'mtime-fallback') return null;
-
-    // Check age
-    if (Date.now() - new Date(entry.savedAt).getTime() > MAX_AGE_MS) {
-      return null;
-    }
-
-    // Verify the transcript still exists — in the layout of the framework the
-    // entry was recorded for. Untagged legacy entries grandfather as
-    // 'claude-code' (this map has only ever captured Claude JSONL UUIDs), so a
-    // Claude entry is never sent into the Codex or Gemini archive discovery.
-    if (!this.jsonlExists(entry.uuid, entry.framework ?? 'claude-code')) {
-      return null;
-    }
-
-    return entry.uuid;
+    return this.getForFramework(topicId, CLAUDE);
   }
 
   /**
-   * §8 last-line guard: the spawn path REFUSES a resume id whose framework
-   * tag mismatches the resolved framework, falling to CONTINUATION with
-   * disclosure. Untagged legacy entries grandfather as 'claude-code'.
+   * §8 last-line guard: the spawn path reads the slot of the resolved
+   * framework only; a framework with no slot has no resume id here.
    */
   getForFramework(topicId: number, resolvedFramework: string): string | null {
-    const entry = this.load()[String(topicId)];
-    if (!entry) return null;
-    const tag = entry.framework ?? 'claude-code';
-    if (tag !== resolvedFramework) return null;
-    return this.get(topicId);
+    if (!isSlotFramework(resolvedFramework)) return null;
+    const slot = this.readSlot(this.load(), String(topicId), resolvedFramework);
+    if (!slot) return null;
+    // §8 — parked slots are ignored by resolution (recoverable via unpark).
+    if (slot.parked) return null;
+    // Resume Follows the Account §3.3: a pointer saved by the removed
+    // newest-file guess was never trustworthy. Ignore it; it expires on its own.
+    if (slot.provenance === 'mtime-fallback') return null;
+    if (Date.now() - new Date(slot.savedAt).getTime() > MAX_AGE_MS) return null;
+    // Verify the transcript still exists, in the slot framework's layout and
+    // in the recorded account's home first.
+    if (!this.jsonlExists(slot.uuid, resolvedFramework, slot.accountId)) return null;
+    return slot.uuid;
   }
 
   /**
-   * §8 provenance read — the none-loss rows require HOOK provenance; an
-   * mtime-fallback-only entry classifies as CONTINUATION-class loss.
-   * Untagged legacy entries grandfather as 'hook' (provably safe).
+   * §8 provenance read for a slot (default: claude-code). Untagged legacy
+   * entries grandfather as 'hook'.
    */
-  getProvenance(topicId: number): ResumeProvenance | null {
-    const entry = this.load()[String(topicId)];
-    if (!entry || entry.parked) return null;
-    return entry.provenance ?? 'hook';
+  getProvenance(topicId: number, framework: string = CLAUDE): ResumeProvenance | 'fence' | null {
+    if (!isSlotFramework(framework)) return null;
+    const slot = this.readSlot(this.load(), String(topicId), framework);
+    if (!slot || slot.parked) return null;
+    return slot.provenance ?? 'hook';
   }
 
-  /** Raw entry (parked included) for the §8 park/un-park machinery. */
+  /** Raw claude-code slot (parked included) for the §8 park/un-park machinery. */
   getEntryRaw(topicId: number): ResumeEntry | null {
-    return this.load()[String(topicId)] ?? null;
+    const slot = this.readSlot(this.load(), String(topicId), CLAUDE);
+    if (!slot) return null;
+    return {
+      uuid: slot.uuid,
+      savedAt: slot.savedAt,
+      sessionName: slot.sessionName,
+      framework: CLAUDE,
+      ...(slot.provenance && slot.provenance !== 'fence' ? { provenance: slot.provenance } : {}),
+      parked: slot.parked ?? null,
+    };
+  }
+
+  /** Raw slot of any framework (parked included), with its recorded account. */
+  getSlotRaw(topicId: number, framework: string): ResumeSlot | null {
+    if (!isSlotFramework(framework)) return null;
+    return this.readSlot(this.load(), String(topicId), framework);
   }
 
   /** §8 — "remove" means PARK, not delete (deletion destroys the cheap recovery). */
-  park(topicId: number, reason: string): void {
+  park(topicId: number, reason: string, framework: string = CLAUDE): void {
+    if (!isSlotFramework(framework)) return;
     const map = this.load();
-    const entry = map[String(topicId)];
-    if (!entry || entry.parked) return;
-    entry.parked = reason;
-    try {
-      fs.writeFileSync(this.filePath, JSON.stringify(map, null, 2));
-    } catch (err) {
-      console.error(`[TopicResumeMap] Failed to park: ${err}`);
+    const key = String(topicId);
+    const slot = this.readSlot(map, key, framework);
+    if (!slot || slot.parked) return;
+    this.writeSlot(map, key, framework, { ...slot, parked: reason });
+    if (!this.persist(map, 'park')) {
       DegradationReporter.getInstance().report({
         feature: 'TopicResumeMap.park',
         primary: "Park a topic's resume entry so resolution ignores it (§8 mid-framework-switch suppression)",
         fallback: 'The entry stays live on disk — resolution keeps returning the old resume UUID',
-        reason: `Park write failed: ${err instanceof Error ? err.message : String(err)}`,
+        reason: 'Park write failed',
         impact: 'A framework switch may resume the previous framework\'s transcript on the next spawn (the exact poisoning the park exists to prevent)',
       });
     }
   }
 
-  /** §10.4 revert / §10.3 undo — un-park the entry. Returns true when un-parked. */
-  unpark(topicId: number): boolean {
+  /** §10.4 revert / §10.3 undo — un-park a slot. Returns true when un-parked. */
+  unpark(topicId: number, framework: string = CLAUDE): boolean {
+    if (!isSlotFramework(framework)) return false;
     const map = this.load();
-    const entry = map[String(topicId)];
-    if (!entry?.parked) return false;
-    entry.parked = null;
-    try {
-      fs.writeFileSync(this.filePath, JSON.stringify(map, null, 2));
-    } catch (err) {
-      // @silent-fallback-ok: not silent — the write failure is logged and
-      // SURFACED to the caller via the boolean return; the §10.4 revert /
-      // §10.3 undo paths own disclosure of an undo that did not land.
-      console.error(`[TopicResumeMap] Failed to unpark: ${err}`);
-      return false;
-    }
-    return true;
+    const key = String(topicId);
+    const slot = this.readSlot(map, key, framework);
+    if (!slot?.parked) return false;
+    this.writeSlot(map, key, framework, { ...slot, parked: null });
+    // @silent-fallback-ok: not silent — the write failure is logged by persist()
+    // and SURFACED to the caller via the boolean return; the §10.4 revert /
+    // §10.3 undo paths own disclosure of an undo that did not land.
+    return this.persist(map, 'unpark');
   }
 
   /**
-   * Remove an entry after successful resume (prevents stale reuse).
+   * Account-move continuity §1: with no framework, clear EVERY slot of the
+   * topic — every caller that means "start this topic fresh" relies on that
+   * (a team-access change must never resume the old audience's conversation;
+   * the context-exhaustion death-loop guards; framework switches). With a
+   * framework, clear that one slot.
    */
-  remove(topicId: number): void {
+  remove(topicId: number, framework?: string): void {
     const map = this.load();
-    delete map[String(topicId)];
-    try {
-      fs.writeFileSync(this.filePath, JSON.stringify(map, null, 2));
-    } catch {
-      // Best effort
+    const key = String(topicId);
+    if (!map[key]) return;
+    if (framework === undefined) {
+      delete map[key];
+    } else {
+      if (!isSlotFramework(framework)) return;
+      this.writeSlot(map, key, framework, null);
     }
+    this.persist(map, 'remove');
+  }
+
+  /** Strict Codex path: note that a resume of this slot's id failed (the slot itself is kept). */
+  markFailedAttempt(topicId: number, framework: string, uuid: string, sessionName: string): void {
+    if (!isSlotFramework(framework)) return;
+    const map = this.load();
+    const key = String(topicId);
+    const slot = this.readSlot(map, key, framework);
+    if (!slot || slot.uuid !== uuid) return;
+    this.writeSlot(map, key, framework, { ...slot, failedAttempt: { uuid, sessionName, at: new Date().toISOString() } });
+    this.persist(map, 'mark-failed-attempt');
+  }
+
+  /**
+   * On the topic's next spawn: when the slot still holds an id whose resume
+   * failed, park it (recoverable via unpark) and return the parked id so the
+   * caller starts fresh and reports it; null when there is nothing to park.
+   */
+  parkFailedAttempt(topicId: number, framework: string): string | null {
+    if (!isSlotFramework(framework)) return null;
+    const map = this.load();
+    const key = String(topicId);
+    const slot = this.readSlot(map, key, framework);
+    if (!slot?.failedAttempt || slot.parked || slot.failedAttempt.uuid !== slot.uuid) return null;
+    this.writeSlot(map, key, framework, { ...slot, parked: 'resume-failed' });
+    this.persist(map, 'park-failed-attempt');
+    return slot.uuid;
+  }
+
+  /**
+   * Account-move continuity §1: one-time import of legacy CodexResumeMap entries
+   * into EMPTY codex-cli slots, run only at the first conversion (recorded as
+   * `codexImportDoneAt`, so a slot cleared later is never refilled). Returns the
+   * topics imported and skipped, or null when it already ran.
+   */
+  importCodexEntriesOnce(
+    entries: Array<{ topicKey: string; rolloutId: string; sessionName: string; savedAt: string; parked?: boolean }>,
+    nowMs: number = Date.now(),
+  ): { imported: string[]; skipped: string[] } | null {
+    const map = this.load();
+    const meta = ((map as Record<string, unknown>)[META_KEY] ?? {}) as { codexImportDoneAt?: string };
+    if (meta.codexImportDoneAt) return null;
+    const imported: string[] = [];
+    const skipped: string[] = [];
+    let gateRefused = false;
+    for (const e of entries) {
+      const n = Number(e.topicKey);
+      const fresh = nowMs - new Date(e.savedAt).getTime() <= MAX_AGE_MS;
+      if (!Number.isFinite(n) || e.parked || !fresh || !isSafeSessionRef(e.rolloutId)) { skipped.push(e.topicKey); continue; }
+      if (this.readSlot(map, e.topicKey, CODEX_CLI_FRAMEWORK)) { skipped.push(e.topicKey); continue; }
+      // A write gate refusing (mid framework switch) is temporary: leave the import open for that topic.
+      if (!this.gateAllows(n, CODEX_CLI_FRAMEWORK)) { skipped.push(e.topicKey); gateRefused = true; continue; }
+      if (!this.jsonlExists(e.rolloutId, CODEX_CLI_FRAMEWORK)) { skipped.push(e.topicKey); continue; }
+      this.writeSlot(map, e.topicKey, CODEX_CLI_FRAMEWORK, {
+        uuid: e.rolloutId, savedAt: e.savedAt, sessionName: e.sessionName, provenance: 'fence',
+      });
+      imported.push(e.topicKey);
+    }
+    // Done only when no entry was held back by a temporary gate refusal; the next
+    // run retries those (an imported slot is occupied by then, so nothing doubles).
+    if (!gateRefused) (map as Record<string, unknown>)[META_KEY] = { ...meta, codexImportDoneAt: new Date(nowMs).toISOString() };
+    if (imported.length > 0 || !gateRefused) this.persist(map, 'import');
+    return { imported, skipped };
   }
 
   /**
@@ -389,7 +500,7 @@ export class TopicResumeMap {
    *
    * @param topicSessions - Map of topicId → { sessionName, claudeSessionId? }
    */
-  refreshResumeMappings(topicSessions: Map<number, { sessionName: string; claudeSessionId?: string; framework?: string }>): void {
+  refreshResumeMappings(topicSessions: Map<number, { sessionName: string; claudeSessionId?: string; framework?: string; accountId?: string }>): void {
     try {
       if (!topicSessions || topicSessions.size === 0) return;
 
@@ -397,68 +508,54 @@ export class TopicResumeMap {
       let updated = 0;
 
       // Count how many sessions have known UUIDs vs unknown
-      const activeSessions: Array<{ topicId: number; sessionName: string; claudeSessionId?: string; framework?: string }> = [];
+      const activeSessions: Array<{ topicId: number; sessionName: string; claudeSessionId?: string; framework?: string; accountId?: string }> = [];
       // Verify Claude is actually running in each pane. A crashed Claude keeps
       // its tmux session (remain-on-exit failed), so existence alone counted
       // dead panes as live: the pane must exist and not be dead.
       const livePanes = this.readLivePanes();
       for (const [topicId, info] of topicSessions) {
         if (!livePanes.has(info.sessionName)) continue;
-        activeSessions.push({ topicId, sessionName: info.sessionName, claudeSessionId: info.claudeSessionId, framework: info.framework });
+        activeSessions.push({ topicId, sessionName: info.sessionName, claudeSessionId: info.claudeSessionId, framework: info.framework, accountId: info.accountId });
       }
 
       if (activeSessions.length === 0) return;
 
-      for (const { topicId, sessionName, claudeSessionId, framework } of activeSessions) {
-        // §8 writer gate — the heartbeat MUST NOT write a Claude JSONL UUID
-        // for a topic whose resolved profile framework is not claude-code,
-        // or that is mid-framework-switch (TOPIC-PROFILE-SPEC §8: this is
-        // the writer that would otherwise re-poison the map within a minute
-        // of a switch).
-        if (!this.gateAllows(topicId)) continue;
+      for (const { topicId, sessionName, claudeSessionId, framework, accountId } of activeSessions) {
+        // The slot of the session's own framework (untagged legacy sessions are
+        // claude-code). A framework with no slot keeps no resume id here.
+        const fw = framework ?? CLAUDE;
+        if (!isSlotFramework(fw)) continue;
+        // §8 writer gate, per framework: a Claude id is never written for a topic
+        // resolved to another framework, a Codex id only for a Codex topic, and
+        // nothing while a framework switch is in flight.
+        if (!this.gateAllows(topicId, fw)) continue;
 
-        // Authoritative only: Claude Code reported its own session ID via hooks
-        // and its transcript exists. No guess when it is missing — the existing
-        // mapping is KEPT (never deleted, never replaced by the newest file).
-        // The check runs in the session's OWN framework layout: a session known
-        // to be claude-code looks at Claude transcripts only. Before this, a
-        // stale Claude id fell through into the Codex archive walk every minute
-        // (2026-10-13 server-loop freeze).
-        if (!claudeSessionId || !this.jsonlExists(claudeSessionId, framework)) continue;
+        // Authoritative only: the CLI reported its own session id via hooks and
+        // its transcript exists in the session's own layout and account home. No
+        // guess when it is missing — the existing slot is KEPT.
+        if (!claudeSessionId || !this.jsonlExists(claudeSessionId, fw, accountId)) continue;
         const uuid: string = claudeSessionId;
-        const provenance: ResumeProvenance = 'hook';
 
         const topicKey = String(topicId);
-        const existingEntry = map[topicKey];
+        const existing = this.readSlot(map, topicKey, fw);
 
-        // Update if UUID changed, entry doesn't exist, or entry is stale (>2 hours)
-        const entryAge = existingEntry ? Date.now() - new Date(existingEntry.savedAt).getTime() : Infinity;
-        if (!existingEntry || existingEntry.uuid !== uuid || entryAge > 2 * 60 * 60 * 1000) {
-          map[topicKey] = {
+        // Update if the id changed, the slot doesn't exist, it is stale (>2 hours), or the account changed
+        const entryAge = existing ? Date.now() - new Date(existing.savedAt).getTime() : Infinity;
+        if (!existing || existing.uuid !== uuid || entryAge > 2 * 60 * 60 * 1000 || (accountId && existing.accountId !== accountId)) {
+          this.writeSlot(map, topicKey, fw, {
             uuid,
             savedAt: new Date().toISOString(),
             sessionName,
-            framework: 'claude-code',
-            provenance,
-          };
+            provenance: 'hook',
+            ...(accountId ? { accountId } : {}),
+          });
           updated++;
         }
       }
 
       if (updated > 0) {
-        // Prune entries older than 24 hours that aren't active
-        const activeTopicKeys = new Set(activeSessions.map(s => String(s.topicId)));
-        for (const key of Object.keys(map)) {
-          if (!activeTopicKeys.has(key) && Date.now() - new Date(map[key].savedAt).getTime() > MAX_AGE_MS) {
-            delete map[key];
-          }
-        }
-
-        try {
-          fs.writeFileSync(this.filePath, JSON.stringify(map, null, 2));
-        } catch (err) {
-          console.error(`[TopicResumeMap] Failed to save heartbeat: ${err}`);
-        }
+        this.prune(map, new Set(activeSessions.map(s => String(s.topicId))));
+        if (!this.persist(map, 'heartbeat')) console.error('[TopicResumeMap] Failed to save heartbeat');
       }
     } catch (err) {
       console.error('[TopicResumeMap] Resume heartbeat error:', err);
@@ -468,7 +565,8 @@ export class TopicResumeMap {
   private load(): ResumeMap {
     try {
       if (fs.existsSync(this.filePath)) {
-        return JSON.parse(fs.readFileSync(this.filePath, 'utf-8'));
+        const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf-8'));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as ResumeMap;
       }
     } catch {
       // Corrupted file — start fresh
@@ -476,12 +574,114 @@ export class TopicResumeMap {
     return {};
   }
 
+  private persist(map: ResumeMap, op: string): boolean {
+    try {
+      fs.writeFileSync(this.filePath, JSON.stringify(map, null, 2));
+      return true;
+    } catch (err) {
+      console.error(`[TopicResumeMap] Failed to ${op}: ${err}`);
+      return false;
+    }
+  }
+
+  /**
+   * Read a framework slot. The version is detected PER ENTRY: the claude-code
+   * slot is the top-level legacy fields (when they carry an id and are tagged
+   * claude-code or untagged); a legacy entry tagged with another framework is
+   * that framework's slot; `slots[fw]` holds the rest.
+   */
+  private readSlot(map: ResumeMap, key: string, framework: ResumeSlotFramework): ResumeSlot | null {
+    if (key === META_KEY) return null;
+    const e = map[key];
+    if (!e || typeof e !== 'object') return null;
+    const topTag = e.framework ?? CLAUDE;
+    if (e.uuid && e.savedAt && topTag === framework) {
+      return {
+        uuid: e.uuid,
+        savedAt: e.savedAt,
+        sessionName: e.sessionName ?? '',
+        ...(e.provenance ? { provenance: e.provenance } : {}),
+        parked: e.parked ?? null,
+        ...(e.accountId ? { accountId: e.accountId } : {}),
+        ...(e.failedAttempt ? { failedAttempt: e.failedAttempt } : {}),
+      };
+    }
+    if (framework === CLAUDE) return null;
+    const slot = e.slots?.[framework];
+    return slot && slot.uuid && slot.savedAt ? slot : null;
+  }
+
+  /** Write (or clear, with null) one slot, leaving the other slots untouched. */
+  private writeSlot(map: ResumeMap, key: string, framework: ResumeSlotFramework, slot: ResumeSlot | null): void {
+    const prev: StoredEntry = map[key] ?? {};
+    const next: StoredEntry = {};
+    // Carry the existing slots forward (normalising a legacy non-Claude top level into slots).
+    const slots: { [fw: string]: ResumeSlot } = { ...(prev.slots ?? {}) };
+    const topTag = prev.framework ?? CLAUDE;
+    let claude: ResumeSlot | null = null;
+    if (prev.uuid && prev.savedAt) {
+      const top: ResumeSlot = {
+        uuid: prev.uuid, savedAt: prev.savedAt, sessionName: prev.sessionName ?? '',
+        ...(prev.provenance ? { provenance: prev.provenance } : {}),
+        parked: prev.parked ?? null,
+        ...(prev.accountId ? { accountId: prev.accountId } : {}),
+        ...(prev.failedAttempt ? { failedAttempt: prev.failedAttempt } : {}),
+      };
+      if (topTag === CLAUDE) claude = top; else if (!slots[topTag]) slots[topTag] = top;
+    }
+    if (framework === CLAUDE) claude = slot; else if (slot) slots[framework] = slot; else delete slots[framework];
+    if (claude) {
+      next.uuid = claude.uuid;
+      next.savedAt = claude.savedAt;
+      next.sessionName = claude.sessionName;
+      next.framework = CLAUDE;
+      if (claude.provenance && claude.provenance !== 'fence') next.provenance = claude.provenance;
+      next.parked = claude.parked ?? null;
+      if (claude.accountId) next.accountId = claude.accountId;
+      if (claude.failedAttempt) next.failedAttempt = claude.failedAttempt;
+    }
+    if (Object.keys(slots).length > 0) next.slots = slots;
+    if (!claude && !next.slots) delete map[key]; else map[key] = next;
+  }
+
+  /** Prune each slot by age; a topic with no slot left is deleted. Active topics are kept. */
+  private prune(map: ResumeMap, active: Set<string>): void {
+    const now = Date.now();
+    for (const key of Object.keys(map)) {
+      if (key === META_KEY || active.has(key)) continue;
+      for (const fw of RESUME_SLOT_FRAMEWORKS) {
+        const slot = this.readSlot(map, key, fw);
+        if (slot && now - new Date(slot.savedAt).getTime() > MAX_AGE_MS) this.writeSlot(map, key, fw, null);
+      }
+    }
+  }
+
+  /** Default Codex home, defined as the spawn path's own default (account-move continuity §1). */
+  static defaultCodexHome(): string {
+    return process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  }
+
+  private codexHomesFor(accountId?: string): string[] {
+    const homes: string[] = [];
+    if (accountId && this.accountHome) {
+      try {
+        const h = this.accountHome(accountId, CODEX_CLI_FRAMEWORK);
+        if (h) homes.push(h);
+      } catch {
+        // @silent-fallback-ok: an unresolvable account falls back to the default home, the legacy behaviour.
+      }
+    }
+    const dflt = TopicResumeMap.defaultCodexHome();
+    if (!homes.includes(dflt)) homes.push(dflt);
+    return homes;
+  }
+
   /**
    * Check if a JSONL file exists for the given UUID in this project's directory.
    * Public alias for use by the resume heartbeat (Slack channel resume writes).
    */
-  jsonlExistsPublic(uuid: string, framework?: string): boolean {
-    return this.jsonlExists(uuid, framework);
+  jsonlExistsPublic(uuid: string, framework?: string, accountId?: string): boolean {
+    return this.jsonlExists(uuid, framework, accountId);
   }
 
   /**
@@ -493,7 +693,7 @@ export class TopicResumeMap {
    * A miss is an honest miss: the caller keeps its mapping and never
    * substitutes another transcript.
    */
-  private jsonlExists(uuid: string, framework?: string): boolean {
+  private jsonlExists(uuid: string, framework?: string, accountId?: string): boolean {
     if (!uuid) return false;
     const known = framework === 'claude-code' || framework === 'codex-cli' || framework === 'gemini-cli';
     if (!known || framework === 'claude-code') {
@@ -504,10 +704,14 @@ export class TopicResumeMap {
       // Codex: date-partitioned $CODEX_HOME/sessions/.../rollout-<ts>-<uuid>.jsonl.
       // Without this every codex session looks expired/missing and resume breaks
       // fleet-wide for codex agents (codex-compat root).
-      try {
-        if (findRolloutFileSync(uuid) !== null) return true;
-      } catch {
-        // Can't check the codex layout — treat as not found.
+      // The recorded account's login home first, then the spawn path's default
+      // home (CODEX_HOME || ~/.codex). Never every pool home.
+      for (const home of this.codexHomesFor(accountId)) {
+        try {
+          if (findRolloutFileSync(uuid, home) !== null) return true;
+        } catch {
+          // Can't check this home — try the next.
+        }
       }
       if (framework === 'codex-cli') return false;
     }

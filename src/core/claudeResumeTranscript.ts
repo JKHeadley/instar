@@ -100,7 +100,8 @@ function isRegularFile(p: string): boolean {
 }
 
 /** Every copy of `<uuid>.jsonl` under any project folder of `home`. */
-function locateInHome(home: string, uuid: string): Array<{ slug: string; file: string }> {
+/** Account-move continuity §2: the copies of `uuid` in one login home (exported for the pre-stop proof). */
+export function locateInHome(home: string, uuid: string): Array<{ slug: string; file: string }> {
   const projects = path.join(home, 'projects');
   let slugs: string[] = [];
   try {
@@ -213,7 +214,12 @@ function freshestFirst(a: Copy, b: Copy): number {
   return b.size - a.size;
 }
 
-async function isBytePrefix(shorter: string, longer: string): Promise<boolean> {
+/**
+ * True when every byte of `shorter` is the start of `longer`: an append-only
+ * transcript copy taken earlier is a byte-prefix of the finished one. Shared with
+ * the Codex placement (codexResumeRollout.ts).
+ */
+export async function isBytePrefix(shorter: string, longer: string): Promise<boolean> {
   const [sa, sb] = await Promise.all([fsp.stat(shorter), fsp.stat(longer)]);
   if (sa.size > sb.size) return false;
   const ha = await fsp.open(shorter, 'r');

@@ -47,6 +47,8 @@
  * (injected deps) so it tests with zero sessions and zero network.
  */
 
+import type { SourceCannotServe, ContinuityState } from './moveContinuity.js';
+import { positiveWallReading } from './moveContinuityWiring.js';
 import {
   selectAccount,
   accountAtPressure,
@@ -103,6 +105,15 @@ export interface ProactiveSwapOutcome {
   swapped: boolean;
   toAccountId: string | null;
   reason?: string;
+  /** Account-move continuity §3: the move waited (nothing stopped). */
+  outcome?: 'deferred';
+  /** §4: the conversation's continuity on a completed move. */
+  continuity?: ContinuityState;
+}
+
+/** Account-move continuity §3: a refusal from the pre-stop proof (nothing was stopped). */
+function isPlacementRefusal(reason: string | undefined): boolean {
+  return !!reason && reason.startsWith('placement-failed:') && reason !== 'placement-failed:busy-at-stop';
 }
 
 /** swapContinuity knobs as the monitor consumes them (resolved by the wiring). */
@@ -149,6 +160,8 @@ export interface ProactiveSwapMonitorConfig {
     callerClass?: 'proactive-swap' | 'reactive-swap';
     sourceWasUntagged?: boolean;
     sourceTrigger?: 'quota-pressure' | 'login-loss' | 'degradation';
+    /** Account-move continuity §3: a positive wall reading (escalation) or a lost login. */
+    sourceCannotServe?: SourceCannotServe;
   }) => Promise<ProactiveSwapOutcome>;
   /** Optional fresh-poll trigger, awaited when an account is in the watch zone. */
   triggerPoll?: () => Promise<unknown>;
@@ -755,6 +768,22 @@ export class ProactiveSwapMonitor {
         const swapSink = consumeAdmissionToken(swapAdmission.token, 'proactive-swap-monitor', { targetKey: swapTarget.key });
         if (!swapSink.proceed) continue;
         if (wallEscalation) wallEscalation.episode.escalations += 1;
+        // Account-move continuity §3: evidence the source cannot serve — a lost login, or for a
+        // wall escalation a positive provider reading under 30 minutes old. Degradation and plain
+        // quota pressure carry none (the move must be proved).
+        const sourceAcct = accounts.find((a) => a.id === c.accountId);
+        // observedAt is when the problem was seen (the drift's detection, the wall reading's
+        // time), so a session that answered after it no longer counts as unable to serve.
+        const isoOrNow = (iso: string | null | undefined): string => {
+          const t = iso ? Date.parse(iso) : NaN;
+          return Number.isFinite(t) && t <= nowMs ? new Date(t).toISOString() : new Date(nowMs).toISOString();
+        };
+        const wallReading = wallEscalation ? positiveWallReading(sourceAcct, nowMs) : null;
+        const evidence: SourceCannotServe | undefined = c.sourceTrigger === 'login-loss'
+          ? { kind: 'login-loss', observedAt: isoOrNow(sourceAcct?.identityDrift?.detectedAt) }
+          : wallReading?.holds
+            ? { kind: 'usage-wall', observedAt: isoOrNow(wallReading.fetchedAt) }
+            : undefined;
         const outcome = await this.cfg.swap({
           sessionName: c.sessionName,
           exhaustedAccountId: c.accountId,
@@ -763,6 +792,7 @@ export class ProactiveSwapMonitor {
           callerClass: wallEscalation ? 'reactive-swap' : 'proactive-swap',
           ...(c.untagged ? { sourceWasUntagged: true } : {}),
           sourceTrigger: c.sourceTrigger,
+          ...(evidence ? { sourceCannotServe: evidence } : {}),
         });
         if (outcome.swapped) {
           engine.recordProactiveExecuted({
@@ -791,8 +821,15 @@ export class ProactiveSwapMonitor {
                   : c.sourceTrigger === 'degradation'
                     ? 'account measurably degrading'
                     : `account ≥${this.thresholdPct}% measured`
-              } — conversation preserved)`,
+              } — continuity: ${outcome.continuity ?? 'unknown'})`,
           );
+        } else if (isPlacementRefusal(outcome.reason)) {
+          // Account-move continuity §3: refused before stopping — backoff only, no ledger row.
+          engine.noteContinuityRefusal(c.sessionName, nowMs);
+          this.logger.warn(`[ProactiveSwap] ${c.sessionName}: move off ${c.accountId} refused before stopping (${outcome.reason}); nothing was stopped`);
+        } else if (outcome.outcome === 'deferred' && outcome.reason !== 'placement-failed:busy-at-stop') {
+          // A wall escalation without live wall evidence waits; the deferral bookkeeping keeps running.
+          this.logger.log(`[ProactiveSwap] ${c.sessionName}: move off ${c.accountId} is waiting (${outcome.reason}); nothing was stopped`);
         } else if (outcome.reason === 'target-revalidation-failed') {
           engine.recordRevalidationRefusal({
             session: c.sessionName,
@@ -810,7 +847,7 @@ export class ProactiveSwapMonitor {
             reason: 'intent-stale',
           });
           this.deferrals.delete(c.sessionName);
-        } else if (outcome.reason === 'session-busy') {
+        } else if (outcome.reason === 'session-busy' || outcome.reason === 'placement-failed:busy-at-stop') {
           // Funnel-gate race: the SessionRefresh work gate saw busy after our
           // probe. Treat exactly like a busy probe (deferral bookkeeping).
           const d: DeferralEntry = deferral ?? { firstAtMs: nowMs, count: 0, from: c.accountId, to: verdict.targetAccountId };
@@ -936,6 +973,12 @@ export class ProactiveSwapMonitor {
         });
         continue;
       }
+      if (!outcome.swapped && outcome.reason?.startsWith('placement-failed:')) {
+        // Account-move continuity §3: refused before stopping — the legacy cooldown, so the
+        // monitor does not re-prove every cycle. No ledger row.
+        this.lastSwapAt.set(c.sessionName, nowMs);
+        this.logger.warn(`[ProactiveSwap] ${c.sessionName}: move off ${c.accountId} refused before stopping (${outcome.reason}); nothing was stopped`);
+      }
       if (outcome.swapped) {
         this.lastSwapAt.set(c.sessionName, nowMs);
         swapped.push(c.sessionName);
@@ -948,7 +991,7 @@ export class ProactiveSwapMonitor {
         });
         this.logger.log(
           `[ProactiveSwap] ${c.sessionName}: pre-emptively swapped off ${c.accountId} → ${outcome.toAccountId} ` +
-            `(account ≥${this.thresholdPct}% measured — moved before the wall, conversation preserved)`,
+            `(account ≥${this.thresholdPct}% measured — moved before the wall, continuity: ${outcome.continuity ?? 'unknown'})`,
         );
       }
     }

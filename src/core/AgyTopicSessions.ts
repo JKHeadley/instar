@@ -361,6 +361,33 @@ export function placeAgyConversation(conversationId: string, fromHome: string, t
  * The spawn path's placement (D13): async clone-copy, and only once the old
  * pane's process has exited and both accounts belong to the same person.
  */
+/**
+ * Account-move continuity §2: the checks the spawn path's post-stop copy will
+ * apply, run BEFORE a move stops the session (Antigravity's .db cannot be
+ * copied under a live writer, so the copy itself stays after the stop). Same
+ * owner on both sides (an unreadable principal fails), a placeable source
+ * (not `not-found`), and a target home that exists and is writable.
+ */
+export function agyMovePreconditions(input: {
+  conversationId: string | null;
+  fromHome: string;
+  toHome: string;
+  fromPrincipal: string | null | undefined;
+  toPrincipal: string | null | undefined;
+}): { ok: true } | { ok: false; why: 'no-session-id' | 'source-file-not-found' | 'other-owner' | 'principal-unreadable' | 'target-not-writable' } {
+  if (!input.conversationId) return { ok: false, why: 'no-session-id' };
+  if (!input.fromPrincipal || !input.toPrincipal) return { ok: false, why: 'principal-unreadable' };
+  if (input.fromPrincipal !== input.toPrincipal) return { ok: false, why: 'other-owner' };
+  if (placementDecision(input.conversationId, input.fromHome, input.toHome) === 'not-found') return { ok: false, why: 'source-file-not-found' };
+  try {
+    fs.accessSync(input.toHome, fs.constants.W_OK);
+    if (!fs.statSync(input.toHome).isDirectory()) return { ok: false, why: 'target-not-writable' };
+  } catch {
+    return { ok: false, why: 'target-not-writable' };
+  }
+  return { ok: true };
+}
+
 export async function placeAgyConversationAsync(input: {
   conversationId: string;
   fromHome: string;

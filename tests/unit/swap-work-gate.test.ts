@@ -183,3 +183,67 @@ describe('buildMitigationPayload (§4.3) — quoted-data hygiene', () => {
     expect(neutralizeField('y'.repeat(80), 64).endsWith('…')).toBe(true);
   });
 });
+
+describe('SwapWorkGate.probe — codex-cli turn leg (account-move-continuity-repair §5)', () => {
+  function codexGate(over: {
+    framework: string | null;
+    rollout?: string | null;
+    codexTurn?: WorkLegState;
+    paneTurn?: WorkLegState;
+    noFrameworkDep?: boolean;
+  }) {
+    const checkSessionWorkState = vi.fn(async () => over.paneTurn ?? 'idle');
+    const readCodex = vi.fn(async () => over.codexTurn ?? 'idle');
+    const deps: SwapWorkGateDeps = {
+      checkSessionWorkState,
+      getClaudeSessionId: () => 'sess-id',
+      hasActiveSubagents: () => false,
+      getActiveSubagents: () => [],
+      ...(over.noFrameworkDep ? {} : { frameworkFor: () => over.framework }),
+      codexRolloutFor: () => (over.rollout === undefined ? '/tmp/rollout.jsonl' : over.rollout),
+      readCodexTurnState: readCodex,
+    };
+    return { gate: new SwapWorkGate(deps), checkSessionWorkState, readCodex };
+  }
+
+  it('a codex-cli session reads the rollout, not the on-screen indicators', async () => {
+    const { gate, checkSessionWorkState, readCodex } = codexGate({ framework: 'codex-cli', codexTurn: 'working', paneTurn: 'idle' });
+    const p = await gate.probe('s');
+    expect(p.turnLeg).toBe('working');
+    expect(p.reason).toBe('busy-turn');
+    expect(readCodex).toHaveBeenCalledWith('/tmp/rollout.jsonl');
+    expect(checkSessionWorkState).not.toHaveBeenCalled();
+  });
+
+  it('a codex-cli session with a closed last turn reads idle', async () => {
+    const { gate } = codexGate({ framework: 'codex-cli', codexTurn: 'idle', paneTurn: 'working' });
+    const p = await gate.probe('s');
+    expect(p.turnLeg).toBe('idle');
+    expect(p.busy).toBe(false);
+  });
+
+  it('an unknown rollout path is indeterminate (busy), without reading anything', async () => {
+    const { gate, readCodex, checkSessionWorkState } = codexGate({ framework: 'codex-cli', rollout: null });
+    const p = await gate.probe('s');
+    expect(p.turnLeg).toBe('indeterminate');
+    expect(p.busy).toBe(true);
+    expect(p.reason).toBe('busy-indeterminate');
+    expect(readCodex).not.toHaveBeenCalled();
+    expect(checkSessionWorkState).not.toHaveBeenCalled();
+  });
+
+  it('a claude-code session keeps the on-screen probe', async () => {
+    const { gate, readCodex, checkSessionWorkState } = codexGate({ framework: 'claude-code', paneTurn: 'working', codexTurn: 'idle' });
+    const p = await gate.probe('s');
+    expect(p.turnLeg).toBe('working');
+    expect(checkSessionWorkState).toHaveBeenCalled();
+    expect(readCodex).not.toHaveBeenCalled();
+  });
+
+  it('without frameworkFor wired, behaviour is unchanged (on-screen probe)', async () => {
+    const { gate, readCodex, checkSessionWorkState } = codexGate({ framework: 'codex-cli', noFrameworkDep: true });
+    await gate.probe('s');
+    expect(checkSessionWorkState).toHaveBeenCalled();
+    expect(readCodex).not.toHaveBeenCalled();
+  });
+});

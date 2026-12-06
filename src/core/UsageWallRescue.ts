@@ -31,6 +31,7 @@
  * @self-action-controller: usage-wall-rescue
  */
 
+import type { SourceCannotServe } from './moveContinuity.js';
 import type { SubscriptionAccount, SubscriptionFramework } from './SubscriptionPool.js';
 import { isLocallyExecutable } from './SubscriptionPool.js';
 import { bindingUtilization, selectAccount, type SwapResult } from './QuotaAwareScheduler.js';
@@ -95,6 +96,7 @@ export type WallRescueOutcome =
   | 'resets-soon'        // the walled window resets within minutes; a restart would cost more than the wait
   | 'swapped'            // moved to an account with room
   | 'no-room'            // no account has room — the user is told plainly
+  | 'deferred'           // account-move continuity §3: the move waits (not provable, no live wall evidence, or busy) — a wait, not a failure
   | 'failed';            // a move was attempted and refused/failed
 
 export interface UsageWallRescueDeps {
@@ -115,6 +117,10 @@ export interface UsageWallRescueDeps {
     framework: SubscriptionFramework;
     callerClass: 'reactive-swap';
     sourceWasUntagged?: boolean;
+    /** Account-move continuity §3: the corroborated wall on a proven source account (re-checked at the stop). */
+    sourceCannotServe?: SourceCannotServe;
+    /** §3: counts toward the stranded notice. */
+    strandedEligible?: boolean;
   }) => Promise<SwapResult>;
   /**
    * Tell the people in this session's conversation something plain. Used only
@@ -518,6 +524,11 @@ export class UsageWallRescue {
       this.attemptTimes.push(nowMove);
       // ── The move (only its outcome can be a failed move) ──
       let result: SwapResult;
+      // Account-move continuity §3: only a corroborated wall on a PROVEN source is evidence the
+      // source cannot serve (a default-slot candidate is never blamed; a throttle is not a wall).
+      const wallEvidence: SourceCannotServe | undefined = trigger === 'usage-wall' && proven
+        ? { kind: 'usage-wall', observedAt: new Date(nowMs).toISOString() }
+        : undefined;
       try {
         result = await this.deps.swap({
           sessionName,
@@ -526,6 +537,8 @@ export class UsageWallRescue {
           framework,
           callerClass: 'reactive-swap',
           sourceWasUntagged: resolved.untagged,
+          ...(wallEvidence ? { sourceCannotServe: wallEvidence } : {}),
+          strandedEligible: true,
         });
       } catch (err) {
         this.deps.logger?.warn(`[UsageWallRescue] ${sessionName}: move failed (${err instanceof Error ? err.message : String(err)})`);
@@ -533,9 +546,16 @@ export class UsageWallRescue {
       }
       if (result.swapped) {
         this.deps.logger?.log(
-          `[UsageWallRescue] ${sessionName}: ${trigger} on ${exhaustedAccountId}${resolved.untagged ? ' (default login)' : ''} → moved to ${result.toAccountId}`,
+          `[UsageWallRescue] ${sessionName}: ${trigger} on ${exhaustedAccountId}${resolved.untagged ? ' (default login)' : ''} → moved to ${result.toAccountId} (continuity: ${result.continuity ?? 'unknown'})`,
         );
         return 'swapped';
+      }
+      if (result.outcome === 'deferred') {
+        // Nothing was stopped: give the hourly budget back; a wait never counts toward the breaker.
+        const i = this.attemptTimes.lastIndexOf(nowMove);
+        if (i >= 0) this.attemptTimes.splice(i, 1);
+        this.deps.logger?.log(`[UsageWallRescue] ${sessionName}: move off ${exhaustedAccountId} is waiting (${result.reason}); nothing was stopped`);
+        return 'deferred';
       }
       if (result.reason === 'no-eligible-alternate') {
         // Nothing restarted: give the hourly budget back.

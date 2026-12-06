@@ -71,7 +71,13 @@ export interface NeverSilentDeps {
   observeLoginExpired: (configHome: string, tmuxSession: string) => Promise<string | void | { reason: string; probe?: 'ok' | 'refused' | 'pending' | 'inconclusive' }>;
   /** Spec stale-process-login-expired: is an in-place refresh in progress or still possible for this session? */
   inPlaceRefreshPossible?: (tmuxSession: string, accountId: string | null) => boolean;
-  swap: (session: SessionFacts) => Promise<{ swapped: boolean; reason?: string }>;
+  /**
+   * Account-move continuity §3: `ctx` lets the server pass source-cannot-serve evidence only when
+   * corroborated (a positive wall reading; a login the probe confirmed refused). `deferred` = the
+   * swap rung does not apply: the watcher moves on to its next rung on the same tick.
+   */
+  swap: (session: SessionFacts, ctx?: { silenceClass: SilenceClass; loginProbe?: 'ok' | 'refused' | 'pending' | 'inconclusive' }) =>
+    Promise<{ swapped: boolean; reason?: string; deferred?: boolean }>;
   /**
    * Move the conversation to `target` and restart its session there carrying the waiting
    * messages (`redriveText`), the same path as the /route switch. Returns the engine it left.
@@ -186,6 +192,7 @@ export class NeverSilentWatcher {
     const { verdict, revision } = await this.judgeSafely(incident, session, open, cfg);
     let decision: { action: NeverSilentAction; reason: string; target?: string } = { action: 'tell', reason: 'no verdict' };
     let loginProbe: 'ok' | 'refused' | 'pending' | 'inconclusive' | undefined;
+    let policyInput: Parameters<typeof decideNeverSilentAction>[0] | null = null;
     {
       if (verdict.silenceClass === 'engine-login' && verdict.confidence >= cfg.confidenceFloor && !verdict.truncated && session?.configHome) {
         try {
@@ -194,7 +201,7 @@ export class NeverSilentWatcher {
           this.log({ event: 'pool-observed', incident: incident.id, result: typeof r === 'string' ? r : r && typeof r === 'object' ? r.reason : 'ok' });
         } catch { this.log({ event: 'pool-observed', incident: incident.id, result: 'error' }); }
       }
-      decision = decideNeverSilentAction({
+      policyInput = {
         silenceClass: verdict.silenceClass,
         confidence: verdict.confidence,
         truncated: verdict.truncated,
@@ -211,7 +218,8 @@ export class NeverSilentWatcher {
         loginProbe,
         inPlaceRefreshPossible: !!session && this.safe(() => this.d.inPlaceRefreshPossible?.(session.tmuxSession, session.accountId ?? null) ?? false, false),
         staleHoldExpired: incident.staleLoginWaitStartedAt !== undefined && this.now() - incident.staleLoginWaitStartedAt >= STALE_LOGIN_HOLD_MS,
-      });
+      };
+      decision = decideNeverSilentAction(policyInput);
     }
     const cls: SilenceClass = verdict.silenceClass;
 
@@ -233,9 +241,20 @@ export class NeverSilentWatcher {
     const alreadyActed = current.action === decision.action && current.outcome !== null && current.actedRevision === revision;
     if (!alreadyActed && session) {
       if (decision.action === 'swap') {
-        const r = await this.safeAsync(() => this.d.swap(session), { swapped: false, reason: 'swap threw' });
-        outcome = r.swapped ? 'succeeded' : 'refused';
-        this.d.store.updateIncident(incident.id, { attempts: incident.attempts + 1 });
+        const r = await this.safeAsync(() => this.d.swap(session, { silenceClass: verdict.silenceClass, loginProbe }), { swapped: false, reason: 'swap threw' });
+        if (r.deferred && policyInput) {
+          // Account-move continuity §3: the swap rung does not apply (the move could not be proved and
+          // the source was not confirmed unable to serve). Not a refused swap: decide again without
+          // that rung and act on the result on this same tick.
+          this.log({ event: 'swap-deferred', incident: incident.id, result: r.reason ?? 'deferred' });
+          decision = decideNeverSilentAction({ ...policyInput, swapTried: true });
+        } else {
+          outcome = r.swapped ? 'succeeded' : 'refused';
+          this.d.store.updateIncident(incident.id, { attempts: incident.attempts + 1 });
+        }
+      }
+      if (decision.action === 'swap') {
+        // handled above
       } else if (decision.action === 'fallback' && decision.target) {
         outcome = await this.moveConversation(platform, key, incident, decision.target, 'automatic');
       } else if (decision.action === 'ask-fallback' && decision.target) {

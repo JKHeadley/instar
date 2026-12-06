@@ -134,7 +134,7 @@ describe('QuotaAwareScheduler — the continuity guarantee', () => {
       refreshFn: async (o) => { refreshed.push(o); return true; },
     });
     const r = await sched.onQuotaPressure({ sessionName: 'sess-1', exhaustedAccountId: 'a', nowMs: NOW });
-    expect(r).toEqual({ swapped: true, toAccountId: 'b', reason: 'swapped-and-resumed' });
+    expect(r).toEqual({ swapped: true, toAccountId: 'b', reason: 'swapped-unknown', continuity: 'unknown' });
     // The session was resumed under account b's config home (the swap mechanism).
     expect(refreshed).toHaveLength(1);
     expect(refreshed[0]).toMatchObject({ sessionName: 'sess-1', configHome: '/h/.claude-b', accountId: 'b' });

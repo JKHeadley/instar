@@ -532,6 +532,14 @@ export class QuotaPoller {
   private freshProbe: FreshProbeScheduler | null = null;
   /** The cause of each account's LATEST needs-reauth mark (only a pane-cause bench may be released by a probe). */
   private readonly latestMarkCause = new Map<string, SubscriptionLoginCauseClass>();
+
+  /**
+   * Account-move continuity §3 (read only): the cause of the account's latest
+   * needs-reauth mark, or null. Used to re-check login-expired evidence at a stop.
+   */
+  needsReauthCause(accountId: string): SubscriptionLoginCauseClass | null {
+    return this.latestMarkCause.get(accountId) ?? null;
+  }
   /** Truncated hash of each account's stored credential at its last read (never the token). */
   private readonly lastFingerprint = new Map<string, string>();
   /** quota-pacing: the reading-history sink (set after construction; null = no history). */

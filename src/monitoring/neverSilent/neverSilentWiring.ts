@@ -50,7 +50,7 @@ export interface NeverSilentWiringInput {
   /** Spec stale-process-login-expired: is an in-place refresh in progress or still possible for this session? */
   inPlaceRefreshPossible?: (tmuxSession: string, accountId: string | null) => boolean;
   repairStarted: (accountId: string | null) => boolean;
-  swap: (session: SessionFacts) => Promise<{ swapped: boolean; reason?: string }>;
+  swap: import('./NeverSilentWatcher.js').NeverSilentDeps['swap'];
   // topic profile (Telegram topics only)
   profileFor: (topicId: number) => { framework?: string | null; updatedBy?: string } | null;
   writeFramework: (topicId: number, framework: string | null, updatedBy: string) => Promise<boolean>;

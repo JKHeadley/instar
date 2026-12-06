@@ -105,6 +105,7 @@ import { AGY_SIGN_IN_HANDOFF_MAX_BACKOFF_MS, ANTIGRAVITY_READER_CHECK_MS, agySig
 import { AGY_HELD_MESSAGE_TTL_MS, AGY_REPLAY_RETRY_BASE_MS, agyHeldReplayDecision, agyHeldReplayPending } from '../core/agyCapacityWait.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { AGY_SWAP_GATES_NOT_READY, AGY_SWAP_TARGET_NOT_ADMITTED, agySwapSelectable } from '../core/QuotaAwareScheduler.js';
+import { StrandedDeferralCounter } from '../core/moveContinuity.js';
 
 /** A deterministic virtual clock — no real time, no randomness (a fixed adversary). */
 export interface VirtualClock {
@@ -3823,6 +3824,40 @@ const replicatedStoreReconcilerRetry: SelfActionController = {
   },
 };
 
+/**
+ * account-move-continuity-deferral — docs/specs/account-move-continuity-repair.md §3. A reactive
+ * caller (usage-wall rescue, login-expired, device-limit) keeps offering a move whose resumability
+ * cannot be proved and whose evidence never holds. Each offer runs the pre-stop proof (no kill) and
+ * defers. The REAL brake (`StrandedDeferralCounter`, the one SessionRefresh consults): the third
+ * consecutive deferral raises ONE stranded notice, and from then on the session is short-circuited
+ * before any proof until a predicate holds or a person acts. Proof attempts and notices settle;
+ * nothing is stopped.
+ */
+const accountMoveContinuityDeferral: SelfActionController = {
+  id: 'account-move-continuity-deferral',
+  actionVerb: 'notify',
+  models: 'src/core/SessionRefresh.ts (StrandedDeferralCounter from src/core/moveContinuity.ts: notice on the 3rd deferral, then reactive offers short-circuit)',
+  modelsPath: 'src/core/moveContinuity.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The counter is in memory; after a restart a stuck session gets at most three more proof attempts and one more notice before the pause, and nothing in this controller causes a restart.' },
+  boundK: StrandedDeferralCounter.NOTICE_AT + 1,
+  perTargetBoundK: StrandedDeferralCounter.NOTICE_AT + 1,
+  ticks: 600,
+  tickMs: 60_000, // reactive callers re-offer every monitor tick
+  makeUnderPressure(f, sink) {
+    const TARGET = 'unprovable-session';
+    const counter = new StrandedDeferralCounter();
+    return {
+      tick() {
+        sink.considered += 1;
+        if (counter.suppressed(TARGET)) return; // short-circuit: no proof, no notice
+        sink.emit({ verb: 'move-proof', target: TARGET });
+        if (!f.targetAlwaysRejects()) { counter.reset(TARGET); return; } // a proved move (never under the fixture)
+        if (counter.noteDeferral(TARGET) === 'notify') sink.emit({ verb: 'notify', target: TARGET });
+      },
+    };
+  },
+};
+
 const interactiveLoginExpiredSwap: SelfActionController = {
   id: 'interactive-login-expired-swap',
   actionVerb: 'account-swap',
@@ -7065,6 +7100,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   a2aPeerDarkRaise,
   threadlineConnectEnableRestart,
   interactiveLoginExpiredSwap,
+  accountMoveContinuityDeferral,
   deviceLimitSessionMove,
   usageWallRescueMove,
   replicatedStoreReconcilerRetry,

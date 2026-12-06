@@ -1462,6 +1462,8 @@ let _operatorNotice: ((text: string) => Promise<boolean | import('../messaging/N
 // Null until startServer constructs it; the Telegram /restart handler falls
 // back to the inline kill+respawn path when null (e.g. early in boot).
 let _sessionRefresh: import('../core/SessionRefresh.js').SessionRefresh | null = null;
+/** Account-move continuity §4: recent moves and their continuity (GET /subscription-pool/swap-continuity). */
+let _swapContinuityStore: import('../core/SwapContinuityStore.js').SwapContinuityStore | null = null;
 // Cross-machine convergence (Fix #3 observability): the WS1.3 OwnershipReconciler, hoisted so
 // the `/pool/reconciler` readout (status + per-topic explain) can reach it. Null until the
 // pool block constructs it (single-machine / dark → stays null → the route 503s).
@@ -2080,8 +2082,26 @@ export async function spawnSessionForTopic(
       `[spawnSessionForTopic] Context-exhaustion latch active for topic ${topicId} — forcing fresh spawn`,
     );
   }
+  // Account-move continuity §1 (strict Codex path): a resume of this slot's id
+  // failed on the previous spawn without a failure event. Park the slot (never
+  // delete it — the existing unpark paths can still recover it) and start fresh.
+  try {
+    const parkedId = _topicResumeMap?.parkFailedAttempt(topicId, framework) ?? null;
+    if (parkedId) {
+      DegradationReporter.getInstance().report({
+        feature: 'spawnSessionForTopic.failedResumePark',
+        primary: `Resume topic ${topicId}'s saved ${framework} conversation`,
+        fallback: 'The saved conversation id was parked and this spawn starts a fresh conversation',
+        reason: `The previous resume of this id failed (strict ${framework} resume path)`,
+        impact: `Topic ${topicId} starts fresh; the parked id stays on disk and can be restored`,
+      });
+    }
+  } catch (err) {
+    console.warn(`[spawnSessionForTopic] failed-resume park check errored for topic ${topicId}: ${err instanceof Error ? err.message : String(err)}`);
+  }
   // A group default can change the resolved framework without a per-topic pin
-  // event. Never pass a saved Claude UUID to Codex (or vice versa) at restart.
+  // event. Never pass a saved Claude UUID to Codex (or vice versa) at restart:
+  // each framework reads its own slot.
   let resumeSessionId = _topicResumeMap?.getForFramework(topicId, framework) ?? undefined;
   if (resumeSessionId) {
     console.log(`[spawnSessionForTopic] Found resume UUID for topic ${topicId}: ${resumeSessionId} (source: TopicResumeMap — trusted)`);
@@ -2133,7 +2153,9 @@ export async function spawnSessionForTopic(
   // fail-open in the resolver; undefined = no --effort, today's behavior).
   const profileEffort = resolvedProfile?.effort;
 
-  const newSessionName = await sessionManager.spawnInteractiveSession(bootstrapMessage, sessionName, {
+  let newSessionName: string;
+  try {
+  newSessionName = await sessionManager.spawnInteractiveSession(bootstrapMessage, sessionName, {
     // The Chief of Staff executor spawns inside withConversationLock (not re-entrant): tell the spawn the lock is held.
     ...(spawnOpts?.unlocked ? { conversationLockHeld: true } : {}),
     shapedForAudience,
@@ -2157,11 +2179,21 @@ export async function spawnSessionForTopic(
     ...(spawnOpts?.cwd ? { cwd: spawnOpts.cwd } : {}),
     ...(spawnOpts?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
   });
-
-  // Clear the resume entry after successful spawn to prevent stale reuse
-  if (resumeSessionId) {
-    _topicResumeMap?.remove(topicId);
+  } catch (err) {
+    // Account-move continuity §1: the strict Codex resume path throws without a
+    // failure event. Record the attempted id on its slot; the next spawn parks it.
+    if (resumeSessionId && err instanceof Error && err.message.startsWith('codex-account-resume-failed')) {
+      try { _topicResumeMap?.markFailedAttempt(topicId, framework, resumeSessionId, sessionName); }
+      catch { /* @silent-fallback-ok: the mark only enables the next spawn's park; the throw below still surfaces the failure */ }
+    }
+    throw err;
   }
+
+  // Account-move continuity §1: after a resume spawn the slot is KEPT, without
+  // refreshing its saved time. The heartbeat or the post-spawn save refreshes it
+  // only when the new session reports the same id, so a profile change right
+  // after a move still finds the id, while an id that failed to resume ages out
+  // (or is cleared by the resume-failure listener).
 
   // A spawn the orchestrator did not start is a new session taking over the
   // topic (a natural or user-driven spawn): the previous session's direct-spawn
@@ -2215,7 +2247,7 @@ export async function spawnSessionForTopic(
         const sessions = sessionManager.listRunningSessions();
         const session = sessions.find(s => s.tmuxSession === newSessionName);
         if (session?.claudeSessionId) {
-          _topicResumeMap!.save(topicId, session.claudeSessionId, newSessionName);
+          _topicResumeMap!.save(topicId, session.claudeSessionId, newSessionName, 'hook', session.framework ?? framework, session.subscriptionAccountId ?? undefined);
           console.log(`[spawnSessionForTopic] Proactive UUID save: ${session.claudeSessionId} for topic ${topicId} (source: hook)`);
         }
       } catch (err) {
@@ -12254,6 +12286,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           const threadTs = message.metadata?.threadTs as string | undefined;
           const routingKey = slackAdapter!.resolveRoutingKey(channelId, threadTs, messageTs);
           const isThreadSession = slackAdapter!.isThreadRoutingKey(routingKey);
+          // Account-move continuity §4: an inbound turn to a moved conversation makes its confirmation due.
+          try { _swapContinuityStore?.noteInbound(`slack:${routingKey}`); } catch { /* @silent-fallback-ok: observability only */ }
           // The thread_ts to thread replies under (only when this is a thread session).
           const replyThreadTs = isThreadSession ? threadTs : undefined;
           if (!isThreadSession) slackAdapter!.noteInboundThread(channelId, threadTs);
@@ -13573,7 +13607,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // failure to the lenient side.
             migrationInFlight: sharedMigrationInFlight,
             liveSessionForTopic: sharedLiveSessionForTopic,
-            currentResumeUuid: (topicId) => _topicResumeMap?.get(topicId) ?? null,
+            currentResumeUuid: (topicId) => _topicResumeMap?.getForFramework(topicId, resolveTopicFramework(topicId)) ?? null,
             // Shared reference — the reconciler uses the SAME closure (no catch: a
             // registry error propagates to the drainer's validateReality, which
             // resolves a throwing dep to the SAFE side (invalidated)).
@@ -13755,7 +13789,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   sessionName: en.session,
                   tmuxSession: en.tmuxSession,
                   topicId,
-                  resumeUuid: topicId != null ? (_topicResumeMap?.get(topicId) ?? null) : null,
+                  resumeUuid: topicId != null ? (_topicResumeMap?.getForFramework(topicId, resolveTopicFramework(topicId)) ?? null) : null,
                   cwd: _projectDir,
                   reason: en.reason,
                   disposition: 'terminal' as const,
@@ -13885,7 +13919,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               migrationInFlight: sharedMigrationInFlight,
               pressureTier: sharedPressureTier,
               inflightSpawnStatus: (topicId) => livenessInflight.get(topicId) ?? { state: 'none' },
-              resolveResumeUuid: (topicId) => _topicResumeMap?.get(topicId) ?? null,
+              resolveResumeUuid: (topicId) => _topicResumeMap?.getForFramework(topicId, resolveTopicFramework(topicId)) ?? null,
               resolveCwd: (topicId) => {
                 // Authoritative cwd from the topic-binding registry; realpath-resolved
                 // and validated inside the agent home (worktree root is legitimate).
@@ -14444,7 +14478,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             threadlineMessageId: unsettledThreadInbound?.id,
             jobSlug: e.session.jobSlug,
             jobResumeOptIn: jobDef?.resumeOnReap === true,
-            resumeUuid: topicId != null ? (_topicResumeMap?.get(topicId) ?? null) : null,
+            resumeUuid: topicId != null ? (_topicResumeMap?.getForFramework(topicId, resolveTopicFramework(topicId)) ?? null) : null,
             cwd: e.session.cwd ?? _projectDir,
             reason: candidateReason,
             disposition: e.disposition ?? 'terminal',
@@ -15044,7 +15078,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             slack: slackForHeartbeat
               ? {
                   getChannelRegistry: () => slackForHeartbeat.getChannelRegistry(),
-                  saveChannelResume: (channelId, uuid, sessionName) => slackForHeartbeat.saveChannelResume(channelId, uuid, sessionName),
+                  saveChannelResume: (channelId, uuid, sessionName, accountId) => slackForHeartbeat.saveChannelResume(channelId, uuid, sessionName, accountId),
                   channelToSyntheticId: slackChannelToSyntheticId,
                 }
               : undefined,
@@ -15069,9 +15103,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (telegram && !contextExhaustionKills.has(session.tmuxSession)) {
             const topicId = telegram!.getTopicForSession(session.tmuxSession);
             if (topicId) {
-              const uuid = _topicResumeMap!.findUuidForSession(session.tmuxSession, session.claudeSessionId ?? undefined, session.framework);
+              const uuid = _topicResumeMap!.findUuidForSession(session.tmuxSession, session.claudeSessionId ?? undefined, session.framework, session.subscriptionAccountId ?? undefined);
               if (uuid) {
-                _topicResumeMap!.save(topicId, uuid, session.tmuxSession);
+                _topicResumeMap!.save(topicId, uuid, session.tmuxSession, 'hook', session.framework ?? CLAUDE_CODE_FRAMEWORK, session.subscriptionAccountId ?? undefined);
                 console.log(`[beforeSessionKill] Saved resume UUID ${uuid} for topic ${topicId} (session: ${session.name}, source: ${session.claudeSessionId ? 'hook' : 'mtime'})`);
               }
             }
@@ -15083,9 +15117,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           if (_slackAdapter && !contextExhaustionKills.has(session.tmuxSession)) {
             const channelId = _slackAdapter.getChannelForSession(session.tmuxSession);
             if (channelId) {
-              const uuid = _topicResumeMap!.findUuidForSession(session.tmuxSession, session.claudeSessionId ?? undefined, session.framework);
+              const uuid = _topicResumeMap!.findUuidForSession(session.tmuxSession, session.claudeSessionId ?? undefined, session.framework, session.subscriptionAccountId ?? undefined);
               if (uuid) {
-                _slackAdapter.saveChannelResume(channelId, uuid, session.tmuxSession);
+                _slackAdapter.saveChannelResume(channelId, uuid, session.tmuxSession, session.subscriptionAccountId ?? undefined);
                 console.log(`[beforeSessionKill] Saved Slack resume UUID ${uuid} for channel ${channelId} (session: ${session.name})`);
               }
             }
@@ -15112,9 +15146,15 @@ export async function startServer(options: StartOptions): Promise<void> {
       sessionManager.on('resumeFailed', (info: { tmuxSession: string; resumeSessionId: string; telegramTopicId?: number; slackChannelId?: string }) => {
         if (info.telegramTopicId != null && _topicResumeMap) {
           try {
-            const stored = _topicResumeMap.get(info.telegramTopicId);
+            // Account-move continuity §1: clear only the slot that holds the
+            // failed id (the failed session is already marked failed, so its
+            // framework is read from the slot that matches, then the topic's).
+            const topicFw = resolveTopicFramework(info.telegramTopicId);
+            const failedFw = ([CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK] as const)
+              .find(fw => _topicResumeMap!.getSlotRaw(info.telegramTopicId!, fw)?.uuid === info.resumeSessionId) ?? topicFw;
+            const stored = _topicResumeMap.getSlotRaw(info.telegramTopicId, failedFw)?.uuid ?? null;
             if (stored === info.resumeSessionId) {
-              _topicResumeMap.remove(info.telegramTopicId);
+              _topicResumeMap.remove(info.telegramTopicId, failedFw);
               console.log(`[resumeFailed] Cleared bad resume UUID for topic ${info.telegramTopicId} (tmux: "${info.tmuxSession}", uuid: ${info.resumeSessionId})`);
             } else {
               console.log(`[resumeFailed] Skipping UUID clear for topic ${info.telegramTopicId} — stored UUID (${stored ?? 'none'}) no longer matches failed UUID (${info.resumeSessionId}); fresh spawn likely already saved a new one.`);
@@ -18044,6 +18084,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       stateDir: config.stateDir,
       machineId: subscriptionPoolMachineId,
     });
+    // Account-move continuity §1: a resume id's existence check looks in the
+    // home of the account it ran on first (then the default home), never every pool home.
+    _topicResumeMap?.setAccountHomeResolver((accountId) => subscriptionPool.get(accountId)?.configHome ?? null);
     let subscriptionLoginLedger: import('../core/SubscriptionLoginLedger.js').SubscriptionLoginLedger | null = null;
     if (subscriptionPoolMachineId && subscriptionPool.getContractCapability().version === 1) {
       try {
@@ -21284,10 +21327,25 @@ export async function startServer(options: StartOptions): Promise<void> {
               .some((e) => !['succeeded', 'refused', 'cancelled', 'failed'].includes(e.state));
           } catch { return false; /* @silent-fallback-ok — wording only */ }
         },
-        swap: async (session) => {
+        swap: async (session, ctx) => {
           if (!_quotaAwareScheduler || !session.accountId) return { swapped: false, reason: 'no-scheduler-or-account' };
-          const r = await _quotaAwareScheduler.onQuotaPressure({ sessionName: session.tmuxSession, exhaustedAccountId: session.accountId, nowMs: Date.now(), callerClass: 'reactive-swap' });
-          return { swapped: !!(r as { swapped?: boolean }).swapped, reason: (r as { reason?: string }).reason };
+          // Account-move continuity §3: never-silent evidence only when corroborated — a usage-wall
+          // verdict with a positive wall reading under 30 minutes old, or an engine-login verdict the
+          // login probe confirmed refused. A model verdict alone (or probe ok) passes nothing.
+          const nowMs = Date.now();
+          const { positiveWallReading } = await import('../core/moveContinuityWiring.js');
+          const src = subscriptionPool.get(session.accountId);
+          const evidence: import('../core/moveContinuity.js').SourceCannotServe | undefined =
+            ctx?.silenceClass === 'usage-or-subscription-wall' && positiveWallReading(src, nowMs).holds
+              ? { kind: 'usage-wall', observedAt: new Date(nowMs).toISOString() }
+              : ctx?.silenceClass === 'engine-login' && ctx.loginProbe === 'refused'
+                ? { kind: 'login-expired', observedAt: new Date(nowMs).toISOString() }
+                : undefined;
+          const r = await _quotaAwareScheduler.onQuotaPressure({
+            sessionName: session.tmuxSession, exhaustedAccountId: session.accountId, nowMs, callerClass: 'reactive-swap',
+            ...(evidence ? { sourceCannotServe: evidence } : {}),
+          });
+          return { swapped: !!r.swapped, reason: r.reason, ...(r.outcome === 'deferred' ? { deferred: true } : {}) };
         },
         profileFor: (topicId) => _topicProfileStore?.resolve(topicId) ?? null,
         writeFramework: async (topicId, framework, updatedBy) => {
@@ -22273,12 +22331,12 @@ export async function startServer(options: StartOptions): Promise<void> {
           try {
             const sessions = sessionManager.listRunningSessions();
             const session = sessions.find(s => s.tmuxSession === sessionName);
-            const uuid = _topicResumeMap.findUuidForSession(sessionName, session?.claudeSessionId ?? undefined, session?.framework);
+            const uuid = _topicResumeMap.findUuidForSession(sessionName, session?.claudeSessionId ?? undefined, session?.framework, session?.subscriptionAccountId ?? undefined);
             if (uuid) {
               const topicSessions = telegram.getAllTopicSessions();
               for (const [topicId, sessName] of topicSessions) {
                 if (sessName === sessionName) {
-                  _topicResumeMap.save(topicId, uuid, sessionName);
+                  _topicResumeMap.save(topicId, uuid, sessionName, 'hook', session?.framework ?? CLAUDE_CODE_FRAMEWORK, session?.subscriptionAccountId ?? undefined);
                   console.log(`[sentinel] Saved resume UUID ${uuid} for topic ${topicId} before kill`);
                   break;
                 }
@@ -22308,12 +22366,12 @@ export async function startServer(options: StartOptions): Promise<void> {
           try {
             const sessions = sessionManager.listRunningSessions();
             const session = sessions.find(s => s.tmuxSession === sessionName);
-            const uuid = _topicResumeMap.findUuidForSession(sessionName, session?.claudeSessionId ?? undefined, session?.framework);
+            const uuid = _topicResumeMap.findUuidForSession(sessionName, session?.claudeSessionId ?? undefined, session?.framework, session?.subscriptionAccountId ?? undefined);
             if (uuid) {
               const topicSessions = telegram.getAllTopicSessions();
               for (const [topicId, sessName] of topicSessions) {
                 if (sessName === sessionName) {
-                  _topicResumeMap.save(topicId, uuid, sessionName);
+                  _topicResumeMap.save(topicId, uuid, sessionName, 'hook', session?.framework ?? CLAUDE_CODE_FRAMEWORK, session?.subscriptionAccountId ?? undefined);
                   console.log(`[sentinel] Saved resume UUID ${uuid} for topic ${topicId} on pause`);
                   break;
                 }
@@ -25727,7 +25785,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       const c = config.subscriptionPool?.swapContinuity;
       return {
         enabled: swapContinuityEnabled,
-        dryRun: c?.dryRun ?? true,
+        // Account-move continuity §5: where the gate is enabled it acts (rollback: dryRun: true).
+        dryRun: c?.dryRun ?? false,
         deferralCeilingMs: c?.deferralCeilingMs ?? 1_800_000,
         reactiveGraceMs: c?.reactiveGraceMs ?? 120_000,
         recheckMs: c?.recheckMs ?? 10_000,
@@ -25781,7 +25840,30 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Cross-knob coherence warnings (§7, R4-L2 — warn-only, once at boot).
       // 15 min = the QuotaPoller's default cadence (pollIntervalMs ?? 15*60_000).
       for (const w of crossKnobWarnings(antiThrashKnobsGetter(), 15 * 60_000)) console.warn(w);
+      // Account-move continuity §2: a Codex session's busy signal comes from its rollout file
+      // (open task / open tool call), not the screen. The rollout is found by the session's id in
+      // the CODEX_HOME its tmux session runs with, hint-only (never a whole-home enumeration).
+      const { codexHomeForTmuxSession: codexHomeOfTmux } = await import('../monitoring/contextBudgetSentinelBoot.js');
+      const { findRolloutFileSync: findRolloutSync } = await import('../providers/adapters/openai-codex/observability/sessionPaths.js');
+      const { forgetCodexTurnState } = await import('../core/codexTurnState.js');
+      const codexRolloutByTmux = new Map<string, string>();
+      const runningSession = (tmux: string) => state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux);
+      for (const ev of ['sessionComplete', 'sessionKilled'] as const) {
+        sessionManager.on(ev, (s: { tmuxSession?: string }) => {
+          const p = s?.tmuxSession ? codexRolloutByTmux.get(s.tmuxSession) : undefined;
+          if (p) { forgetCodexTurnState(p); codexRolloutByTmux.delete(s.tmuxSession!); }
+        });
+      }
       _swapWorkGate = new SwapWorkGate({
+        frameworkFor: (tmux) => runningSession(tmux)?.framework ?? null,
+        codexRolloutFor: (tmux) => {
+          const id = runningSession(tmux)?.claudeSessionId;
+          if (!id) return null;
+          const home = codexHomeOfTmux(tmux, undefined, config.sessions.tmuxPath);
+          const file = findRolloutSync(id, home, { hintOnly: true });
+          if (file) codexRolloutByTmux.set(tmux, file);
+          return file;
+        },
         checkSessionWorkState: (tmux) => sessionManager.checkSessionWorkState(tmux),
         getClaudeSessionId: (tmux) =>
           state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux)?.claudeSessionId ?? null,
@@ -26147,11 +26229,60 @@ export async function startServer(options: StartOptions): Promise<void> {
       const { SessionRefresh } = await import('../core/SessionRefresh.js');
       const telegramRef = telegram ?? null; // may be null on a Slack-only server
       const slackRef = _slackAdapter; // narrow for closures
+      // Account-move continuity (docs/specs/account-move-continuity-repair.md §2–§4):
+      // the pre-stop proof's environment, the move record and the stranded counter.
+      const { buildMoveContinuityDeps, buildAgyMoveDeps } = await import('../core/moveContinuityWiring.js');
+      const { SwapContinuityStore, startUnconfirmedTimer } = await import('../core/SwapContinuityStore.js');
+      const { StrandedDeferralCounter } = await import('../core/moveContinuity.js');
+      _swapContinuityStore = new SwapContinuityStore({ stateDir: config.stateDir });
+      const _strandedCounter = new StrandedDeferralCounter();
+      sessionManager.on('telegramMessageDelivered', (d: { topicId?: number }) => {
+        if (typeof d?.topicId === 'number') { try { _swapContinuityStore?.noteInbound(String(d.topicId)); } catch { /* @silent-fallback-ok: observability only */ } }
+      });
+      for (const ev of ['sessionComplete', 'sessionKilled'] as const) {
+        sessionManager.on(ev, (s: { tmuxSession?: string }) => { if (s?.tmuxSession) _strandedCounter.forget(s.tmuxSession); });
+      }
+      const moveAttention = (id: string, title: string, summary: string): void => {
+        if (!telegramRef) { console.warn(`[account-move] ${title}: ${summary}`); return; }
+        void telegramRef.createAttentionItem({ id, title, summary, category: 'subscription-pool', priority: 'HIGH', sourceContext: 'subscription-pool:move-continuity' })
+          .catch(() => { /* @silent-fallback-ok: attention is best-effort; the move result and log carry the state */ });
+      };
+      const _moveContinuityDeps = buildMoveContinuityDeps({
+        topicResumeMap: _topicResumeMap,
+        slack: slackRef,
+        getAccount: (id) => subscriptionPool.get(id),
+        needsReauthCause: (id) => quotaPoller.needsReauthCause(id),
+        audienceKeyForTopic: (topicId) => _memoryWiring.audienceKeyFor({ telegramTopicId: topicId }),
+        withConversationLock: (ref, fn) => sessionManager.withConversationLock(ref, fn),
+        agy: buildAgyMoveDeps({
+          stateDir: config.stateDir,
+          targetConfigHome: (id) => subscriptionPool.get(id)?.configHome ?? null,
+        }),
+        raiseLostResume: (info) => moveAttention(
+          `move-lost-resume-${info.sessionName}`,
+          'A conversation was moved without its earlier context',
+          `The account session "${info.sessionName}" was on could no longer answer, so it was moved to another account. Its earlier conversation could not be carried over (${info.why}), so it continues from recent messages. Nothing needs doing unless the conversation seems to have lost track.`,
+        ),
+        tmuxPath: config.sessions.tmuxPath,
+      });
+      startUnconfirmedTimer(_swapContinuityStore, (rows) => { const n = rows.length; moveAttention(
+        'move-continuity-unconfirmed',
+        'Some account moves are not yet confirmed as continuing',
+        `${n} conversation${n === 1 ? '' : 's'} moved to another account ${n === 1 ? 'has' : 'have'} not shown a reply since the move, so it is not yet known whether ${n === 1 ? 'it' : 'they'} kept ${n === 1 ? 'its' : 'their'} earlier context.`,
+      ); });
       _sessionRefresh = new SessionRefresh({
         sessionManager,
         state,
         telegram: telegramRef,
         topicResumeMap: _topicResumeMap,
+        moveContinuity: _moveContinuityDeps,
+        continuityStore: _swapContinuityStore,
+        strandedCounter: _strandedCounter,
+        raiseStranded: ({ sessionName, deferrals }) => moveAttention(
+          `move-stranded-${sessionName}`,
+          'A session may be stuck on an account that cannot answer',
+          `Session "${sessionName}" was held back from moving ${deferrals} times in a row: its conversation could not be proved safe to move, and there was no sign its current account had stopped answering. It stays where it is until the account recovers or someone moves it.`,
+        ),
         // swap-continuity-antithrash §4.2 — the in-flight work gate, bound at
         // THIS primitive (the funnel every session-killing mutation flows
         // through). Constructor-injected on purpose: `swapContinuity.enabled`
@@ -26344,6 +26475,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             // the one caller that knows its lane (proactive funnel vs reactive).
             callerClass: o.callerClass,
             beforeKill: o.beforeKill,
+            // Account-move continuity §3: server-side evidence only (never a request body).
+            ...(o.sourceCannotServe ? { sourceCannotServe: o.sourceCannotServe } : {}),
+            ...(o.strandedEligible ? { strandedEligible: true } : {}),
           });
           // Object form: surfaces the structured refusal code so the
           // anti-thrash observation layer can classify failures (§3.1/§3.6).
@@ -26351,7 +26485,12 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Round 2: the account the respawn actually landed on (a gated Antigravity re-place may differ).
           const newName = 'newSessionName' in r ? r.newSessionName : undefined;
           const usedId = newName ? state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === newName)?.subscriptionAccountId : undefined;
-          return usedId ? { ok: true, accountId: usedId } : { ok: true };
+          // Account-move continuity §4: pass the continuity through (absent = legacy = unknown).
+          return {
+            ok: true,
+            ...(usedId ? { accountId: usedId } : {}),
+            ...(r.continuity ? { continuity: r.continuity } : {}),
+          };
         },
         onNoAlternate: telegramRef ? (sessionName, exhaustedAccountId) => {
           void telegramRef.createAttentionItem({
@@ -37760,7 +37899,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         purposeReview: { identity: () => coordinator.managers.identityManager, lease: () => leaseCoordinatorRef ?? null, signingKeyPem: () => localSigningKeyPem, sessionManager: sessionManager as never, isOwnerTelegramUser: (id) => id !== null && id === (_memoryTelegramOwner?.() ?? null), notify: (topicId, text) => { void sendAutomationReply('purpose-review', topicId, { text, metadata: { provenance: 'automation' } }, deterministicAutomationAuthor()).catch(() => undefined); /* @silent-fallback-ok: a feed notice that fails to post leaves the document itself in place */ } },
       },
     }));
-    const server = new AgentServer({ config, pinShare: _pinShare, standingPeerSend, projectMomentumUnion: _pm.union, projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge, projectMomentumChecks: _pm.checks, projectMomentumApplyWake: _projectMomentumApplyWake, plannedRestartLeaseAdmission: plannedRestartAdmission, trustAccountPath: _trustJourneyRuntime ?? undefined, getConversationGraphDelegation, conversationGraphDelegationRemoteRuntime:conversationGraphRemoteDelegationRuntime, conversationGraphDelegationRuntime, conversationGraphReplicationRuntime: conversationGraphDefault?undefined:conversationGraphReplicationRuntime ?? undefined, conversationGraphDefault, reachablePeople: _reachablePeople ?? undefined, ecosystemLedger: _ecosystemLedger ?? undefined, recommendedServicesLedger: _recommendedServicesLedger ?? undefined, singleInstanceLock, agentIdentity: _agentIdentityDeps, terminateSessionAuthority: terminateWithAuthority, subscriptionEmailBinding: credentialLocationLedger, subscriptionEmailBarrier, subscriptionIdentityOracle, sessionManager, llmQueue: sharedLlmQueue, state, scheduler, telegram, telegramOrigin: telegramOriginBoot?.runtime, relationships, feedback, feedbackAnomalyDetector, dispatches, updateChecker, autoUpdater, autoDispatcher, quotaTracker, quotaManager, publisher, viewer, jobAnomalySendAutomationReply: sendAutomationReply, mobilePairingAutomationReply: (topicId: number, body: Record<string, unknown>, logicalSendId: string, opts: { headers: Record<string, string>; signal: AbortSignal }) => postOriginAutomationReply({ service: telegramOriginBoot?.runtime.service, port: config.port, authToken: config.authToken ?? '', producerId: 'mobile-pairing-outcome', topicId, body, author: deterministicAutomationAuthor(), logicalSendId, headers: opts.headers, signal: opts.signal }), tunnel, evolution, watchdog, topicMemory, triageNurse, projectMapper, cartographerRoots: cartographerRoots ?? undefined, coherenceGate: scopeVerifier, contextHierarchy, canonicalState, operationGate, sentinel, adaptiveTrust, memoryMonitor, orphanReaper, coherenceMonitor, commitmentTracker, subscriptionPool, accountFollowMePeerViews: async () => { const nickById = new Map((_listPoolMachines?.() ?? []).map((m) => [m.machineId, verifiedEntityName(m.machineId, m.nickname) ?? ''])); let peers = (_resolvePeerUrls?.() ?? []).map((p) => ({ machineId: p.machineId, nickname: nickById.get(p.machineId) ?? '', url: p.url })); if (peers.length === 0) { peers = (_listPoolMachines?.() ?? []).filter((m) => m.machineId !== _meshSelfId && !!m.lastKnownUrl).map((m) => ({ machineId: m.machineId, nickname: verifiedEntityName(m.machineId, m.nickname) ?? '', url: m.lastKnownUrl as string })); } if (peers.length === 0) return []; const { fetchPeerSubscriptionViews } = await import('../core/fetchPeerSubscriptionViews.js'); return fetchPeerSubscriptionViews({ peers: () => peers, fetchImpl: fetch as unknown as Parameters<typeof fetchPeerSubscriptionViews>[0]['fetchImpl'], authToken: config.authToken ?? '' }); }, quotaPoller, quotaAwareScheduler: _quotaAwareScheduler ?? undefined, proactiveSwapMonitor: _proactiveSwapMonitor ?? undefined, usageWallRescue: _usageWallRescue ?? undefined, internalCallLogin: _internalCallLoginRoutes, inUseAccountResolver, enrollmentWizard, accountFollowMeRevocation, credentialRepointing, semanticMemory, activitySentinel, rateLimitSentinel, releaseReadinessSentinel: releaseReadinessSentinel ?? undefined, greenPrAutoMerger: greenPrAutoMerger ?? undefined, localVerify: localVerifyService ?? undefined, lineSteward: _lineSteward?.routeDeps, localVerifyStatus: localVerifyStatus ?? undefined, localVerifyHelper: localVerifyHelperRuntime, guardLatchStore: guardLatchStore ?? undefined, agentStopSurfacer: agentStopSurfacer ?? undefined, messageRouter, summarySentinel, spawnManager, systemReviewer, capabilityMapper, selfKnowledgeTree, coverageAuditor, topicResumeMap: _topicResumeMap ?? undefined, topicProfile: _topicProfileCtx ?? undefined, sessionRefresh: _sessionRefresh ?? undefined, autonomyManager, trustElevationTracker, autonomousEvolution, coordinator: coordinator.enabled ? coordinator : undefined, meshBindActive: coordinator.managers.identityManager.hasIdentity() && config.multiMachine?.meshTransport?.enabled !== false, localSigningKeyPem, leaseTransport, peerEndpointRecorder, getSelfMeshEndpoints, onLeasePullRequest: () => leaseCoordinatorRef?.currentLease() ?? null, liveTailReceiver, handoffWireTransport, onHandoffBegin, onHandoffInitiate: handoffInitiate, handoffInProgress: handoffSentinelInProgress, messageLedger, currentInboundByTopic, replyMarkerTransport, onReplyMarker: messageLedger ? (marker: unknown) => { const m = marker as { dedupeKey: string; platform: string; replyIdempotencyKey: string; epoch: number; topic?: string | null }; messageLedger!.applyRemoteReplyMarker(m.dedupeKey, { platform: m.platform, replyIdempotencyKey: m.replyIdempotencyKey, epoch: m.epoch, topic: m.topic ?? null }); } : undefined, whatsapp: whatsappAdapter, slack: slackAdapter, imessage: imessageAdapter, conversationRegistry, conversationBindAuth, appConversations: _appConversationService ?? undefined, readMarkers: _readMarkerStore ?? undefined, conversationListPins: _listPinStore ?? undefined, conversationGraphSuggestionDecisions: _suggestionDecisions?.store ?? undefined, readMarkersHlcNowMs: replicatedHlcClock ? (() => replicatedHlcClock!.current().physical) : undefined, slackInboundDispatch: () => _slackInboundDispatch, conversationFollowThrough, whatsappBusinessBackend, messageBridge, hookEventReceiver, worktreeMonitor, subagentTracker, instructionsVerifier, handshakeManager: threadlineHandshake, threadlineRouter, conversationStore, threadLog, threadMessageRecorder, warrantsReplyGate, collaborationSurfacer, peerHomebaseRelay, threadResumeMap, topicLinkageHandler: topicLinkageHandler ?? undefined, threadlineRelayClient, pairingInvites: threadlinePairingInvites, getLastRelayEvent: threadlineGetLastRelayEvent, a2aRelayForward: _a2aRelayForwardCtx ?? undefined, threadlineReplyWaiters, threadlineMcpHttp, ownerApprovedActionStore, ownerApprovedActionPending, memoryPrivacy: _memoryPrivacyWired ?? undefined, listenerManager: listenerManager ?? undefined, a2aDeliveryTracker: a2aDeliveryTracker ?? undefined, requiredAck: _requiredAckService ?? undefined, relayVerdictCounters: threadlineRelayClient ? (() => ({ ...threadlineRelayClient!.relayVerdictCounters, expiredMismatchIgnored: a2aDeliveryTracker?.expiredMismatchIgnored ?? 0 })) : undefined, inboundIdLedger: _inboundIdLedger ?? undefined, inboundIdLedgerDaemonDeferred: () => _inboundIdLedgerDaemonDeferred, responseReviewGate, reviewCanaryBattery, messagingToneGate, outboundDedupGate, telemetryHeartbeat, pasteManager, featureRegistry, discoveryEvaluator, completionEvaluator, unifiedTrust, liveConfig, sharedStateLedger, ledgerSessionRegistry, worktreeManager, oidcEnrolledRepos: parallelDevConfig?.oidcEnrolledRepos, initiativeTracker, projectRoundRunner, projectDriftChecker, machineHeartbeat, machinePoolRegistry, ropeHealthMonitor, writeAdmission: writeAdmission ?? undefined, getInboundQueue: () => _inboundQueue, getMachineCoherence: () => _machineCoherenceSentinel, getSingleMachineFailoverGap: () => _singleMachineFailoverGap, getMissingLoginSession: () => _missingLoginSession, getSessionPoolFailoverRunner: () => _sessionPoolFailoverRunnerDriver?.status() ?? null, sessionPoolPromotionActivation: _sessionPoolPromotionActivation, meshRpcDispatcher, deliverA2aToMachine: _deliverA2aToMachine ?? undefined, workingSetPullCoordinator, workingSetArtifactManager, orchestratorPoller, commitmentReplicaStore, preferenceReplicaStore, replicatedRecordEmitter, replicatedStoreReconciler, conflictStore, rollbackUnmerge, droppedOriginRegistry, preferencesUnionReader, jevMemoryPicker, forwardCommitmentMutate, sessionOwnershipRegistry, sendDrain: _sendDrain ?? undefined, isOwnerUnroutable: (m: string) => _isOwnerUnroutable?.(m) ?? false, claimTopicOwnershipOnSpawn: (topicId: number) => _claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired', topicPinStore: _topicPinStore ?? undefined, topicPinSkewQuarantine: _topicPinSkewQuarantine ?? undefined, topicPinFoldView: _topicPinFoldView ?? undefined, ownershipReconciler: _ownershipReconciler ?? undefined, staleOwnerEngine: _staleOwnerEngine ?? undefined, duplicateReconciler: _duplicateReconciler ?? undefined, ownerDarkLadder: _ownerDarkLadder ?? undefined, spawnAdmission: _spawnAdmission ?? undefined, judgmentProvenance: _judgmentProvenance ?? undefined, leaseHandback: _leaseHandbackCtx ?? undefined, streamTicketStore: _streamTicketStore ?? undefined, poolStreamAllowRemoteInput: (config as { dashboard?: { poolStream?: { allowRemoteInput?: boolean } } }).dashboard?.poolStream?.allowRemoteInput ?? false, poolStreamConnector: _poolStreamConnector ?? undefined, secretSync: _secretSyncHandle ?? undefined, meshSelfId: _meshSelfId ?? undefined, resolveRouterUrl: _resolveRouterUrl ?? undefined, resolvePeerUrls: _resolvePeerUrls ?? undefined, meshSignedRead: _meshSignedRead ?? undefined, transcriptCopies: _transcriptCopies ?? undefined, transcriptCheckpointTick: _transcriptCheckpointTick ?? undefined, recordRopeResult: _recordRopeResult ?? undefined, guardRegistry, listPoolMachines: _listPoolMachines ?? undefined, deliverMandateToMachine: _deliverMandateToMachine ?? undefined, passkeyRevokeOutbox: _passkeyRevokeOutbox ? () => _passkeyRevokeOutbox! : undefined, passkeyPeerOnline: _passkeyPeerOnline, passkeyPoolReader: _passkeyPoolReader ? () => _passkeyPoolReader! : undefined, passkeyProofBrowser: async (profileDir: string) => { const { ChromeCdpReloginBrowser } = await import('../core/ChromeCdpReloginBrowser.js'); return new ChromeCdpReloginBrowser({ userDataDir: profileDir, passkeyMode: true, headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 }); }, poolLink: _poolLink ?? undefined, poolPollCache: _poolPollCache ?? undefined, sessionPoolE2EResultStore, proxyCoordinator, topicIntentStore, topicIntentArcCheck, usherSignalStore, intelligence: sharedIntelligence ?? undefined, telegramBridgeConfig, telegramBridge: telegramBridge ?? undefined, threadlineObservability, briefDeps, workingMemory, taskFlowRegistry, threadlineFlowBridge, sessionReaper, agentWorktreeReaper, diskSteward: _diskStewardRoutes, ownedRepos: _ownedRepoRoutes, ownerRecord: ownerRecordWiring.ownerRecordRouteDeps, workBoard: () => _workBoardRuntime, workBoardLate: _workBoardLate, externalHogSentinel, orphanedWorkSentinel, mcpProcessReaper, codexArmSessionSweeper, geminiLoopRunner, sleepController, agentActivityState, reapLog, resumeQueue, resumeDrainer, autonomousLivenessReconciler, chiefOfStaffLoop: _cosLoop ?? undefined, chiefOfStaffProtocol: _cosProtocol ?? undefined, projectAppsRuntime: () => _projectAppsRuntime, projectAppSandbox: () => _projectAppSandbox, projectAppCustom: () => _projectAppCustom, enforcedTerminationStatus: () => enforcedTerminationWatchdog?.guardStatus() ?? null, prHandLease: prHandLease ?? undefined, standDownRegistry: _standDownRegistry ?? undefined, standDownAudit: _standDownAudit ?? undefined, foldHolds: _foldHolds ?? undefined, contextBudgetSentinel: _contextBudgetSentinel ?? undefined, operatorStopRecorder: recordOperatorStop, sleepWakeDetector, unjustifiedStopGate, stopGateDb, stopNotifier, liveTestGate, liveTestGateMode, liveTestRunnerCtx, chunkBuilder: _chunkBuilder ?? undefined, h3Builder: _h3Builder ?? undefined, contextLayers: _contextLayers ?? undefined}); if (_pendingCompactionEvidence) featureEvidence.record('multiMachine.coherenceJournal.replication.compaction', _pendingCompactionEvidence);
+    const server = new AgentServer({ config, pinShare: _pinShare, standingPeerSend, projectMomentumUnion: _pm.union, projectMomentumWaitCheck: _pm.waitCheck, projectMomentumJudge: _pm.judge, projectMomentumChecks: _pm.checks, projectMomentumApplyWake: _projectMomentumApplyWake, plannedRestartLeaseAdmission: plannedRestartAdmission, trustAccountPath: _trustJourneyRuntime ?? undefined, getConversationGraphDelegation, conversationGraphDelegationRemoteRuntime:conversationGraphRemoteDelegationRuntime, conversationGraphDelegationRuntime, conversationGraphReplicationRuntime: conversationGraphDefault?undefined:conversationGraphReplicationRuntime ?? undefined, conversationGraphDefault, reachablePeople: _reachablePeople ?? undefined, ecosystemLedger: _ecosystemLedger ?? undefined, recommendedServicesLedger: _recommendedServicesLedger ?? undefined, singleInstanceLock, agentIdentity: _agentIdentityDeps, terminateSessionAuthority: terminateWithAuthority, subscriptionEmailBinding: credentialLocationLedger, subscriptionEmailBarrier, subscriptionIdentityOracle, sessionManager, llmQueue: sharedLlmQueue, state, scheduler, telegram, telegramOrigin: telegramOriginBoot?.runtime, relationships, feedback, feedbackAnomalyDetector, dispatches, updateChecker, autoUpdater, autoDispatcher, quotaTracker, quotaManager, publisher, viewer, jobAnomalySendAutomationReply: sendAutomationReply, mobilePairingAutomationReply: (topicId: number, body: Record<string, unknown>, logicalSendId: string, opts: { headers: Record<string, string>; signal: AbortSignal }) => postOriginAutomationReply({ service: telegramOriginBoot?.runtime.service, port: config.port, authToken: config.authToken ?? '', producerId: 'mobile-pairing-outcome', topicId, body, author: deterministicAutomationAuthor(), logicalSendId, headers: opts.headers, signal: opts.signal }), tunnel, evolution, watchdog, topicMemory, triageNurse, projectMapper, cartographerRoots: cartographerRoots ?? undefined, coherenceGate: scopeVerifier, contextHierarchy, canonicalState, operationGate, sentinel, adaptiveTrust, memoryMonitor, orphanReaper, coherenceMonitor, commitmentTracker, subscriptionPool, accountFollowMePeerViews: async () => { const nickById = new Map((_listPoolMachines?.() ?? []).map((m) => [m.machineId, verifiedEntityName(m.machineId, m.nickname) ?? ''])); let peers = (_resolvePeerUrls?.() ?? []).map((p) => ({ machineId: p.machineId, nickname: nickById.get(p.machineId) ?? '', url: p.url })); if (peers.length === 0) { peers = (_listPoolMachines?.() ?? []).filter((m) => m.machineId !== _meshSelfId && !!m.lastKnownUrl).map((m) => ({ machineId: m.machineId, nickname: verifiedEntityName(m.machineId, m.nickname) ?? '', url: m.lastKnownUrl as string })); } if (peers.length === 0) return []; const { fetchPeerSubscriptionViews } = await import('../core/fetchPeerSubscriptionViews.js'); return fetchPeerSubscriptionViews({ peers: () => peers, fetchImpl: fetch as unknown as Parameters<typeof fetchPeerSubscriptionViews>[0]['fetchImpl'], authToken: config.authToken ?? '' }); }, quotaPoller, quotaAwareScheduler: _quotaAwareScheduler ?? undefined, swapContinuityStore: _swapContinuityStore ?? undefined, proactiveSwapMonitor: _proactiveSwapMonitor ?? undefined, usageWallRescue: _usageWallRescue ?? undefined, internalCallLogin: _internalCallLoginRoutes, inUseAccountResolver, enrollmentWizard, accountFollowMeRevocation, credentialRepointing, semanticMemory, activitySentinel, rateLimitSentinel, releaseReadinessSentinel: releaseReadinessSentinel ?? undefined, greenPrAutoMerger: greenPrAutoMerger ?? undefined, localVerify: localVerifyService ?? undefined, lineSteward: _lineSteward?.routeDeps, localVerifyStatus: localVerifyStatus ?? undefined, localVerifyHelper: localVerifyHelperRuntime, guardLatchStore: guardLatchStore ?? undefined, agentStopSurfacer: agentStopSurfacer ?? undefined, messageRouter, summarySentinel, spawnManager, systemReviewer, capabilityMapper, selfKnowledgeTree, coverageAuditor, topicResumeMap: _topicResumeMap ?? undefined, topicProfile: _topicProfileCtx ?? undefined, sessionRefresh: _sessionRefresh ?? undefined, autonomyManager, trustElevationTracker, autonomousEvolution, coordinator: coordinator.enabled ? coordinator : undefined, meshBindActive: coordinator.managers.identityManager.hasIdentity() && config.multiMachine?.meshTransport?.enabled !== false, localSigningKeyPem, leaseTransport, peerEndpointRecorder, getSelfMeshEndpoints, onLeasePullRequest: () => leaseCoordinatorRef?.currentLease() ?? null, liveTailReceiver, handoffWireTransport, onHandoffBegin, onHandoffInitiate: handoffInitiate, handoffInProgress: handoffSentinelInProgress, messageLedger, currentInboundByTopic, replyMarkerTransport, onReplyMarker: messageLedger ? (marker: unknown) => { const m = marker as { dedupeKey: string; platform: string; replyIdempotencyKey: string; epoch: number; topic?: string | null }; messageLedger!.applyRemoteReplyMarker(m.dedupeKey, { platform: m.platform, replyIdempotencyKey: m.replyIdempotencyKey, epoch: m.epoch, topic: m.topic ?? null }); } : undefined, whatsapp: whatsappAdapter, slack: slackAdapter, imessage: imessageAdapter, conversationRegistry, conversationBindAuth, appConversations: _appConversationService ?? undefined, readMarkers: _readMarkerStore ?? undefined, conversationListPins: _listPinStore ?? undefined, conversationGraphSuggestionDecisions: _suggestionDecisions?.store ?? undefined, readMarkersHlcNowMs: replicatedHlcClock ? (() => replicatedHlcClock!.current().physical) : undefined, slackInboundDispatch: () => _slackInboundDispatch, conversationFollowThrough, whatsappBusinessBackend, messageBridge, hookEventReceiver, worktreeMonitor, subagentTracker, instructionsVerifier, handshakeManager: threadlineHandshake, threadlineRouter, conversationStore, threadLog, threadMessageRecorder, warrantsReplyGate, collaborationSurfacer, peerHomebaseRelay, threadResumeMap, topicLinkageHandler: topicLinkageHandler ?? undefined, threadlineRelayClient, pairingInvites: threadlinePairingInvites, getLastRelayEvent: threadlineGetLastRelayEvent, a2aRelayForward: _a2aRelayForwardCtx ?? undefined, threadlineReplyWaiters, threadlineMcpHttp, ownerApprovedActionStore, ownerApprovedActionPending, memoryPrivacy: _memoryPrivacyWired ?? undefined, listenerManager: listenerManager ?? undefined, a2aDeliveryTracker: a2aDeliveryTracker ?? undefined, requiredAck: _requiredAckService ?? undefined, relayVerdictCounters: threadlineRelayClient ? (() => ({ ...threadlineRelayClient!.relayVerdictCounters, expiredMismatchIgnored: a2aDeliveryTracker?.expiredMismatchIgnored ?? 0 })) : undefined, inboundIdLedger: _inboundIdLedger ?? undefined, inboundIdLedgerDaemonDeferred: () => _inboundIdLedgerDaemonDeferred, responseReviewGate, reviewCanaryBattery, messagingToneGate, outboundDedupGate, telemetryHeartbeat, pasteManager, featureRegistry, discoveryEvaluator, completionEvaluator, unifiedTrust, liveConfig, sharedStateLedger, ledgerSessionRegistry, worktreeManager, oidcEnrolledRepos: parallelDevConfig?.oidcEnrolledRepos, initiativeTracker, projectRoundRunner, projectDriftChecker, machineHeartbeat, machinePoolRegistry, ropeHealthMonitor, writeAdmission: writeAdmission ?? undefined, getInboundQueue: () => _inboundQueue, getMachineCoherence: () => _machineCoherenceSentinel, getSingleMachineFailoverGap: () => _singleMachineFailoverGap, getMissingLoginSession: () => _missingLoginSession, getSessionPoolFailoverRunner: () => _sessionPoolFailoverRunnerDriver?.status() ?? null, sessionPoolPromotionActivation: _sessionPoolPromotionActivation, meshRpcDispatcher, deliverA2aToMachine: _deliverA2aToMachine ?? undefined, workingSetPullCoordinator, workingSetArtifactManager, orchestratorPoller, commitmentReplicaStore, preferenceReplicaStore, replicatedRecordEmitter, replicatedStoreReconciler, conflictStore, rollbackUnmerge, droppedOriginRegistry, preferencesUnionReader, jevMemoryPicker, forwardCommitmentMutate, sessionOwnershipRegistry, sendDrain: _sendDrain ?? undefined, isOwnerUnroutable: (m: string) => _isOwnerUnroutable?.(m) ?? false, claimTopicOwnershipOnSpawn: (topicId: number) => _claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired', topicPinStore: _topicPinStore ?? undefined, topicPinSkewQuarantine: _topicPinSkewQuarantine ?? undefined, topicPinFoldView: _topicPinFoldView ?? undefined, ownershipReconciler: _ownershipReconciler ?? undefined, staleOwnerEngine: _staleOwnerEngine ?? undefined, duplicateReconciler: _duplicateReconciler ?? undefined, ownerDarkLadder: _ownerDarkLadder ?? undefined, spawnAdmission: _spawnAdmission ?? undefined, judgmentProvenance: _judgmentProvenance ?? undefined, leaseHandback: _leaseHandbackCtx ?? undefined, streamTicketStore: _streamTicketStore ?? undefined, poolStreamAllowRemoteInput: (config as { dashboard?: { poolStream?: { allowRemoteInput?: boolean } } }).dashboard?.poolStream?.allowRemoteInput ?? false, poolStreamConnector: _poolStreamConnector ?? undefined, secretSync: _secretSyncHandle ?? undefined, meshSelfId: _meshSelfId ?? undefined, resolveRouterUrl: _resolveRouterUrl ?? undefined, resolvePeerUrls: _resolvePeerUrls ?? undefined, meshSignedRead: _meshSignedRead ?? undefined, transcriptCopies: _transcriptCopies ?? undefined, transcriptCheckpointTick: _transcriptCheckpointTick ?? undefined, recordRopeResult: _recordRopeResult ?? undefined, guardRegistry, listPoolMachines: _listPoolMachines ?? undefined, deliverMandateToMachine: _deliverMandateToMachine ?? undefined, passkeyRevokeOutbox: _passkeyRevokeOutbox ? () => _passkeyRevokeOutbox! : undefined, passkeyPeerOnline: _passkeyPeerOnline, passkeyPoolReader: _passkeyPoolReader ? () => _passkeyPoolReader! : undefined, passkeyProofBrowser: async (profileDir: string) => { const { ChromeCdpReloginBrowser } = await import('../core/ChromeCdpReloginBrowser.js'); return new ChromeCdpReloginBrowser({ userDataDir: profileDir, passkeyMode: true, headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 }); }, poolLink: _poolLink ?? undefined, poolPollCache: _poolPollCache ?? undefined, sessionPoolE2EResultStore, proxyCoordinator, topicIntentStore, topicIntentArcCheck, usherSignalStore, intelligence: sharedIntelligence ?? undefined, telegramBridgeConfig, telegramBridge: telegramBridge ?? undefined, threadlineObservability, briefDeps, workingMemory, taskFlowRegistry, threadlineFlowBridge, sessionReaper, agentWorktreeReaper, diskSteward: _diskStewardRoutes, ownedRepos: _ownedRepoRoutes, ownerRecord: ownerRecordWiring.ownerRecordRouteDeps, workBoard: () => _workBoardRuntime, workBoardLate: _workBoardLate, externalHogSentinel, orphanedWorkSentinel, mcpProcessReaper, codexArmSessionSweeper, geminiLoopRunner, sleepController, agentActivityState, reapLog, resumeQueue, resumeDrainer, autonomousLivenessReconciler, chiefOfStaffLoop: _cosLoop ?? undefined, chiefOfStaffProtocol: _cosProtocol ?? undefined, projectAppsRuntime: () => _projectAppsRuntime, projectAppSandbox: () => _projectAppSandbox, projectAppCustom: () => _projectAppCustom, enforcedTerminationStatus: () => enforcedTerminationWatchdog?.guardStatus() ?? null, prHandLease: prHandLease ?? undefined, standDownRegistry: _standDownRegistry ?? undefined, standDownAudit: _standDownAudit ?? undefined, foldHolds: _foldHolds ?? undefined, contextBudgetSentinel: _contextBudgetSentinel ?? undefined, operatorStopRecorder: recordOperatorStop, sleepWakeDetector, unjustifiedStopGate, stopGateDb, stopNotifier, liveTestGate, liveTestGateMode, liveTestRunnerCtx, chunkBuilder: _chunkBuilder ?? undefined, h3Builder: _h3Builder ?? undefined, contextLayers: _contextLayers ?? undefined}); if (_pendingCompactionEvidence) featureEvidence.record('multiMachine.coherenceJournal.replication.compaction', _pendingCompactionEvidence);
 
     // ── Context budget Phase 2: the shadow fold runner (docs/specs/context-budget-layered-summaries.md §16 step 3) ──
     // Behind contextBudget.fold.shadow (dev-gated: live on a development agent, dark on the fleet),
@@ -38617,6 +38756,53 @@ export async function startServer(options: StartOptions): Promise<void> {
           ? { peek: (rk) => _slackAdapter!.peekChannelResume(rk), park: (rk, why) => _slackAdapter!.parkChannelResume(rk, why), unpark: (rk) => _slackAdapter!.unparkChannelResume(rk) }
           : null);
 
+        // Account-move continuity §1 — which Codex id the orchestrator records at a
+        // kill: the live session's id first (its claudeSessionId carries the Codex
+        // thread id), then the slot's existing hook id if its rollout still exists in
+        // the account home. The fence scan runs only when both are absent, over the
+        // session's OWN account home, and never overwrites a slot holding a different id.
+        const fenceDisagreementReported = new Set<string>();
+        const captureCodexIdAtKill = async (
+          topic: number, sessionName: string, fence: import('../core/CodexResumeMap.js').CodexSpawnFence,
+        ): Promise<import('../core/CodexResumeMap.js').FenceCaptureResult> => {
+          const map = _topicResumeMap;
+          if (!map) return { outcome: 'none', candidateCount: 0 };
+          const live = sessionManager.listRunningSessions().find((s) => s.tmuxSession === sessionName);
+          const accountId = live?.subscriptionAccountId ?? undefined;
+          const liveId = live?.claudeSessionId
+            ? map.findUuidForSession(sessionName, live.claudeSessionId, CODEX_CLI_FRAMEWORK, accountId)
+            : null;
+          if (liveId) {
+            map.save(topic, liveId, sessionName, 'hook', CODEX_CLI_FRAMEWORK, accountId);
+            return { outcome: 'captured', rolloutId: liveId, candidateCount: 1 };
+          }
+          const slot = map.getSlotRaw(topic, CODEX_CLI_FRAMEWORK);
+          if (slot && !slot.parked && (slot.provenance ?? 'hook') === 'hook'
+            && map.jsonlExistsPublic(slot.uuid, CODEX_CLI_FRAMEWORK, slot.accountId)) {
+            return { outcome: 'captured', rolloutId: slot.uuid, candidateCount: 1 };
+          }
+          const home = accountId ? (subscriptionPool.get(accountId)?.configHome ?? undefined) : undefined;
+          const found = await tpCodexResume.discoverAtKill(fence, home);
+          if (found.outcome === 'captured' && found.rolloutId) {
+            if (slot && slot.uuid !== found.rolloutId) {
+              const k = `${topic}:${slot.uuid}:${found.rolloutId}`;
+              if (!fenceDisagreementReported.has(k)) {
+                fenceDisagreementReported.add(k);
+                DegradationReporter.getInstance().report({
+                  feature: 'TopicProfileOrchestrator.codexFenceCapture',
+                  primary: `Record topic ${topic}'s Codex conversation id at a profile-change stop`,
+                  fallback: 'The fence scan found a different id than the one saved; the saved id is kept',
+                  reason: 'Fence capture disagreed with the saved codex-cli slot',
+                  impact: 'The restart resumes the saved conversation; if that is the wrong one the topic may continue an older thread',
+                });
+              }
+              return { outcome: 'captured', rolloutId: slot.uuid, candidateCount: 1 };
+            }
+            map.save(topic, found.rolloutId, sessionName, 'fence', CODEX_CLI_FRAMEWORK, accountId);
+          }
+          return found;
+        };
+
         const orchDeps: TopicProfileOrchestratorDeps = {
           store: tpStore,
           resolveProfile: (topicKey) => tpResolver.resolve(topicKey),
@@ -38744,46 +38930,50 @@ export async function startServer(options: StartOptions): Promise<void> {
           },
           claudeResume: {
             // hook-provenance resume = none-loss readiness (§8 pre-kill predicate).
+            // Account-move continuity §1: the Claude port acts on the claude-code slot only.
             ready: (topicKey) => {
               if (convResume.handles(topicKey)) return convResume.claude.ready(topicKey);
               if (!/^\d+$/.test(topicKey)) return false;
               const n = Number(topicKey);
-              return Number.isFinite(n) ? _topicResumeMap?.getProvenance(n) === 'hook' : false;
+              return Number.isFinite(n) ? _topicResumeMap?.getProvenance(n, CLAUDE_CODE_FRAMEWORK) === 'hook' : false;
             },
             resumeId: (topicKey) => {
               if (convResume.handles(topicKey)) return convResume.claude.resumeId(topicKey);
               if (!/^\d+$/.test(topicKey)) return null;
               const n = Number(topicKey);
-              return Number.isFinite(n) ? (_topicResumeMap?.get(n) ?? null) : null;
+              return Number.isFinite(n) ? (_topicResumeMap?.getForFramework(n, CLAUDE_CODE_FRAMEWORK) ?? null) : null;
             },
             park: (topicKey, reason) => {
               if (convResume.handles(topicKey)) { convResume.claude.park(topicKey, reason); return; }
               if (!/^\d+$/.test(topicKey)) return;
               const n = Number(topicKey);
-              if (Number.isFinite(n)) _topicResumeMap?.park(n, reason);
+              if (Number.isFinite(n)) _topicResumeMap?.park(n, reason, CLAUDE_CODE_FRAMEWORK);
             },
             unpark: (topicKey) => {
               if (convResume.handles(topicKey)) return convResume.claude.unpark(topicKey);
               if (!/^\d+$/.test(topicKey)) return false;
               const n = Number(topicKey);
-              return Number.isFinite(n) ? (_topicResumeMap?.unpark(n) ?? false) : false;
+              return Number.isFinite(n) ? (_topicResumeMap?.unpark(n, CLAUDE_CODE_FRAMEWORK) ?? false) : false;
             },
           },
           // Slack's Codex view acts on the same single record as its Claude view; app keeps none.
+          // Account-move continuity §1: the Telegram Codex port acts on TopicResumeMap's
+          // codex-cli slot — the same slot the ordinary respawn reads — so the two
+          // restarts can never pick different ids. CodexResumeMap is no longer read.
           codexResume: {
             get: (topicKey) => {
               if (convResume.handles(topicKey)) return convResume.codex.get(topicKey);
-              return /^\d+$/.test(topicKey) ? tpCodexResume.get(topicKey) : null;
+              return /^\d+$/.test(topicKey) ? (_topicResumeMap?.getForFramework(Number(topicKey), CODEX_CLI_FRAMEWORK) ?? null) : null;
             },
             captureAtKill: (topicKey, sessionName, fence) =>
-              /^\d+$/.test(topicKey) ? tpCodexResume.captureAtKill(topicKey, sessionName, fence) : convResume.codex.captureAtKill(),
+              /^\d+$/.test(topicKey) ? captureCodexIdAtKill(Number(topicKey), sessionName, fence) : convResume.codex.captureAtKill(),
             park: (topicKey, reason) => {
               if (convResume.handles(topicKey)) { convResume.codex.park(topicKey, reason); return; }
-              if (/^\d+$/.test(topicKey)) tpCodexResume.park(topicKey, reason);
+              if (/^\d+$/.test(topicKey)) _topicResumeMap?.park(Number(topicKey), reason, CODEX_CLI_FRAMEWORK);
             },
             unpark: (topicKey) => {
               if (convResume.handles(topicKey)) return convResume.codex.unpark(topicKey);
-              return /^\d+$/.test(topicKey) ? tpCodexResume.unpark(topicKey) : false;
+              return /^\d+$/.test(topicKey) ? (_topicResumeMap?.unpark(Number(topicKey), CODEX_CLI_FRAMEWORK) ?? false) : false;
             },
           },
           // Antigravity's own topic store (Telegram, Slack and app keys alike).
@@ -38883,10 +39073,32 @@ export async function startServer(options: StartOptions): Promise<void> {
 
         _topicProfileOrchestrator = new TopicProfileOrchestrator(orchDeps);
         _topicProfileCtx.orchestrator = _topicProfileOrchestrator;
-        // §8(2): gate ALL claude resume-map writers at the single chokepoint.
-        _topicResumeMap?.setWriteGate((topicId) =>
-          _topicProfileOrchestrator!.claudeResumeWriteGate(topicId),
+        // §8(2): gate ALL resume-map writers at the single chokepoint, per
+        // framework slot (account-move continuity §1): claude-code writes pass
+        // the Claude gate, codex-cli writes the Codex gate, both refuse mid-switch.
+        _topicResumeMap?.setWriteGate((topicId, framework) =>
+          _topicProfileOrchestrator!.resumeWriteGateFor(topicId, framework),
         );
+        // Account-move continuity §1: one-time import of the legacy CodexResumeMap into
+        // EMPTY codex-cli slots, through the Codex gate installed above. It runs once
+        // (the file records codexImportDoneAt), so a slot cleared later is never refilled.
+        try {
+          const imported = _topicResumeMap?.importCodexEntriesOnce(tpCodexResume.entriesForImport()) ?? null;
+          if (imported) {
+            console.log(`[TopicResumeMap] one-time Codex import: ${imported.imported.length} imported, ${imported.skipped.length} skipped`);
+            if (imported.skipped.length > 0) {
+              DegradationReporter.getInstance().report({
+                feature: 'TopicResumeMap.codexImport',
+                primary: 'Copy saved Codex conversation ids from the old store into the shared resume record',
+                fallback: `${imported.skipped.length} entr${imported.skipped.length === 1 ? 'y was' : 'ies were'} not copied (expired, parked, already filled, gated, or its file is missing)`,
+                reason: `Skipped topics: ${imported.skipped.slice(0, 20).join(', ')}`,
+                impact: 'Those topics start a fresh Codex conversation at their next restart, as they would have before',
+              });
+            }
+          }
+        } catch (err) {
+          console.warn(`[TopicResumeMap] one-time Codex import failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
         // §8(4): boot reconcile sweep (audits divergence; no kill in a gated regime).
         try { _topicProfileOrchestrator.bootReconcileSweep(); } catch { /* @silent-fallback-ok: the boot sweep is observe-only divergence audit — a sweep fault never blocks boot; divergence resolves at the next natural spawn (TOPIC-PROFILE-SPEC §8) */ }
         // §8(4): periodic tick — retries busy-aborted (deferred) respawns and
@@ -39460,6 +39672,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         process.exit(1);
       }
       _shuttingDown = true;
+      // Account-move continuity §4: write any debounced inbound marks before exit.
+      try { _swapContinuityStore?.close(); } catch { /* @silent-fallback-ok: a lost mark only delays an unconfirmed label */ }
       if (_rolloutReconcileTimer) { clearInterval(_rolloutReconcileTimer); _rolloutReconcileTimer = null; }
       const rolloutStop = featureRolloutReconciler.stop(); // marks stopped/aborts without awaiting before the deadline
       // planned-restart-keeps-lead §1 step 5 — the one synchronous action before anything else: stamp
@@ -39525,9 +39739,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             if (topicSessions) {
               for (const [topicId, sessionName] of topicSessions) {
                 const session = runningSessions.find(s => s.tmuxSession === sessionName);
-                const uuid = _topicResumeMap.findUuidForSession(sessionName, session?.claudeSessionId ?? undefined, session?.framework);
+                const uuid = _topicResumeMap.findUuidForSession(sessionName, session?.claudeSessionId ?? undefined, session?.framework, session?.subscriptionAccountId ?? undefined);
                 if (uuid) {
-                  _topicResumeMap.save(topicId, uuid, sessionName);
+                  _topicResumeMap.save(topicId, uuid, sessionName, 'hook', session?.framework ?? CLAUDE_CODE_FRAMEWORK, session?.subscriptionAccountId ?? undefined);
                   saved++;
                 }
               }
@@ -39539,9 +39753,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             const registry = _slackAdapter.getChannelRegistry();
             for (const [channelId, entry] of Object.entries(registry)) {
               const session = runningSessions.find(s => s.tmuxSession === entry.sessionName);
-              const uuid = _topicResumeMap.findUuidForSession(entry.sessionName, session?.claudeSessionId ?? undefined, session?.framework);
+              const uuid = _topicResumeMap.findUuidForSession(entry.sessionName, session?.claudeSessionId ?? undefined, session?.framework, session?.subscriptionAccountId ?? undefined);
               if (uuid) {
-                _slackAdapter.saveChannelResume(channelId, uuid, entry.sessionName);
+                _slackAdapter.saveChannelResume(channelId, uuid, entry.sessionName, session?.subscriptionAccountId ?? undefined);
                 saved++;
               }
             }

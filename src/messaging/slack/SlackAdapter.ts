@@ -178,6 +178,8 @@ export interface SlackResumeEntry {
   provenance?: 'hook' | 'mtime';
   /** Set aside for a fresh restart by the profile orchestrator. */
   parked?: { at: string; reason: string };
+  /** Account-move continuity §1: the pool account the session ran on (never a path). */
+  accountId?: string;
 }
 
 /** What the resume record's save consults (wired by the server). */
@@ -1299,21 +1301,24 @@ export class SlackAdapter implements MessagingAdapter {
    * orchestrator's write gate refuses (mid-switch). A save the gate allows replaces a parked entry,
    * as Telegram's resume map does: after a switch lands, the new session's id is the one to keep.
    */
-  saveChannelResume(channelId: string, uuid: string, sessionName: string): void {
+  saveChannelResume(channelId: string, uuid: string, sessionName: string, accountId?: string): boolean {
     const facts = this.resumeGuards?.sessionFacts(sessionName) ?? null;
     if (this.resumeGuards) {
       let gate: { allowed: boolean; reason?: string };
       try { gate = this.resumeGuards.writeGate(`slack:${channelId}`, facts?.framework ?? null); }
       catch { gate = { allowed: true }; } // @silent-fallback-ok — a gate fault keeps today's save; the spawn still checks the engine before resuming
-      if (!gate.allowed) return;
+      if (!gate.allowed) return false;
     }
     this.channelResumeMap.set(channelId, {
       uuid,
       savedAt: new Date().toISOString(),
       sessionName,
       ...(facts ? { framework: facts.framework ?? undefined, provenance: facts.hookId === uuid ? 'hook' as const : 'mtime' as const } : {}),
+      // Account-move continuity §1: the account the session ran on (its login home holds the transcript).
+      ...(accountId && !/[\\/]/.test(accountId) ? { accountId } : {}),
     });
     this._saveChannelResumeMap();
+    return true;
   }
 
   /**
@@ -1337,10 +1342,10 @@ export class SlackAdapter implements MessagingAdapter {
   }
 
   /** The unparked record's id and engine, without consuming it (the orchestrator's resume views). */
-  peekChannelResume(channelId: string): { uuid: string; framework: string | null; provenance: 'hook' | 'mtime' | null } | null {
+  peekChannelResume(channelId: string): { uuid: string; framework: string | null; provenance: 'hook' | 'mtime' | null; accountId: string | null } | null {
     const e = this.channelResumeMap.get(channelId);
     if (!e || this._expireResume(channelId, e) || e.parked) return null;
-    return { uuid: e.uuid, framework: e.framework ?? null, provenance: e.provenance ?? null };
+    return { uuid: e.uuid, framework: e.framework ?? null, provenance: e.provenance ?? null, accountId: e.accountId ?? null };
   }
 
   /**

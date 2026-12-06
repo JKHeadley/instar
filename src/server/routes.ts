@@ -949,7 +949,7 @@ import { parseKnownRows, filterKnownRows } from './changeFeed.js';
 import { INITIATIVE_UPDATE_FIELDS } from '../core/InitiativeTracker.js';
 import { telegramTopicRef, topicRef } from '../messaging/shared/topicRef.js';
 import { peerFingerprintOfPlace } from '../users/peerPlaceAdmission.js';
-import { CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK } from '../core/frameworkFacts.js';
 import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
@@ -1576,6 +1576,8 @@ export interface RouteContext {
   antigravityQuotaReader?: import('../providers/adapters/antigravity-cli/quotaReader.js').AntigravityQuotaReader | null;
   /** QuotaAwareScheduler (P1.3) — account selection + swap-and-resume guarantee. */
   quotaAwareScheduler: import('../core/QuotaAwareScheduler.js').QuotaAwareScheduler | null;
+  /** Account-move continuity §4: the record of recent moves (null when not built). */
+  swapContinuityStore?: import('../core/SwapContinuityStore.js').SwapContinuityStore | null;
   /** Local, identity-partitioned forecasts; absent/off refuses explicit manual balance. */
   manualBalanceForecasts?: () => Promise<import('../monitoring/quotaPacing.js').LoginSummary[] | null>;
   /** ProactiveSwapMonitor (P1.3, pre-limit half) — moves a session off an account
@@ -23697,6 +23699,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.on('finish', () => {
       const id = parseInt(req.params.topicId, 10);
       if (res.statusCode < 300 && id > 0) ctx.mobilePairingService?.teamTopicReply(id);
+      // Account-move continuity §3: a completed turn resets the stranded-deferral count.
+      if (res.statusCode < 300 && id > 0) ctx.sessionRefresh?.noteTopicTurnCompleted(id);
     });
     if (!ctx.telegram) {
       res.status(503).json({ error: 'Telegram not configured' });
@@ -33180,9 +33184,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const relayBlock = buildTelegramRelayBlock({ topicId, framework: 'claude-code' });
         const bootstrapMessage = `[telegram:${topicId}] ${systemMsg} (Thread history at ${ctxPath} — read it before responding.)\n\n${relayBlock}`;
 
-        const resumeSessionId = ctx.topicResumeMap?.get(topicId) ?? undefined;
+        // Account-move continuity §1: this spawn launches the default (Claude) CLI, so it reads
+        // the claude-code slot, and keeps it after a resume (the heartbeat refreshes it only
+        // when the new session reports the same id).
+        const resumeSessionId = ctx.topicResumeMap?.getForFramework(topicId, CLAUDE_CODE_FRAMEWORK) ?? undefined;
         ctx.sessionManager.spawnInteractiveSession(bootstrapMessage, topicName, { telegramTopicId: topicId, resumeSessionId }).then((newSessionName) => {
-          if (resumeSessionId) ctx.topicResumeMap?.remove(topicId);
           // Register in-memory topic↔session mapping for beforeSessionKill
           ctx.telegram?.registerTopicSession(topicId, newSessionName, topicName);
           try {
@@ -33203,7 +33209,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                 const sessions = ctx.sessionManager?.listRunningSessions() ?? [];
                 const session = sessions.find(s => s.tmuxSession === newSessionName);
                 if (session?.claudeSessionId) {
-                  ctx.topicResumeMap!.save(topicId, session.claudeSessionId, newSessionName);
+                  ctx.topicResumeMap!.save(topicId, session.claudeSessionId, newSessionName, 'hook', session.framework ?? CLAUDE_CODE_FRAMEWORK, session.subscriptionAccountId ?? undefined);
                   console.log(`[secret-drop] Proactive UUID save: ${session.claudeSessionId} for ${topicRef(topicId)} (source: hook)`);
                 }
               } catch (err) {
@@ -34568,7 +34574,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
         // Check for a resume UUID from a previously-killed session.
         // TopicResumeMap is authoritative — skip LLM validation for this source.
-        let resumeSessionId = ctx.topicResumeMap?.get(topicId) ?? undefined;
+        // Account-move continuity §1: the forwarded spawn launches the default (Claude) CLI → claude-code slot.
+        let resumeSessionId = ctx.topicResumeMap?.getForFramework(topicId, CLAUDE_CODE_FRAMEWORK) ?? undefined;
         if (resumeSessionId) {
           console.log(`[telegram-forward] Found resume UUID for ${topicRef(topicId)}: ${resumeSessionId} (source: TopicResumeMap — trusted)`);
         }
@@ -34602,10 +34609,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
 
         ctx.sessionManager.spawnInteractiveSession(bootstrapMessage, topicName, { telegramTopicId: topicId, resumeSessionId }).then((newSessionName) => {
-          // Clear resume entry after successful spawn
-          if (resumeSessionId) {
-            ctx.topicResumeMap?.remove(topicId);
-          }
+          // Account-move continuity §1: the slot is kept after a resume spawn (not removed).
           // Register in-memory topic↔session mapping so beforeSessionKill
           // can look up the topic ID and save the resume UUID on kill.
           ctx.telegram?.registerTopicSession(topicId, newSessionName, topicName);
@@ -34628,7 +34632,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                 const sessions = ctx.sessionManager?.listRunningSessions() ?? [];
                 const session = sessions.find(s => s.tmuxSession === newSessionName);
                 if (session?.claudeSessionId) {
-                  ctx.topicResumeMap!.save(topicId, session.claudeSessionId, newSessionName);
+                  ctx.topicResumeMap!.save(topicId, session.claudeSessionId, newSessionName, 'hook', session.framework ?? CLAUDE_CODE_FRAMEWORK, session.subscriptionAccountId ?? undefined);
                   console.log(`[telegram-forward] Proactive UUID save: ${session.claudeSessionId} for ${topicRef(topicId)} (source: hook)`);
                 }
               } catch (err) {
@@ -45691,6 +45695,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     res.status(r.status).json(r.body);
   });
 
+  // Account-move continuity §4: recent account moves and what happened to each conversation
+  // (resumed / pending / fresh / unknown), plus the refusal and deferral counts kept out of the
+  // swap ledger. Read only; registered before /:id so it is not read as an account id.
+  router.get('/subscription-pool/swap-continuity', (req, res) => {
+    const store = ctx.swapContinuityStore;
+    if (!store) { res.status(503).json({ error: 'swap continuity record not available', code: 'swap-continuity-unavailable' }); return; }
+    try {
+      res.json(store.list());
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'read failed' });
+    }
+  });
+
   router.get('/subscription-pool/:id', (req, res) => {
     if (!ctx.subscriptionPool) {
       res.status(404).json({ error: 'SubscriptionPool not configured' });
@@ -45941,12 +45958,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           : { swapped: false, toAccountId: null, reason: 'manual-balance-unavailable' };
         res.json({ enabled: true, ...result }); return;
       }
+      // Account-move continuity §3/§5: the operator's plain swap is an interactive move. Evidence the
+      // source cannot serve is computed HERE from the pool (a positive wall reading under 30 minutes
+      // old), never taken from the request body; it is re-checked again at the stop.
+      const nowMs = Date.now();
+      const { positiveWallReading } = await import('../core/moveContinuityWiring.js');
+      const sourceAcct = ctx.subscriptionPool?.list().find((a) => a.id === exhaustedAccountId);
+      const wall = positiveWallReading(sourceAcct, nowMs);
       const result = await ctx.quotaAwareScheduler.onQuotaPressure({
         sessionName,
         exhaustedAccountId,
-        nowMs: Date.now(),
+        nowMs,
         ...(sessionFramework ? { framework: sessionFramework } : {}),
-        ...(typeof targetAccountId === 'string' ? { repairTargetAccountId: targetAccountId } : {}),
+        ...(typeof targetAccountId === 'string' ? { repairTargetAccountId: targetAccountId } : { callerClass: 'interactive-refresh' as const }),
+        ...(wall.holds ? { sourceCannotServe: { kind: 'usage-wall' as const, observedAt: new Date(nowMs).toISOString() } } : {}),
       });
       res.json({ enabled: true, ...result });
     } catch (err) {

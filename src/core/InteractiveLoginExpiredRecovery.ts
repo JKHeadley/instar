@@ -23,6 +23,8 @@
  * false`) turns the swap off while leaving the pool marking in place.
  */
 
+import type { SourceCannotServe, ContinuityState } from './moveContinuity.js';
+
 /** What SessionManager reports (detection only). */
 export interface InteractiveLoginExpiredSignal {
   /** tmux session name — the key the swap funnel uses. */
@@ -89,8 +91,14 @@ export interface InteractiveLoginExpiredRecoveryDeps {
   /** Live switch for the stale-process branch (subscriptionPool.freshLoginProbe.enabled). Absent ⇒ off. */
   staleProcessEnabled?: () => boolean;
   /** QuotaAwareScheduler.onQuotaPressure (reactive semantics — no explicit target). */
-  swap: (args: { sessionName: string; exhaustedAccountId: string; nowMs: number }) => Promise<{
+  swap: (args: {
+    sessionName: string; exhaustedAccountId: string; nowMs: number;
+    /** Account-move continuity §3: the confirmed expired login (re-checked at the stop). */
+    sourceCannotServe?: SourceCannotServe; strandedEligible?: boolean;
+  }) => Promise<{
     swapped: boolean; toAccountId: string | null; reason: string;
+    /** §3: a wait, not a failure — spends no retry budget. */
+    outcome?: 'deferred'; continuity?: ContinuityState;
   }>;
   /** Live kill switch; read at call time. Absent ⇒ enabled. */
   swapEnabled?: () => boolean;
@@ -200,11 +208,21 @@ export class InteractiveLoginExpiredRecovery {
     this.attempts.set(signal.session, { count: (prior?.count ?? 0) + 1, lastAt: nowMs });
 
     try {
-      const r = await this.deps.swap({ sessionName: signal.session, exhaustedAccountId: accountId, nowMs });
+      const r = await this.deps.swap({
+        sessionName: signal.session, exhaustedAccountId: accountId, nowMs,
+        sourceCannotServe: { kind: 'login-expired', observedAt: new Date(nowMs).toISOString() },
+        strandedEligible: true,
+      });
       if (r.swapped) {
         this.attempts.delete(signal.session); // a moved session starts a fresh budget
-        this.logger.log(`[LoginExpiredRecovery] ${signal.session}: moved off expired login ${accountId} → ${r.toAccountId} (conversation resumed)`);
+        this.logger.log(`[LoginExpiredRecovery] ${signal.session}: moved off expired login ${accountId} → ${r.toAccountId} (continuity: ${r.continuity ?? 'unknown'})`);
         return { ...base, outcome: 'swapped', toAccountId: r.toAccountId };
+      }
+      if (r.outcome === 'deferred') {
+        // Account-move continuity §3: nothing was stopped; a wait spends no retry budget.
+        if (prior) this.attempts.set(signal.session, prior); else this.attempts.delete(signal.session);
+        this.logger.log(`[LoginExpiredRecovery] ${signal.session}: move off ${accountId} is waiting (${r.reason}); nothing was stopped`);
+        return { ...base, outcome: 'swap-refused', toAccountId: r.toAccountId, reason: r.reason };
       }
       this.logger.warn(`[LoginExpiredRecovery] ${signal.session}: swap off ${accountId} refused (${r.reason})`);
       try { this.deps.onSwapFailed?.({ signal, accountId, reason: r.reason }); } catch { /* @silent-fallback-ok — reporting only */ }
