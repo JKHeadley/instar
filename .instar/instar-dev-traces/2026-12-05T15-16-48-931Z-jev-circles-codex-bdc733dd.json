@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "jev-circles-codex",
+  "sessionId": "2bd7d5e9-ee4c-4ede-abb3-ebc989f878a4",
+  "timestamp": "2026-12-05T15:16:48.931Z",
+  "artifactPath": "upgrades/side-effects/jev-circles-codex.md",
+  "artifactSha256": "8981f6db50e1592bbc22890228e40534e16e2ace71a4aca367c523fa72ebb8c2",
+  "coveredFiles": [
+    "docs/specs/jev-circles-shadow.md",
+    "site/src/content/docs/features/jev-circles-shadow.md",
+    "src/core/JevCirclesShadow.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/scaffold/templates.ts",
+    "src/server/fileRoutes.ts",
+    "tests/e2e/jev-circles-shadow-lifecycle.test.ts",
+    "tests/unit/file-routes-never-served-jev-circles-excerpts.test.ts",
+    "tests/unit/jev-circles-codex.test.ts",
+    "upgrades/eli16/jev-circles-codex.md",
+    "upgrades/next/jev-circles-codex.md",
+    "upgrades/reviews/jev-circles-codex-independent.md",
+    "upgrades/side-effects/jev-circles-codex.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reader extension and local excerpt file for a dark, log-only research instrument; revert restores prior behaviour.",
+  "eli16Path": "upgrades/eli16/jev-circles-codex.md",
+  "sideEffectsPath": "upgrades/side-effects/jev-circles-codex.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
