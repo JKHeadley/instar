@@ -21,15 +21,16 @@ interface RawReportFs {
   exists(p: string): boolean;
   mkdirp(p: string): void;
   writeFile(p: string, data: string, options?: { mode: number; flag: 'wx' }): void;
-  readFile(p: string): string | null;
-  size?(p: string): number | null;
   removeTree(p: string): Promise<void>;
+  readRegularBounded?(p: string, maxBytes: number): { text: string; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' };
 }
 
 /**
- * Copies the run's raw reports that exist into `<runDir>/.local-verify-reports/`, each under
- * RAW_REPORT_MAX_BYTES and all under RAW_REPORTS_TOTAL_BYTES, private (0600), never following a
- * pre-existing file. Diagnostic only: it never decides a verdict, and the caller logs a failure.
+ * Copies the run's raw reports that exist into `<runDir>/.local-verify-reports/`, each at most
+ * RAW_REPORT_MAX_BYTES and all together at most RAW_REPORTS_TOTAL_BYTES, judged on the bytes
+ * actually read. Only regular files are read, through a bounded reader that never blocks on a
+ * FIFO or follows a symlink; without that reader nothing is read. Copies are private (0600) and
+ * write-once. Diagnostic only: it never decides a verdict, and the caller logs a failure.
  */
 export async function keepRawReports(
   fs: RawReportFs, runDir: string, files: readonly string[],
@@ -44,18 +45,19 @@ export async function keepRawReports(
     const name = path.basename(f);
     if (seen.has(name) || !fs.exists(f)) continue;
     seen.add(name);
-    // Size first, so an oversized report is never read into memory.
-    const known = fs.size?.(f) ?? null;
-    if (known !== null && known > RAW_REPORT_MAX_BYTES) { skipped.push(`${name}: ${known} bytes, over ${RAW_REPORT_MAX_BYTES}`); continue; }
-    const text = fs.readFile(f);
-    if (text === null) { skipped.push(`${name}: unreadable`); continue; }
-    const size = known ?? Buffer.byteLength(text);
-    if (size > RAW_REPORT_MAX_BYTES) { skipped.push(`${name}: ${size} bytes, over ${RAW_REPORT_MAX_BYTES}`); continue; }
-    if (bytes + size > RAW_REPORTS_TOTAL_BYTES) { skipped.push(`${name}: total would pass ${RAW_REPORTS_TOTAL_BYTES}`); continue; }
+    if (!fs.readRegularBounded) { skipped.push(`${name}: no bounded reader`); continue; }
+    const room = RAW_REPORTS_TOTAL_BYTES - bytes;
+    const limit = Math.min(RAW_REPORT_MAX_BYTES, room);
+    const r = fs.readRegularBounded(f, limit);
+    if ('skipped' in r) {
+      if (r.skipped === 'over') skipped.push(limit < RAW_REPORT_MAX_BYTES ? `${name}: total would pass ${RAW_REPORTS_TOTAL_BYTES}` : `${name}: over ${RAW_REPORT_MAX_BYTES} bytes`);
+      else skipped.push(`${name}: ${r.skipped}`);
+      continue;
+    }
     if (kept === 0) fs.mkdirp(dir);
-    fs.writeFile(path.join(dir, name), text, { mode: 0o600, flag: 'wx' });
+    fs.writeFile(path.join(dir, name), r.text, { mode: 0o600, flag: 'wx' });
     kept++;
-    bytes += size;
+    bytes += r.bytes;
   }
   return { dir, kept, bytes, skipped };
 }

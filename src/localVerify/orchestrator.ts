@@ -119,6 +119,12 @@ export interface OrchestratorFs {
   inUse?(dir: string): boolean | null;
   /** Bytes under `dir` (every file, recursively); null when that cannot be read. Absent seam ⇒ kept entries are listed without a size. */
   treeSize?(dir: string): number | null;
+  /**
+   * Reads at most `maxBytes` of a regular file, never blocking on a FIFO or device and never
+   * following a symlink. `over: true` when the file holds more than `maxBytes` (judged on bytes
+   * actually read, so a file growing while it is read is caught). Absent seam ⇒ raw reports are not kept.
+   */
+  readRegularBounded?(p: string, maxBytes: number): { text: string; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' };
 }
 
 export interface OrchestratorSeams {

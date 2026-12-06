@@ -4,7 +4,7 @@
 **Date:** `2026-12-05`
 **Author:** `echo (Small Failures, Big Delays)`
 **Tier:** `1`
-**Second-pass reviewer:** `not required (diagnostic text and a bounded diagnostic copy; no decision point changes)`
+**Second-pass reviewer:** `independent reviewers: CONCUR on a2d9ff7d (final-concurrence 299ccf45); the group review on 9be399a2 dissented on unbounded raw report reads, repaired in the follow-up commit (bounded regular-file reader)`
 **Change class:** `Change class: correction — corrects: CMT-2811 — surface: the failure record and kept checkout of a red Local Verify run`
 
 ## Summary of the change
@@ -14,6 +14,8 @@ Studio main run 1680e43f (5 Dec 2026) failed one end-to-end file, `tests/e2e/job
 Two changes:
 1. `parseVitestJson` (`src/localVerify/laneReport.ts`): a file that is red with no failed test and no vitest message now gets a fallback message built only from the report: its status and how its tests ended. An example is `file-level failure (status failed, no message from the reporter): 2 passed, 1 skipped`. The fallback is applied after every entry for that file is read, so a real message from any entry always wins.
 2. `keepRawReports` (`src/localVerify/failureEvidence.ts`, wired in `orchestrator.ts`): a red run copies the run's raw lane and re-run reports into `<runDir>/.local-verify-reports/` of the kept failed checkout. Each file is copied only if it is at most 8 MB, all files together stay at or under 24 MB, and every copy is 0600 and write-once. This happens before the temporary reports folder is deleted. Anything left out is named in the `raw-reports-kept` log event.
+
+Every report is read only through `readRegularBounded` (`src/localVerify/orchestratorSeams.ts`). It opens with O_NOFOLLOW and O_NONBLOCK, checks the open descriptor is a regular file, and reads at most the limit + 1 bytes. A FIFO, device, directory or symlink is skipped at once, and cleanup never waits on one. The per-file and total limits are judged on the bytes actually read, so a file that grows during the read is still caught. Without that reader, nothing is read.
 
 ## Decision-point inventory
 
@@ -64,3 +66,4 @@ Revert the commit.
   - the raw-report bounds and that oversized reports are named;
   - orchestrator wiring: a red run keeps the reports and a green run keeps none.
 - An independent review found the same-file ordering issue, which is fixed here.
+- The group review (Pipeline, head 9be399a2) found two problems. A path that is not a regular file was read whole and synchronously, which could stall cleanup. A file growing between its size check and its read could pass the limits. Both are fixed by the bounded reader. Tests cover a FIFO, a directory, a symlink, a missing file, growth past the cap, the room left under the total, no reader at all, and a FIFO among real run reports that does not stop the others from being kept.

@@ -320,6 +320,7 @@ function fake(o: FakeOpts = {}) {
       writeFile: (p, d) => { files.set(p, d); },
       readFile: (p) => files.get(p) ?? (p.includes('/runs/') && p.endsWith('/package.json') ? PKG : null),
       size: (p) => (files.has(p) ? Buffer.byteLength(files.get(p)!) : null),
+      readRegularBounded: (p, max) => { const t = files.get(p); if (t === undefined) return { skipped: 'unreadable' }; const b = Buffer.byteLength(t); return b > max ? { skipped: 'over' } : { text: t, bytes: b }; },
       mkdtemp: (prefix) => { const d = `/tmp/${prefix}${dirs.size}`; dirs.add(d); return d; },
       removeTree: async (p) => { removed.push(p); dirs.delete(p); for (const k of [...files.keys()]) if (k.startsWith(p + '/')) files.delete(k); },
     },
