@@ -1,3 +1,4 @@
+import { unixSocketPath } from '../core/unixSocketPath.js';
 import { publishRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { creationPlacementSourceVersion } from '../core/CreationPlacementSnapshot.js';
 import { readPeerMessageGeneration } from '../messaging/peerMessageTarget.js';
@@ -23486,7 +23487,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
 
       wakeSocketServer.start();
-      console.log(pc.dim(`  Wake socket: listening at ${path.join(config.stateDir, 'listener.sock')}`));
+      console.log(pc.dim(`  Wake socket: listening at ${unixSocketPath(config.stateDir, 'listener.sock')}`));
     } catch (err) {
       console.log(pc.dim(`  Wake socket: not started (${err instanceof Error ? err.message : err})`));
     }

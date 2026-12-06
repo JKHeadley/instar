@@ -8,6 +8,7 @@ import { analyzeVitestArgv } from '../../src/core/testRunnerRunClassifier.js';
 
 export const REAL_MODEL_TESTS = [
   'tests/unit/vector-search.test.ts',
+  'tests/unit/real-embedding-offline.test.ts',
   'tests/integration/hybrid-search.test.ts',
   'tests/e2e/hybrid-search-lifecycle.test.ts',
 ];

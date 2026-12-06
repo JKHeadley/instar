@@ -1,0 +1,23 @@
+{
+  "ts": "2026-12-05T19:43:51.591Z",
+  "slug": "unknown",
+  "headCommit": "f56a268796dc15377d1ff37e761e1b9cdfd037b7",
+  "suggestedTier": 1,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 6,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/greenPrAutomergeWiring.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}

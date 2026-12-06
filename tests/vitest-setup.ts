@@ -100,6 +100,13 @@ const INSTAR_ENV_ALLOWLIST = new Set([
   // (hub-intent-discrimination.test.ts) and the real wedge-canary tests.
   'INSTAR_LIVE_HUB_INTENT',
   'INSTAR_REAL_WEDGE_CANARY_TESTS',
+  // Where the pinned real embedding test model lives (tests/setup/real-embedding-cache.mjs).
+  // The model-prep globalSetup runs BEFORE this file and prepares the model at this path;
+  // the hybrid-search workers then read it. Stripped, the workers fell back to
+  // ~/.cache/instar/... while the model sat at the configured path, so every host that set
+  // it got 16 skipped tests and a red suite (found 5 Dec 2026 replaying #4306 on the Mini).
+  // It steers the test runner's fixture location only; product code never reads it.
+  'INSTAR_TEST_EMBEDDING_CACHE',
 ]);
 for (const key of Object.keys(process.env)) {
   if (key.startsWith('INSTAR_') && !INSTAR_ENV_ALLOWLIST.has(key)) {
