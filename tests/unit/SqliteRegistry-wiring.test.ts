@@ -106,6 +106,8 @@ const REGISTERED_STORES = [
   'src/core/SubscriptionReloginStore.ts',
   // Codex lifecycle delivery/effect evidence are process-lifetime stores.
   'src/core/InboundDeliveryStore.ts',
+  // Purpose review owns two process-lifetime databases and registers both handles.
+  'src/core/PurposeDeliveryStore.ts',
   'src/core/RecoveryActuationAuthority.ts',
   // Script-result supervision keeps its WAL journal open for the scheduler's
   // lifetime and must close before process exit.
