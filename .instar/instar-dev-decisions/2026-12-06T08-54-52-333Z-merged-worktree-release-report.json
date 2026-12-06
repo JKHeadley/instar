@@ -1,0 +1,109 @@
+{
+  "ts": "2026-12-06T08:54:52.333Z",
+  "slug": "merged-worktree-release-report",
+  "headCommit": "0b64f0c40c90ce3c007fecb18e37b12b09584440",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 16,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/report-merged-worktrees.mjs"
+    ],
+    "addedLines": 15,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T08-52-29-635Z-merged-worktree-release-report-9d4f27d2.json",
+      "hash": "8f52be2eb25080baecfe8d001ff2b71fbb47224d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/merged-worktree-release-report.md",
+      "hash": "f84209490cf6b420c1f82d187ac97794017b7f57",
+      "stagedHash": "f84209490cf6b420c1f82d187ac97794017b7f57"
+    },
+    "spec": {
+      "path": "docs/specs/merged-worktree-release.md",
+      "hash": "c2ec602f11467ad7d70274c92f002cee48275c99",
+      "stagedHash": "c2ec602f11467ad7d70274c92f002cee48275c99",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/merged-worktree-release-convergence.md",
+        "stagedHash": "10de7eef7cd96cb9e4b6d0a7b93b2579d2a4bb8d"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 131
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 227
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 255
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 464
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 276
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 279
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 175
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 248
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 111
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 42
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 46
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1580
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/report-merged-worktrees.mjs",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "fc3193a86d4cd47bf4eb90f4ccb4aabe517a7e39",
+        "stagedBlob": "5626ad2ead3e32004d35c8231f9d9277ddb21ae3"
+      }
+    ]
+  }
+}

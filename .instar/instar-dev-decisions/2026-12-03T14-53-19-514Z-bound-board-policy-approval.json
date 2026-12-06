@@ -1,0 +1,211 @@
+{
+  "ts": "2026-12-03T14:53:19.514Z",
+  "slug": "bound-board-policy-approval",
+  "headCommit": "7accfe1999f6ca73700cce34dbd8204a3c2bb7fb",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": false,
+  "files": 13,
+  "loc": 668,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/WorkBoardRuntime.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/core/trustJourney/boundBoardPolicyCard.ts",
+      "src/core/trustJourney/boundBoardPolicyPort.ts",
+      "src/data/awareness/work-board-bound-approval.md",
+      "src/server/ownerNeedsSources.ts",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 655,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The recovery loop is a bounded per-consumption re-drive: each consumption leaves it once it has an outcome, refreshes are capped at 3 per window, and the loop never restarts, spawns or kills anything."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Owner approval surface (Face ID card) that widens which Work Board cards start, plus a replicated policy record read by every machine: trust/authorization and multi-machine state, so the full Tier 2 chain (converged and approved spec, four second-pass reviews, focused unit, integration and e2e runs).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T14-38-27-168Z-bound-board-policy-approval-20bb5b13.json",
+      "hash": "02ebc387a85cde2f4ad2054892c53a70e8786cd0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/bound-board-policy-approval.md",
+      "hash": "0043deb4537e3223566316b7dbb92d901380a181",
+      "stagedHash": "0043deb4537e3223566316b7dbb92d901380a181"
+    },
+    "spec": {
+      "path": "docs/specs/bound-board-policy-approval.md",
+      "hash": "d9150679152d3dbcd3ae4ee4aafa0391b1c3500a",
+      "stagedHash": "d9150679152d3dbcd3ae4ee4aafa0391b1c3500a",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/bound-board-policy-approval-convergence.md",
+        "stagedHash": "f89bfae52c18bbdabba3d7ae0b16326c99172037"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1764
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1197
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 353
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 453
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 272
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2031
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1522
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 599
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 339
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 159
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 197
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1340
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "55b11e1ca595d2fadd74ea7727eb5d6aa6dd56b4",
+        "stagedBlob": "46092edbc277d803979716ebdd3f7f618a9a8331"
+      },
+      {
+        "path": "src/core/WorkBoardRuntime.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "bce7ccf9df3a433e77775988091f22a61a791ea4",
+        "stagedBlob": "5da2441cfea1aa7584a8f8a6b95b450590715611"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 106,
+        "deleted": 4,
+        "baseBlob": "0b155cce6baa05951cf78a1098c5516e27bf58a8",
+        "stagedBlob": "49824c479e43e4c441c5616a397af111813336af"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 112,
+        "deleted": 1,
+        "baseBlob": "05ab9cd7165946472a292bc0b9542926c0aad135",
+        "stagedBlob": "d899a6da1b69384e1bdde4db26435e903b978208"
+      },
+      {
+        "path": "src/core/trustJourney/AccountPathService.ts",
+        "added": 54,
+        "deleted": 5,
+        "baseBlob": "082eaf07a34b0ccea412101ba5cfe71054b749af",
+        "stagedBlob": "ed69f26826021276ab17d9dd7fd81a2afffa8d2b"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 125,
+        "deleted": 0,
+        "baseBlob": "eb4173c15e6bc0def2e7e1a77aa869faa8bc95a6",
+        "stagedBlob": "7e737761118649789478135aba119c1da9eb8445"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyStore.ts",
+        "added": 17,
+        "deleted": 1,
+        "baseBlob": "a102ce6532082d21b7c01f71ca840751a546325b",
+        "stagedBlob": "33e99c49f284095e4666b23b39ea7741249f7597"
+      },
+      {
+        "path": "src/core/trustJourney/boundBoardPolicyCard.ts",
+        "added": 59,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3676454d0d7db33e29cda24607de3b7e01ad6750"
+      },
+      {
+        "path": "src/core/trustJourney/boundBoardPolicyPort.ts",
+        "added": 106,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f463ed5491afc7a1d82f28d5b57af31119b16092"
+      },
+      {
+        "path": "src/data/awareness/work-board-bound-approval.md",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "b2719e1fdca38c948bc53d2e0a218d48ffe0d6fa"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "38004f0da397f1a3b832d3c17211200a8c798692",
+        "stagedBlob": "5f6323a53f35eb1b7756f30c01e0a4fc6d3aa32b"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 50,
+        "deleted": 1,
+        "baseBlob": "bf6db8ea3ea17f5a5e0d46de66e1606c89e2a492",
+        "stagedBlob": "4efde6654a32035b1b18be5c4da9483ea0163d91"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "b69376ca0849194b547b94fb4f07a122aad4ac97",
+        "stagedBlob": "98f2b6df934591aea253923c8e978157b00e447d"
+      }
+    ]
+  }
+}

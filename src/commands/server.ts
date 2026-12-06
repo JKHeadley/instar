@@ -6364,6 +6364,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     // registration; the store is on with the antigravity-cli framework (resolveFinalStateSyncStores).
     const { AGY_SETTINGS_KIND_REGISTRATION } = await import('../providers/adapters/antigravity-cli/settingsReplicatedStore.js');
     replicatedKindRegistry.register(OWNED_REPO_KIND_REGISTRATION);
+    // docs/specs/user-intent-alignment.md §2 — the request ledger and its coverage receipts. Registered always (inert);
+    // the stores are injected into the resolved stateSync flags whenever the feature is on.
+    const { INTENT_REQUEST_KIND_REGISTRATION, INTENT_RECEIPT_KIND_REGISTRATION } = await import('../intentAlignment/IntentRecords.js');
+    replicatedKindRegistry.register(INTENT_REQUEST_KIND_REGISTRATION);
+    replicatedKindRegistry.register(INTENT_RECEIPT_KIND_REGISTRATION);
     replicatedKindRegistry.register(AGY_SETTINGS_KIND_REGISTRATION);
     // docs/specs/project-momentum-registry-additions.md §1 — the `project-momentum-record` kind: milestone
     // trees, wait records, judgments and per-project momentum state. Registered always; emission is gated
@@ -6819,7 +6824,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       _antigravitySettingsOn: (config.enabledFrameworks ?? []).includes(ANTIGRAVITY_CLI_FRAMEWORK as never),
     });
     // Project Momentum's store joins outside the resolver above, so the shared resolver remains independent of Momentum.
-    const _stateSyncStoresResolved = (await import('../server/projectMomentumRuntime.js')).withProjectMomentumStore(_stateSyncStoresResolvedBeforeMomentum, _projectMomentumOn);
+    const _stateSyncStoresResolvedBeforeIntent = (await import('../server/projectMomentumRuntime.js')).withProjectMomentumStore(_stateSyncStoresResolvedBeforeMomentum, _projectMomentumOn);
+    // User Intent Alignment (docs/specs/user-intent-alignment.md §2): both intent stores ride the journal whenever the feature is on.
+    const _stateSyncStoresResolved = (await import('../intentAlignment/runtime.js')).withIntentAlignmentStores(_stateSyncStoresResolvedBeforeIntent, !!coherenceJournal && (await import('../intentAlignment/runtime.js')).intentAlignmentEnabled(config as never, (await import('../intentAlignment/runtime.js')).hasOwnerChannel(config as never)));
 
     // WS2 send-side: the generic journal-backed record emitter (the concrete emitter
     // the per-store managers' emit hooks call). Needs the journal sink, the HLC clock,
@@ -8389,7 +8396,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const { checkToneLocally } = await import('../messaging/local-tone-check.js');
           return (await checkToneLocally(messagingToneGate ?? null, text, { channel: 'telegram' })).passed;
         },
-        diagnoseUnknown: async (originId, reason) => {
+        diagnoseUnknown: async (originId, reason, diagnosticSignal) => {
           if (!sharedIntelligence) throw new Error('origin diagnostic intelligence unavailable');
           const prompt = `Diagnose an uncertain Telegram delivery. Never authorize retries or invent receipts. Origin=${originId}; reason=${reason}. Return a brief read-only diagnostic.`;
           const diagnosis = await sharedLlmQueue.enqueue('background', signal => sharedIntelligence!.evaluate(
@@ -8400,7 +8407,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length,
                   originIdentitySha256: buildStructuredSha256Identity(originId),
                   reasonIdentitySha256: buildStructuredSha256Identity(reason),
-                }) } }), 1);
+                }) } }), 1, diagnosticSignal);
+          diagnosticSignal.throwIfAborted();
           console.info('[telegram-origin] delivery diagnosis', { originId, reason, diagnosis });
           return diagnosis;
         },
@@ -25546,25 +25554,37 @@ export async function startServer(options: StartOptions): Promise<void> {
     // The executor itself acquires the lock + spawns + polls + cleans up.
     // Errors are surfaced via the poller's result.executorErrors and
     // logged to stderr; they don't take the server down.
-    const { runRound } = await import('../core/ProjectRoundExecution.js');
+    const { createProjectRoundExecutor } = await import('../core/ProjectRoundExecution.js');
     const { ProjectAutoAdvancePoller } = await import('../core/ProjectAutoAdvancePoller.js');
     const projectAutoAdvancePoller = new ProjectAutoAdvancePoller({
       tracker: initiativeTracker,
       runner: projectRoundRunner,
       machineId: machineIdForProjects,
-      executor: async ({ projectId, roundIndex }) => {
-        const proj = initiativeTracker.get(projectId);
-        if (!proj || !proj.targetRepoPath) return;
-        await runRound(
-          {
-            tracker: initiativeTracker,
-            projectId,
-            roundIndex,
-            targetRepoPath: proj.targetRepoPath,
-          },
-          { stateDir: config.stateDir }
-        );
-      },
+      executor: createProjectRoundExecutor(initiativeTracker, {
+        stateDir: config.stateDir,
+        prepareLaunch: (profile, cwd) => sessionManager.prepareProjectRoundLaunch(profile, cwd),
+      }, (topicId) => {
+        const profile = topicId === undefined ? undefined : _topicProfileResolver?.resolve(topicId);
+        const numericTopicId = Number(topicId);
+        const telegramTopic = Number.isSafeInteger(numericTopicId) && numericTopicId > 0 ? numericTopicId : undefined;
+        const framework = profile?.framework ?? resolveTopicFramework(telegramTopic);
+        const local = telegramTopic === undefined ? undefined : _topicLocalModelStore?.get(telegramTopic);
+        const codexLocalProvider = framework === CODEX_CLI_FRAMEWORK &&
+          (local?.provider === 'ollama' || local?.provider === 'lmstudio') ? local.provider : undefined;
+        return {
+          framework,
+          model: profile ? profile.model : config.sessions?.frameworkDefaultModels?.[framework],
+          effort: profile?.effort,
+          thinkingMode: profile?.thinkingMode,
+          codexLocalProvider,
+          binaryPath: resolveFrameworkBinaryPath({
+            framework,
+            frameworkBinaryPaths: config.sessions?.frameworkBinaryPaths,
+            claudePath: config.sessions?.claudePath,
+            configuredFramework: config.sessions?.framework,
+          }),
+        };
+      }),
     });
     // Tick once a minute; .unref() so the timer never keeps the process alive.
     const projectAutoAdvanceTimer = setInterval(() => {
@@ -31891,6 +31911,9 @@ export async function startServer(options: StartOptions): Promise<void> {
             // mobile-native-chat-media §4.12 — the app media copy verb. Registered always (a
             // mixed-version caller gets a clean answer); 'disabled' without native conversations.
             // The serve side answers only for blobs an unpurged local event references.
+            // docs/specs/user-intent-alignment.md §2 — the sealed per-source key push/fetch verb. Registered always;
+            // a clean refusal while the feature is off. The authenticated sender is the only principal.
+            'intent-source-key': async (cmd, sender) => (await import('../intentAlignment/runtime.js')).intentKeyVerbHandler(cmd, sender),
             'app-media-pull': (cmd) => {
               if (!_appConversationService) return { ok: false, reason: 'app-media disabled' };
               return _appConversationService.replicator.serve(cmd);
@@ -32334,6 +32357,18 @@ export async function startServer(options: StartOptions): Promise<void> {
             machineName: (machineId) => meshIdMgr.loadRegistry().machines?.[machineId]?.nickname ?? meshIdMgr.loadRegistry().machines?.[machineId]?.name ?? machineId,
             degrade: (summary) => DegradationReporter.getInstance().report({ feature: 'OwnerRecord.bootstrap', primary: 'The owner record starts once every machine has answered', fallback: 'Basic (today\'s behaviour) until then', reason: summary, impact: 'Nothing changes for the owner at Basic; the record starts when the named machine is heard from again.' }),
           });
+          // docs/specs/user-intent-alignment.md §2: the sealed per-source key push/fetch travels over the same signed client.
+          try {
+            const intentCrypto = await import('node:crypto');
+            const intentEncKey = intentCrypto.createPrivateKey(meshIdMgr.loadEncryptionKey());
+            (await import('../intentAlignment/runtime.js')).setIntentServerSeams({
+              meshSend: async (machineId, cmd) => { const url = peerUrl(machineId); if (!url) throw new Error('peer-unreachable'); const r = await meshClient.send({ machineId, url }, cmd as never, 0, { timeoutMs: 10_000 }); if (!r.ok) throw new Error('peer-refused'); return r.result; },
+              peers: () => meshIdMgr.getActiveMachines().map((m) => m.machineId).filter((id) => id !== meshSelfId),
+              machines: () => meshIdMgr.getActiveMachines().map((m) => m.machineId),
+              ownPrivateKey: () => intentEncKey,
+              publicKeyOf: (machineId) => { const pem = meshIdMgr.getEncryptionPublicKeyPem(machineId); return pem ? intentCrypto.createPublicKey(pem).export({ type: 'spki', format: 'der' }).toString('base64') : null; },
+            });
+          } catch (e) { console.log(pc.dim(`  [intent] key exchange not wired: ${e instanceof Error ? e.message : String(e)}`)); }
           // docs/specs/backup-email-sending.md: a standby's email travels to the lease holder by the signed
           // email-send-forward command. Unreachable holder: the caller says so (one-off) or carries the report to
           // the job's topic itself (scheduled report).
@@ -37571,7 +37606,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // ── Trust journey, stage 0 part B: the account path (docs/specs/trust-journey.md decision 5) ──
     // Always on: authority replication and proof checks are never behind a flag (spec 6a).
     try {
-      const { createTrustJourneyRuntime, journalSink } = await import('../core/trustJourney/TrustJourneyRuntime.js');
+      const { initializeTrustJourneyRuntime, journalSink } = await import('../core/trustJourney/TrustJourneyRuntime.js');
       const tjStore = await import('../core/trustJourney/TrustJourneyStore.js');
       const { slackOwnerUserId: tjSlackOwner } = await import('../server/mobileSlackRoutes.js');
       const tjSink = coherenceJournal && replicatedRecordEmitter && replicatedPeerStreamReader
@@ -37607,7 +37642,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
           })
         : undefined;
-      _trustJourneyRuntime = createTrustJourneyRuntime({
+      const initializedTrust = await initializeTrustJourneyRuntime({
         outcomeSink: tjOutcomeSink,
         stateDir: config.stateDir,
         configPath: path.join(config.stateDir, 'config.json'),
@@ -37618,7 +37653,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         autonomyManager,
         trustRecovery: trustRecovery ?? null,
         telegram: telegram ? {
-          sendOwnerDirect: (text: string, replyTo?: number) => telegram!.sendOwnerDirect(text, replyTo),
+          sendOwnerDirect: (text: string, replyTo?: number) => telegram!.sendOwnerApproval(text, replyTo),
           getOwnerUserId: () => telegram!.getOwnerUserId(),
         } : null,
         slack: slackAdapter ? {
@@ -37644,6 +37679,18 @@ export async function startServer(options: StartOptions): Promise<void> {
           } as never, config.stateDir);
           if (mode === 'register') reg.register(slackUserId, displayName, role as never); else reg.approve(slackUserId, role as never);
         },
+        // bound-board-policy-approval row 3: the Work Board ports, read when called (the board may start later).
+        // The plain kind only narrows; widening goes through the bound kind's exact list.
+        boardPolicy: {
+          current: () => (_workBoardRuntime?.svc.boundInForce() ? 'bound' : 'every-agent-card'),
+          set: async (policy: string) => {
+            if (policy !== 'every-agent-card' || !_workBoardRuntime) return false;
+            const owner = _workBoardRuntime.svc.ownerKey();
+            if (!owner) return false;
+            return _workBoardRuntime.svc.setPolicy({ kind: 'person', personKey: owner, isOwner: true, proof: 'presence' } as never, policy).ok;
+          },
+        },
+        boardPolicyBound: (await import('../core/trustJourney/boundBoardPolicyPort.js')).createBoundPolicyPort(() => _workBoardRuntime?.svc ?? null),
         holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
         machineId: coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId ?? 'self', // SEC-162: the lease's own id first, so a settings card's machine binding never falls back to a shared placeholder when the mesh step failed
         legacyImport: await (async () => {
@@ -37671,13 +37718,14 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
           };
         })(),
-        notifyOwner: telegram ? async (text: string) => { await telegram!.sendOwnerDirect(text); } : undefined,
+        notifyOwner: telegram ? async (text: string) => { await telegram!.sendOwnerApproval(text); } : undefined,
         log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+      }, (tjr) => {
+        if (telegram) telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
+        if (slackAdapter) slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
       });
-      if (telegram) { const tjr = _trustJourneyRuntime; telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r); }
-      if (slackAdapter) { const tjr = _trustJourneyRuntime; slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r); }
-      const narrowed = await _trustJourneyRuntime.checkAtLoad();
-      const legacy = await _trustJourneyRuntime.importLegacyAndWriteFallback();
+      _trustJourneyRuntime = initializedTrust.runtime;
+      const { narrowed, legacy } = initializedTrust;
       console.log(pc.dim(`  [trust-journey] legacy import: ${legacy.imported} kind(s) recorded; hook fallback file ${legacy.fileWritten ? 'written' : `NOT written${legacy.skipped ? ` (${legacy.skipped})` : ''}`}`));
       console.log(pc.dim(`  [trust-journey] account path ready (${_trustJourneyRuntime.store.sinkDescription}); proof check at load restored ${narrowed.length} setting(s)`));
     } catch (err) {
@@ -37737,6 +37785,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Project Momentum (docs/specs/project-momentum-registry-additions.md §1 union read, §4.2 wait-check, §5 judge): built
     // only when the journal runs and the feature is on. The wiring lives in one call (and one closure) so main()'s body
     // stays within TypeScript's control-flow analysis limit.
+    // docs/specs/user-intent-alignment.md §2: the ledger's journal seams (AgentServer starts the runtime).
+    (await import('../intentAlignment/runtime.js')).setIntentServerSeams({
+      // No lease coordinator means a single-machine agent: this machine is the only review writer.
+      holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
+      emit: replicatedRecordEmitter ? ((store: string, key: string, build: unknown) => replicatedRecordEmitter!.emit(store, key, build as never)) as never : undefined,
+      loadReplicas: replicatedPeerStreamReader ? (store) => [...replicatedPeerStreamReader!.loadAllOriginRecords(store).values()].flat().map((r) => ({ origin: r.origin, data: r.data, hlcPhysical: r.envelope.hlc.physical })) : undefined,
+    });
     const _pm = await (await import('../server/projectMomentumRuntime.js')).startProjectMomentumForServer(() => ({
       journal: coherenceJournal, registry: replicatedKindRegistry, selfMachineId: _meshSelfId ?? 'local',
       // The S12 version gate's inputs: every pool machine must advertise it (composed and re-read in the helper).

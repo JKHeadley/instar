@@ -1,0 +1,332 @@
+{
+  "ts": "2026-12-03T06:57:49.263Z",
+  "slug": "user-intent-alignment",
+  "headCommit": "d3504d3f64c72a1f6665b6b5f517d7b4059c3f27",
+  "suggestedTier": 2,
+  "declaredTier": 3,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 27,
+  "loc": 3331,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/BackupManager.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/data/awareness/user-intent-alignment.md",
+      "src/data/feature-ladders.json",
+      "src/intentAlignment/IntentCatchUp.ts",
+      "src/intentAlignment/IntentIntake.ts",
+      "src/intentAlignment/IntentJudges.ts",
+      "src/intentAlignment/IntentLedger.ts",
+      "src/intentAlignment/IntentReads.ts",
+      "src/intentAlignment/IntentRecords.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/IntentStore.ts",
+      "src/intentAlignment/SealedQuotes.ts",
+      "src/intentAlignment/SourceKeyExchange.ts",
+      "src/intentAlignment/identifySource.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/intentAlignment/types.ts",
+      "src/scaffold/templates.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/intentAlignmentRoutes.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 3326,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "controller intent-stuck-request-routing in src/testing/selfActionRegistry.ts: under five requests stuck forever with every send refused, routing settles at 3 attempts plus 1 hand-off per episode (20 in all), horizon-independent; an accepted but still-stuck episode is handed off once after 20 h; episodes are keyed to the request and its last outcome change, and attempts are ledger records that survive a restart"
+    },
+    "component": "IntentReview"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New capability: replicated ledger kinds, a new mesh verb, model judges and a self-triggered review loop that messages sessions; on by default for development agents",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T06-53-15-060Z-user-intent-alignment-86f171eb.json",
+      "hash": "c06493bd64bad287bf488afaf7082c77dad3d075",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/user-intent-alignment.md",
+      "hash": "8deb7657d62f03e2bb1c90e9dd7efea2104c5191",
+      "stagedHash": "8deb7657d62f03e2bb1c90e9dd7efea2104c5191"
+    },
+    "spec": {
+      "path": "docs/specs/user-intent-alignment.md",
+      "hash": "658b2469dbd5aa422ee5ded14cb93b5579d26d82",
+      "stagedHash": "658b2469dbd5aa422ee5ded14cb93b5579d26d82",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/user-intent-alignment-convergence.md",
+        "stagedHash": "85f3a7c9616d56d32dfa34000467e9788a2d9f2d"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 573
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 539
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 516
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 405
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 414
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 942
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1120
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1181
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 446
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 91
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 133
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 940
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 30,
+        "deleted": 1,
+        "baseBlob": "fe5225cf366a630f8c4ee84e7b2c333023c6da52",
+        "stagedBlob": "92e748622188c720d496ebb56a51b847f3e8f8ec"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "f3291b79d297fa76db4d1de9d705dfc475efc0a8",
+        "stagedBlob": "783b232b95e4f417576ab63dff89a66ec38bbf9f"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 17,
+        "deleted": 3,
+        "baseBlob": "73d11c3b8b4e9769a9ad226050655f1cc68ef7ec",
+        "stagedBlob": "751fa9e02bf8778304152175636bd3df8a37d4d9"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "e64a892c08441ee0d1b3d213727fc43262306846",
+        "stagedBlob": "eb9e5dca1ed4cfd58f47d4a065515693ebbe39fc"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "3527a08cc5484044bd499ac410c0b5582497eabd",
+        "stagedBlob": "86ee3efd047781038e7017723b4a9f1d3fc5c5e7"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "05750888960ce931e2b535821911bf4ce308091c",
+        "stagedBlob": "8a564df65c16a01492f08b5b980503a27de26e3c"
+      },
+      {
+        "path": "src/data/awareness/user-intent-alignment.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1807ccd6a6b7d3d38a865e26f4374c7b11b8ea64"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "0affd30383b72e3ffeba15e7c7393799bb2c41f1",
+        "stagedBlob": "462280978c20b81966682ac204ff29fb944abe48"
+      },
+      {
+        "path": "src/intentAlignment/IntentCatchUp.ts",
+        "added": 163,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7bb872e1568cd55a2f57ea4b586d1ecfa33a5585"
+      },
+      {
+        "path": "src/intentAlignment/IntentIntake.ts",
+        "added": 304,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cf673f9c28f142fb6aa0410cdc0815f07197bd03"
+      },
+      {
+        "path": "src/intentAlignment/IntentJudges.ts",
+        "added": 247,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5ada0e89fc3e399b300065ae1dc21596780dad40"
+      },
+      {
+        "path": "src/intentAlignment/IntentLedger.ts",
+        "added": 145,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3c750f822096676b6d85d02b750a6d44d7ac67b6"
+      },
+      {
+        "path": "src/intentAlignment/IntentReads.ts",
+        "added": 161,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e564dcfe8431640adb4f0c73de7633c7bfde6bae"
+      },
+      {
+        "path": "src/intentAlignment/IntentRecords.ts",
+        "added": 197,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0ae4d5e8811d8aa59cdd7a76b8dbb32c7ffaf6f6"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 676,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1974866370c2dcd1e6055e990dd70b4f2ca2249c"
+      },
+      {
+        "path": "src/intentAlignment/IntentStore.ts",
+        "added": 155,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3bcfdd9777ddf0b7b052eb6c6422961ceb31e662"
+      },
+      {
+        "path": "src/intentAlignment/SealedQuotes.ts",
+        "added": 122,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "eb83c50d076ab539b38b963aa6ba235f776aa27d"
+      },
+      {
+        "path": "src/intentAlignment/SourceKeyExchange.ts",
+        "added": 118,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "586f95c9233fb9d80373af07ae8f534090e45178"
+      },
+      {
+        "path": "src/intentAlignment/identifySource.ts",
+        "added": 87,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ab497ed176c21e3167ca18a7e5bb315f7a9c42f7"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 355,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c23f684a6faddad47da4eefd8cb7e101bfdc4f8"
+      },
+      {
+        "path": "src/intentAlignment/types.ts",
+        "added": 204,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "58d5ec0ec979ad6ed9c11883b3ceb904bf387ecc"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "5fe3e29f3cb46c2583b8c616f53e1aaef378acc7",
+        "stagedBlob": "b1376e13599a3b6cd376e3f57f27ffd786087caf"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 71,
+        "deleted": 0,
+        "baseBlob": "10f81fbc0488b8f358f13c3655aaeaf27a816feb",
+        "stagedBlob": "db28e2a4bb66af54a6f106b3711f088ec216fd9a"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "ad014397e08e0cae973baadbd37f6b2552a1cb0e",
+        "stagedBlob": "b39a5f1a54d63cc48ce7428a094a58be16f10b88"
+      },
+      {
+        "path": "src/server/intentAlignmentRoutes.ts",
+        "added": 166,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2886ca974e4809c4a41242a7e68d4ba1f6560db1"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "7776a2eca562a8c08eec37d96819b9ba5dabc510",
+        "stagedBlob": "4f1b1fe950abae0f2be9b4a12d543469a99ccc56"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 54,
+        "deleted": 0,
+        "baseBlob": "75a6a191d53635bb459abae323835329ab22942a",
+        "stagedBlob": "36e50c2467908be04a8839a2a2f4f13b5f5670aa"
+      }
+    ]
+  }
+}
