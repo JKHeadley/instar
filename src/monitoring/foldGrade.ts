@@ -28,6 +28,7 @@
  * would-be outcome is recorded for the Phase 2 exit (40 shadow folds, the
  * would-be `lost` rate). The live step runner is a later phase's consumer.
  */
+import { markFoldCall, NoEligibleLoginError } from '../core/internalCallLogin.js';
 import { neutralizeDerived } from './contextLayers/standingPacket.js';
 import type { IntelligenceProvider } from '../core/types.js';
 import { boundedEnds } from '../core/boundedInput.js';
@@ -136,8 +137,10 @@ export async function gradeAnswer(d: { intelligence: IntelligenceProvider | null
   if (!d.intelligence) return applyGradeRules(i, 'no-judge');
   let raw: string;
   try {
-    raw = await d.intelligence.evaluate(buildGradePrompt(i), { model: d.model ?? 'fast', temperature: 0, maxTokens: 400, timeoutMs: 60_000, attribution: { component: 'FoldProbe' } });
-  } catch {
+    raw = await d.intelligence.evaluate(buildGradePrompt(i), markFoldCall({ model: d.model ?? 'fast', temperature: 0, maxTokens: 400, timeoutMs: 60_000, attribution: { component: 'FoldProbe' } }, 'grade'));
+  } catch (e) {
+    // No eligible login (spec internal-call-pool-login): no grader ran, so the item is `ungraded` as no-judge.
+    if (e instanceof NoEligibleLoginError) return applyGradeRules(i, 'no-judge');
     return applyGradeRules(i, 'invalid'); // @silent-fallback-ok — an unreachable grader is `ungraded`, never a pass; the roll-up counts it
   }
   return applyGradeRules(i, parseGrade(raw));
