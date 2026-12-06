@@ -601,6 +601,10 @@ describe('lint-dev-agent-dark-gate', () => {
       // seven more lines, without a new enabled:false row: 2202 + 7 = 2209,
       // then +13 for the promiseReview block.
       '2285': 'subscriptionPool.assistedRelogin.enabled',
+      // ask-links escalation trial (PR 3831): an explicit dark default at the end of
+      // SHARED_DEFAULTS, classified in DARK_GATE_EXCLUSIONS (optional-integration).
+      // It sits below every row above, so no existing row shifts.
+      '2448': 'toneGate.askLinksEscalation.enabled',
     };
     const actual = attributeRealConfigDefaults();
     expect(actual).toEqual(EXPECTED);
