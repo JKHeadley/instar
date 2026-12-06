@@ -180,6 +180,8 @@ Remaining nits, none blocking:
 
 ## Evidence pointers
 
+The push gate's write-domain ratchet found the new resolve route unclassified. It is now classified `cluster-shared` in `src/core/WriteDomainRegistry.ts`, like the other trust-journal write routes, because a closure is a record in the replicated `TrustJourneyStore` written on the lease holder. After that, all 20 test files that read the write-domain registry passed (242 tests), along with the four push rule files (291 tests).
+
 Run on the M5 through the heavy-turn wrapper by echo-pr-description-guard, on the v6 patch on main 0831cc66 (sha256 `5b12dda9b9da88f0f175ce23bd32020b2b702de56f0c1e7ae22f359d2666e9c4`):
 - `tsc` clean;
 - the full lint suite: all 57 steps passed;

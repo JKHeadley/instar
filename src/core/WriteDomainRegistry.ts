@@ -365,6 +365,9 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
   // bound-board-policy-approval: the server-built card asking the owner to start exactly the waiting agent cards is a
   // request in the same replicated TrustJourneyStore, so it is shared like /trust/requests.
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/trust/board-policy-bound', domain: 'cluster-shared' });
+  // CMT-2708: closing a description readback result writes a closure record into the same replicated
+  // TrustJourneyStore on the lease holder (another machine forwards it there once), so it is shared too.
+  reg.add({ kind: 'route', method: 'POST', pathPrefix: '/github/pr-description/readback/', domain: 'cluster-shared' });
   // Approving from the Instar app (docs/specs/app-trust-approval.md): device acceptances, device approvals,
   // consumptions and outcomes are the same TrustJourneyStore records, decided only on the serving-lease holder.
   reg.add({ kind: 'route', method: 'POST', pathPrefix: '/mobile/trust/', domain: 'cluster-shared' });
