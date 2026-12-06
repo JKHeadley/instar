@@ -1,16 +1,16 @@
 ---
-title: Report eligibility for merged worktree release
 approved: true
-approved-by: "Chief of Staff, decision 3910cf65 of 2026-12-06 00:47 PST (relayed verbatim in ebf1a785): approve merged-worktree-release at related-work digest 3b7083d0; scope and design unchanged from the 2026-11-24 approval; no fresh cross-model review needed for round 8. Stewardship read back the unstamped bytes (sha256 7c5135a3) against that digest in bf5229cc."
-review-convergence: "2026-12-06T08:43:01.135Z"
-review-iterations: 8
-review-completed-at: "2026-12-06T08:43:01.135Z"
-review-report: "docs/specs/reports/merged-worktree-release-convergence.md"
-related-work-review-sha256: 3b7083d0d294bcf36e6911683cad1fd67294bd6de100b813a0454d7b487239a7
-cross-model-review: "codex-cli:gpt-6.2-astra"
-cross-model-review-reason: "earlier review: Codex ran in rounds 1-7 only; round 8 (2026-12-06) had no cross-model reviewer; fresh cross-model review pending Chief of Staff disposition"
+approved-by: "Chief of Staff, abb9ceac-3875-43fd-a522-67c5c003994b, exact body digest 5a572808"
+title: Report eligibility for merged worktree release
 parent-principle: "Signal vs. Authority"
-parent-principle-fit: "The report is a deterministic signal with no authority: it prints would-release or hold per checkout and removes, archives and changes nothing. The spec states a report is an advisory snapshot, not permission to remove; any removal authority is reserved for a separately designed and approved removal spec (docs/specs/merged-worktree-removal-followup.md)."
+parent-principle-fit: "The report is a deterministic signal with no authority: it prints would-release or hold per checkout and removes, archives and changes nothing. The spec states a report is an advisory snapshot, not permission to remove; any removal authority is reserved for a separately designed and approved removal spec (see the Removal prerequisite below)."
+review-convergence: "2026-12-06T13:22:18.578Z"
+review-iterations: 9
+review-completed-at: "2026-12-06T13:22:18.578Z"
+review-report: "docs/specs/reports/merged-worktree-release-convergence.md"
+related-work-review-sha256: 5a572808002ece0329d179c1555015fc40134b3659033600f39223ba07fe87cb
+cross-model-review: "codex-cli:gpt-6.2-astra"
+cross-model-review-reason: "Earlier design rounds only. Chief decision abb9ceac carries the prior disposition for the metadata-only round 9 delta."
 ---
 
 # Report eligibility for merged worktree release
@@ -83,7 +83,7 @@ Use the observed 24-hour policy for automatic reports; this has no effect on sep
         {
           "ref": "repo:docs/specs/reaper-generated-files-regenerable.md",
           "decision": "set-aside",
-          "reason": "Archive and generated-file handling belong to the removal follow-up spec, not this report."
+          "reason": "The separate removal design covers archive and generated-file handling. This report only describes eligibility."
         },
         {
           "ref": "repo:docs/specs/worktree-reaper-repo-wiring.md",
@@ -111,12 +111,12 @@ Use the observed 24-hour policy for automatic reports; this has no effect on sep
         {
           "ref": "https://github.com/JKHeadley/instar/pull/3452",
           "decision": "set-aside",
-          "reason": "It adds a second read-only measure of what is safely reclaimable and its own merged-into-main rule. The report does not share code with it, so nothing conflicts now, but the two rule sets must be reconciled before any removal; the removal follow-up spec names that as a precondition, owned by machine stewardship."
+          "reason": "It adds a second read-only measure of what is safely reclaimable and its own merged-into-main rule. The report does not share code with it, so nothing conflicts now, but the two rule sets must be reconciled before any removal; Machine Stewardship owns that precondition in the separate removal design."
         },
         {
           "ref": "https://github.com/JKHeadley/instar/pull/3493",
           "decision": "set-aside",
-          "reason": "Changes the live reaper reclaim rules for rebuildable node_modules installs, with removal off. That is removal-side ground for the follow-up spec; the report only reads a noDependencies attestation."
+          "reason": "Changes the live reaper reclaim rules for rebuildable node_modules installs, with removal off. The separate removal design covers those rules. The report only reads a noDependencies attestation."
         },
         {
           "ref": "https://github.com/JKHeadley/instar/pull/3837",
@@ -176,6 +176,10 @@ Use the observed 24-hour policy for automatic reports; this has no effect on sep
   }
 }
 ```
+
+## Removal prerequisite
+
+Machine Stewardship must reconcile the report's eligibility rules with the merged-into-main and reclaim measurement rules in PR #3452 and the rebuildable-install rules in PR #3493 before any removal. The separate design is preserved in Git blob `dfc0921b824ceab3f925e94dd4a8e8c682375a79`. It requires separate design convergence and opt-in for archive creation, removal, or legacy custody changes.
 
 ## Decision points touched
 
