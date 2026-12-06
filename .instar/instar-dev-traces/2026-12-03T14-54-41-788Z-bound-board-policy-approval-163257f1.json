@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "bound-board-policy-approval",
+  "sessionId": "6e454829-e70d-42ea-99de-444bc2890c69",
+  "timestamp": "2026-12-03T14:54:41.788Z",
+  "artifactPath": "upgrades/side-effects/bound-board-policy-approval.md",
+  "artifactSha256": "ecbbdb2bad657f968a0670ac8fdbc87a5decafecf0932c8349e427c448e6444b",
+  "specPath": "docs/specs/bound-board-policy-approval.md",
+  "coveredFiles": [
+    "src/core/WriteDomainRegistry.ts",
+    "upgrades/side-effects/bound-board-policy-approval.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Follow-on to the bound board-policy approval commit: classifies its new owner-approval route in the multi-machine write-domain registry, same tier as the feature (trust surface, replicated state).",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Registry classification only; the recovery loop it belongs to is bounded per consumption (outcome ends it, refreshes capped at 3)."
+  }
+}

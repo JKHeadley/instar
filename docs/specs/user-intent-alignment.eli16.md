@@ -1,0 +1,24 @@
+# User Intent Alignment, in plain words
+
+Justin sends his agent far fewer messages than it sends him, so each of his messages matters a lot. He asked for a standing check that reads what he has asked for in every chat, groups the messages that are about the same thing, ranks them by what he said matters most, and compares each one with what is really happening, so nothing falls through the cracks. His example: he said many times that the Needs-you list was wrong, was told many times it was being fixed, and it still was not fixed.
+
+## What exists today
+
+Work cards are made when a session records a request. A scanner already notices when the agent promises something and records it as a promise. Project Momentum keeps projects moving and restarts stalled work; Project Alignment checks each project against its purpose. None of these ties Justin's repeated messages together or checks whether the thing he asked for is really live.
+
+## What gets built
+
+- **A list of requests that lives on the server, not in a session's memory.** Each time a verified person sends a message, a model (not a keyword list) decides whether it is a new request, a repeat of an old one, a check-in, or just conversation. Each request keeps where his words are, the chat, and every promise the agent made in reply, with its date. His words are locked with a key, so deleting a message removes them everywhere.
+- **A review that checks the real result, not the activity.** A few times a day, and fully once a day, the agent checks each open request against what actually exists: is the change merged, released, switched on, and in the app build on his phone, and does the screen he complained about now look right? "Merged but not live" is shown as exactly that. Something only counts as "done because it disappeared" when every source behind that screen answered.
+- **A ranking.** The Chief of Staff chat counts most, then project chats, then the rest; his own words like "top priority", repeats, check-ins and broken promises push a request up.
+- **One message when something is stuck.** A stuck request gets one clear message to the session that owns it, with a link to his words, what was promised and what is missing. If that does not move it, it is handed to Project Momentum, which owns restarting and reassigning work.
+- **Lists nobody has to maintain.** Which projects and chats are being watched is worked out automatically.
+- **A short daily summary for Justin**: the ten most important things not done, what he was told, and what is really true.
+
+## What it does not do
+
+It does not create cards, start sessions, or ask Justin to approve anything. When a stuck request needs more than one message, it goes to Project Momentum; until Momentum can take it, it stays on the summary marked "no handler". A reply in chat is never treated as an approval, and it never handles passwords or payments. Words only reach people who could already read them, and deleted words stay deleted.
+
+## Why the new version is short
+
+The first version grew to 17,600 words by designing other projects' work. This version keeps only the review itself and names the owner of everything else.
