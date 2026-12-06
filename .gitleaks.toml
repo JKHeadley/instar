@@ -146,4 +146,8 @@ regexes = [
   "^xoxb-1234-5678-abcdef$",
   "^xoxb-123456789012-abcdefghijk$",
   "^xoxb-1234567890123-abcdefghijklmnop$",
+  "^2d94ad7fa46dbe2088a936941a89a10a0da88f1b38769805d80993e149a34dc6$",
+  "^BH_rAacl9GSOLe3XRpfBFVvxSGvTeWdPXlwpyIeXtDPW_x0LoirExWuFRt0nFXqnnCuA_21-2WghixgXBtsBfO8$",
+  "^BNEH1EC7YtwjH5RbkvVKoU-GciGOGfCYS74_sQyy18LxxPPqXl-r6iW0FW9EN2COvZiDhQmMai3P9lFsQ69bAtU$",
+  "^e356cb9d3ac724a687f21dc44e76841254172e8f1c0d3c0a84867df89c586c0f$",
 ]

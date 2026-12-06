@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "slug": "level1-reader-release",
+  "sessionId": "c03ec9b5-bee1-4c69-b965-890acff33b70",
+  "timestamp": "2026-12-04T06:57:06.762Z",
+  "artifactPath": "upgrades/side-effects/level1-reader-release.md",
+  "artifactSha256": "79028143de0a6d20509aff48c5a77b07216a8d8063e3db0600c03db9bca3c358",
+  "specPath": "docs/specs/level1-everyday-answers.md",
+  "coveredFiles": [
+    "dashboard/console/work-model.js",
+    "docs/specs/level1-everyday-answers.eli16.md",
+    "docs/specs/level1-everyday-answers.md",
+    "docs/specs/reports/level1-everyday-answers-convergence.md",
+    "src/commands/server.ts",
+    "src/core/CoherenceJournal.ts",
+    "src/core/JournalSyncApplier.ts",
+    "src/core/Level1EndorsementReplicatedStore.ts",
+    "src/core/ReplicatedStoreReconcilerWiring.ts",
+    "src/core/WorkCardStore.ts",
+    "src/core/resolveStateSyncStores.ts",
+    "src/core/workBoardViews.ts",
+    "src/server/level1EndorsementReader.ts",
+    "tests/e2e/level1-reader-release-alive.test.ts",
+    "tests/fixtures/level1-endorsement-vectors.json",
+    "tests/integration/level1-endorsement-replication.test.ts",
+    "tests/unit/CoherenceJournal.test.ts",
+    "tests/unit/level1-by-proof-reader.test.ts",
+    "tests/unit/level1-endorsement.test.ts",
+    "tests/unit/resolveStateSyncStores.test.ts",
+    "upgrades/next/level1-reader-release.md",
+    "upgrades/side-effects/level1-reader-release.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Reader release: the work-card By parser accepts two more proof names on replicated records and a new replicated kind is registered and readable; nothing writes either and no authority changes. Tier 2 because it adds a replicated record type that becomes the rollback floor.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, monitor, retry or other self-triggered path is added: a parser value, a replicated kind and a pure reader."
+  }
+}

@@ -1,0 +1,185 @@
+{
+  "ts": "2026-12-04T07:03:35.274Z",
+  "slug": "level1-reader-release",
+  "headCommit": "967c0f10ec9358711edc2a861c1ea23e2fb219dc",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 294,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/work-model.js",
+      "src/commands/server.ts",
+      "src/core/CoherenceJournal.ts",
+      "src/core/JournalSyncApplier.ts",
+      "src/core/Level1EndorsementReplicatedStore.ts",
+      "src/core/ReplicatedStoreReconcilerWiring.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/resolveStateSyncStores.ts",
+      "src/core/workBoardViews.ts",
+      "src/server/level1EndorsementReader.ts"
+    ],
+    "addedLines": 285,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, monitor, retry or other self-triggered path is added: a parser value, a replicated kind and a pure reader."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reader release: the work-card By parser accepts two more proof names on replicated records and a new replicated kind is registered and readable; nothing writes either and no authority changes. Tier 2 because it adds a replicated record type that becomes the rollback floor.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T06-57-06-762Z-level1-reader-release-fc5effdf.json",
+      "hash": "1238d53b336085c5f47c34b5759b2c8637ace27c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/level1-reader-release.md",
+      "hash": "b5bff2e4dcf86f81094311aec4cc500878c4dca0",
+      "stagedHash": "b5bff2e4dcf86f81094311aec4cc500878c4dca0"
+    },
+    "spec": {
+      "path": "docs/specs/level1-everyday-answers.md",
+      "hash": "021ea08547660c564c00cfd2e2845d038c439181",
+      "stagedHash": "021ea08547660c564c00cfd2e2845d038c439181",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/level1-everyday-answers-convergence.md",
+        "stagedHash": "c9bd289f8573f88495e260127941a2c92e4e27b8"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 606
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 828
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 853
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 722
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 292
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 871
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 475
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 615
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 384
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 549
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 387
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1240
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/work-model.js",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "0e9de5700af58a4bd4707c5a864911a1f4a30666",
+        "stagedBlob": "1cfbfecb12a823ea6d5effc0567c933ebe36315a"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "1954373eaa49d83601256be61083f5a96a17a13e",
+        "stagedBlob": "3afa73733174340176380bc99dac9e861285b3f7"
+      },
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "182e170c617ecc49fcfd3a8335b3959f6bfb2738",
+        "stagedBlob": "ad69ef4b64e2e84bdc9b365c585e8006e2da7887"
+      },
+      {
+        "path": "src/core/JournalSyncApplier.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "a62f227e50e239dfa35a8540c464e2d22d4e8912",
+        "stagedBlob": "6298348102362129d9af6858108f1d73f3b7ba68"
+      },
+      {
+        "path": "src/core/Level1EndorsementReplicatedStore.ts",
+        "added": 107,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "857582264c44bdc366f1eabc5b57daa2914eee25"
+      },
+      {
+        "path": "src/core/ReplicatedStoreReconcilerWiring.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "dfcc0d5f3b132f8bdf890fa17b1ed867155abee3",
+        "stagedBlob": "28c3f5bf8b116cb8bf3644c6af4aa7ad7332d4a9"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "05ab9cd7165946472a292bc0b9542926c0aad135",
+        "stagedBlob": "a5dbcb72705875c3e5e435dfe07892fc2ae9c696"
+      },
+      {
+        "path": "src/core/resolveStateSyncStores.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "35a0a729beecd19abe39f7da4d3790e0e48b0e77",
+        "stagedBlob": "f8991873774e2f05566636163026e5256a1ebadc"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "8150d58dc2815623ac1fa49321a7902a5001f805",
+        "stagedBlob": "193eb886268d3d77c6e83d7d52084c3520dff946"
+      },
+      {
+        "path": "src/server/level1EndorsementReader.ts",
+        "added": 139,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3f34ab668ae2e4cd9559014d955281b734ce281c"
+      }
+    ]
+  }
+}
