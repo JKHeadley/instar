@@ -26,6 +26,42 @@ describe('LlmQueue', () => {
     expect(q.getDailySpendCents()).toBe(1);
   });
 
+  it('removes a cancelled waiter before it can start or spend', async () => {
+    const q = new LlmQueue({ maxConcurrent: 1 });
+    const running = deferred();
+    const current = q.enqueue('interactive', () => running.promise);
+    const deadline = new AbortController();
+    const reason = new Error('diagnostic deadline');
+    const pending = q.enqueue('background', async () => {
+      throw new Error('An expired diagnostic reached the provider');
+    }, 1, deadline.signal);
+
+    expect(q.getWaitingCount()).toBe(1);
+    const rejected = expect(pending).rejects.toBe(reason);
+    deadline.abort(reason);
+    await rejected;
+    expect(q.getWaitingCount()).toBe(0);
+    running.resolve('done');
+    await current;
+    expect(q.getDailySpendCents()).toBe(0);
+  });
+
+  it('passes caller cancellation to the running provider and releases its slot', async () => {
+    const q = new LlmQueue({ maxConcurrent: 1 });
+    const deadline = new AbortController();
+    const reason = new Error('diagnostic deadline');
+    const pending = q.enqueue('background', signal => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }), 1, deadline.signal);
+
+    expect(q.getInFlightCount()).toBe(1);
+    const rejected = expect(pending).rejects.toBe(reason);
+    deadline.abort(reason);
+    await rejected;
+    expect(q.getInFlightCount()).toBe(0);
+    expect(q.getDailySpendCents()).toBe(0);
+  });
+
   it('preempts in-flight background when interactive arrives at capacity', async () => {
     const q = new LlmQueue({ maxConcurrent: 1, interactiveReservePct: 0.4, maxDailyCents: 100 });
 

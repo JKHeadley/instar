@@ -8396,7 +8396,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const { checkToneLocally } = await import('../messaging/local-tone-check.js');
           return (await checkToneLocally(messagingToneGate ?? null, text, { channel: 'telegram' })).passed;
         },
-        diagnoseUnknown: async (originId, reason) => {
+        diagnoseUnknown: async (originId, reason, diagnosticSignal) => {
           if (!sharedIntelligence) throw new Error('origin diagnostic intelligence unavailable');
           const prompt = `Diagnose an uncertain Telegram delivery. Never authorize retries or invent receipts. Origin=${originId}; reason=${reason}. Return a brief read-only diagnostic.`;
           const diagnosis = await sharedLlmQueue.enqueue('background', signal => sharedIntelligence!.evaluate(
@@ -8407,7 +8407,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length,
                   originIdentitySha256: buildStructuredSha256Identity(originId),
                   reasonIdentitySha256: buildStructuredSha256Identity(reason),
-                }) } }), 1);
+                }) } }), 1, diagnosticSignal);
+          diagnosticSignal.throwIfAborted();
           console.info('[telegram-origin] delivery diagnosis', { originId, reason, diagnosis });
           return diagnosis;
         },

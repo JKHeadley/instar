@@ -62,6 +62,8 @@ interface Waiter {
   lane: LlmLane;
   fn: (signal: AbortSignal) => Promise<string>;
   costCents: number;
+  signal?: AbortSignal;
+  detachWaitingAbort?: () => void;
   resolve: (v: string) => void;
   reject: (e: Error) => void;
 }
@@ -117,12 +119,15 @@ export class LlmQueue {
    *
    * `costCents` is the caller's best estimate of the call cost. Used only
    * for the daily cap — if the cap is already exceeded the call is rejected.
+   * `signal` covers both time in the queue and provider execution.
    */
   async enqueue(
     lane: LlmLane,
     fn: (signal: AbortSignal) => Promise<string>,
     costCents = 0,
+    signal?: AbortSignal,
   ): Promise<string> {
+    signal?.throwIfAborted();
     this.rollDateIfNeeded();
 
     // Daily cap check.
@@ -141,7 +146,17 @@ export class LlmQueue {
     }
 
     return new Promise<string>((resolve, reject) => {
-      this.waiters.push({ lane, fn, costCents, resolve, reject });
+      const waiter: Waiter = { lane, fn, costCents, resolve, reject, signal };
+      if (signal) {
+        const abort = () => {
+          const index = this.waiters.indexOf(waiter);
+          if (index !== -1) this.waiters.splice(index, 1);
+          reject(signal.reason);
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        waiter.detachWaitingAbort = () => signal.removeEventListener('abort', abort);
+      }
+      this.waiters.push(waiter);
       this.drain();
     });
   }
@@ -255,6 +270,7 @@ export class LlmQueue {
   }
 
   private start(w: Waiter): void {
+    w.detachWaitingAbort?.();
     const controller = new AbortController();
     const inflight: InFlight = {
       lane: w.lane,
@@ -263,7 +279,8 @@ export class LlmQueue {
     };
     this.inFlight.add(inflight);
 
-    w.fn(controller.signal)
+    const signal = w.signal ? AbortSignal.any([controller.signal, w.signal]) : controller.signal;
+    w.fn(signal)
       .then(result => {
         if (!this.inFlight.has(inflight)) return; // aborted
         this.inFlight.delete(inflight);

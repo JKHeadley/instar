@@ -93,7 +93,7 @@ export interface OriginServiceOptions {
   /** lease-freshness-lapse-retry — an operation completed after its accepted outcome was recorded (first sends and
    * recovery replays both end here, after the in-memory hold is cleared). Observability only; never a gate. */
   onDelivered?: (input: { operationId: string; deliveredAt: number }) => void;
-  diagnoseUnknown?: (originId: string, reason: string) => Promise<string | void>;
+  diagnoseUnknown?: (originId: string, reason: string, signal: AbortSignal) => Promise<string | void>;
   diagnosticMode?: 'local' | 'delegate';
   limits?: Partial<OriginLimits>;
   /**
@@ -127,11 +127,15 @@ function normalizedModel(value: { value: string | null; status: 'observed' | 'co
     observedAt: typeof value.observedAt === 'number' ? value.observedAt : value.observedAt ? Date.parse(value.observedAt) : null, reason: value.reason ?? null };
 }
 const harnessNames: Readonly<Record<string, string>> = HARNESS_NAMES;
-async function within<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+async function within<T>(promise: Promise<T>, timeoutMs: number, controller?: AbortController): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([promise, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('origin-stage-timeout')), timeoutMs);
+      timer = setTimeout(() => {
+        const error = new Error('origin-stage-timeout');
+        reject(error);
+        controller?.abort(error);
+      }, timeoutMs);
     })]);
   } finally { if (timer) clearTimeout(timer); }
 }
@@ -1043,16 +1047,21 @@ export class TelegramOriginService {
     this.requestDiagnosis(operation.record.originId, reason);
   }
   requestDiagnosis(originId: string, reason: string): void {
-    if (this.options.diagnoseUnknown && !this.#diagnosed.has(originId) && this.#diagnosed.size < 32) {
+    const diagnoseUnknown = this.options.diagnoseUnknown;
+    if (diagnoseUnknown && !this.#diagnosed.has(originId) && this.#diagnosed.size < 32) {
       this.#diagnosed.add(originId);
       void (async () => {
+        const consult = () => {
+          const controller = new AbortController();
+          return within(diagnoseUnknown(originId, reason, controller.signal), 30_000, controller);
+        };
         if (this.options.diagnosticMode === 'delegate') {
-          await within(this.options.diagnoseUnknown!(originId, reason), 30_000);
+          await consult();
           return; // The receiving supervisor owns the single durable consult.
         }
         if (!await this.options.store.reserveDiagnostic({ originId, reason })) return;
         let diagnosis: string | void;
-        try { diagnosis = await within(this.options.diagnoseUnknown!(originId, reason), 30_000); }
+        try { diagnosis = await consult(); }
         catch { diagnosis = undefined; }
         await this.options.store.completeDiagnostic({ originId,
           ...(typeof diagnosis === 'string' && Buffer.byteLength(diagnosis) <= 8192 ? { diagnosis } : {}) });

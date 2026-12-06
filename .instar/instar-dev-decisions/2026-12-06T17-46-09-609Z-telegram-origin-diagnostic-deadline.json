@@ -1,0 +1,93 @@
+{
+  "ts": "2026-12-06T17:46:09.609Z",
+  "slug": "telegram-origin-diagnostic-deadline",
+  "headCommit": "22bbc7acd034c6a4d122b16a6d04ed460981fc79",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 53,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/messaging/telegram-origin/TelegramOriginBoot.ts",
+      "src/messaging/telegram-origin/TelegramOriginService.ts",
+      "src/monitoring/LlmQueue.ts"
+    ],
+    "addedLines": 40,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow correction: the Telegram origin diagnostic's existing 30-second deadline now carries a cancellation signal through LlmQueue to the provider and Lifeline; expired queued work is removed and running providers are notified. No delivery-authority change, no state schema change, model stays advisory.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T17-44-57-127Z-telegram-origin-diagnostic-deadline-08090adb.json",
+      "hash": "3cd9ece52df35d41ea29947aade49b483abc3bde",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/telegram-origin-diagnostic-deadline.md",
+      "hash": "8ba59880269ad74b6e686132efd08acd08e29d75",
+      "stagedHash": "8ba59880269ad74b6e686132efd08acd08e29d75"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "d3910a78f2d770edde937cce638fc0756ca0fa9b",
+        "stagedBlob": "a326b28f5589ddd955f0f607f1c05bfc49a18f5d"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "a8da8535c281290adddff8300ccab159a0c23073",
+        "stagedBlob": "b7c4af2afc5307f24c30ad8c1766ebe123714e79"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginBoot.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "755485c9582c5a5bb6e441b8fccf373627726bc5",
+        "stagedBlob": "f8513b7f8d411f1dc827ec38b69a65e1ad7d9288"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginService.ts",
+        "added": 15,
+        "deleted": 6,
+        "baseBlob": "47fd88630058c115dafab52d719df1f34f6b7776",
+        "stagedBlob": "a01e346e4655900c9234c064711ec017a6376771"
+      },
+      {
+        "path": "src/monitoring/LlmQueue.ts",
+        "added": 19,
+        "deleted": 2,
+        "baseBlob": "4fd03d7fed30f1b396aced4c2ededc35e99f6e5a",
+        "stagedBlob": "cf8d5b1dcf8125c6700e08cc497b800af06f9f3c"
+      }
+    ]
+  }
+}
