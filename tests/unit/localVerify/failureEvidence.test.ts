@@ -5,6 +5,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import { realSeams, readRegularBounded } from '../../../src/localVerify/orchestratorSeams.js';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
 import { FailureEvidence, FAILURE_EVIDENCE_BYTES, keepRawReports, RAW_REPORTS_DIR, RAW_REPORT_MAX_BYTES, RAW_REPORTS_TOTAL_BYTES } from '../../../src/localVerify/failureEvidence.js';
 import { parseVitestJson } from '../../../src/localVerify/laneReport.js';
@@ -108,9 +109,9 @@ describe('raw lane reports kept beside a red run (Studio main 1680e43f, 2026-12-
       store, writes, removed, reads,
       exists: (p: string) => store.has(p) || (opts.notRegular ?? []).includes(p),
       mkdirp: () => {},
-      writeFile: (p: string, data: string, o?: { mode: number; flag: 'wx' }) => {
+      writeFile: (p: string, data: string | Uint8Array, o?: { mode: number; flag: 'wx' }) => {
         if (store.has(p)) throw new Error('exists');
-        store.set(p, data); writes.push({ p, mode: o?.mode, flag: o?.flag });
+        store.set(p, typeof data === 'string' ? data : Buffer.from(data).toString('utf-8')); writes.push({ p, mode: o?.mode, flag: o?.flag });
       },
       removeTree: async (p: string) => { removed.push(p); for (const k of [...store.keys()]) if (k.startsWith(p + '/')) store.delete(k); },
       readRegularBounded: (p: string, max: number) => {
@@ -118,8 +119,8 @@ describe('raw lane reports kept beside a red run (Studio main 1680e43f, 2026-12-
         if ((opts.notRegular ?? []).includes(p)) return { skipped: 'not-regular' as const };
         const t = store.get(p);
         if (t === undefined) return { skipped: 'unreadable' as const };
-        const b = Buffer.byteLength(t);
-        return b > max ? { skipped: 'over' as const } : { text: t, bytes: b };
+        const data = Buffer.from(t);
+        return data.byteLength > max ? { skipped: 'over' as const } : { data, bytes: data.byteLength };
       },
     };
     if (opts.noReader) delete (fsm as { readRegularBounded?: unknown }).readRegularBounded;
@@ -179,7 +180,7 @@ describe('bounded regular-file reader (real filesystem)', () => {
     try {
       const f = path.join(dir, 'r.json');
       fs.writeFileSync(f, 'x'.repeat(100));
-      expect(readRegularBounded(f, 100)).toEqual({ text: 'x'.repeat(100), bytes: 100 });
+      expect(readRegularBounded(f, 100)).toEqual({ data: Buffer.from('x'.repeat(100)), bytes: 100 });
       expect(readRegularBounded(f, 99)).toEqual({ skipped: 'over' });
       fs.appendFileSync(f, 'more'); // grew after an earlier look: still judged on what is read now
       expect(readRegularBounded(f, 100)).toEqual({ skipped: 'over' });
@@ -213,7 +214,7 @@ describe('bounded regular-file reader (real filesystem)', () => {
       const seam = {
         exists: (p: string) => fs.existsSync(p),
         mkdirp: (p: string) => { fs.mkdirSync(p, { recursive: true }); },
-        writeFile: (p: string, d: string, o?: { mode: number; flag: 'wx' }) => { fs.writeFileSync(p, d, o); },
+        writeFile: (p: string, d: string | Uint8Array, o?: { mode: number; flag: 'wx' }) => { fs.writeFileSync(p, d, o); },
         removeTree: async () => {},
         readRegularBounded,
       };
@@ -221,6 +222,34 @@ describe('bounded regular-file reader (real filesystem)', () => {
       expect(out).toMatchObject({ kept: 1, skipped: ['e2e.errors.json: not-regular'] });
       expect(fs.readFileSync(path.join(run, RAW_REPORTS_DIR, 'e2e.json'), 'utf8')).toBe('{"testResults":[]}');
       expect(fs.statSync(path.join(run, RAW_REPORTS_DIR, 'e2e.json')).mode & 0o777).toBe(0o600);
+    } finally { cleanup(dir); }
+  });
+  it('keeps a report cut inside a UTF-8 character byte for byte: same bytes, same digest, true count at the limit', async () => {
+    const dir = tmp();
+    try {
+      const reports = path.join(dir, 'reports');
+      const run = path.join(dir, 'run');
+      fs.mkdirSync(reports); fs.mkdirSync(run);
+      const raw = Buffer.from([0x61, 0x62, 0xc3]); // "ab" then the first byte of a two-byte character
+      const src = path.join(reports, 'unit.json');
+      fs.writeFileSync(src, raw);
+      // The reader at exactly the limit returns the bytes untouched; one byte less is over.
+      const at = readRegularBounded(src, 3);
+      expect(at).toEqual({ data: raw, bytes: 3 });
+      expect(readRegularBounded(src, 2)).toEqual({ skipped: 'over' });
+      const seam = {
+        exists: (p: string) => fs.existsSync(p),
+        mkdirp: (p: string) => { fs.mkdirSync(p, { recursive: true }); },
+        writeFile: (p: string, d: string | Uint8Array, o?: { mode: number; flag: 'wx' }) => { fs.writeFileSync(p, d, o); },
+        removeTree: async () => {},
+        readRegularBounded,
+      };
+      const out = await keepRawReports(seam, run, [src]);
+      const saved = fs.readFileSync(path.join(run, RAW_REPORTS_DIR, 'unit.json'));
+      expect(saved.equals(raw)).toBe(true); // not ef bf bd: never decoded and re-encoded
+      const digest = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+      expect(digest(saved)).toBe(digest(raw));
+      expect(out).toMatchObject({ kept: 1, bytes: 3, skipped: [] });
     } finally { cleanup(dir); }
   });
 });

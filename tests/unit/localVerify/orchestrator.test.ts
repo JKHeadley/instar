@@ -317,10 +317,10 @@ function fake(o: FakeOpts = {}) {
     fs: {
       exists: (p) => files.has(p) || dirs.has(p) || (!!o.universe && p.endsWith('/node_modules/vite-node/vite-node.mjs')),
       mkdirp: (p) => { dirs.add(p); },
-      writeFile: (p, d) => { files.set(p, d); },
+      writeFile: (p, d) => { files.set(p, typeof d === 'string' ? d : Buffer.from(d).toString('utf-8')); },
       readFile: (p) => files.get(p) ?? (p.includes('/runs/') && p.endsWith('/package.json') ? PKG : null),
       size: (p) => (files.has(p) ? Buffer.byteLength(files.get(p)!) : null),
-      readRegularBounded: (p, max) => { const t = files.get(p); if (t === undefined) return { skipped: 'unreadable' }; const b = Buffer.byteLength(t); return b > max ? { skipped: 'over' } : { text: t, bytes: b }; },
+      readRegularBounded: (p, max) => { const t = files.get(p); if (t === undefined) return { skipped: 'unreadable' }; const data = Buffer.from(t); return data.byteLength > max ? { skipped: 'over' } : { data, bytes: data.byteLength }; },
       mkdtemp: (prefix) => { const d = `/tmp/${prefix}${dirs.size}`; dirs.add(d); return d; },
       removeTree: async (p) => { removed.push(p); dirs.delete(p); for (const k of [...files.keys()]) if (k.startsWith(p + '/')) files.delete(k); },
     },

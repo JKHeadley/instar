@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-06T02:12:14.154Z",
+  "slug": "lane-report-file-level-message",
+  "headCommit": "e1a1e4cf8d8f872b0eb95b31752e6c4be153d312",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 24,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/failureEvidence.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/orchestratorSeams.ts"
+    ],
+    "addedLines": 14,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Second repair of PR 4328 after group review: raw report copies keep the exact bytes read (no decode/re-encode) and count their real length. Diagnostic only; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T02-10-26-988Z-lane-report-file-level-message-3d0e46b6.json",
+      "hash": "a88f106eae0130cb66d0ccbe572a3f738e01980e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/lane-report-file-level-message.md",
+      "hash": "ad6f546cf38e2ca02323f2ab566a097789ed297f",
+      "stagedHash": "ad6f546cf38e2ca02323f2ab566a097789ed297f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 35
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 15
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 148
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 78
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 297
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 264
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 65
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/failureEvidence.ts",
+        "added": 6,
+        "deleted": 5,
+        "baseBlob": "9cc36cb7651f1481e857990902a434664bf52527",
+        "stagedBlob": "f2ab674535cceb54d6b9a25bd87ae5239b2a9159"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "dfad473e55e95c82234a05d36e9695ca94e4fb93",
+        "stagedBlob": "95dfa2defa705a66d7747406686e43aba2525f02"
+      },
+      {
+        "path": "src/localVerify/orchestratorSeams.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "2598d093987e3c76d00c6174fab84fbbe035d8ce",
+        "stagedBlob": "6bd94d5dfa6486638b475d980be7af2a5d517698"
+      }
+    ]
+  }
+}

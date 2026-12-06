@@ -20,15 +20,15 @@ export const RAW_REPORTS_TOTAL_BYTES = 24 * 1024 * 1024;
 interface RawReportFs {
   exists(p: string): boolean;
   mkdirp(p: string): void;
-  writeFile(p: string, data: string, options?: { mode: number; flag: 'wx' }): void;
+  writeFile(p: string, data: string | Uint8Array, options?: { mode: number; flag: 'wx' }): void;
   removeTree(p: string): Promise<void>;
-  readRegularBounded?(p: string, maxBytes: number): { text: string; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' };
+  readRegularBounded?(p: string, maxBytes: number): { data: Uint8Array; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' };
 }
 
 /**
  * Copies the run's raw reports that exist into `<runDir>/.local-verify-reports/`, each at most
  * RAW_REPORT_MAX_BYTES and all together at most RAW_REPORTS_TOTAL_BYTES, judged on the bytes
- * actually read. Only regular files are read, through a bounded reader that never blocks on a
+ * actually read, and copied byte for byte. Only regular files are read, through a bounded reader that never blocks on a
  * FIFO or follows a symlink; without that reader nothing is read. Copies are private (0600) and
  * write-once. Diagnostic only: it never decides a verdict, and the caller logs a failure.
  */
@@ -55,9 +55,10 @@ export async function keepRawReports(
       continue;
     }
     if (kept === 0) fs.mkdirp(dir);
-    fs.writeFile(path.join(dir, name), r.text, { mode: 0o600, flag: 'wx' });
+    // Written as the raw bytes read, and counted by their real length: never re-encoded.
+    fs.writeFile(path.join(dir, name), r.data, { mode: 0o600, flag: 'wx' });
     kept++;
-    bytes += r.bytes;
+    bytes += r.data.byteLength;
   }
   return { dir, kept, bytes, skipped };
 }

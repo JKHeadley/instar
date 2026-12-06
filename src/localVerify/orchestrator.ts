@@ -98,7 +98,7 @@ export interface GitCallOpts {
 export interface OrchestratorFs {
   exists(p: string): boolean;
   mkdirp(p: string): void;
-  writeFile(p: string, data: string, options?: { mode: number; flag: 'wx' }): void;
+  writeFile(p: string, data: string | Uint8Array, options?: { mode: number; flag: 'wx' }): void;
   /** null when absent or unreadable. */
   readFile(p: string): string | null;
   /** Size in bytes, null when absent or unreadable. Absent seam ⇒ the duration history is never read. */
@@ -124,7 +124,7 @@ export interface OrchestratorFs {
    * following a symlink. `over: true` when the file holds more than `maxBytes` (judged on bytes
    * actually read, so a file growing while it is read is caught). Absent seam ⇒ raw reports are not kept.
    */
-  readRegularBounded?(p: string, maxBytes: number): { text: string; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' };
+  readRegularBounded?(p: string, maxBytes: number): { data: Uint8Array; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' };
 }
 
 export interface OrchestratorSeams {

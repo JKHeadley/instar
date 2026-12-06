@@ -285,9 +285,10 @@ export function realExec(
  * Reads at most `maxBytes` of a regular file. Opened with O_NOFOLLOW (a symlink is refused) and
  * O_NONBLOCK (a FIFO or device never stalls the open), then checked on the open descriptor, so
  * what is read is what was checked. Reads up to `maxBytes + 1` bytes: one more byte means the file
- * is over the limit, however its size changed since it was written.
+ * is over the limit, however its size changed since it was written. Returns the raw bytes (not
+ * decoded text), so what is kept is byte-identical to the source.
  */
-export function readRegularBounded(p: string, maxBytes: number): { text: string; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' } {
+export function readRegularBounded(p: string, maxBytes: number): { data: Uint8Array; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' } {
   let fd: number | null = null;
   try {
     fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK | fs.constants.O_NOCTTY);
@@ -301,7 +302,9 @@ export function readRegularBounded(p: string, maxBytes: number): { text: string;
       total += n;
     }
     if (total > limit) return { skipped: 'over' };
-    return { text: buf.toString('utf-8', 0, total), bytes: total };
+    // The bytes exactly as read: never decoded, so a cut-off character or binary content is kept byte for byte.
+    const data = Buffer.from(buf.subarray(0, total));
+    return { data, bytes: data.byteLength };
   } catch {
     return { skipped: 'unreadable' }; // @silent-fallback-ok: the caller names every skipped report in its log event
   } finally {
