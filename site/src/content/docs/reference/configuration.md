@@ -170,6 +170,7 @@ Thread-to-topic bindings are persisted in `.instar/threadline/telegram-bridge-bi
 | Key | Description |
 |-----|-------------|
 | `messagingStyle` | Free-text description of how outbound messages should be written for this agent's user (e.g. `"ELI10, short sentences, plain words"`). Consumed by the outbound tone gate's `B11_STYLE_MISMATCH` rule — replies that clearly violate the style are blocked with HTTP 422. When unset, the style rule does not apply. |
+| `toneGate.askLinksEscalation.enabled` | Turns on the [ask-links escalation trial](/features/ask-links-escalation/) (default `false`). When on, `RuleResponseLedger` records confirmed missing-links findings and the `/rule-responses/*` routes give advisory draft checks; message sending is unchanged. |
 | `monitoring` | Health monitoring configuration |
 | `relationships` | Relationship tracking config |
 | `feedback` | Feedback loop config |
