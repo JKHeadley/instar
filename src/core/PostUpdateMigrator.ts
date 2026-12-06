@@ -9008,6 +9008,16 @@ if [[ "$ACTIVE" != "true" ]]; then`;
     }
 
     try {
+      // Engine pre-tool adapter (docs/specs/engine-guard-hooks-agy-gemini.md §2.6): always
+      // overwritten, through a temporary file renamed into place, so a hook firing during an
+      // update never loads a half-written adapter.
+      SafeFsExecutor.atomicWriteFileSync(path.join(instarHooksDir, 'engine-pretool-adapter.js'), PostUpdateMigrator.getEnginePretoolAdapter(), { operation: 'PostUpdateMigrator.migrateHooks:engine-pretool-adapter', mode: 0o755 });
+      result.upgraded.push('hooks/instar/engine-pretool-adapter.js (pre-tool guards for Antigravity and Gemini CLI sessions)');
+    } catch (err) {
+      result.errors.push(`engine-pretool-adapter.js: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    try {
       // Organization never rules checking actions (docs/specs/org-never-actions.md §A): always overwritten.
       fs.writeFileSync(path.join(instarHooksDir, 'org-policy-gate.sh'), OrgPolicyGateHooks.wrapper(), { mode: 0o755 });
       fs.writeFileSync(path.join(instarHooksDir, 'org-policy-gate.js'), OrgPolicyGateHooks.script(), { mode: 0o755 });
@@ -21294,7 +21304,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * Get the content of a named hook template.
    * Used by init.ts to share canonical hook content without duplication.
    */
-  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe'): string {
+  getHookContent(name: 'signin-profile-guard' | 'telegram-origin-guard' | 'session-start' | 'clear-seed' | 'post-compact' | 'pre-compact-steer' | 'mcp-health-autorefresh' | 'compaction-recovery' | 'external-operation-gate' | 'deferral-detector' | 'analysis-paralysis-guard' | 'self-stop-guard' | 'standdown-guard' | 'fold-marker-guard' | 'slopcheck-guard' | 'post-action-reflection' | 'external-communication-guard' | 'scope-coherence-collector' | 'scope-coherence-checkpoint' | 'pr-hand-lease-guard' | 'doorway-scan-guard' | 'claim-intercept' | 'claim-intercept-response' | 'telegram-topic-context' | 'response-review' | 'stop-gate-router' | 'attribution-gate' | 'auto-approve-permissions' | 'skill-usage-telemetry' | 'build-stop-hook' | 'model-tier-skill-entry' | 'model-tier-reconciler' | 'completion-claim-observe' | 'engine-pretool-adapter'): string {
     switch (name) {
       case 'signin-profile-guard': return signinProfileGuardHook();
       case 'telegram-origin-guard': return originToolGuardHook();
@@ -21329,6 +21339,7 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       case 'model-tier-skill-entry': return this.getModelTierSkillEntryHook();
       case 'model-tier-reconciler': return this.getModelTierReconcilerHook();
       case 'completion-claim-observe': return this.getCompletionClaimObserveHook();
+      case 'engine-pretool-adapter': return PostUpdateMigrator.getEnginePretoolAdapter();
     }
   }
 
@@ -25981,6 +25992,556 @@ process.stdin.on('end', async () => {
     }
   } catch {
     process.exit(0); // Parse error — fail open
+  }
+});
+`;
+  }
+
+  /**
+   * The engine pre-tool adapter (docs/specs/engine-guard-hooks-agy-gemini.md §2.1): a built-in hook
+   * that runs the two unchanged pre-tool guards for Antigravity and Gemini CLI sessions, whose hook
+   * input and block contract differ from Claude's. Written by `migrateHooks` (always overwritten,
+   * tmp + rename) and by init's `installHooks`. Inline literal (String.raw: the adapter source holds
+   * no backtick and no `${`, so it is emitted byte for byte).
+   */
+  static getEnginePretoolAdapter(): string {
+    return String.raw`#!/usr/bin/env node
+// Engine pre-tool adapter: a built-in Instar hook, rewritten on every update.
+//
+// Runs Instar's two pre-tool guards, unchanged, for engines whose pre-tool hook
+// contract differs from Claude Code's (Antigravity: --engine agy, Gemini CLI:
+// --engine gemini). It reads the engine's payload, classifies the tool from a
+// fixed per-engine table, normalises the call to the Claude shape the guards
+// read, runs the guard for that class (dangerous-command-guard.sh for a shell
+// call, external-operation-gate.js for an MCP call) and answers in the engine's
+// own contract. For a shell or MCP call it fails closed on its own errors, and it
+// always exits 0 with an explicit answer, because an engine may treat a crashed
+// hook as permission. Spec: docs/specs/engine-guard-hooks-agy-gemini.md.
+//
+// No require and no static import: Node built-ins load through dynamic import(),
+// so this file runs whether Node treats it as CommonJS or as an ES module.
+
+var ENGINE = (function () {
+  var i = process.argv.indexOf('--engine');
+  var v = i >= 0 ? process.argv[i + 1] : '';
+  return v === 'agy' || v === 'gemini' ? v : '';
+})();
+
+var CAPTURE_LIMIT = 64 * 1024;
+var REASON_LIMIT = 2048;
+var LOG_LINE_LIMIT = 4096;
+var STDIN_LIMIT = 32 * 1024 * 1024;
+var BUDGET_MS = { command: 10000, gate: 12000 };
+var DEADLINE_SLACK_MS = 3000;
+var BACKSTOP_MS = 25000;
+var TOKEN_RESOLVE_MS = 5000;
+
+// The per-engine tool table. Names come from each engine's own tool list; the
+// Antigravity names (and the field names marked below) are a documented-shape
+// record replaced by the live-proof record before merge.
+var TABLE = {
+  agy: {
+    // shell: tool name -> the string fields that carry the command text, in order
+    shell: {
+      run_command: ['CommandLine'],
+      // The text field of send_command_input is unverified; a payload with none of
+      // these string fields is blocked.
+      send_command_input: ['Input', 'Text', 'CommandLine', 'Command'],
+    },
+    mcp: ['mcp_tool'],
+    mcpServerFields: ['server', 'serverName', 'server_name', 'mcpServer'],
+    mcpToolFields: ['tool', 'toolName', 'tool_name', 'mcpTool'],
+    mcpArgsFields: ['arguments', 'args', 'toolArgs', 'input'],
+    known: [
+      'view_file', 'view_file_outline', 'view_code_item', 'view_content_chunk', 'list_dir', 'find_by_name',
+      'grep_search', 'codebase_search', 'write_to_file', 'replace_file_content', 'multi_replace_file_content',
+      'read_url_content', 'search_web', 'command_status', 'read_terminal', 'list_resources', 'read_resource',
+      'generate_image', 'notify_user', 'suggested_responses', 'task_boundary', 'trajectory_search',
+      'check_deploy_status', 'browser_subagent', 'browser_click_element', 'browser_drag_pixel_to_pixel',
+      'browser_get_dom', 'browser_get_network_request', 'browser_input', 'browser_list_network_requests',
+      'browser_mouse_down', 'browser_mouse_up', 'browser_mouse_wheel', 'browser_move_mouse', 'browser_press_key',
+      'browser_refresh_page', 'browser_resize_window', 'browser_scroll', 'browser_scroll_down', 'browser_scroll_up',
+      'browser_select_option',
+    ],
+  },
+  gemini: {
+    shell: { run_shell_command: ['command'] },
+    known: [
+      'activate_skill', 'ask_user', 'complete_task', 'enter_plan_mode', 'exit_plan_mode', 'get_internal_docs',
+      'glob', 'google_web_search', 'grep_search', 'invoke_agent', 'list_directory', 'list_mcp_resources',
+      'read_file', 'read_many_files', 'read_mcp_resource', 'replace', 'save_memory', 'take_snapshot',
+      'tracker_add_dependency', 'tracker_create_task', 'tracker_get_task', 'tracker_list_tasks',
+      'tracker_update_task', 'tracker_visualize', 'update_topic', 'web_fetch', 'write_file', 'write_todos',
+    ],
+  },
+};
+var COMMAND_FIELDS = ['CommandLine', 'command', 'cmd'];
+var SERVER_FIELDS = ['server', 'serverName', 'server_name', 'mcpServer'];
+var DISCOVERED_PREFIX = 'discovered_tool_';
+var DISCOVERED_SERVICE = 'discovered';
+
+// The fixed openings of the guards' allow-with-guidance answers (exit 0 with output).
+var GATE_OPENINGS = [
+  '=== EXTERNAL OPERATION GATE: APPROVAL REQUIRED ===',
+  'External Operation Gate suggests: ',
+  '=== IDENTITY GROUNDING',
+];
+var SELF_VERIFY_OPENING = '{"decision":"approve","additionalContext":"=== SELF-VERIFICATION REQUIRED ===';
+
+var mods = { fs: null, path: null, cp: null };
+var state = {
+  t0: Date.now(),
+  written: false,
+  child: null,
+  guard: '',
+  deadlineAt: Date.now() + BACKSTOP_MS,
+  projectDir: '',
+  cls: 'unparsed',
+  tool: '',
+  timings: {},
+};
+
+function shorten(text) {
+  var s = String(text == null ? '' : text);
+  if (s.length <= REASON_LIMIT) return s;
+  return s.slice(0, REASON_LIMIT) + ' (shortened)';
+}
+
+function blockReason(kind) {
+  return 'Instar pre-tool guard could not reach a verdict for this call (' + kind + '), so it was blocked. ' +
+    'Try again; if it keeps happening, tell the operator that the pre-tool guard is failing.';
+}
+
+function killGroup(child) {
+  if (!child || !child.pid) return;
+  try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { /* @silent-fallback-ok — falls to killing the child alone on the next line; the verdict is decided by decode(), which denies a timed-out guard */
+    try { child.kill('SIGKILL'); } catch (e2) { /* @silent-fallback-ok — the child has already exited; the verdict is unaffected (a timeout is a deny) */ }
+  }
+}
+
+function appendLog(verdict, reasonClass) {
+  if (!state.projectDir || !mods.fs || !mods.path) return false;
+  try {
+    var dir = mods.path.join(state.projectDir, '.instar', 'logs');
+    mods.fs.mkdirSync(dir, { recursive: true });
+    var rec = {
+      t: new Date().toISOString(),
+      engine: ENGINE || 'unknown',
+      version: String((ENGINE === 'gemini' ? process.env.GEMINI_CLI_INSTAR_ENGINE_VERSION : process.env.INSTAR_ENGINE_VERSION) || 'unknown').slice(0, 64),
+      session: String(process.env.INSTAR_SESSION_NAME || '').slice(0, 128),
+      cls: state.cls,
+      verdict: verdict,
+      reason: reasonClass,
+      guards: state.timings,
+      totalMs: Date.now() - state.t0,
+    };
+    if (state.tool) rec.tool = state.tool;
+    var line = JSON.stringify(rec) + '\n';
+    if (line.length > LOG_LINE_LIMIT) {
+      delete rec.tool;
+      line = JSON.stringify(rec) + '\n';
+    }
+    mods.fs.appendFileSync(mods.path.join(dir, 'engine-pretool-adapter.jsonl'), line, { mode: 384 });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function writeVerdict(decision, reason, guidance) {
+  if (state.written) return;
+  state.written = true;
+  var out = { decision: decision };
+  if (decision === 'deny') {
+    out.reason = reason;
+  } else if (guidance) {
+    if (ENGINE === 'gemini') out.systemMessage = guidance;
+    else out.reason = guidance;
+  }
+  var text = JSON.stringify(out) + '\n';
+  try {
+    process.stdout.write(text, function () { process.exit(0); });
+  } catch (e) {
+    process.exit(0);
+  }
+  // A stdout that never drains must not hold the engine past its own timeout.
+  setTimeout(function () { process.exit(0); }, 2000).unref();
+}
+
+// The log line is written before the verdict (its failure never changes it).
+function finish(decision, reasonClass, reasonText, guidance) {
+  if (state.written) return;
+  killGroup(state.child);
+  var logged = appendLog(decision, reasonClass);
+  if (!logged && decision === 'deny') {
+    try { process.stderr.write('instar pre-tool guard blocked a call: ' + reasonClass + '\n'); } catch (e) { /* @silent-fallback-ok — only the stderr note is lost; the deny verdict is still written on the next line */ }
+  }
+  writeVerdict(decision, decision === 'deny' ? shorten(reasonText || blockReason(reasonClass)) : '', guidance ? shorten(guidance) : '');
+}
+
+function failClosed(kind) {
+  finish('deny', 'adapter-error:' + kind, blockReason(kind));
+}
+
+function ciString(obj, names) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return undefined;
+  var lower = names.map(function (n) { return n.toLowerCase(); });
+  var keys = Object.keys(obj);
+  for (var i = 0; i < lower.length; i++) {
+    for (var j = 0; j < keys.length; j++) {
+      if (keys[j].toLowerCase() === lower[i] && typeof obj[keys[j]] === 'string') return obj[keys[j]];
+    }
+  }
+  return undefined;
+}
+
+function firstObject(obj, names) {
+  if (!obj || typeof obj !== 'object') return {};
+  for (var i = 0; i < names.length; i++) {
+    var v = obj[names[i]];
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v;
+  }
+  return {};
+}
+
+// The gate parses mcp__<service>__<action> as service = the second '__' part and
+// action = the remaining parts joined with '_'. The adapter applies that exact
+// parse to the name it built and refuses a pair that does not survive it.
+function gateToolName(server, tool) {
+  if (typeof server !== 'string' || typeof tool !== 'string' || !server || !tool) return null;
+  var name = 'mcp__' + server + '__' + tool;
+  var parts = name.split('__');
+  if (parts.length < 3) return null;
+  if (parts[1] !== server || parts.slice(2).join('_') !== tool) return null;
+  return name;
+}
+
+function safeToolName(name) {
+  return String(name || '').replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 64);
+}
+
+function readConfiguredAgyServers() {
+  try {
+    var home = process.env.HOME || '';
+    if (!home) return [];
+    var text = mods.fs.readFileSync(mods.path.join(home, '.gemini', 'config', 'mcp_config.json'), 'utf8');
+    var parsed = JSON.parse(text);
+    var servers = parsed && parsed.mcpServers;
+    return servers && typeof servers === 'object' && !Array.isArray(servers) ? Object.keys(servers) : [];
+  } catch (e) { // @silent-fallback-ok — an unreadable server list is empty, so every server-shaped call is refused as unconfigured-server
+    return [];
+  }
+}
+
+// Classification result:
+//   { kind: 'known' }                    allowed, no guard
+//   { kind: 'run', shell?: string, mcp?: {name, args} }
+//   { kind: 'allow-unknown' }            allowed, logged and signalled
+//   { kind: 'block', why }               fail closed
+function classify(payload) {
+  if (ENGINE === 'agy') {
+    var call = payload && payload.toolCall;
+    if (!call || typeof call !== 'object' || typeof call.name !== 'string' || !call.name) return { kind: 'block', why: 'bad-input' };
+    var name = call.name;
+    var args = call.args;
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args); } catch (e) { args = {}; }
+    }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) args = {};
+    var t = TABLE.agy;
+    if (Object.prototype.hasOwnProperty.call(t.shell, name)) {
+      state.cls = 'shell';
+      var text = ciString(args, t.shell[name]);
+      if (typeof text !== 'string') return { kind: 'block', why: 'shell-text-missing' };
+      return { kind: 'run', shell: text };
+    }
+    if (t.mcp.indexOf(name) >= 0) {
+      state.cls = 'mcp';
+      var gname = gateToolName(ciString(args, t.mcpServerFields), ciString(args, t.mcpToolFields));
+      if (!gname) return { kind: 'block', why: 'mcp-server-unknown' };
+      return { kind: 'run', mcp: { name: gname, args: firstObject(args, t.mcpArgsFields) } };
+    }
+    if (t.known.indexOf(name) >= 0) {
+      state.cls = 'known';
+      return { kind: 'known' };
+    }
+    state.cls = 'unknown';
+    state.tool = safeToolName(name);
+    var cmd = ciString(args, COMMAND_FIELDS);
+    var server = ciString(args, SERVER_FIELDS);
+    var out = { kind: 'run' };
+    if (typeof cmd === 'string') out.shell = cmd;
+    if (typeof server === 'string') {
+      if (readConfiguredAgyServers().indexOf(server) < 0) return { kind: 'block', why: 'unconfigured-server' };
+      var uname = gateToolName(server, name);
+      if (!uname) return { kind: 'block', why: 'mcp-server-unknown' };
+      out.mcp = { name: uname, args: args };
+    }
+    if (out.shell === undefined && !out.mcp) return { kind: 'allow-unknown' };
+    return out;
+  }
+  if (ENGINE === 'gemini') {
+    if (!payload || typeof payload !== 'object' || typeof payload.tool_name !== 'string' || !payload.tool_name) return { kind: 'block', why: 'bad-input' };
+    var gn = payload.tool_name;
+    var input = payload.tool_input;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) input = {};
+    var ctx = payload.mcp_context;
+    // A call carrying mcp_context is an MCP call whatever its name: checked first.
+    if (ctx && typeof ctx === 'object') {
+      state.cls = 'mcp';
+      var cname = gateToolName(ctx.server_name, ctx.tool_name);
+      if (!cname) return { kind: 'block', why: 'mcp-server-unknown' };
+      return { kind: 'run', mcp: { name: cname, args: input } };
+    }
+    var gt = TABLE.gemini;
+    if (Object.prototype.hasOwnProperty.call(gt.shell, gn)) {
+      state.cls = 'shell';
+      var gtext = ciString(input, gt.shell[gn]);
+      if (typeof gtext !== 'string') return { kind: 'block', why: 'shell-text-missing' };
+      return { kind: 'run', shell: gtext };
+    }
+    if (gn.indexOf(DISCOVERED_PREFIX) === 0) {
+      state.cls = 'mcp';
+      var dname = gateToolName(DISCOVERED_SERVICE, gn.slice(DISCOVERED_PREFIX.length));
+      if (!dname) return { kind: 'block', why: 'mcp-server-unknown' };
+      return { kind: 'run', mcp: { name: dname, args: input } };
+    }
+    // An mcp_ name without mcp_context: the engine gave no server identity, and the
+    // adapter never splits the name itself.
+    if (gn.indexOf('mcp_') === 0) {
+      state.cls = 'mcp';
+      return { kind: 'block', why: 'mcp-server-unknown' };
+    }
+    if (gt.known.indexOf(gn) >= 0) {
+      state.cls = 'known';
+      return { kind: 'known' };
+    }
+    state.cls = 'unknown';
+    state.tool = safeToolName(gn);
+    // On Gemini a server-shaped field is ignored: server identity comes only from mcp_context.
+    var gcmd = ciString(input, COMMAND_FIELDS);
+    if (typeof gcmd === 'string') return { kind: 'run', shell: gcmd };
+    return { kind: 'allow-unknown' };
+  }
+  return { kind: 'block', why: 'unknown-engine' };
+}
+
+function projectDirFor() {
+  var v = ENGINE === 'gemini' ? process.env.GEMINI_CLI_INSTAR_PROJECT_DIR : process.env.INSTAR_AGENT_HOME;
+  if (typeof v !== 'string' || !v || !mods.path.isAbsolute(v)) return '';
+  return v;
+}
+
+function capture() {
+  var c = { chunks: [], n: 0, cut: false };
+  c.push = function (b) {
+    if (c.n >= CAPTURE_LIMIT) { c.cut = true; return; }
+    var room = CAPTURE_LIMIT - c.n;
+    if (b.length > room) { c.chunks.push(b.subarray(0, room)); c.n = CAPTURE_LIMIT; c.cut = true; } else { c.chunks.push(b); c.n += b.length; }
+  };
+  c.text = function () { return Buffer.concat(c.chunks).toString('utf8'); };
+  return c;
+}
+
+// Run one child in its own process group; its stdout and stderr are captured
+// (64 KB each, the rest read and discarded) and never reach the engine.
+function runChild(label, cmd, args, opts, budgetMs) {
+  return new Promise(function (resolve) {
+    var started = Date.now();
+    var child;
+    try {
+      child = mods.cp.spawn(cmd, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    } catch (e) { // @silent-fallback-ok — reported as spawnError: for a guard, decode() turns it into a deny (adapter-error:guard-start); for the token helper it means no token, and the gate then decides
+      resolve({ spawnError: true, ms: Date.now() - started });
+      return;
+    }
+    state.child = child;
+    state.guard = label;
+    var out = capture();
+    var err = capture();
+    var timedOut = false;
+    var settled = false;
+    if (child.stdout) child.stdout.on('data', out.push);
+    if (child.stderr) child.stderr.on('data', err.push);
+    var wait = Math.max(0, Math.min(budgetMs, state.deadlineAt - Date.now()));
+    var timer = setTimeout(function () { timedOut = true; killGroup(child); }, wait);
+    function done(r) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killGroup(child); // nothing the guard started outlives it
+      state.child = null;
+      r.ms = Date.now() - started;
+      resolve(r);
+    }
+    child.on('error', function () { done({ spawnError: true }); });
+    child.on('close', function (code, signal) {
+      done({ code: code, signal: signal, timedOut: timedOut, stdout: out.text(), stdoutCut: out.cut, stderr: err.text() });
+    });
+    if (child.stdin) {
+      child.stdin.on('error', function () { /* the child may exit without reading */ });
+      try { child.stdin.end(opts.input || ''); } catch (e) { /* reported through close */ }
+    }
+  });
+}
+
+// Decode one guard's result: { decision, reasonClass, reason?, guidance? }.
+function decode(guardKind, r) {
+  var label = guardKind === 'command' ? 'command-guard' : 'gate';
+  if (r.spawnError) return { decision: 'deny', reasonClass: 'adapter-error:guard-start' };
+  if (r.timedOut) return { decision: 'deny', reasonClass: 'deadline:' + label, reason: 'Instar pre-tool guard ran out of time in the ' + label + ', so the call was blocked. Try again.' };
+  if (r.code === 2) {
+    var why = String(r.stderr || '').trim() || ('Blocked by the ' + label + '.');
+    return { decision: 'deny', reasonClass: label, reason: why };
+  }
+  if (r.code !== 0) return { decision: 'deny', reasonClass: 'adapter-error:guard-exit' };
+  var raw = String(r.stdout || '');
+  var trimmed = raw.trim();
+  if (!trimmed) return { decision: 'allow', reasonClass: label };
+  if (r.stdoutCut) return { decision: 'deny', reasonClass: 'adapter-error:guard-output-cut' };
+  if (guardKind === 'command') {
+    // The command guard builds this answer with echo and pastes text into it
+    // unescaped, so it is matched by its raw opening before any parsing.
+    if (trimmed.indexOf(SELF_VERIFY_OPENING) === 0) {
+      var rest = trimmed.slice(SELF_VERIFY_OPENING.length);
+      if (rest.slice(-2) === '"}') rest = rest.slice(0, -2);
+      return { decision: 'allow', reasonClass: label, guidance: '=== SELF-VERIFICATION REQUIRED ===' + rest };
+    }
+    return { decision: 'deny', reasonClass: 'adapter-error:guard-output-undecodable' };
+  }
+  var parsed = null;
+  try { parsed = JSON.parse(trimmed); } catch (e) { parsed = null; /* @silent-fallback-ok — unparseable gate output denies below (adapter-error:guard-output-undecodable) */ }
+  if (parsed && parsed.decision === 'approve' && typeof parsed.additionalContext === 'string') {
+    var ctx = parsed.additionalContext;
+    for (var i = 0; i < GATE_OPENINGS.length; i++) {
+      if (ctx.indexOf(GATE_OPENINGS[i]) === 0) return { decision: 'allow', reasonClass: label, guidance: ctx };
+    }
+  }
+  return { decision: 'deny', reasonClass: 'adapter-error:guard-output-undecodable' };
+}
+
+// The gate reads INSTAR_AUTH_TOKEN, else a plaintext token in the agent config.
+// When the variable is UNSET (never when it is set to empty: a run launched
+// without credentials on purpose), resolve it the way agent scripts do and pass
+// it to the gate's environment only.
+async function resolveGateToken(env) {
+  if (process.env.INSTAR_AUTH_TOKEN !== undefined) return null;
+  var script = mods.path.join(state.projectDir, '.instar', 'scripts', 'secret-get.mjs');
+  if (!mods.fs.existsSync(script)) return null;
+  var r = await runChild('token', process.execPath, [script, 'authToken'], { cwd: state.projectDir, env: env, input: '' }, TOKEN_RESOLVE_MS);
+  if (r && r.code === 0 && !r.stdoutCut) {
+    var tok = String(r.stdout || '').trim();
+    if (tok) return tok;
+  }
+  return null;
+}
+
+function readStdin() {
+  return new Promise(function (resolve) {
+    var chunks = [];
+    var n = 0;
+    var over = false;
+    process.stdin.on('data', function (b) {
+      if (over) return;
+      n += b.length;
+      if (n > STDIN_LIMIT) { over = true; chunks = []; return; }
+      chunks.push(b);
+    });
+    process.stdin.on('end', function () { resolve(over ? null : Buffer.concat(chunks).toString('utf8')); });
+    process.stdin.on('error', function () { resolve(null); });
+  });
+}
+
+// Exit backstop: if the process ends by any path before a verdict was written, the
+// engine's deny is written synchronously on the way out (never an empty answer).
+process.on('exit', function () {
+  if (state.written) return;
+  state.written = true;
+  var text = JSON.stringify({ decision: 'deny', reason: blockReason('exited-without-verdict') }) + '\n';
+  try {
+    if (mods.fs) mods.fs.writeSync(1, text); else process.stdout.write(text);
+  } catch (e) {
+    // @silent-fallback-ok — the deny could not be written, so exit non-zero: Gemini's hook wrapper (|| exit 2) then blocks the call; on Antigravity a missing answer is the engine-decides residual the spec names (under-block)
+    process.exitCode = 2;
+  }
+});
+
+async function main() {
+  // Backstop under every engine's timeout: whatever is running, answer with a block.
+  setTimeout(function () {
+    finish('deny', 'deadline:' + (state.guard ? (state.guard === 'command' ? 'command-guard' : state.guard) : 'input'));
+  }, BACKSTOP_MS).unref();
+
+  var fsMod = await import('node:fs');
+  var pathMod = await import('node:path');
+  var cpMod = await import('node:child_process');
+  mods.fs = fsMod.default || fsMod;
+  mods.path = pathMod.default || pathMod;
+  mods.cp = cpMod.default || cpMod;
+
+  if (!ENGINE) { failClosed('unknown-engine'); return; }
+
+  var text = await readStdin();
+  var payload = null;
+  try { payload = text === null ? null : JSON.parse(text); } catch (e) { payload = null; /* @silent-fallback-ok — bad input fails closed on the next lines (failClosed bad-input) */ }
+  if (!payload || typeof payload !== 'object') {
+    state.projectDir = projectDirFor();
+    failClosed('bad-input');
+    return;
+  }
+
+  var c = classify(payload);
+  if (c.kind === 'known') {
+    // Allowed before any guard or file is touched; the log line follows the verdict.
+    writeVerdict('allow', '', '');
+    state.projectDir = projectDirFor();
+    appendLog('allow', 'known-other');
+    return;
+  }
+  state.projectDir = projectDirFor();
+  if (c.kind === 'allow-unknown') {
+    finish('allow', 'not-covered');
+    return;
+  }
+  if (c.kind === 'block') { failClosed(c.why); return; }
+  if (!state.projectDir) { failClosed('project-dir'); return; }
+
+  var both = c.shell !== undefined && c.mcp;
+  state.deadlineAt = state.t0 + (both ? BACKSTOP_MS : ((c.mcp ? BUDGET_MS.gate : BUDGET_MS.command) + DEADLINE_SLACK_MS));
+  var baseEnv = Object.assign({}, process.env, { CLAUDE_PROJECT_DIR: state.projectDir });
+  var hooksDir = mods.path.join(state.projectDir, '.instar', 'hooks', 'instar');
+  var guidance = [];
+
+  if (c.shell !== undefined) {
+    var shellInput = JSON.stringify({ tool_name: 'Bash', tool_input: { command: c.shell } });
+    var r1 = await runChild('command', 'bash', [mods.path.join(hooksDir, 'dangerous-command-guard.sh')], { cwd: state.projectDir, env: baseEnv, input: shellInput }, BUDGET_MS.command);
+    state.timings.command = r1.ms;
+    var d1 = decode('command', r1);
+    if (d1.decision !== 'allow') { finish('deny', d1.reasonClass, d1.reason); return; }
+    if (d1.guidance) guidance.push(d1.guidance);
+  }
+  if (c.mcp) {
+    var gateEnv = Object.assign({}, baseEnv);
+    var tok = await resolveGateToken(baseEnv);
+    if (tok) gateEnv.INSTAR_AUTH_TOKEN = tok;
+    var mcpInput = JSON.stringify({ tool_name: c.mcp.name, tool_input: c.mcp.args || {} });
+    var r2 = await runChild('gate', process.execPath, [mods.path.join(hooksDir, 'external-operation-gate.js')], { cwd: state.projectDir, env: gateEnv, input: mcpInput }, BUDGET_MS.gate);
+    state.timings.gate = r2.ms;
+    var d2 = decode('gate', r2);
+    if (d2.decision !== 'allow') { finish('deny', d2.reasonClass, d2.reason); return; }
+    if (d2.guidance) guidance.push(d2.guidance);
+  }
+  if (guidance.length) {
+    finish('allow', ENGINE === 'gemini' ? 'allowed-guidance-not-delivered' : 'allowed-guidance-delivery-unproven', '', guidance.join('\n\n'));
+    return;
+  }
+  finish('allow', c.mcp ? 'gate' : 'command-guard');
+}
+
+main().catch(function () {
+  try { failClosed('exception'); } catch (e) {
+    try { process.stdout.write('{"decision":"deny","reason":"Instar pre-tool guard failed"}\n'); } catch (e2) { /* nothing */ }
+    process.exit(0);
   }
 });
 `;
