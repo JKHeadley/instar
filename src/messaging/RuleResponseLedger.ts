@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { scrubForStore } from '../core/durableSecretScrub.js';
+import { registerSqliteHandle } from '../core/SqliteRegistry.js';
 
 const RULE_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
@@ -7,9 +8,22 @@ const ACTIONS = ['none', 'learning-note', 'targeted-reminder', 'draft-check'] as
 
 export class RuleResponseLedger {
   private readonly db: Database.Database;
+  private readonly unregister: () => void;
 
   constructor(file: string) {
     this.db = new Database(file);
+    // Per-request handle: registered so process teardown closes it if a request is
+    // still running, and closed at once if schema setup fails (no leaked handle).
+    this.unregister = registerSqliteHandle(() => { try { this.db.close(); } catch { /* already closed */ } });
+    try {
+      this.setup();
+    } catch (err) {
+      this.close();
+      throw err;
+    }
+  }
+
+  private setup(): void {
     this.db.pragma('busy_timeout = 3000');
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS rule_findings (
@@ -24,7 +38,8 @@ export class RuleResponseLedger {
   }
 
   close(): void {
-    this.db.close();
+    try { this.unregister(); } catch { /* already unregistered */ }
+    try { this.db.close(); } catch { /* already closed */ }
   }
 
   response(rule: string) {
