@@ -28,6 +28,7 @@ import { runRound, type MergedVerificationResult } from '../../src/core/ProjectR
 import { ProjectRoundWorktrees } from '../../src/core/ProjectRoundWorktrees.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
+import { waitFor } from '../helpers/setup.js';
 
 /**
  * These stubs return the SAME three-state verdict the real verifier returns, so
@@ -254,6 +255,7 @@ describe('ProjectRoundExecution.runRound', () => {
   });
 
   it('halt mid-run: haltedAt set during child sleep → outcome=halted', async () => {
+    const started = path.join(stateDir, 'p-halt-child-started');
     await newProject(tracker, 'p-halt', ['i1'], targetRepo);
     let phase = 0;
     const verify = async (ids: string[]): Promise<MergedVerificationResult> => {
@@ -268,15 +270,14 @@ describe('ProjectRoundExecution.runRound', () => {
         roundIndex: 0,
         targetRepoPath: targetRepo,
         spawnCommand: 'bash',
-        spawnArgs: ['-c', 'sleep 10'],
+        spawnArgs: ['-c', 'touch "$1" && exec sleep 10', 'round-fixture', started],
         pollIntervalMs: 100,
         sigtermGraceMs: 200,
         verifyMergedItems: verify,
       },
       { stateDir }
     );
-    // Wait briefly so the child is running, then set haltedAt.
-    await new Promise((r) => setTimeout(r, 150));
+    await waitFor(() => fs.existsSync(started), 5000, 25);
     const proj = tracker.get('p-halt')!;
     const rounds = (proj.rounds ?? []).map((r, i) => i === 0 ? { ...r, haltedAt: new Date().toISOString(), haltReason: 'test' } : r);
     await tracker.update('p-halt', { rounds, ifMatch: proj.version });
@@ -288,6 +289,7 @@ describe('ProjectRoundExecution.runRound', () => {
   });
 
   it('dynamic stop revalidation: itemIds change → relaunch counter increments', async () => {
+    const started = path.join(stateDir, 'p-dyn-child-started');
     await newProject(tracker, 'p-dyn', ['i1', 'i2'], targetRepo);
     let calls = 0;
     const verify = async (ids: string[]): Promise<MergedVerificationResult> => {
@@ -303,15 +305,14 @@ describe('ProjectRoundExecution.runRound', () => {
         roundIndex: 0,
         targetRepoPath: targetRepo,
         spawnCommand: 'bash',
-        spawnArgs: ['-c', 'sleep 10'],
+        spawnArgs: ['-c', 'touch "$1" && exec sleep 10', 'round-fixture', started],
         pollIntervalMs: 100,
         sigtermGraceMs: 200,
         verifyMergedItems: verify,
       },
       { stateDir }
     );
-    // Wait briefly so the child is running, then mutate the itemIds.
-    await new Promise((r) => setTimeout(r, 150));
+    await waitFor(() => fs.existsSync(started), 5000, 25);
     const proj = tracker.get('p-dyn')!;
     const rounds = (proj.rounds ?? []).map((r, i) => i === 0 ? { ...r, itemIds: ['i1'] } : r); // dropped i2
     await tracker.update('p-dyn', { rounds, ifMatch: proj.version });
