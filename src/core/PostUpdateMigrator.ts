@@ -10459,7 +10459,8 @@ setTimeout(() => process.exit(0), 2000);
     let content = migrateConversationSearchGuidance(heldFeatureNotes.text);
     let patched = content !== heldFeatureNotes.text;
     if (patched) result.upgraded.push('CLAUDE.md: replaced legacy memory search pointers with conversation search');
-    const withDeadlines = addAgentSpeedDeadlines(content);
+    // Keep the legacy file as a prefix if appending would leave the heading inside a fence.
+    const withDeadlines = addAgentSpeedDeadlines(content, { appendOnly: true });
     if (withDeadlines !== content) {
       content = withDeadlines;
       patched = true;

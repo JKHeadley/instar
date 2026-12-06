@@ -5,11 +5,10 @@ export const AGENT_SPEED_DEADLINES_HEADING = 'Agent-speed deadlines';
 
 export const AGENT_SPEED_DEADLINES_SECTION = `## ${AGENT_SPEED_DEADLINES_HEADING}
 
-Use the time the work realistically takes. Fetching, reading, relaying information, and taking routine authorized actions often take minutes. Do those steps now when the tools and sources are available.
+Before estimating, check the conversation, records, and tools. Do routine authorized work now when the tools and sources are available.
 
-- Before giving an estimate, look up the relevant conversation, records, and tool state yourself.
-- When a longer deadline depends on a verification run, a person's reply, or an external system, name the wait. When the wait has no reliable end time, give the next check-in time.
-- When a deadline proves much later than the work required, record the original estimate, the actual time, and what you misjudged in the existing commitment or work record. Update the deadline if work remains. If the work finished, record completion. Tell the person if the earlier estimate affected them.`;
+- Name any real wait, such as verification, someone's reply, or an external system. If it has no reliable end time, give the next check-in.
+- If an estimate was materially too long, record the original estimate, actual time, and cause in the existing work record. Revise the deadline for open work or record completion. Tell the person if it affected them.`;
 
 const deadlineTitle = normaliseTitle(AGENT_SPEED_DEADLINES_HEADING);
 const frontMatter = /^(?:\uFEFF)?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
@@ -24,7 +23,7 @@ function hasDeadlineHeading(content: string): boolean {
     && typeof token.text === 'string' && normaliseTitle(token.text) === deadlineTitle);
 }
 
-export function addAgentSpeedDeadlines(content: string): string {
+export function addAgentSpeedDeadlines(content: string, { appendOnly = false } = {}): string {
   if (hasDeadlineHeading(content)) {
     return content;
   }
@@ -35,6 +34,7 @@ export function addAgentSpeedDeadlines(content: string): string {
   const gap = content.endsWith(lineEnd + lineEnd) ? '' : content.endsWith(lineEnd) ? lineEnd : lineEnd + lineEnd;
   const appended = content + gap + section;
   if (hasDeadlineHeading(appended)) return appended;
+  if (appendOnly) return content;
 
   // EOF may be inside an unfinished example. Insert after leading metadata
   // and the generated banner so both keep their original position.
