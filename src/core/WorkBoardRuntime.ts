@@ -122,6 +122,7 @@ export class WorkBoardRuntime {
     this.svc = new WorkBoardService({
       machineId: seams.machineId,
       emit: seams.emit,
+      awaitDurable: seams.awaitDurable,
       loadUnion: seams.loadUnion,
       now: this.now,
       settings,

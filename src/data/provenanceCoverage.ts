@@ -1328,6 +1328,14 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
       'Recurring-correction distillation into a durable preference; enrollment queued in the ACT-1193 uniform-provenance retrofit backlog.',
   },
   {
+    decisionPoint: 'intent-alignment-judge',
+    component: 'intent-alignment',
+    status: 'pending:backlog:decision-quality-enrolment',
+    contentClass: 'content-bearing',
+    reason:
+      'User Intent Alignment judges (intake, promise capture, request state, ranking, merge) over the owner\'s messages, the agent\'s replies and server reads; every answer passes code floors before it is recorded; enrollment queued in the ACT-1193 uniform-provenance retrofit backlog.',
+  },
+  {
     decisionPoint: 'skill-learning-draft',
     component: 'skillLearning.drafter',
     status: 'pending:backlog:decision-quality-enrolment',
