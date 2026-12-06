@@ -697,7 +697,9 @@ export class SessionRefresh {
         if (proof.kind === 'proved') {
           proved = proof;
         } else if (opts.sourceCannotServe
-          && await evidenceHolds(mc, opts.sourceCannotServe, moveSession, await locateSourceForEvidence(mc, moveSession, carrier))) {
+          && await evidenceHolds(mc, opts.sourceCannotServe, moveSession,
+            // Reuse the proof's own lookup when it made one; look again only when it stopped earlier.
+            proof.sourceLookup !== undefined ? proof.sourceLookup : await locateSourceForEvidence(mc, moveSession, carrier))) {
           // The source cannot serve: staying also loses the conversation. Move, and say so.
           proceedOnEvidence = true;
           try { mc.raiseLostResume({ sessionName, target: carrier, framework: moveFramework, why: proof.why }); }

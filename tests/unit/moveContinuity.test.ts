@@ -405,7 +405,7 @@ describe('continuityAfterRespawn — the honest §4 result', () => {
   };
 
   it('launched with the proved id and the landed home has the file → pending', async () => {
-    const { deps } = makeDeps(null, { launchedResumeId: async () => 'id-1', landedHomeHas: vi.fn(() => true) });
+    const { deps } = makeDeps(null, { launchedResumeId: vi.fn(async () => 'id-1'), landedHomeHas: vi.fn(() => true) });
     expect(await continuityAfterRespawn(deps, proved, 'claude-code', 'new-sess', 'acct-dst')).toBe('pending');
     expect(deps.landedHomeHas).toHaveBeenCalledWith('claude-code', 'id-1', 'acct-dst');
     expect(deps.launchedResumeId).toHaveBeenCalledWith('new-sess', 'claude-code');

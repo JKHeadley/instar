@@ -1,0 +1,24 @@
+{
+  "ts": "2026-12-06T21:59:44.239Z",
+  "slug": "unknown",
+  "headCommit": "aff8e5095538f7be3ffffaff395ec2dfa2a11190",
+  "suggestedTier": 1,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 30,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionRefresh.ts",
+      "src/core/moveContinuity.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}

@@ -340,7 +340,9 @@ describe('TopicResumeMap — per-framework slots', () => {
       expect(r).toEqual({ imported: [], skipped: ['40'] });
       expect(map.getSlotRaw(40, 'codex-cli')).toBeNull();
       // The refusal is temporary: the import stays open and imports once the gate allows it.
-      expect(rawMap().__meta__?.codexImportDoneAt).toBeUndefined();
+      // Nothing was written, so the map file may not exist yet; either way no done-mark.
+      const before = fs.existsSync(mapFile()) ? rawMap() : {};
+      expect(before.__meta__?.codexImportDoneAt).toBeUndefined();
       map.setWriteGate(null);
       const r2 = map.importCodexEntriesOnce([{ topicKey: '40', rolloutId: id, sessionName: 's', savedAt: new Date().toISOString() }]);
       expect(r2).toEqual({ imported: ['40'], skipped: [] });

@@ -130,6 +130,13 @@ export interface UnprovedMove {
   kind: 'unproved';
   why: PlacementFailedWhy;
   detail: string;
+  /**
+   * The source-file lookup the proof already made, when it got that far:
+   * the path, or null when none was found. Absent when the proof stopped
+   * before looking, so a caller doing the §3 check knows whether a second
+   * lookup is needed.
+   */
+  sourceLookup?: string | null;
 }
 
 /** Frameworks whose file can be copied before the stop. */
@@ -168,14 +175,15 @@ export async function proveResumable(
 
     // ── Resume id: the live id first, then the carrier's entry for this framework.
     const id = session.liveId ?? deps.carrierRead(target, session.framework);
-    if (!id) return { kind: 'unproved', why: 'no-session-id', detail: 'no live or saved resume id for this session' };
+    if (!id) return { kind: 'unproved', why: 'no-session-id', detail: 'no live or saved resume id for this session', sourceLookup: null };
 
     // ── Source file in the session's own home.
     const sourceHome = deps.accountHome(session.sourceAccountId, session.framework);
     const sourceFile = await deps.findSourceFile(session.framework, id, sourceHome);
-    if (!sourceFile) return { kind: 'unproved', why: 'source-file-not-found', detail: `no file for ${id} in the session's own home` };
+    if (!sourceFile) return { kind: 'unproved', why: 'source-file-not-found', detail: `no file for ${id} in the session's own home`, sourceLookup: null };
     let size = 0;
-    try { size = fs.statSync(sourceFile).size; } catch { return { kind: 'unproved', why: 'source-file-not-found', detail: 'source file vanished' }; }
+    try { size = fs.statSync(sourceFile).size; } catch { return { kind: 'unproved', why: 'source-file-not-found', detail: 'source file vanished', sourceLookup: null }; }
+    const unproved = (why: PlacementFailedWhy, detail: string): UnprovedMove => ({ kind: 'unproved', why, detail, sourceLookup: sourceFile });
     const bound = proofBoundMs(size, 4);
     const overBound = () => now() - started > bound;
 
@@ -186,19 +194,19 @@ export async function proveResumable(
       return deps.carrierRead(target, session.framework) === id;
     };
     const saved = deps.audience ? await deps.audience.withLock(target, saveAndRead) : await saveAndRead();
-    if (!saved) return { kind: 'unproved', why: 'resume-save-refused', detail: 'the carrier the respawn reads did not keep the id (gate, audience change or mismatch)' };
-    if (overBound()) return { kind: 'unproved', why: 'proof-timeout', detail: 'the proof ran past its bound' };
+    if (!saved) return unproved('resume-save-refused', 'the carrier the respawn reads did not keep the id (gate, audience change or mismatch)');
+    if (overBound()) return unproved('proof-timeout', 'the proof ran past its bound');
 
     // ── Pre-stop digest of the bytes that exist now.
     const preStopSha256 = await prefixDigest(sourceFile, size);
-    if (overBound()) return { kind: 'unproved', why: 'proof-timeout', detail: 'the digest ran past its bound' };
+    if (overBound()) return unproved('proof-timeout', 'the digest ran past its bound');
 
     // ── Target placement (awaited, never raced: no second copy starts while one runs).
     const targetHome = deps.accountHome(session.targetAccountId, session.framework);
-    if (!targetHome) return { kind: 'unproved', why: 'placement-error', detail: 'target account home unknown' };
+    if (!targetHome) return unproved('placement-error', 'target account home unknown');
     const placed = await deps.placeIntoTarget(session.framework, id, sourceHome, targetHome);
-    if (!placed.ok) return { kind: 'unproved', why: 'placement-error', detail: `placement ${placed.outcome}` };
-    if (overBound()) return { kind: 'unproved', why: 'proof-timeout', detail: 'placement ran past its bound' };
+    if (!placed.ok) return unproved('placement-error', `placement ${placed.outcome}`);
+    if (overBound()) return unproved('proof-timeout', 'placement ran past its bound');
 
     return { kind: 'proved', id, framework: session.framework, sourceFile, preStopSize: size, preStopSha256, audienceKey };
   } catch (err) {
