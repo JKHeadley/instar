@@ -1,0 +1,155 @@
+/**
+ * The ledger's durable store (docs/specs/user-intent-alignment.md §2 "Store", Multi-machine posture).
+ *
+ * Own records are appended to a local log under the state directory (never pruned, backed up) and emitted to the
+ * replicated journal when one runs, on the `intentRequests` kind (or `intentReceipts` for coverage-only receipts).
+ * A read is own records ∪ every peer's replicated records, latest per record key per origin; across origins the
+ * newest HLC (or write time) wins, which is safe because every key has one writer at a time (the accepting machine,
+ * or the lease holder).
+ *
+ * Coverage-only receipts rotate: the local coverage log keeps COVERAGE_RETENTION_DAYS. Pending receipts are never
+ * coverage-only, so they never rotate out.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  INTENT_REQUEST_STORE, INTENT_RECEIPT_STORE, COVERAGE_RETENTION_DAYS, validateIntentRecord, recordKeyOf,
+  buildIntentRecordData, isCoverageOnly,
+} from './IntentRecords.js';
+import type { IntentRecord } from './types.js';
+import { foldLedger, type LedgerFold } from './IntentLedger.js';
+
+export interface IntentStoreSeams {
+  stateDir: string;
+  machineId: string;
+  now?: () => number;
+  /** The journal emitter (absent: single machine, local log only). */
+  emit?: (store: string, recordKey: string, build: ReturnType<typeof buildIntentRecordData>) => { outcome: string };
+  /** Every origin's replicated records for a store (absent: no journal). */
+  loadReplicas?: (store: string) => Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number }>;
+}
+
+interface Row { k: string; at: number; rec: IntentRecord }
+
+export class IntentStore {
+  private readonly dir: string;
+  private readonly mainPath: string;
+  private readonly coveragePath: string;
+  private own = new Map<string, Row>();
+  private coverage = new Map<string, Row>();
+  private loaded = false;
+  private foldCache: { sig: string; fold: LedgerFold } | null = null;
+  private writes = 0;
+  readonly stats = { appended: 0, emitted: 0, emitRefused: 0, compactions: 0, invalidLines: 0 };
+
+  constructor(private readonly s: IntentStoreSeams) {
+    this.dir = path.join(s.stateDir, 'state', 'intent-alignment');
+    this.mainPath = path.join(this.dir, 'ledger.jsonl');
+    this.coveragePath = path.join(this.dir, 'coverage.jsonl');
+  }
+
+  private now(): number { return (this.s.now ?? Date.now)(); }
+
+  private load(): void {
+    if (this.loaded) return;
+    this.loaded = true;
+    for (const [p, m] of [[this.mainPath, this.own], [this.coveragePath, this.coverage]] as const) {
+      let text = '';
+      try { text = fs.readFileSync(p, 'utf8'); } catch { continue; /* @silent-fallback-ok — first run: no log yet */ }
+      for (const line of text.split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const row = JSON.parse(line) as Row;
+          const rec = validateIntentRecord(row.rec);
+          if (!rec || typeof row.k !== 'string' || typeof row.at !== 'number') { this.stats.invalidLines++; continue; }
+          m.set(row.k, { k: row.k, at: row.at, rec });
+        } catch { this.stats.invalidLines++; /* @silent-fallback-ok — a torn last line from a crash is skipped and counted */ }
+      }
+    }
+    this.pruneCoverage();
+  }
+
+  /** Append one own record (validated), then emit it. Returns false when the record is invalid. */
+  put(rec: IntentRecord): boolean {
+    this.load();
+    const valid = validateIntentRecord(rec);
+    if (!valid) return false;
+    const k = recordKeyOf(valid);
+    const coverageOnly = isCoverageOnly(valid);
+    const row: Row = { k, at: this.now(), rec: valid };
+    fs.mkdirSync(this.dir, { recursive: true });
+    fs.appendFileSync(coverageOnly ? this.coveragePath : this.mainPath, `${JSON.stringify(row)}\n`);
+    if (coverageOnly) { this.coverage.set(k, row); this.own.delete(k); } else { this.own.set(k, row); this.coverage.delete(k); }
+    this.stats.appended++;
+    this.foldCache = null;
+    if (this.s.emit) {
+      const out = this.s.emit(coverageOnly ? INTENT_RECEIPT_STORE : INTENT_REQUEST_STORE, k, buildIntentRecordData(valid));
+      if (out.outcome === 'emitted' || out.outcome === 'unconfirmed') this.stats.emitted++; else this.stats.emitRefused++;
+    }
+    if (++this.writes % 500 === 0) this.compact();
+    return true;
+  }
+
+  /** Rewrite the logs with only the latest version of each key (never drops a live record). */
+  compact(): void {
+    this.load();
+    for (const [p, m] of [[this.mainPath, this.own], [this.coveragePath, this.coverage]] as const) {
+      const tmp = `${p}.${process.pid}.tmp`;
+      fs.mkdirSync(this.dir, { recursive: true });
+      fs.writeFileSync(tmp, [...m.values()].map((r) => JSON.stringify(r)).join('\n') + (m.size ? '\n' : ''));
+      fs.renameSync(tmp, p);
+    }
+    this.stats.compactions++;
+  }
+
+  private pruneCoverage(): void {
+    const floor = this.now() - COVERAGE_RETENTION_DAYS * 86_400_000;
+    for (const [k, r] of this.coverage) if (r.at < floor) this.coverage.delete(k);
+  }
+
+  /** Own and replicated records, latest per key. */
+  all(): IntentRecord[] {
+    this.load();
+    const best = new Map<string, { at: number; rec: IntentRecord }>();
+    const offer = (k: string, at: number, rec: IntentRecord) => { const b = best.get(k); if (!b || at >= b.at) best.set(k, { at, rec }); };
+    for (const r of this.own.values()) offer(r.k, r.at, r.rec);
+    for (const r of this.coverage.values()) offer(r.k, r.at, r.rec);
+    if (this.s.loadReplicas) {
+      for (const store of [INTENT_REQUEST_STORE, INTENT_RECEIPT_STORE]) {
+        let reps: Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number }> = [];
+        try { reps = this.s.loadReplicas(store); } catch { reps = []; /* @silent-fallback-ok — an unreadable journal leaves own records; coverage marks peers unknown */ }
+        for (const r of reps) {
+          if (r.origin === this.s.machineId) continue;
+          const rec = validateIntentRecord(r.data.rec);
+          if (!rec || r.data.op === 'delete') continue;
+          offer(recordKeyOf(rec), r.hlcPhysical, rec);
+        }
+      }
+    }
+    return [...best.values()].map((b) => b.rec);
+  }
+
+  /** The folded ledger, cached until the next write (peers are re-read every call to `fold(true)`). */
+  fold(refreshPeers = true): LedgerFold {
+    const recs = this.all();
+    const sig = refreshPeers ? `${recs.length}:${this.stats.appended}:${recs.reduce((n, r) => n + JSON.stringify(r).length, 0)}` : `own:${this.stats.appended}`;
+    if (this.foldCache && this.foldCache.sig === sig) return this.foldCache.fold;
+    const fold = foldLedger(recs);
+    this.foldCache = { sig, fold };
+    return fold;
+  }
+
+  ownRecord<T extends IntentRecord['t']>(t: T, key: string): Extract<IntentRecord, { t: T }> | null {
+    this.load();
+    const r = this.own.get(key) ?? this.coverage.get(key);
+    return r && r.rec.t === t ? r.rec as Extract<IntentRecord, { t: T }> : null;
+  }
+
+  /** Any machine's record by key (own first). */
+  get(key: string): IntentRecord | null {
+    this.load();
+    const own = this.own.get(key) ?? this.coverage.get(key);
+    if (own) return own.rec;
+    return this.all().find((r) => recordKeyOf(r) === key) ?? null;
+  }
+}
