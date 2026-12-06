@@ -1,0 +1,65 @@
+{
+  "ts": "2026-12-06T22:51:55.295Z",
+  "slug": "local-verify-named-retry-whole-file-fallback",
+  "headCommit": "8ef27fa1be7ecfc716bd9ee573d1d9e9e89c0a13",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 17,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow correction inside Local Verify's existing isolation re-run: a failure the named retry cannot select now takes the existing whole-file re-run instead of no retry. No new state, setting or route; verdict authority unchanged; quarantine and unreadable history still refuse.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T22-51-06-439Z-local-verify-named-retry-whole-file-fallback-12722601.json",
+      "hash": "31b44d282723200d6f4cf172f80e0cd242468c49",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-named-retry-whole-file-fallback.md",
+      "hash": "97235867a9a32b7f5086d0aed4659d9bd1687315",
+      "stagedHash": "97235867a9a32b7f5086d0aed4659d9bd1687315"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 844
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 17,
+        "deleted": 3,
+        "baseBlob": "95dfa2defa705a66d7747406686e43aba2525f02",
+        "stagedBlob": "a098c153b173a75a5eeefa516139ca97e9d65744"
+      }
+    ]
+  }
+}
