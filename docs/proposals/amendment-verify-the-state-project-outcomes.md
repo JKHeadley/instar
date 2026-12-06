@@ -1,8 +1,8 @@
-# Proposed amendment to Verify the State, Not Its Symbol
+# Rationale for the project outcomes amendment
 
-This draft extends the existing foundational article in the Standards Registry. Justin owns ratification.
+The wording is included in the proposed edit to [Verify the State, Not Its Symbol](../STANDARDS-REGISTRY.md#verify-the-state-not-its-symbol) in this pull request. Justin owns ratification.
 
-## Wording to add to the rule
+## Proposed rule text
 
 A project charter and a standing review each name the state of the world they exist to produce or maintain, the authoritative source for its current state, and the condition that counts as on target. Each standing review reads that source for the relevant subject and period before reporting health. A reading outside the target is reported as off target. When the source is unavailable or too stale to support the verdict, report the outcome as unknown and identify the missing evidence. Reports of work performed are evidence of activity.
 
