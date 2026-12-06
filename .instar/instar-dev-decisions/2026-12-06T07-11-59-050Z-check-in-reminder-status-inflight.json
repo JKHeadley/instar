@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-06T07:11:59.050Z",
+  "slug": "check-in-reminder-status-inflight",
+  "headCommit": "c8cc0e37d27bb3d3ad02d1b91afaba75941e25bc",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 36,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/CheckInReminderTicker.ts"
+    ],
+    "addedLines": 31,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small additive status fields on one ticker; no decision surface; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T07-08-37-095Z-check-in-reminder-status-inflight-69782b6d.json",
+      "hash": "3d3dbccd8ce7611dc16a77c693faeebe675ca6aa",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/check-in-reminder-status-inflight.md",
+      "hash": "0e7b2a20d9003cfe009ca171319cc89923d19b9d",
+      "stagedHash": "0e7b2a20d9003cfe009ca171319cc89923d19b9d"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 51
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 225
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 168
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 50
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 62
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 518
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 290
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 299
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 71
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 98
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 605
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/CheckInReminderTicker.ts",
+        "added": 31,
+        "deleted": 5,
+        "baseBlob": "b98a29c8caf0600883c2819379c48cb48b47e32c",
+        "stagedBlob": "8f6e374494cc9472fcb1e628e4dbd064f16df4e7"
+      }
+    ]
+  }
+}
