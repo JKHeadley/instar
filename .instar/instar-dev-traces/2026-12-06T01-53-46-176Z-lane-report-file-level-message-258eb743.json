@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "lane-report-file-level-message",
+  "sessionId": "13482d16-4ae2-4bf9-a33e-0c5b3503eada",
+  "timestamp": "2026-12-06T01:53:46.176Z",
+  "artifactPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "artifactSha256": "2706a44a4185778c9a072a590f28ef7c590a5bde9f665789790b738510cdb8c5",
+  "coveredFiles": [
+    "src/localVerify/failureEvidence.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/side-effects/lane-report-file-level-message.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Repair of PR 4328 after group review: raw report copies are read only through a bounded regular-file reader (no FIFO stall, limits on bytes read). Diagnostic only; no verdict reads it; a revert fully undoes it.",
+  "eli16Path": "upgrades/eli16/lane-report-file-level-message.md",
+  "sideEffectsPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
