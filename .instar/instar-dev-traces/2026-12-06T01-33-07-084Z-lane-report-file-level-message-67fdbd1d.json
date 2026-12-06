@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "lane-report-file-level-message",
+  "sessionId": "13482d16-4ae2-4bf9-a33e-0c5b3503eada",
+  "timestamp": "2026-12-06T01:33:07.084Z",
+  "artifactPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "artifactSha256": "1ade1a32aee8778d40608db772daa5ebed487139e3c19b2f2ab2c1bb9e7b42b8",
+  "coveredFiles": [
+    "src/localVerify/failureEvidence.ts",
+    "src/localVerify/laneReport.ts",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/failureEvidence.test.ts",
+    "tests/unit/localVerify/laneReport.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/eli16/lane-report-file-level-message.md",
+    "upgrades/side-effects/lane-report-file-level-message.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow diagnostic fix in Local Verify: a non-empty message for silent file-level failures and a bounded copy of raw reports in a kept failed run. No verdict, gate or retry reads either; a revert fully undoes it.",
+  "eli16Path": "upgrades/eli16/lane-report-file-level-message.md",
+  "sideEffectsPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}
