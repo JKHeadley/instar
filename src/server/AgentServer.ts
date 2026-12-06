@@ -1007,6 +1007,7 @@ export class AgentServer {
     senderBotId: string;
   }) => Promise<{ ok: boolean; agentMessage?: boolean; reason?: string }>;
   private routeContext: {
+    orderRuntime?: { ticker: { close(): Promise<void> } } | null;
     jobCoverageStop?: (() => void) | null;
     telegramOrigin?: import('../messaging/telegram-origin/TelegramOriginRuntime.js').TelegramOriginRuntime | null;
     wsManager: import('./WebSocketManager.js').WebSocketManager | null;
@@ -1131,6 +1132,7 @@ export class AgentServer {
   private jobTriageBackupTimer: ReturnType<typeof setInterval> | null = null;
   private jobAnomalyTimer: ReturnType<typeof setInterval> | null = null;
   private checkInReminderTimer: ReturnType<typeof setInterval> | null = null;
+  private followThroughTimer: ReturnType<typeof setInterval> | null = null;
   private scriptCanaryTimer: ReturnType<typeof setInterval> | null = null;
   private jobSupervisionReconcileTimer: ReturnType<typeof setInterval> | null = null;
   private jobSupervisionWorkerTimer: ReturnType<typeof setInterval> | null = null;
@@ -1633,6 +1635,8 @@ export class AgentServer {
     preferencesUnionReader?: import('../core/ReplicatedStoreReader.js').ReplicatedStoreReader;
     /** Jev memory picker (docs/specs/jev-memory-picker.md). Absent ⇒ its route 503s. */
     jevMemoryPicker?: import('../core/JevMemoryPicker.js').JevMemoryPicker;
+    /** Orders come back: late-bound mesh sender, topic start path and handler slot. */
+    ordersBridge?: import('../orders/orderBridge.js').OrdersBridge;
     /** P1.5b owner-routed mutation forward (§3.4). Absent while dark. */
     forwardCommitmentMutate?: (ownerMachineId: string, payload: import('../core/CommitmentMutation.js').CommitmentMutatePayload) => Promise<
       { kind: 'verdict'; outcome: import('../core/CommitmentMutation.js').MutateOutcome } | { kind: 'queued'; reason: string }
@@ -2015,6 +2019,10 @@ export class AgentServer {
     /** Project Momentum typed checks (spec §5.2); absent while the feature is off. */
     projectMomentumChecks?: import('../core/MomentumCheckService.js').MomentumCheckService;
     projectMomentumApplyWake?: (key: string, plan: import('../core/MomentumStopgapBridge.js').WakeRequestPlan) => { outcome: string };
+    /** Project Momentum S12b's owner-wait and agent-fixable pass (acknowledgement routes); absent unless built. */
+    projectMomentumOwnerFix?: import('../core/MomentumOwnerFixService.js').MomentumOwnerFixService;
+    /** Project Momentum S12b version gate (every pool machine on the S12b build); absent: closed. */
+    projectMomentumS12bGateOpen?: () => boolean;
     /** identity-security piece 2b: the owner record on this machine (GET /owner-record). */
     ownerRecord?: () => import('./ownerRecordRoutes.js').OwnerRecordRouteDeps | null;
     /** Work Board (docs/specs/work-board-asks.md): the runtime (null while off) and the seams it reads late. */
@@ -7416,6 +7424,8 @@ export class AgentServer {
       projectMomentumJudge: options.projectMomentumJudge ?? null,
       projectMomentumChecks: options.projectMomentumChecks ?? null,
       projectMomentumApplyWake: options.projectMomentumApplyWake ?? null,
+      projectMomentumOwnerFix: options.projectMomentumOwnerFix ?? null,
+      projectMomentumS12bGateOpen: options.projectMomentumS12bGateOpen ?? null,
       ownerRecord: options.ownerRecord ?? null,
       workBoard: options.workBoard ?? null,
       workBoardLate: options.workBoardLate ?? null,
@@ -7497,6 +7507,7 @@ export class AgentServer {
       preferencesUnionReader: options.preferencesUnionReader ?? null,
       jevMemoryPicker: options.jevMemoryPicker ?? null,
       forwardCommitmentMutate: options.forwardCommitmentMutate ?? null,
+      ordersBridge: options.ordersBridge ?? null,
       sessionOwnershipRegistry: options.sessionOwnershipRegistry ?? null,
       topicPinStore: options.topicPinStore ?? null,
       // Durable conversation identity: the bootstrap's fully-wired instance
@@ -7862,6 +7873,14 @@ export class AgentServer {
       this.checkInReminderTimer = setInterval(() => { void checkInReminderTicker.tick(); }, checkInReminderTicker.status().intervalMs);
       this.checkInReminderTimer.unref?.();
       checkInReminderTicker.setArmed(true);
+    }
+    // Orders come back: the order pass runs on the server timer, with no session.
+    // Each tick re-reads followThrough.enabled; only the lease holder sends.
+    const followThroughTicker = routeCtx.orderRuntime?.ticker;
+    if (followThroughTicker) {
+      this.followThroughTimer = setInterval(() => { void followThroughTicker.tick(); }, followThroughTicker.status().intervalMs);
+      this.followThroughTimer.unref?.();
+      followThroughTicker.setArmed(true);
     }
     // The native session screen (docs/specs/mobile-native-session-screen.md): owner-phone requests
     // for GET /sessions/:name/output and POST /sessions/:name/input. Mounted BEFORE the main routes;
@@ -11128,6 +11147,12 @@ export class AgentServer {
       clearInterval(this.checkInReminderTimer);
       this.checkInReminderTimer = null;
     }
+    if (this.followThroughTimer) {
+      clearInterval(this.followThroughTimer);
+      this.followThroughTimer = null;
+    }
+    // A pass requested after an order was recorded must not run after the server stopped.
+    try { await this.routeContext?.orderRuntime?.ticker.close(); } catch { /* @silent-fallback-ok — shutdown continues */ }
     if (this.scriptCanaryTimer) {
       clearInterval(this.scriptCanaryTimer);
       this.scriptCanaryTimer = null;

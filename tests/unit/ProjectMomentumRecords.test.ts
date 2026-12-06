@@ -386,3 +386,79 @@ describe('S12 version gate', () => {
     expect(written).toEqual(['wait-judgment', 'source-probe']);
   });
 });
+
+// ── S12b (docs/specs/project-momentum-s12-states.md §0, §3) ──
+import { validateSessionWait, REMEDY_NODE_PREFIX, validateInventoryProvenance, AGENT_WIDE_S12_TYPES, MOMENTUM_AGENT_KEY as AGENT_KEY, s12bGateOpen, PROJECT_MOMENTUM_S12B_CAPABILITY } from '../../src/core/ProjectMomentumRecords.js';
+
+describe('S12b version gate (B1): an S12a peer advertises projectMomentumS12 only, and refuses S12b shapes', () => {
+  const both = { projectMomentum: true, projectMomentumS12: true, [PROJECT_MOMENTUM_S12B_CAPABILITY]: true };
+  it('open only when every machine advertises both capabilities, this one included', () => {
+    expect(s12bGateOpen([{ machineId: 'a', stateSyncReceive: both }, { machineId: 'b', stateSyncReceive: both }], { machineId: 'a', advertises: true })).toBe(true);
+    expect(s12bGateOpen([{ machineId: 'a', stateSyncReceive: both }, { machineId: 'b', stateSyncReceive: { projectMomentum: true, projectMomentumS12: true } }], { machineId: 'a', advertises: true })).toBe(false); // a mixed S12a/S12b pool
+    expect(s12bGateOpen([{ machineId: 'b', stateSyncReceive: { [PROJECT_MOMENTUM_S12B_CAPABILITY]: true } }], { machineId: 'a', advertises: true })).toBe(false); // S12b without S12 is not enough
+    expect(s12bGateOpen([{ machineId: 'b', stateSyncReceive: null }], { machineId: 'a', advertises: true })).toBe(false);
+    expect(s12bGateOpen([], { machineId: 'a', advertises: false })).toBe(false);
+    // The S12 gate alone stays open for the same mixed pool (S12a behaviour continues).
+    expect(s12GateOpen([{ machineId: 'b', stateSyncReceive: { projectMomentum: true, projectMomentumS12: true } }], { machineId: 'a', advertises: true })).toBe(true);
+  });
+});
+
+describe('S12b: the reserved remedy prefix (§3 A remedy step)', () => {
+  it('a remedy. node id is refused on the session write route (the default) but accepted on receive, so no stream stalls', () => {
+    expect(() => validateNodeRevision(node({ nodeId: `${REMEDY_NODE_PREFIX}0123456789abcdef` }))).toThrow(/reserved/);
+    const env = { recordType: 'milestone-node', writerRole: 'project-session', conversationKey: KEY, recordKey: 'milestone-node:x', op: 'put', body: node({ nodeId: 'remedy.0123456789abcdef' }) };
+    expect(projectMomentumStoreSchema.validate(env, ctx)).toMatchObject({ body: { nodeId: 'remedy.0123456789abcdef' } });
+    expect(validateNodeRevision(node({ nodeId: 'remedy.0123456789abcdef' }), { allowReserved: true }).nodeId).toBe('remedy.0123456789abcdef');
+    expect(validateNodeRevision(node({ nodeId: 'remedyish' })).nodeId).toBe('remedyish');
+  });
+});
+
+describe('S12b: resource evidence is accepted from a session only under the version gate (§3)', () => {
+  const w = wait({ evidence: [{ type: 'resource', ref: 'windows-pc' }] });
+  it('gate open: accepted; gate closed or unreadable: refused, naming the field', () => {
+    expect(validateSessionWait(w, { s12GateOpen: () => true }).evidence).toEqual([{ type: 'resource', ref: 'windows-pc' }]);
+    expect(() => validateSessionWait(w, { s12GateOpen: () => false })).toThrow(/evidence\[0\]\.type/);
+    expect(() => validateSessionWait(w, { s12GateOpen: () => { throw new Error('pool'); } })).toThrow(MomentumValidationError);
+  });
+  it('other evidence is untouched by the gate', () => {
+    expect(validateSessionWait(wait(), { s12GateOpen: () => false }).evidence).toEqual([{ type: 'test-slot', ref: 'booking-77' }]);
+  });
+});
+
+describe('S12b: the inventory provenance on a judge-written wait-judgment (§0 Provenance)', () => {
+  const prov = { items: ['profile:apple-developer:j***@x.com'], digest: 'd'.repeat(64), machines: [{ machineId: 'm-studio', ageMs: null, lead: false }], complete: true, promptVersion: 'momentum-wait-s12b-v1' };
+  const base = { waitId: 'w1', waitRevision: '1.0.m', dispositions: { n1: 'blocks' }, category: 'external', reason: 'r' };
+  it('the provenance validator is strict; on receive the field passes through like every base field (no stalled stream)', () => {
+    expect(validateInventoryProvenance(prov)).toMatchObject({ complete: true });
+    expect(validateInventoryProvenance({ ...prov, complete: false, limited: 'aged-leads', heldBy: ['m-win'] })).toMatchObject({ limited: 'aged-leads', heldBy: ['m-win'] });
+    expect(() => validateInventoryProvenance({ ...prov, digest: 'nope' })).toThrow(MomentumValidationError);
+    expect(() => validateInventoryProvenance({ ...prov, items: ['x'.repeat(201)] })).toThrow(MomentumValidationError);
+    expect(() => validateInventoryProvenance({ ...prov, limited: 'some' })).toThrow(MomentumValidationError);
+    // Receive: a judge record with any provenance shape (an older or a later build's) is kept; the fold reads it leniently.
+    expect(validateWaitJudgmentBody('judge', { ...base, inventory: prov })).toMatchObject({ inventory: prov });
+    expect(validateWaitJudgmentBody('judge', { ...base, inventory: { digest: 'nope' } })).toMatchObject({ inventory: { digest: 'nope' } });
+  });
+});
+
+describe('S12b: agent-wide S12 records and the new optional fields', () => {
+  it('the registry and away records may sit under the agent-wide key; no other S12 type may', () => {
+    const at = (type: string, body: Record<string, unknown>) => projectMomentumStoreSchema.validate({ recordType: type, writerRole: 'server', conversationKey: AGENT_KEY, recordKey: `${type}:a`, op: 'put', body: { conversationKey: AGENT_KEY, ...body } }, ctx);
+    for (const t of AGENT_WIDE_S12_TYPES) expect(at(t, S12_BODIES[t]), t).not.toBeNull();
+    expect(at('cos-request', S12_BODIES['cos-request'])).toBeNull();
+  });
+  it('a security request is marked owner-decision-required; an away record keeps its last listing\'s services; a release wake names its nodes', () => {
+    expect(validateS12Body('cos-request', { ...S12_BODIES['cos-request'], kind: 'escalation', cause: 'security-category', ownerDecisionRequired: 'security-trade-off' })).toMatchObject({ ownerDecisionRequired: 'security-trade-off' });
+    expect(() => validateS12Body('cos-request', { ...S12_BODIES['cos-request'], ownerDecisionRequired: 'maybe' })).toThrow(MomentumValidationError);
+    expect(validateS12Body('machine-away', { ...S12_BODIES['machine-away'], services: ['microsoft'], state: 'away' })).toMatchObject({ services: ['microsoft'] });
+    expect(() => validateS12Body('machine-away', { ...S12_BODIES['machine-away'], services: ['https://x'] })).toThrow(MomentumValidationError);
+    expect(validateS12Body('fix-wake-delivered', { ...S12_BODIES['fix-wake-delivered'], kind: 'release', nodes: ['n1'], wakeKey: 'release:n1:1' })).toMatchObject({ kind: 'release', nodes: ['n1'] });
+    expect(validateS12Body('fix-episode', { ...S12_BODIES['fix-episode'], stage: 'handoff-sent', recipient: 'telegram:2001', handoffAttempts: 1 })).toMatchObject({ stage: 'handoff-sent' });
+    expect(() => validateS12Body('fix-episode', { ...S12_BODIES['fix-episode'], recipient: 'echo-stewardship' })).toThrow(MomentumValidationError); // a recipient is a conversation key, never a tmux name
+  });
+  it('a freshness record keeps at most 8 resource references by id', () => {
+    const env = (body: Record<string, unknown>) => ({ recordType: 'momentum-freshness', writerRole: 'server', conversationKey: KEY, recordKey: 'momentum-freshness:x', op: 'put', body: { conversationKey: KEY, at: 1, lastTurnEndAt: 1, verdict: 'stalled', stalledNodes: [], nextAssessmentAt: null, ...body } });
+    expect((projectMomentumStoreSchema.validate(env({ resourceRefs: ['windows-pc'] }), ctx) as { body: Record<string, unknown> }).body.resourceRefs).toEqual(['windows-pc']);
+    expect(projectMomentumStoreSchema.validate(env({ resourceRefs: Array.from({ length: 9 }, (_, i) => `r${i}`) }), ctx)).toBeNull();
+    expect((projectMomentumStoreSchema.validate(env({}), ctx) as { body: Record<string, unknown> }).body).not.toHaveProperty('resourceRefs');
+  });
+});
