@@ -1,0 +1,158 @@
+{
+  "ts": "2026-12-03T10:44:54.580Z",
+  "slug": "user-intent-alignment",
+  "headCommit": "4e30c8de74bd7a008623870955ee199cab2f5df9",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 16,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ReplicatedStoreReconcilerWiring.ts",
+      "src/core/componentCategories.ts",
+      "src/intentAlignment/IntentIntake.ts",
+      "src/intentAlignment/SealedQuotes.ts",
+      "src/intentAlignment/runtime.ts",
+      "src/server/intentAlignmentRoutes.ts"
+    ],
+    "addedLines": 10,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "controller intent-stuck-request-routing in src/testing/selfActionRegistry.ts: under five requests stuck forever with every send refused, routing settles at 3 attempts plus 1 hand-off per episode (20 in all), horizon-independent; an accepted but still-stuck episode is handed off once after 20 h; episodes are keyed to the request and its last outcome change, and attempts are ledger records that survive a restart"
+    },
+    "component": "IntentReview"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Fix-up to the User Intent Alignment capability after Local Verify: renames that clear repository ratchets, a real LLM attribution category fix and its routing-registry row; no behaviour change to the feature",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T10-38-58-922Z-user-intent-alignment-0d1f8739.json",
+      "hash": "ae8309e7113677b0702b36c68a04e082751cbb25",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/user-intent-alignment.md",
+      "hash": "d3d459ba1b8451b07c612d7f809833786ccbdd21",
+      "stagedHash": "d3d459ba1b8451b07c612d7f809833786ccbdd21"
+    },
+    "spec": {
+      "path": "docs/specs/user-intent-alignment.md",
+      "hash": "658b2469dbd5aa422ee5ded14cb93b5579d26d82",
+      "stagedHash": "658b2469dbd5aa422ee5ded14cb93b5579d26d82",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/user-intent-alignment-convergence.md",
+        "stagedHash": "85f3a7c9616d56d32dfa34000467e9788a2d9f2d"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 573
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 539
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 516
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 405
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 414
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 942
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1120
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1181
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 446
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 91
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 133
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 940
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ReplicatedStoreReconcilerWiring.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "d5718248c25a61499135f70c794504c081ebd345",
+        "stagedBlob": "a98e4294dec0609e20d7a9a2b07fc92536fe066e"
+      },
+      {
+        "path": "src/core/componentCategories.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "8aba5ed8fe1686b972937de4779158c6fb8426cb",
+        "stagedBlob": "2e8f2b0416b96a7d96c5975eda4851278cc2f28f"
+      },
+      {
+        "path": "src/intentAlignment/IntentIntake.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "cf673f9c28f142fb6aa0410cdc0815f07197bd03",
+        "stagedBlob": "8799fb17d740fd0d6c276cec1fc951bb75d17fb0"
+      },
+      {
+        "path": "src/intentAlignment/SealedQuotes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "eb83c50d076ab539b38b963aa6ba235f776aa27d",
+        "stagedBlob": "ce088a6cbaecf9db9818fe2db3e9ad4e71ba8061"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1c23f684a6faddad47da4eefd8cb7e101bfdc4f8",
+        "stagedBlob": "5e4fe6ef69c62835d61000baef7ee27a56e3b40c"
+      },
+      {
+        "path": "src/server/intentAlignmentRoutes.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "2886ca974e4809c4a41242a7e68d4ba1f6560db1",
+        "stagedBlob": "8ba9bf483a3fc173d17ebe30c41e763999fa4c7d"
+      }
+    ]
+  }
+}
