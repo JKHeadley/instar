@@ -56,9 +56,11 @@ already receives on stdin: `transcript_path` (a path, never content). The
 server reads the tail (1 MB) of that file and builds the last 15 actions exactly
 as `extract.py` did. Failures, notes and result tails are all in the transcript.
 
-The path is read only when it is the session's own Claude Code transcript:
-absolute, normalized, shaped `<.claude* config home>/projects/<encoded
-cwd>/<session_id>.jsonl` with a UUID session id — checked again on the
+The path is read only when it is the session's own transcript: absolute,
+normalized, with a UUID session id, and shaped either `<.claude* config
+home>/projects/<encoded cwd>/<session_id>.jsonl` (Claude Code) or `<.codex*
+home>/sessions/YYYY/MM/DD/rollout-<timestamp>-<session_id>.jsonl` (a Codex
+rollout file, added 2026-12-03, CMT-2299) — checked again on the
 symlink-resolved path. Anything else records one `no-transcript` row per session
 and is never read.
 
@@ -168,10 +170,27 @@ is a rate, which per-machine logs answer.
 
 ## Framework generality
 
-Claude Code only, stated plainly. The window format and the measurement are
-Claude Code transcript shapes. A Codex or Gemini session's transcript path
-fails the shape check or parses to no actions, so it records one
-`no-transcript` row per session, or nothing. The awareness card says so.
+Claude Code and Codex. The measurement was made on Claude Code windows. Since
+2026-12-03 (CMT-2299) Codex rollout files are read too: a code-mode `exec`
+call is shown by its first tool call (a shell command as `Bash: <cmd>`, a
+patch as `Edit <file>: patch`, anything else by the tool's name), a
+`function_call` the same way, and an `exit_code` other than 0 flags ERROR;
+calls that only sleep, wait, plan or read the clock are skipped, as Claude's
+TodoWrite is. Codex windows were not part of the held-out measurement, so the
+would-nudge rate on Codex sessions is graded separately from the excerpts
+below. A Gemini session's path still fails the shape check and records one
+`no-transcript` row per session.
+
+### Would-nudge excerpts
+
+So a would-nudge can be graded, its window (already scrubbed, exactly as sent)
+is appended to `.instar/logs/jev-circles-excerpts.jsonl` as `{ts, session, pCircling,
+label, window}`, joined to the check row by `ts` and `session`. Only
+would-nudges write an excerpt (not cooldown holds, not other checks); the file
+is created 0600 under `.instar/logs/`, is never served by the file routes
+(NEVER_SERVED_PREFIXES), and never grows past 20 MB (a row that would cross
+the cap is dropped and the main log notes it once). The main log stays content-free and the summary does
+not read the excerpt file.
 
 ## Known gaps (what this measurement cannot see)
 

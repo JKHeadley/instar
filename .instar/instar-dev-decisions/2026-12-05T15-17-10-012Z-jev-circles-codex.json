@@ -1,0 +1,127 @@
+{
+  "ts": "2026-12-05T15:17:10.012Z",
+  "slug": "jev-circles-codex",
+  "headCommit": "07d51bb59b36aece2173a8835b9daa732ba90e04",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 203,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/JevCirclesShadow.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/scaffold/templates.ts",
+      "src/server/fileRoutes.ts"
+    ],
+    "addedLines": 193,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reader extension and local excerpt file for a dark, log-only research instrument; revert restores prior behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T15-16-48-931Z-jev-circles-codex-bdc733dd.json",
+      "hash": "13e6e7a19138bf94cdc7ac08797c8d69bc10c792",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/jev-circles-codex.md",
+      "hash": "7044ae68ded8b87bf5a83b895f69d54e34efd7f6",
+      "stagedHash": "7044ae68ded8b87bf5a83b895f69d54e34efd7f6"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 63
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 710
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 131
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 177
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 109
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 878
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1374
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 153
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 249
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 28
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 105
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 112
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/JevCirclesShadow.ts",
+        "added": 164,
+        "deleted": 8,
+        "baseBlob": "e994736c2d7a918c9c1a0a4213420239c04a1b87",
+        "stagedBlob": "94eff22e98b81d1848987c861e69477d49a87b8e"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "42f330d4b1df315e0f3ac38a9fd1b052c96ea869",
+        "stagedBlob": "a726c4fa3e89a388e127c53727c9ae86bfeb8947"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "5fe3e29f3cb46c2583b8c616f53e1aaef378acc7",
+        "stagedBlob": "ba3873cae0aecabf299acf5e828db7bd6f36fc62"
+      },
+      {
+        "path": "src/server/fileRoutes.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "61475163432dcfa7591a66b2a8f35d8a4c9f8ce8",
+        "stagedBlob": "35661b93e77af01659d9afba6d7735aa14b53723"
+      }
+    ]
+  }
+}

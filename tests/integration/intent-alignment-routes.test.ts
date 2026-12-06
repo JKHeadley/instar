@@ -1,0 +1,137 @@
+/**
+ * The read-only /intent routes over HTTP (docs/specs/user-intent-alignment.md §2 "Routes", §9, §11):
+ * 503 while off; the owner (agent-wide) reader; a scoped session sees only its own conversation; a team member only
+ * their own requests; a confined conversation never reaches an agent-wide reader; nothing is writable.
+ * The REAL runtime (startUserIntentAlignment) behind the REAL route module; only the model is faked.
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import request from 'supertest';
+import { mountIntentAlignmentRoutes } from '../../src/server/intentAlignmentRoutes.js';
+import { startUserIntentAlignment, type IntentAlignmentRuntime } from '../../src/intentAlignment/runtime.js';
+import { fromTelegram } from '../../src/intentAlignment/IntentCatchUp.js';
+import { intentKeyVerbHandler, getIntentAlignmentRuntime } from '../../src/intentAlignment/runtime.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+const message = (p: string): string => /<<<MESSAGE\n([\s\S]*?)\n>>>MESSAGE/.exec(p)?.[1] ?? '';
+
+let dir: string; let rt: IntentAlignmentRuntime; let enabled = true;
+const app = express();
+
+beforeAll(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uia-routes-'));
+  rt = startUserIntentAlignment({
+    config: { stateDir: dir, port: 1, authToken: 't', userIntentAlignment: {} },
+    liveConfig: { get: <T,>(k: string, d: T) => (k === 'userIntentAlignment' ? ({ enabled } as unknown as T) : d) },
+    machineId: 'm1',
+    identity: { machineId: 'm1', ownerPersonKey: () => 'owner-p', deviceRecord: () => null, telegramOwnerId: () => 111, teamPersonForTelegramId: (id) => (id === 222 ? 'member-p' : null), slackOwnerId: () => null, teamPersonForSlackId: () => null },
+    isConfined: (ck) => ck === 'telegram:99',
+    intelligence: { evaluate: async (p: string) => { const t = message(p); return /thanks/i.test(t) ? '{"asks":[{"kind":"conversation","quotes":[]}]}' : JSON.stringify({ asks: [{ kind: 'new-request', quotes: [t.split('.')[0]], priorityWords: [], timing: null, dueAt: null, projectTag: null, reason: 'asks' }] }); } } as never,
+    sessions: () => [], timers: false,
+  });
+  const tg = (id: number, topic: number, user: number, text: string) => fromTelegram({ messageId: id, topicId: topic, text, fromUser: true, timestamp: new Date(Date.now() - 60_000 + id).toISOString(), telegramUserId: user, forwarded: false } as never)!;
+  rt.intake.receipt(tg(1, 42, 111, 'Rename the Phones page to Devices'));
+  rt.intake.receipt(tg(2, 77, 222, 'Add my calendar to the brief'));
+  rt.intake.receipt(tg(3, 99, 111, 'Private ask in a confined room'));
+  rt.intake.receipt(tg(4, 42, 111, 'thanks, that looks right'));
+  await rt.intake.queue.drain();
+  // Test stand-in for the server's auth layers: a scoped session or a team device, from headers.
+  app.use((req, res, next) => {
+    const place = req.get('x-test-place'); const aud = req.get('x-test-audience');
+    if (place !== undefined) res.locals.memorySession = { placeKey: place, audience: { kind: aud ?? 'place' } };
+    const person = req.get('x-test-person'); if (person !== undefined) (req as unknown as { instarDevicePerson: unknown }).instarDevicePerson = { role: req.get('x-test-role') ?? 'team', userId: person || null };
+    next();
+  });
+  const router = express.Router();
+  mountIntentAlignmentRoutes(router, () => rt);
+  app.use(router);
+});
+afterAll(() => { rt.stop(); SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/intent-alignment-routes.test.ts' }); });
+
+const ids = (body: { requests: Array<{ id: string; conversationKey: string }> }) => body.requests.map((r) => r.conversationKey).sort();
+
+describe('/intent routes', () => {
+  it('the owner (agent-wide) sees both people\'s requests but never the confined room', async () => {
+    const r = await request(app).get('/intent/requests');
+    expect(r.status).toBe(200);
+    expect(ids(r.body)).toEqual(['telegram:42', 'telegram:77']);
+    expect(r.headers['cache-control']).toBe('no-store');
+  });
+
+  it('one request carries his words (unsealed) and its sources; a list never carries words', async () => {
+    const list = await request(app).get('/intent/requests?conversation=telegram:42');
+    expect(JSON.stringify(list.body)).not.toContain('Phones page');
+    const id = list.body.requests[0].id;
+    const one = await request(app).get(`/intent/requests/${id}`);
+    expect(one.status).toBe(200);
+    expect(one.body.request.sources[0].words.quotes).toEqual(['Rename the Phones page to Devices']);
+  });
+
+  it('a scoped session sees only its own conversation; another conversation\'s request is a 404', async () => {
+    const own = await request(app).get('/intent/requests').set('x-test-place', 'telegram:topic:77');
+    expect(ids(own.body)).toEqual(['telegram:77']);
+    const ownerReq = (await request(app).get('/intent/requests?conversation=telegram:42')).body.requests[0].id;
+    expect((await request(app).get(`/intent/requests/${ownerReq}`).set('x-test-place', 'telegram:topic:77')).status).toBe(404);
+    expect((await request(app).get('/intent/requests/ir-doesnotexist').set('x-test-place', 'telegram:topic:77')).status).toBe(404);
+    // An owner-audience session is agent-wide.
+    expect(ids((await request(app).get('/intent/requests').set('x-test-place', '').set('x-test-audience', 'owner')).body)).toEqual(['telegram:42', 'telegram:77']);
+  });
+
+  it('the confined room is visible only from inside it', async () => {
+    const inside = await request(app).get('/intent/requests').set('x-test-place', 'telegram:topic:99');
+    expect(ids(inside.body)).toEqual(['telegram:99']);
+  });
+
+  it('a team member sees only their own requests', async () => {
+    const r = await request(app).get('/intent/requests').set('x-test-person', 'member-p');
+    expect(ids(r.body)).toEqual(['telegram:77']);
+  });
+
+  it('a device of any role other than the owner fails closed to its own person; the owner device is agent-wide', async () => {
+    expect(ids((await request(app).get('/intent/requests').set('x-test-person', 'member-p').set('x-test-role', 'msp')).body)).toEqual(['telegram:77']);
+    expect(ids((await request(app).get('/intent/requests').set('x-test-person', '').set('x-test-role', 'team')).body)).toEqual([]);
+    expect(ids((await request(app).get('/intent/requests').set('x-test-person', 'owner-p').set('x-test-role', 'owner')).body)).toEqual(['telegram:42', 'telegram:77']);
+  });
+
+  it('includeMessages returns the owner\'s non-request messages for that conversation, to agent-wide readers only', async () => {
+    const r = await request(app).get('/intent/requests?conversation=telegram:42&includeMessages=1');
+    expect(r.body.messages.map((m: { text: string }) => m.text)).toEqual(['thanks, that looks right']);
+    const scoped = await request(app).get('/intent/requests?conversation=telegram:42&includeMessages=1').set('x-test-place', 'telegram:topic:42');
+    expect(scoped.body.messages).toBeUndefined();
+  });
+
+  it('watchlist and review/latest answer; a scoped reader gets no summary link', async () => {
+    const w = await request(app).get('/intent/watchlist');
+    expect(w.status).toBe(200);
+    expect(w.body.items.some((i: { key: string }) => i.key === 'telegram:99')).toBe(false);
+    await rt.review.run('full');
+    const owner = await request(app).get('/intent/review/latest');
+    expect(owner.body.full.ok).toBe(true);
+    expect(owner.body.status.intake.receipted).toBe(4);
+    const scoped = await request(app).get('/intent/review/latest').set('x-test-place', 'telegram:topic:42');
+    expect(scoped.body.full.summaryUrl).toBeNull();
+    expect(scoped.body.status).toBeUndefined();
+  });
+
+  it('nothing is writable', async () => {
+    expect((await request(app).post('/intent/requests').send({})).status).toBe(404);
+    expect((await request(app).patch('/intent/requests/x').send({ state: 'done' })).status).toBe(404);
+  });
+
+  it('switched off, every route answers 503 and names why', async () => {
+    enabled = false;
+    try {
+      for (const p of ['/intent/requests', '/intent/requests/x', '/intent/watchlist', '/intent/review/latest']) {
+        const r = await request(app).get(p);
+        expect(r.status).toBe(503);
+        expect(r.body.error).toBe('intent-alignment-off');
+      }
+      // Off stops every writer: the key verb neither stores nor serves.
+      expect(getIntentAlignmentRuntime()).toBe(rt);
+      expect(intentKeyVerbHandler({ type: 'intent-source-key', op: 'fetch', id: 'a'.repeat(40) }, 'm_peer')).toEqual({ ok: false, reason: 'intent-alignment-off' });
+    } finally { enabled = true; }
+  });
+});

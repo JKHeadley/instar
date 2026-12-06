@@ -63,6 +63,7 @@ export const LLM_BENCH_COVERAGE: Readonly<Record<string, BenchCoverage>> = {
   InputClassifier: { task: 'input-classifier' },
   Usher: { task: 'usher' },
   'correction-learning': { task: 'correction-distiller' },
+  'intent-alignment': { pending: 'wave-3' }, // User Intent Alignment judges (intake, promise capture, state, rank, merge); bench task to author
   CoherenceReviewer: { task: 'gate-triage' },
   FeedbackReadinessArbiter: { task: 'feedback-readiness' },
   FeedbackTriageArbiter: { pending: 'wave-3' },
@@ -288,6 +289,7 @@ export const LLM_UNTRUSTED_INPUT: Readonly<Record<string, UntrustedInputFlag>> =
   openConversationBrief: true,
   'a2a-checkin': true, // A2A peer-authored threads
   'correction-learning': true,
+  'intent-alignment': true, // the owner's message text, the agent's replies, and server reads (pull request, document and Work Board titles)
   'correction-class-review': true, // correction summary + prior model-derived candidates + standards/tool context
   'completion-claim-verify': true, // outbound model text + structural tool evidence
   'mentor-stage-b': true,
@@ -498,6 +500,7 @@ export const LLM_JUDGES_CLAIMS: Readonly<Record<string, JudgesClaimsFlag>> = {
   openConversationBrief: false, // generates an A2A conversation brief
   'a2a-checkin': false, // summarizes A2A check-in threads
   'correction-learning': false, // distills recurring corrections → preference
+  'intent-alignment': { claimKind: 'completionClaim' }, // the state judge credits or refuses that an owner request is done, from cited reads
   'correction-class-review': false, // proposes standards/process treatment, not completion credit
   'completion-claim-verify': { claimKind: 'completionClaim' },
   PipeSessionSpawner: false, // spawns from task descriptions
@@ -733,6 +736,7 @@ export const LLM_PARSER_CONTRACT: Readonly<Record<string, ParserContractFlag>> =
     false:
       'distills recurring corrections into a preference (content) — no closed taught output vocabulary a parser gates on',
   },
+  'intent-alignment': { pending: 'contract-wave-2' }, // parsed into closed vocabularies: ask kind, request state, a ranking permutation, merge pairs
   'correction-class-review': {
     contractTest: 'tests/unit/correction-class-review.test.ts',
   },
@@ -1004,6 +1008,7 @@ export const LLM_ROUTING_INJECTION_EXPOSURE: Readonly<Record<string, InjectionEx
   openConversationBrief: exposed(EXPOSED_TOOL), // A2A peer content
   'a2a-checkin': exposed(EXPOSED_TOOL), // A2A peer-authored threads
   'correction-learning': exposed(EXPOSED_USER_MODEL),
+  'intent-alignment': exposed(EXPOSED_ALL), // owner text, agent replies, and server reads (pull request, document and Work Board titles)
   'correction-class-review': exposed(EXPOSED_ALL),
   'completion-claim-verify': exposed(EXPOSED_MODEL_TOOL),
   'mentor-stage-b': exposed(EXPOSED_MODEL_TOOL), // mentor signals over mentee output
