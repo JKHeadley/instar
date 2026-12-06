@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "hard-deadline-as-built",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-06T10:38:17.993Z",
+  "artifactPath": "upgrades/side-effects/hard-deadline-as-built.md",
+  "artifactSha256": "68d6bf140b030e0e7600d5023d4f20afd3bfaaaec20f3c7e3c35965bd3ad153c",
+  "coveredFiles": [
+    "upgrades/next/hard-deadline-as-built.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: adds only the release note for an existing comments-and-spec change; no executable change.",
+  "eli16Path": "upgrades/eli16/hard-deadline-as-built.md",
+  "sideEffectsPath": "upgrades/side-effects/hard-deadline-as-built.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
