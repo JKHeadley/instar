@@ -1,0 +1,234 @@
+// safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
+/**
+ * Tier 1 — orders on the real commitment store (docs/specs/orders-come-back.md):
+ * the row shape, retry dedupe, the actions, the one-writer forward and its
+ * local fallback, and the verified-issuer rule for forwarded writes.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { LiveConfig } from '../../src/config/LiveConfig.js';
+import { OrderStore, OrderError } from '../../src/orders/OrderStore.js';
+import { OrderService, type OrderServiceDeps, type ForwardOutcome } from '../../src/orders/OrderService.js';
+import { ORDER_OPT_OUT_REASON, replayOrder } from '../../src/orders/orderModel.js';
+
+let tmpDir: string;
+let tracker: CommitmentTracker;
+const NOW = Date.parse('2026-12-05T12:00:00Z');
+const due = new Date(NOW + 4 * 60 * 60_000).toISOString();
+const issuer = { session: 'echo-cos', conversationKey: 'telegram:1', verified: true };
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orders-store-'));
+  tracker = new CommitmentTracker({ stateDir: tmpDir, liveConfig: new LiveConfig(tmpDir), originMachineId: 'm_self' });
+});
+afterEach(() => {
+  SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/orders-store-service.test.ts' });
+});
+
+function service(over: Partial<OrderServiceDeps> = {}) {
+  const store = new OrderStore(tracker);
+  const svc = new OrderService({
+    store,
+    selfMachineId: () => 'm_self',
+    leaseHolder: () => 'm_self',
+    conversationKnown: (k) => k.startsWith('telegram:'),
+    now: () => NOW,
+    ...over,
+  });
+  return { store, svc };
+}
+
+const input = { assignee: 'telegram:2', softDeadlineAt: due, expectedResult: 'report filed', kind: 'routine', retryId: 'r1' };
+
+describe('creating an order', () => {
+  it('stores a commitment row with no topic, the opt-out, the hold and the external key', async () => {
+    const { svc } = service();
+    const out = await svc.create(input, issuer);
+    const row = tracker.getAll().find((c) => c.order?.orderId === out.block.orderId)!;
+    expect(row).toBeDefined();
+    expect(row.topicId).toBeUndefined();
+    expect(row.followThroughOptOutReason).toBe(ORDER_OPT_OUT_REASON);
+    expect(row.autoExpiryHold?.reason).toBe('open order');
+    expect(row.externalKey).toBe(`order:${out.block.orderId}`);
+    expect(row.softDeadlineAt).toBe(due);
+    expect(out.block.creationNotice).toBe('pending');
+    expect(out.block.issuer).toEqual({ conversationKey: 'telegram:1', session: 'echo-cos', verified: true });
+  });
+
+  it('a retried create with the same retry id is one order', async () => {
+    const { svc } = service();
+    const a = await svc.create(input, issuer);
+    const b = await svc.create(input, issuer);
+    expect(b.block.orderId).toBe(a.block.orderId);
+    expect(tracker.getAll().filter((c) => c.order)).toHaveLength(1);
+  });
+
+  it('refuses only incomplete records, each with its code', async () => {
+    const { svc } = service();
+    await expect(svc.create({ ...input, assignee: 'telegram:x' }, issuer)).rejects.toMatchObject({ code: 'order-unknown-assignee' });
+    await expect(svc.create({ ...input, softDeadlineAt: 'soon' }, issuer)).rejects.toMatchObject({ code: 'order-missing-date' });
+    await expect(svc.create({ ...input, expectedResult: '' }, issuer)).rejects.toMatchObject({ code: 'order-missing-result' });
+    await expect(svc.create({ ...input, kind: 'lever' }, issuer)).rejects.toMatchObject({ code: 'order-missing-project' });
+    await expect(svc.create(input, { verified: false })).rejects.toMatchObject({ code: 'order-unknown-issuer' });
+    await expect(svc.create({ ...input, doneCheck: 'whenever' }, issuer)).rejects.toMatchObject({ code: 'order-bad-done-check' });
+  });
+
+  it('an unconfirmed order carries no hold and no notice', async () => {
+    const { svc } = service();
+    const out = await svc.create({ ...input, expectedResult: '', kind: undefined }, issuer, { unconfirmed: true, sourceMessageId: 'msg1', localOnly: true });
+    const row = tracker.getAll().find((c) => c.order?.orderId === out.block.orderId)!;
+    expect(row.autoExpiryHold).toBeUndefined();
+    expect(out.block.creationNotice).toBeUndefined();
+    expect(out.view.unconfirmed).toBe(true);
+  });
+});
+
+describe('acting on an order', () => {
+  it('deliver needs evidence, closes the row and drops the hold; a closed order answers 409', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    await expect(svc.act(block.orderId, 'deliver', {}, issuer)).rejects.toMatchObject({ code: 'order-missing-evidence' });
+    const done = await svc.act(block.orderId, 'deliver', { evidence: 'PR 12 merged' }, { conversationKey: 'telegram:2', verified: false });
+    expect(done.view.state).toBe('delivered');
+    const row = tracker.getAll().find((c) => c.order?.orderId === block.orderId)!;
+    expect(row.status).toBe('delivered');
+    expect(row.autoExpiryHold).toBeUndefined();
+    await expect(svc.act(block.orderId, 'withdraw', { reason: 'x' }, issuer)).rejects.toMatchObject({ code: 'order-closed', status: 409 });
+  });
+
+  it('reschedule needs a reason and a time, moves the row date and counts a move', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    await expect(svc.act(block.orderId, 'reschedule', { newTime: due }, issuer)).rejects.toMatchObject({ code: 'order-missing-reason' });
+    const later = new Date(NOW + 30 * 60 * 60_000).toISOString();
+    const out = await svc.act(block.orderId, 'reschedule', { newTime: later, reason: 'waiting on CI' }, issuer);
+    expect(out.view.dueAt).toBe(later);
+    expect(out.view.moves).toBe(1);
+    expect(tracker.getAll().find((c) => c.order?.orderId === block.orderId)!.softDeadlineAt).toBe(later);
+  });
+
+  it('a retried action with the same event id is applied once', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    const later = new Date(NOW + 30 * 60 * 60_000).toISOString();
+    await svc.act(block.orderId, 'reschedule', { newTime: later, reason: 'a', eventId: 'ev_same_1' }, issuer);
+    const out = await svc.act(block.orderId, 'reschedule', { newTime: later, reason: 'a', eventId: 'ev_same_1' }, issuer);
+    expect(out.view.moves).toBe(1);
+  });
+
+  it('confirm and dismiss apply only to an unconfirmed order; confirm queues the notice and restores the hold', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    await expect(svc.act(block.orderId, 'confirm', { expectedResult: 'x', kind: 'routine' }, issuer)).rejects.toMatchObject({ code: 'order-not-unconfirmed' });
+    const u = await svc.create({ ...input, retryId: 'msg2', expectedResult: '' }, issuer, { unconfirmed: true, localOnly: true });
+    const c = await svc.act(u.block.orderId, 'confirm', { expectedResult: 'report filed', kind: 'routine' }, issuer);
+    expect(c.view.unconfirmed).toBe(false);
+    expect(c.block.creationNotice).toBe('pending');
+    expect(tracker.getAll().find((r) => r.order?.orderId === u.block.orderId)!.autoExpiryHold).toBeDefined();
+  });
+
+  it('nothing is refused on identity: an unverified stranger may withdraw, and the actor is recorded', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    const out = await svc.act(block.orderId, 'withdraw', { reason: 'superseded' }, { session: 'someone', verified: false });
+    expect(out.view.state).toBe('withdrawn');
+    expect(out.block.history.at(-1)!.actor).toEqual({ session: 'someone', conversationKey: undefined, verified: false });
+  });
+});
+
+describe('one writer', () => {
+  it('forwards a create to the lease holder and stores nothing here when it applies', async () => {
+    const forward = vi.fn(async (_m: string, p: { block?: unknown }): Promise<ForwardOutcome> => ({ kind: 'applied', block: p.block as never }));
+    const { svc } = service({ leaseHolder: () => 'm_holder', forward });
+    const out = await svc.create(input, issuer);
+    expect(forward).toHaveBeenCalledWith('m_holder', expect.objectContaining({ op: 'create', hop: 1, origin: 'm_self' }));
+    expect(out.forwarded).toBe(true);
+    expect(out.storedOn).toBe('m_holder');
+    expect(tracker.getAll().filter((c) => c.order)).toHaveLength(0);
+  });
+
+  it('stores locally when the holder cannot be reached or lacks the verb, never refusing', async () => {
+    const forward = vi.fn(async (): Promise<ForwardOutcome> => ({ kind: 'unreachable', reason: 'mesh 403 no-handler' }));
+    const { svc } = service({ leaseHolder: () => 'm_holder', forward });
+    const out = await svc.create(input, issuer);
+    expect(out.forwarded).toBe(false);
+    expect(out.storedOn).toBe('m_self');
+    expect(tracker.getAll().filter((c) => c.order)).toHaveLength(1);
+  });
+
+  it('passes a store refusal from the holder back to the caller', async () => {
+    const forward = vi.fn(async (): Promise<ForwardOutcome> => ({ kind: 'refused', code: 'order-unknown-assignee', message: 'no', status: 400 }));
+    const { svc } = service({ leaseHolder: () => 'm_holder', forward });
+    await expect(svc.create(input, issuer)).rejects.toBeInstanceOf(OrderError);
+  });
+
+  it('a forwarded create keeps verified only when the proven sender is the origin', async () => {
+    const { svc } = service();
+    const b1 = svc.buildBlock({ ...input, retryId: 'f1' }, issuer);
+    const ok = await svc.applyForwarded({ op: 'create', orderId: b1.orderId, block: b1, hop: 1, origin: 'm_peer', verifiedSender: 'm_peer' });
+    expect(ok.kind === 'applied' && ok.block.issuer.verified).toBe(true);
+    const b2 = svc.buildBlock({ ...input, retryId: 'f2' }, issuer);
+    const forged = await svc.applyForwarded({ op: 'create', orderId: b2.orderId, block: b2, hop: 1, origin: 'm_peer', verifiedSender: 'm_other' });
+    expect(forged.kind === 'applied' && forged.block.issuer.verified).toBe(false);
+  });
+
+  it('a forwarded event keeps a verified actor only when the proven sender is the origin', async () => {
+    const { svc, store } = service();
+    const { block } = await svc.create({ ...input, retryId: 'ev1' }, issuer);
+    const at = new Date(NOW + 60_000).toISOString();
+    const e = (id: string) => ({ eventId: id, originMachineId: 'm_peer', kind: 'reschedule' as const, at, actor: { conversationKey: 'telegram:1', verified: true }, to: new Date(NOW + 864e5).toISOString(), reason: 'x' });
+    await svc.applyForwarded({ op: 'events', orderId: block.orderId, events: [e('ev_forged')], hop: 1, origin: 'm_peer', verifiedSender: 'm_other' });
+    await svc.applyForwarded({ op: 'events', orderId: block.orderId, events: [e('ev_proven')], hop: 1, origin: 'm_peer', verifiedSender: 'm_peer' });
+    const hist = store.findLocal(block.orderId)!.block.history;
+    expect(hist.find((h) => h.eventId === 'ev_forged')!.actor.verified).toBe(false);
+    expect(hist.find((h) => h.eventId === 'ev_proven')!.actor.verified).toBe(true);
+  });
+
+  it('refuses a forwarded write that is not hop 1', async () => {
+    const { svc } = service();
+    const b = svc.buildBlock(input, issuer);
+    const out = await svc.applyForwarded({ op: 'create', orderId: b.orderId, block: b, hop: 2 as 1, origin: 'm_peer' });
+    expect(out.kind).toBe('refused');
+  });
+
+  it('an adoption mark turns the local copy into a marker left out of every list', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    const out = await svc.applyForwarded({ op: 'adopt-mark', orderId: block.orderId, hop: 1, origin: 'm_holder', adoptedBy: 'm_holder' });
+    expect(out.kind).toBe('applied');
+    expect((await svc.list()).orders).toHaveLength(0);
+    const row = tracker.getAll().find((c) => c.order?.orderId === block.orderId)!;
+    expect(row.order!.adoptedBy).toBe('m_holder');
+    expect(row.autoExpiryHold).toBeUndefined();
+  });
+
+  it('lists across machines, merging copies by id and naming unreadable peers', async () => {
+    const { svc, store } = service();
+    const { block } = await svc.create(input, issuer);
+    const peerCopy = { ...block, history: [...block.history, { eventId: 'ev_peer', originMachineId: 'm_peer', kind: 'deliver' as const, at: new Date(NOW + 1000).toISOString(), actor: { verified: false }, evidence: 'done' }] };
+    const { svc: svc2 } = service({ readPeers: async () => ({ copies: [{ block: peerCopy, machineId: 'm_peer', local: false }], unreadable: ['m_dark'] }) });
+    void store;
+    const out = await svc2.list();
+    expect(out.orders).toHaveLength(1);
+    expect(replayOrder(out.orders[0].block).state).toBe('delivered');
+    expect(out.unreadable).toEqual(['m_dark']);
+  });
+});
+
+describe('digest for a conversation', () => {
+  it('shows what the conversation owes and its overdue orders', async () => {
+    let now = NOW;
+    const { svc } = service({ now: () => now });
+    const { block } = await svc.create(input, issuer);
+    now = NOW + 5 * 60 * 60_000;
+    const mine = await svc.digestFor('telegram:1');
+    expect(mine.text).toContain(block.orderId);
+    const owed = await svc.digestFor('telegram:2');
+    expect(owed.owed).toEqual([{ orderId: block.orderId, dueAt: due, state: 'overdue' }]);
+    expect(owed.text).toBeNull();
+  });
+});
