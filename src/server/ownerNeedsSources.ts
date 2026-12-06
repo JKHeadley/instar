@@ -9,7 +9,7 @@ import type { OwnerNeedsCandidate } from '../core/OwnerNeedsCardAdmission.js';
 import type { SubscriptionReloginEpisode } from '../core/SubscriptionReloginStore.js';
 
 const OWNER_TRUST_CHANGES = new Set<TrustChange['kind']>([
-  'autonomy-profile', 'board-policy', 'config-patch', 'slack-role', 'trust-grant', 'trust-recovery',
+  'autonomy-profile', 'board-policy', 'board-policy-bound', 'config-patch', 'slack-role', 'trust-grant', 'trust-recovery',
 ]);
 /** One-off operations are agent coordination, not an owner ask (needs-you-owner-source-adapters §2). */
 const AGENT_TRUST_CHANGES = new Set<TrustChange['kind']>(['one-action']);

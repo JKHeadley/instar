@@ -119,6 +119,7 @@ const PENDING_BASELINE = [
   'a2a-checkin-summarize::a2a-checkin::backlog:decision-quality-enrolment',
   'coherence-review::CoherenceReviewer::backlog:decision-quality-enrolment',
   'contextual-evaluate::ContextualEvaluator::backlog:decision-quality-enrolment',
+  'intent-alignment-judge::intent-alignment::backlog:decision-quality-enrolment',
   // conversation-graph-suggestions (2026-11-13): advice-only groupings, graded by owner Accept/Reject until enrolled.
   'conversation-graph-suggestions::ConversationGraphSuggestions::backlog:decision-quality-enrolment',
   // never-silent-conversation: verdicts are logged per incident today; enrolment rides the same backlog (CMT-1781)
