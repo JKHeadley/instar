@@ -128,6 +128,8 @@ export function proofSubject(change: TrustChange): unknown {
     case 'trust-grant': return trustGrantProofSubject(change.service, change.operation, change.level);
     case 'autonomy-profile': return { kind: 'autonomy-profile', from: change.from, to: change.to };
     case 'trust-recovery': return { kind: 'trust-recovery', incidentId: change.incidentId };
+    // CMT-2708: exactly what the card shows and what the dispatch checks; the title is the escaped one shown.
+    case 'pr-description-diff': return { kind: 'pr-description-diff', entries: change.entries, title: change.title, actionIdentity: change.actionIdentity, oldBodySha: change.oldBodySha, newBodySha: change.newBodySha };
     default: return change;
   }
 }
@@ -140,6 +142,8 @@ export type ProposeResult =
   | { status: 'undelivered'; message: string }
   | { status: 'not-recorded'; message: string }
   | { status: 'too-large' | 'too-many-open' | 'too-many-undelivered' | 'withdrawn-recently'; message: string }
+  /** CMT-2708: a description diff that does not fit a card, and a description that could not be read. */
+  | { status: 'too-large-change' | 'baseline-unreadable' | 'baseline-taken' | 'no-change'; message: string }
   /** SEC-162: a settings change asked on a machine that does not hold the lease. An approval is
    *  consumed and applied on the holder, so it would change the holder's settings, not this machine's. */
   | { status: 'other-machine'; message: string };
@@ -271,8 +275,10 @@ export class AccountPathService {
     const requestId = `tr-${proposalHash.slice(0, 12)}-${code}`;
     const carrier = app ? 'device' as const : adapter!;
     const ownerId = app ? '' : this.d.ownerPlatformId(adapter!)!;
+    // CMT-2708: a description diff request is stamped minReader 3. An older reader accepts `request`
+    // records but cannot show this kind, so it closes the request as superseded instead of failing to render it.
     const base = { requestId, code, proposalHash, principal, adapter: carrier, approverPlatformId: ownerId, expiresAt, status: 'open' as const, change, summary, cardMessageId: '', cardChatId: '',
-      ...(change.kind === 'board-policy-bound' ? { minReader: 2 } : {}) };
+      ...(change.kind === 'board-policy-bound' ? { minReader: 2 } : change.kind === 'pr-description-diff' ? { minReader: 3 } : {}) };
     if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
     // Reserve before the durability await so an independent acceptance flush cannot take this slot.
     const creatorReserved = !app && !!this.d.store.acceptance(principal, adapter!);

@@ -25,6 +25,17 @@ import { TrustOutcomeLog } from './TrustOutcomeLog.js';
 import { planLegacyImport, writeLegacyKindsFile } from './legacyImport.js';
 import { deriveEffect, pairedThreadlineApprovalScope, POOLED_THREADLINE_SEND_SERVICE, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
 import type { AdapterKind, Receipt } from './accountPath.js';
+import type { PrDescriptionApprovalRecord, PrDescriptionReadbackRecord } from './TrustJourneyStore.js';
+import {
+  bodyOnlyUpdate, bodySha, descriptionTarget, diffCardHeader, escapedTitle, fitDiffCard, headerForEscapedTitle, readLivePullRequest,
+  tooLargeChangeMessage, BASELINE_CHANGED, BASELINE_TAKEN, NO_CHANGE, BASELINE_UNREADABLE_NO_ACCESS, BASELINE_UNREADABLE_TRY_AGAIN, DIFF_CARD_FOOTER, PR_READ_BUDGET_LOCAL_MS,
+  type DescriptionTarget, type LivePullRequest, type LiveRead,
+} from './prDescriptionDiff.js';
+
+/** A second dispatch against a baseline another dispatch on the same pull request used this recently is refused (section 3). */
+export const BASELINE_TAKEN_WINDOW_MS = 15 * 60_000;
+/** A live read given less time than this is not started: the call answers try-again instead. */
+const MIN_READ_MS = 250;
 
 /** bound-board-policy-approval row 2: the card text's hash, bound into the change. */
 const sha256Hex = (s: string): string => createHash('sha256').update(s).digest('hex');
@@ -78,6 +89,24 @@ export interface TrustJourneyRuntimeDeps {
   legacyImport?: { gateEnabled: boolean; gateServices: string[]; readOnlyServices: string[]; logServices: () => string[]; mcpServers: () => string[]; alreadyImported: () => boolean; markImported: () => boolean };
   notifyOwner?: (text: string) => Promise<void>;
   log?: (event: string, detail: Record<string, unknown>) => void;
+  /** CMT-2708: the server's GitHub read credential (githubRuntime.ts). Absent: no description diff card. */
+  githubToken?: () => string | null;
+  /** The `githubReader`: reads a live pull request within a deadline. Defaults to the GitHub REST read with `githubToken`. */
+  githubReader?: (repository: string, prNumber: number, deadlineMs: number) => Promise<LiveRead>;
+  /** Called after a description edit is recorded as dispatched, so the readback schedules it. */
+  onDescriptionDispatch?: () => void;
+  /** Called with each readback this runtime records itself (a dispatch-time read settling an earlier edit). */
+  onDescriptionReadback?: (record: PrDescriptionReadbackRecord) => void;
+}
+
+/** One admission's options (CMT-2708). */
+export interface AdmitOptions {
+  /** Milliseconds the live description read may take; absent uses the local budget. */
+  readBudgetMs?: number;
+  /** The calling session: stored on a description dispatch as a delivery hint for the readback, with no authority. */
+  caller?: string;
+  /** When the call arrived, before any wait for the per-pull-request lock; the read budget counts from here. */
+  startedAt?: number;
 }
 
 export interface TrustAccountPathRuntime {
@@ -94,7 +123,11 @@ export interface TrustAccountPathRuntime {
   onPeerRecords(records: Array<{ recordKey: string; data: Record<string, unknown> }>): Promise<void>;
   checkAtLoad(): Promise<Narrowed[]>;
   /** Admission for one MCP tool call (decision 13): runs the ask when one is needed. */
-  admit(toolName: string, toolInput: unknown): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
+  admit(toolName: string, toolInput: unknown, opts?: AdmitOptions): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
+  /** CMT-2708: reads a live pull request with the server's credential (the readback and readiness use it too). */
+  readPullRequest(repository: string, prNumber: number, deadlineMs: number): Promise<LiveRead>;
+  /** CMT-2708: the readback and readiness the server runs beside this runtime (bound at startup; absent in tests that do not need them). */
+  prDescription: { readback?: import('./prDescriptionReadback.js').PrDescriptionReadback; readiness?: import('./prDescriptionReadiness.js').PrDescriptionReadiness };
   /** The one-time legacy import plus the hook's fallback file. */
   importLegacyAndWriteFallback(): Promise<{ imported: number; fileWritten: boolean; skipped?: string }>;
   /** bound-board-policy-approval: builds the exact-cohort change from the live board (absent where the board is not wired). */
@@ -148,6 +181,8 @@ export function summarizeChange(change: TrustChange, raises: string[] = []): str
     case 'board-policy-bound': return change.cardText.split('\n').filter((l) => l.trim().length > 0);
     case 'config-patch': return [...widen, `Change: replace these settings exactly (whole sections are replaced): ${JSON.stringify(change.patch)}`];
     case 'one-action': return [`Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
+    // CMT-2708: rebuilt from the stored entries and escaped title, exactly as first shown.
+    case 'pr-description-diff': return [headerForEscapedTitle(change.prNumber, change.title, change.repository), ...change.entries, DIFF_CARD_FOOTER];
   }
 }
 
@@ -224,6 +259,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       }
       case 'trust-recovery': return [`recovering trust after incident ${c.incidentId}`];
       case 'one-action': return [`doing ${c.toolName} once`];
+      case 'pr-description-diff': return [`changing the description of pull request #${c.prNumber} once`];
     }
   };
 
@@ -338,6 +374,12 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         const w = await store.write('action-approval', { approvalId: proof.receiptRef, actionIdentity: c.actionIdentity, consumptionId: proof.receiptRef, expiresAt: new Date(Date.now() + ttl * 86_400_000).toISOString() }, `tj:action-approval:${proof.receiptRef}`);
         return w.ok ? { ok: true, detail: 'the agent can now run that exact call once' } : { ok: false, detail: 'the approval could not be recorded durably' };
       }
+      case 'pr-description-diff': {
+        // Recorded, not executed (CMT-2708): its own record type, bound to the description it was shown against.
+        const ttl = (() => { const v = (d.runtimeConfig.trustJourney as { cardTtlDays?: unknown } | undefined)?.cardTtlDays; return typeof v === 'number' && v > 0 && v <= 90 ? v : 7; })();
+        const w = await store.write('pr-description-approval', { approvalId: proof.receiptRef, actionIdentity: c.actionIdentity, consumptionId: proof.receiptRef, expiresAt: new Date(Date.now() + ttl * 86_400_000).toISOString(), oldBodySha: c.oldBodySha, newBodySha: c.newBodySha }, `tj:pr-description-approval:${proof.receiptRef}`);
+        return w.ok ? { ok: true, detail: 'the agent can now make that exact description change once, while the description still reads as shown' } : { ok: false, detail: 'the approval could not be recorded durably' };
+      }
     }
   };
 
@@ -382,6 +424,205 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       : 'The cards changed since this was shown, so nothing was approved. A fresh card could not be sent yet.';
   };
 
+  const readPr = (repository: string, prNumber: number, deadlineMs: number): Promise<LiveRead> => (d.githubReader
+    ? d.githubReader(repository, prNumber, deadlineMs)
+    : readLivePullRequest(repository, prNumber, d.githubToken?.() ?? null, deadlineMs));
+
+  /** Which description path a call is on (CMT-2708): a diff card (`edit`), or a small one-action edit's readback (`smallEdit`). */
+  const descriptionEligibility = (toolName: string, toolInput: unknown) => {
+    const effect = deriveEffect(toolName, toolInput);
+    const rawInput = JSON.stringify(toolInput ?? {});
+    const sentinel = !!toolInput && typeof toolInput === 'object' && ('_truncated' in (toolInput as object) || '_unserializable' in (toolInput as object));
+    const uncardable = sentinel || !toolInput || typeof toolInput !== 'object' || Array.isArray(toolInput)
+      || rawInput.length > MAX_ONE_ACTION_INPUT_CHARS || toolName.length > 120;
+    const cardOn = (d.runtimeConfig.trustJourney as { prDescriptionCard?: unknown } | undefined)?.prDescriptionCard === true;
+    return { rawInput, uncardable, edit: cardOn && uncardable ? bodyOnlyUpdate(effect, toolInput) : null, smallEdit: cardOn && !uncardable ? descriptionTarget(effect, toolInput) : null };
+  };
+
+  /** The in-process per-pull-request lock on the holder: admissions on one pull request run one at a time. */
+  const prLocks = new Map<string, Promise<unknown>>();
+  const withPullRequestLock = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const prev = prLocks.get(key) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(() => undefined, () => undefined);
+    prLocks.set(key, tail);
+    void tail.then(() => { if (prLocks.get(key) === tail) prLocks.delete(key); });
+    return run;
+  };
+
+  /** The approval's single resolution, under one immutable key: a dispatch and a void can never both win. */
+  const resolveDescription = async (approval: PrDescriptionApprovalRecord, effect: DerivedEffect, edit: DescriptionTarget,
+    outcome: 'dispatch' | 'void', caller: string | undefined, reason?: 'baseline-changed' | 'baseline-taken'): Promise<boolean> => {
+    const w = await store.write('pr-description-resolution', {
+      approvalId: approval.approvalId, outcome, ...(reason ? { reason } : {}), actionIdentity: effect.actionIdentity, repository: edit.repository,
+      prNumber: edit.prNumber, oldBodySha: approval.oldBodySha, newBodySha: approval.newBodySha, ...(caller ? { caller } : {}),
+    }, `tj:pr-description-resolution:${approval.approvalId}`);
+    if (!w.ok) d.log?.('pr-description-resolution-not-recorded', { approvalId: approval.approvalId, outcome });
+    return w.ok;
+  };
+
+  /** CMT-2708: the description diff card, with the most context that fits, or `too-large-change` saying how much fit. */
+  const proposeDescriptionDiff = async (toolName: string, effect: DerivedEffect, edit: DescriptionTarget, pr: LivePullRequest, why?: string): Promise<ProposeResult> => {
+    const fit = fitDiffCard(pr.body, edit.body, diffCardHeader(edit.prNumber, pr.title, edit.repository), MAX_CARD_SUMMARY_CHARS);
+    if (!fit.ok) return { status: 'too-large-change', message: tooLargeChangeMessage(fit) };
+    const ask = await service.propose({
+      kind: 'pr-description-diff', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, repository: edit.repository,
+      prNumber: edit.prNumber, title: escapedTitle(pr.title), oldBodySha: bodySha(pr.body), newBodySha: bodySha(edit.body), entries: fit.entries,
+    });
+    if (ask.status === 'too-large') return { status: 'too-large-change', message: ask.message };
+    return why ? { ...ask, message: [why, 'message' in ask ? ask.message : undefined].filter(Boolean).join(' ') } as ProposeResult : ask;
+  };
+
+  /**
+   * Split edits (section 3): a dispatch-time read that already shows an earlier unsettled edit's new text on
+   * this pull request settles it as `match`. Seeing its old text is not final (the write may still land), so
+   * polling continues.
+   */
+  const settleEarlierDescriptionEdits = async (edit: DescriptionTarget, liveSha: string, currentApprovalId: string): Promise<void> => {
+    for (const x of store.pendingDescriptionReadbacks()) {
+      if (x.approvalId === currentApprovalId || x.prNumber !== edit.prNumber || x.repository.toLowerCase() !== edit.repository.toLowerCase() || x.newBodySha !== liveSha) continue;
+      const rec = { approvalId: x.approvalId, prNumber: x.prNumber, repository: x.repository, result: 'match' as const, observedSha: liveSha };
+      const w = await store.write('pr-description-readback', rec, `tj:pr-description-readback:${x.approvalId}`);
+      if (w.ok) d.onDescriptionReadback?.({ ...rec, at: new Date().toISOString() });
+    }
+  };
+
+  /** True when another approval's dispatch on this pull request was made from this baseline within the last 15 minutes. */
+  const baselineTaken = (edit: DescriptionTarget, baselineSha: string, exceptApprovalId: string | null): boolean =>
+    store.dispatchesOn(edit.repository, edit.prNumber).some((x) => x.approvalId !== exceptApprovalId
+      && x.oldBodySha === baselineSha && Date.now() - Date.parse(x.at) < BASELINE_TAKEN_WINDOW_MS);
+
+  const admitInner = async (toolName: string, toolInput: unknown, opts: AdmitOptions): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }> => {
+      const started = opts.startedAt ?? Date.now();
+      const effect = deriveEffect(toolName, toolInput);
+      const { rawInput, uncardable, edit, smallEdit } = descriptionEligibility(toolName, toolInput);
+      const self = d.machineId ?? 'self';
+      // CMT-2708: only the lease holder reads the live description, once; that read serves the card, the
+      // baseline check and the readback. A non-holder reads nothing and forwards as today.
+      let live: LiveRead | null = null;
+      let pending: PrDescriptionApprovalRecord | null = null;
+      let baselineMatches = false;
+      // Time spent waiting for the per-pull-request lock counts against the read budget: a call whose budget
+      // is already spent reads nothing and voids nothing, so it cannot outlive the hook's own abort.
+      let budgetSpent = false;
+      // A blocked kind answers first, as today: no read, no void, no card.
+      const blockedNow = !!effect && ['write', 'modify', 'delete'].includes(effect.operation)
+        && d.adaptiveTrust?.getTrustLevel(effect.service, effect.operation as OperationMutability).level === 'blocked';
+      if (edit && effect && !blockedNow && d.holdsLease()) {
+        const remaining = (opts.readBudgetMs ?? PR_READ_BUDGET_LOCAL_MS) - (Date.now() - started);
+        if (remaining < MIN_READ_MS) budgetSpent = true;
+        else {
+          live = await readPr(edit.repository, edit.prNumber, remaining);
+          pending = store.unusedDescriptionApproval(effect.actionIdentity);
+          baselineMatches = !!pending && live.ok && bodySha(live.pr.body) === pending.oldBodySha;
+        }
+      }
+      const decision = decideAdmission({
+        effect,
+        unchangedLegacy: (kind) => {
+          if (effect?.floor.length) return false;
+          // The PR create action used the legacy modify policy before its operation was corrected.
+          // An explicit write decision takes over, while a prior block still takes precedence.
+          if (effect?.matched && effect.action === 'github_create_pull_request') {
+            const priorKind = `${effect.service}.modify`;
+            return !store.lastChange(kind) && !store.hasUnreadableHistory(kind) && !store.hasUnreadableHistory(priorKind)
+              && d.adaptiveTrust?.getTrustLevel(effect.service, 'write').level !== 'blocked'
+              && d.adaptiveTrust?.getTrustLevel(effect.service, 'modify').level !== 'blocked'
+              && store.legacyUnchanged(priorKind, self);
+          }
+          return store.legacyUnchanged(kind, self);
+        },
+        provenLevel: (kind) => {
+          const [service, op] = [kind.slice(0, kind.lastIndexOf('.')), kind.slice(kind.lastIndexOf('.') + 1)];
+          if (!d.adaptiveTrust || !['write', 'modify', 'delete'].includes(op)) return null;
+          const last = store.lastChange(kind);
+          if (!last) return null; // decision 10: no recorded grant means "Ask me first"
+          const level = d.adaptiveTrust.getTrustLevel(service, op as OperationMutability).level;
+          if (effect?.matched && requiresOwnerProofForSameLevelGrant(service, op, level)) {
+            if (isTrustLevelRaise(last.to as TrustLevel, level)) return null;
+            const receipt = last.consumptionId ? store.consumption(last.consumptionId) : null;
+            const expected = proposalHashOf(trustGrantProofSubject(service, op, last.to));
+            if (receipt?.principal !== 'owner' || receipt.proposalHash !== expected) return null;
+          }
+          return level;
+        },
+        unreadableHistory: (kind) => store.hasUnreadableHistory(kind),
+        // An input the card cannot show exactly (too large, not an object, or a stand-in the hook sent)
+        // can never be approved once: every such call would share one identity.
+        // A description approval counts only on a baseline match, and is consulted before the uncardable
+        // rule (CMT-2708), so every check above it in decideAdmission keeps its order and answers first.
+        unusedApproval: (id) => (edit ? (baselineMatches && pending && id === pending.actionIdentity ? { approvalId: pending.approvalId } : null)
+          : uncardable ? null : store.unusedActionApproval(id)),
+        currentLevel: (kind) => {
+          const i = kind.lastIndexOf('.');
+          const op = kind.slice(i + 1);
+          if (!d.adaptiveTrust || !['read', 'write', 'modify', 'delete'].includes(op)) return null;
+          const service = kind.slice(0, i);
+          if (effect?.matched && effect.action === 'github_create_pull_request'
+            && d.adaptiveTrust.getTrustLevel(service, 'modify').level === 'blocked') return 'blocked';
+          return d.adaptiveTrust.getTrustLevel(service, op as OperationMutability).level;
+        },
+      });
+      // Decision 13: only the serving-lease holder admits a governed effect; elsewhere it waits.
+      if (decision.verdict !== 'not-gated' && (decision.verdict !== 'legacy' || effect?.standingRepository) && !d.holdsLease()) {
+        return { decision: { verdict: 'ask', why: 'holder-unreachable' }, effect };
+      }
+      if (decision.verdict === 'proceed-once' && effect && edit && pending && live?.ok) {
+        // The read was asynchronous: a lease lost meanwhile writes nothing.
+        if (!d.holdsLease()) return { decision: { verdict: 'ask', why: 'holder-unreachable' }, effect };
+        const liveSha = bodySha(live.pr.body);
+        // One dispatch per baseline: another approval's dispatch on this pull request used this baseline recently.
+        if (baselineTaken(edit, pending.oldBodySha, pending.approvalId)) {
+          // Voided, and no fresh card: it would be the same card against the same description.
+          await resolveDescription(pending, effect, edit, 'void', opts.caller, 'baseline-taken');
+          return { decision: { verdict: 'ask', why: 'no-grant' }, effect, ask: { status: 'baseline-taken', message: BASELINE_TAKEN } };
+        }
+        if (!(await resolveDescription(pending, effect, edit, 'dispatch', opts.caller))) return { decision: { verdict: 'ask', why: 'no-grant' }, effect };
+        await settleEarlierDescriptionEdits(edit, liveSha, pending.approvalId);
+        d.onDescriptionDispatch?.();
+      } else if (decision.verdict === 'proceed-once' && effect) {
+        // A small description edit's readback target is written first; it is read only once the dispatch is durable.
+        if (smallEdit) {
+          const t = await store.write('pr-description-target', { approvalId: decision.approvalId, actionIdentity: effect.actionIdentity, repository: smallEdit.repository,
+            prNumber: smallEdit.prNumber, newBodySha: bodySha(smallEdit.body), ...(opts.caller ? { caller: opts.caller } : {}) }, `tj:pr-description-target:${decision.approvalId}`);
+          // Already present (a crash between the two writes earlier) is harmless: the same target is dispatched now.
+          if (!t.ok) d.log?.('pr-description-target-not-written', { approvalId: decision.approvalId });
+        }
+        // One use: the dispatch is recorded before the call is admitted; a second identical call asks again.
+        const w = await store.write('dispatch', { approvalId: decision.approvalId, actionIdentity: effect.actionIdentity }, `tj:dispatch:${decision.approvalId}`);
+        if (!w.ok) return { decision: { verdict: 'ask', why: 'no-grant' }, effect };
+        if (smallEdit) d.onDescriptionDispatch?.();
+      }
+      if ((decision.verdict === 'proceed' || decision.verdict === 'proceed-once') && effect) {
+        // Section 4: every governed effect the holder admits gets an outcome row, "not yet checked".
+        const ok = await outcomes.admitted({ kind: effect.kind, actionIdentity: effect.actionIdentity, person: 'owner', machine: d.machineId ?? 'self', via: decision.verdict === 'proceed' ? 'grant' : 'approved-once' });
+        if (!ok) d.log?.('trust-outcome-write-failed', { kind: effect.kind });
+      }
+      if (decision.verdict === 'ask' && effect) {
+        if (edit && budgetSpent) return { decision, effect, ask: { status: 'baseline-unreadable', message: BASELINE_UNREADABLE_TRY_AGAIN } };
+        if (edit && live) {
+          if (!live.ok) return { decision, effect, ask: { status: 'baseline-unreadable', message: live.why === 'failed' ? BASELINE_UNREADABLE_TRY_AGAIN : BASELINE_UNREADABLE_NO_ACCESS } };
+          const liveSha = bodySha(live.pr.body);
+          if (liveSha === bodySha(edit.body)) return { decision, effect, ask: { status: 'no-change', message: NO_CHANGE } };
+          // A card against a description another approved edit was just made from would be spent on nothing.
+          if (baselineTaken(edit, liveSha, pending?.approvalId ?? null)) return { decision, effect, ask: { status: 'baseline-taken', message: BASELINE_TAKEN } };
+          // An unused approval made against an earlier description is voided before a fresh card.
+          let why: string | undefined;
+          if (pending && pending.oldBodySha !== bodySha(live.pr.body)) {
+            if (!d.holdsLease()) return { decision: { verdict: 'ask', why: 'holder-unreachable' }, effect };
+            await resolveDescription(pending, effect, edit, 'void', opts.caller, 'baseline-changed');
+            why = BASELINE_CHANGED;
+          }
+          return { decision, effect, ask: await proposeDescriptionDiff(toolName, effect, edit, live.pr, why) };
+        }
+        if (uncardable) return { decision, effect, ask: { status: 'too-large', message: 'This call cannot be shown exactly on a card (too large, or not a plain set of fields), so it cannot be approved once; the person can set the kind instead.' } as ProposeResult };
+        const ask = await service.propose({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) });
+        return { decision, effect, ask };
+      }
+      return { decision, effect };
+    };
+
+
   const runtime: TrustAccountPathRuntime = {
     store,
     service,
@@ -419,76 +660,17 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         d.log?.('trust-peer-receipt-ignored', { uniqueKey: r.uniqueKey, adapter: r.adapter, receivedBy: (data as { receivedBy?: unknown }).receivedBy ?? null });
       }
     },
-    async admit(toolName, toolInput) {
-      const effect = deriveEffect(toolName, toolInput);
-      const rawInput = JSON.stringify(toolInput ?? {});
-      const sentinel = !!toolInput && typeof toolInput === 'object' && ('_truncated' in (toolInput as object) || '_unserializable' in (toolInput as object));
-      const uncardable = sentinel || !toolInput || typeof toolInput !== 'object' || Array.isArray(toolInput)
-        || rawInput.length > MAX_ONE_ACTION_INPUT_CHARS || toolName.length > 120;
-      const self = d.machineId ?? 'self';
-      const decision = decideAdmission({
-        effect,
-        unchangedLegacy: (kind) => {
-          if (effect?.floor.length) return false;
-          // The PR create action used the legacy modify policy before its operation was corrected.
-          // An explicit write decision takes over, while a prior block still takes precedence.
-          if (effect?.matched && effect.action === 'github_create_pull_request') {
-            const priorKind = `${effect.service}.modify`;
-            return !store.lastChange(kind) && !store.hasUnreadableHistory(kind) && !store.hasUnreadableHistory(priorKind)
-              && d.adaptiveTrust?.getTrustLevel(effect.service, 'write').level !== 'blocked'
-              && d.adaptiveTrust?.getTrustLevel(effect.service, 'modify').level !== 'blocked'
-              && store.legacyUnchanged(priorKind, self);
-          }
-          return store.legacyUnchanged(kind, self);
-        },
-        provenLevel: (kind) => {
-          const [service, op] = [kind.slice(0, kind.lastIndexOf('.')), kind.slice(kind.lastIndexOf('.') + 1)];
-          if (!d.adaptiveTrust || !['write', 'modify', 'delete'].includes(op)) return null;
-          const last = store.lastChange(kind);
-          if (!last) return null; // decision 10: no recorded grant means "Ask me first"
-          const level = d.adaptiveTrust.getTrustLevel(service, op as OperationMutability).level;
-          if (effect?.matched && requiresOwnerProofForSameLevelGrant(service, op, level)) {
-            if (isTrustLevelRaise(last.to as TrustLevel, level)) return null;
-            const receipt = last.consumptionId ? store.consumption(last.consumptionId) : null;
-            const expected = proposalHashOf(trustGrantProofSubject(service, op, last.to));
-            if (receipt?.principal !== 'owner' || receipt.proposalHash !== expected) return null;
-          }
-          return level;
-        },
-        unreadableHistory: (kind) => store.hasUnreadableHistory(kind),
-        // An input the card cannot show exactly (too large, not an object, or a stand-in the hook sent)
-        // can never be approved once: every such call would share one identity.
-        unusedApproval: (id) => (uncardable ? null : store.unusedActionApproval(id)),
-        currentLevel: (kind) => {
-          const i = kind.lastIndexOf('.');
-          const op = kind.slice(i + 1);
-          if (!d.adaptiveTrust || !['read', 'write', 'modify', 'delete'].includes(op)) return null;
-          const service = kind.slice(0, i);
-          if (effect?.matched && effect.action === 'github_create_pull_request'
-            && d.adaptiveTrust.getTrustLevel(service, 'modify').level === 'blocked') return 'blocked';
-          return d.adaptiveTrust.getTrustLevel(service, op as OperationMutability).level;
-        },
-      });
-      // Decision 13: only the serving-lease holder admits a governed effect; elsewhere it waits.
-      if (decision.verdict !== 'not-gated' && (decision.verdict !== 'legacy' || effect?.standingRepository) && !d.holdsLease()) {
-        return { decision: { verdict: 'ask', why: 'holder-unreachable' }, effect };
+    readPullRequest: (repository, prNumber, deadlineMs) => readPr(repository, prNumber, deadlineMs),
+    prDescription: {},
+    async admit(toolName, toolInput, opts = {}) {
+      // CMT-2708: description admissions on the holder are serialized per pull request, from the
+      // dispatch-time read to the resolution write.
+      const pre = descriptionEligibility(toolName, toolInput);
+      if (pre.edit && d.holdsLease()) {
+        const queued = { ...opts, startedAt: opts.startedAt ?? Date.now() };
+        return withPullRequestLock(`${pre.edit.repository.toLowerCase()}#${pre.edit.prNumber}`, () => admitInner(toolName, toolInput, queued));
       }
-      if (decision.verdict === 'proceed-once' && effect) {
-        // One use: the dispatch is recorded before the call is admitted; a second identical call asks again.
-        const w = await store.write('dispatch', { approvalId: decision.approvalId, actionIdentity: effect.actionIdentity }, `tj:dispatch:${decision.approvalId}`);
-        if (!w.ok) return { decision: { verdict: 'ask', why: 'no-grant' }, effect };
-      }
-      if ((decision.verdict === 'proceed' || decision.verdict === 'proceed-once') && effect) {
-        // Section 4: every governed effect the holder admits gets an outcome row, "not yet checked".
-        const ok = await outcomes.admitted({ kind: effect.kind, actionIdentity: effect.actionIdentity, person: 'owner', machine: d.machineId ?? 'self', via: decision.verdict === 'proceed' ? 'grant' : 'approved-once' });
-        if (!ok) d.log?.('trust-outcome-write-failed', { kind: effect.kind });
-      }
-      if (decision.verdict === 'ask' && effect) {
-        if (uncardable) return { decision, effect, ask: { status: 'too-large', message: 'This call cannot be shown exactly on a card (too large, or not a plain set of fields), so it cannot be approved once; the person can set the kind instead.' } as ProposeResult };
-        const ask = await service.propose({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) });
-        return { decision, effect, ask };
-      }
-      return { decision, effect };
+      return admitInner(toolName, toolInput, opts);
     },
     async importLegacyAndWriteFallback() {
       const li = d.legacyImport;

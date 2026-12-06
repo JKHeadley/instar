@@ -1,0 +1,18 @@
+{
+  "generatedAt": "2026-12-06T12:02:38.876Z",
+  "slug": "pr-description-route",
+  "carriers": {
+    "CMT-2831": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Write and converge a new spec for the standing own-PR description grant built on a dispatch-bound identity (option C: the server EchoOfDawn credential as a governed trust-journey effect, if Justin says yes), within 3 days of his answer."
+    },
+    "CMT-2832": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "After the #3826 live proof of the pr-description-diff card, switch the PR description shell guard on for Echo and ship the release that makes it on by default for the fleet, within 2 days of the proof."
+    }
+  }
+}

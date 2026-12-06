@@ -37594,6 +37594,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Always on: authority replication and proof checks are never behind a flag (spec 6a).
     try {
       const { createTrustJourneyRuntime, journalSink } = await import('../core/trustJourney/TrustJourneyRuntime.js');
+      const { createGitHubTokenResolver } = await import('../core/githubRuntime.js');
+      const _tjGithubToken = createGitHubTokenResolver({ stateDir: config.stateDir });
+      let _tjDescriptionReadback: import('../core/trustJourney/prDescriptionReadback.js').PrDescriptionReadback | null = null;
       const tjStore = await import('../core/trustJourney/TrustJourneyStore.js');
       const { slackOwnerUserId: tjSlackOwner } = await import('../server/mobileSlackRoutes.js');
       const tjSink = coherenceJournal && replicatedRecordEmitter && replicatedPeerStreamReader
@@ -37707,7 +37710,107 @@ export async function startServer(options: StartOptions): Promise<void> {
         })(),
         notifyOwner: telegram ? async (text: string) => { await telegram!.sendOwnerDirect(text); } : undefined,
         log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        // CMT-2708: the description diff card reads the live pull request with the server's own GitHub credential.
+        githubToken: _tjGithubToken,
+        onDescriptionDispatch: () => { void _tjDescriptionReadback?.tick(); },
+        onDescriptionReadback: (record) => { void _tjDescriptionReadback?.notify(record.approvalId); },
       });
+      // CMT-2708 sections 4 and 6: the server reads back every description edit that went through a card, and
+      // checks the route's readiness for the shell guard. Both act on the lease holder only.
+      {
+        const { PrDescriptionReadback } = await import('../core/trustJourney/prDescriptionReadback.js');
+        const { PrDescriptionReadiness } = await import('../core/trustJourney/prDescriptionReadiness.js');
+        const { readRepository } = await import('../core/trustJourney/prDescriptionDiff.js');
+        const { DegradationReporter } = await import('../monitoring/DegradationReporter.js');
+        const tjr = _trustJourneyRuntime;
+        const selfId = coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId ?? 'self';
+        let attentionMessage: { id: string; messageId: number } | null = null;
+        // Raised results and listed closures, kept on disk so a restart never repeats a Chief notice. Entries
+        // older than two days are dropped on write (a result is rebuilt only within 24 hours).
+        const noticeLedgerFile = path.join(config.stateDir, 'state', 'pr-description-readback-notices.json');
+        const noticeLedgerRead = (): Record<string, number> => {
+          try { const v = JSON.parse(fs.readFileSync(noticeLedgerFile, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, number> : {}; }
+          catch { return {}; } // @silent-fallback-ok: a missing or unreadable ledger repeats at most one notice per result
+        };
+        const readback = new PrDescriptionReadback({
+          noticeLedger: {
+            has: (key) => key in noticeLedgerRead(),
+            add: (key) => {
+              const cutoff = Date.now() - 48 * 3_600_000;
+              const kept = Object.fromEntries(Object.entries(noticeLedgerRead()).filter(([, at]) => typeof at === 'number' && at >= cutoff));
+              kept[key] = Date.now();
+              try {
+                fs.mkdirSync(path.dirname(noticeLedgerFile), { recursive: true });
+                fs.writeFileSync(`${noticeLedgerFile}.tmp`, JSON.stringify(kept));
+                fs.renameSync(`${noticeLedgerFile}.tmp`, noticeLedgerFile);
+              } catch (err) { console.warn(`  [trust-journey] pr-description-readback-ledger-write-failed ${err instanceof Error ? err.message : String(err)}`); } // @silent-fallback-ok: an unwritten entry repeats at most one notice after a restart
+            },
+          },
+          store: tjr.store,
+          holdsLease: () => tjr.holdsLease(),
+          read: (repository, prNumber, deadlineMs) => tjr.readPullRequest(repository, prNumber, deadlineMs),
+          // Raised in the Chief of Staff conversation; later findings in the same hour edit that one message.
+          raiseAttention: async (item) => {
+            const topic = _cosTopicId();
+            if (!telegram || topic === null) throw new Error('no-chief-of-staff-conversation');
+            const text = `${item.title}\n\n${item.lines.map((l) => `• ${l}`).join('\n')}`;
+            if (attentionMessage?.id === item.id) {
+              const edited = await telegram.editTopicLinkMessage(attentionMessage.messageId, text);
+              if (edited !== 'missing') return;
+            }
+            const sent = await withNotificationEnvelope(stampNotification(), async () => telegram.sendToTopic(topic, text));
+            const messageId = (sent as { messageId?: unknown }).messageId;
+            if (typeof messageId === 'number') attentionMessage = { id: item.id, messageId };
+          },
+          // The calling session's own topic, a delivery hint carried on the dispatch (no authority).
+          postToCaller: async (caller, text) => {
+            const topic = telegram?.getTopicForSession?.(caller);
+            if (!telegram || topic == null) return false;
+            await withNotificationEnvelope(stampNotification(), async () => telegram.sendToTopic(Number(topic), text));
+            return true;
+          },
+          freshCardPending: (repository, prNumber) => tjr.store.openRequests().some((r) => r.change.kind === 'pr-description-diff'
+            && r.change.prNumber === prNumber && r.change.repository.toLowerCase() === repository.toLowerCase()),
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        const readiness = new PrDescriptionReadiness({
+          store: tjr.store,
+          holdsLease: () => tjr.holdsLease(),
+          machineId: selfId,
+          currentHolder: () => (leaseCoordinatorRef ? (leaseCoordinatorRef.currentLease()?.holder ?? null) : selfId),
+          cardOn: () => (config as { trustJourney?: { prDescriptionCard?: unknown } }).trustJourney?.prDescriptionCard === true,
+          guardOn: () => (config as { github?: { prDescriptionGuard?: { enabled?: unknown } } }).github?.prDescriptionGuard?.enabled === true,
+          approvalPathAvailable: async () => (await tjr.service.approvalDelivery('owner')).state === 'accepted'
+            || !!tjr.store.acceptance('owner', 'telegram') || !!tjr.store.acceptance('owner', 'slack'),
+          protectedRepositories: () => {
+            const listed = (config as { github?: { prDescriptionGuard?: { repositories?: unknown } } }).github?.prDescriptionGuard?.repositories;
+            const extra = Array.isArray(listed) ? listed.filter((r): r is string => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)) : [];
+            return [...new Set(['JKHeadley/instar', ...extra].map((r) => r.toLowerCase()))];
+          },
+          readRepository: (repository) => readRepository(repository, _tjGithubToken(), 10_000),
+          stateDir: config.stateDir,
+          // A recoverable degradation: it rides the existing self-heal-before-notify path, with no separate notice.
+          degrade: (message) => {
+            if (message === null) { DegradationReporter.getInstance().resolve('pr-description-readiness'); return; }
+            DegradationReporter.getInstance().report({
+              feature: 'pr-description-readiness',
+              primary: 'The shell guard refuses raw pull request description edits while the description card route is ready',
+              fallback: 'Raw description edits are allowed again (the guard does not refuse)',
+              reason: message,
+              impact: message,
+            });
+          },
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        tjr.prDescription.readback = readback;
+        tjr.prDescription.readiness = readiness;
+        _tjDescriptionReadback = readback;
+        const readbackTimer = setInterval(() => { void readback.tick().catch(() => {}); }, 30_000); // @silent-fallback-ok: a failed pass leaves the dispatch pending; the next pass retries it
+        readbackTimer.unref?.();
+        const readinessTimer = setInterval(() => { void readiness.tick().catch(() => {}); }, 15 * 60_000); // @silent-fallback-ok: a failed check keeps the last published state; the guard's 7-hour freshness bounds it
+        readinessTimer.unref?.();
+        setTimeout(() => { void readiness.tick().catch(() => {}); }, 60_000).unref?.(); // @silent-fallback-ok: the 15-minute timer retries
+      }
       if (telegram) { const tjr = _trustJourneyRuntime; telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r); }
       if (slackAdapter) { const tjr = _trustJourneyRuntime; slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r); }
       const narrowed = await _trustJourneyRuntime.checkAtLoad();

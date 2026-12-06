@@ -58,6 +58,8 @@ export interface DegradationEvent {
   alerted: boolean;
   /** Internal observability only: never deliver to a user-facing alert path. */
   internalOnly?: boolean;
+  /** When the reporter was told this feature recovered; a resolved event no longer counts toward current health. */
+  resolvedAt?: string;
 }
 
 /**
@@ -759,6 +761,7 @@ export class DegradationReporter {
     const cutoff = now - windowMs;
     return this.events.filter((e) => {
       if (this.isIgnored(e.feature)) return false; // undoing an Ignore brings a still-recent event back
+      if (e.resolvedAt) return false; // the feature reported its own recovery
       const t = Date.parse(e.timestamp);
       return Number.isNaN(t) || t >= cutoff;
     });
@@ -828,6 +831,20 @@ export class DegradationReporter {
       }
     }
     return flipped;
+  }
+
+  /**
+   * A feature that reported a degradation says it has recovered: its events stop counting toward current
+   * health (getRecentEvents) at once, instead of lingering for the 30-minute window. History is kept
+   * (getEvents still lists them, stamped resolvedAt). Returns how many events were marked.
+   */
+  resolve(feature: string): number {
+    const at = new Date().toISOString();
+    let marked = 0;
+    for (const event of this.events) {
+      if (event.feature === feature && !event.resolvedAt) { event.resolvedAt = at; marked++; }
+    }
+    return marked;
   }
 
   /**

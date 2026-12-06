@@ -104,6 +104,8 @@ import { AGY_REPAIR_DEDUPE_MS, agyRepairEmitDue } from '../providers/adapters/an
 import { AGY_SIGN_IN_HANDOFF_MAX_BACKOFF_MS, ANTIGRAVITY_READER_CHECK_MS, agySignInHandOffNextAtMs, antigravityReadDueAfterMs } from '../providers/adapters/antigravity-cli/quotaReader.js';
 import { AGY_HELD_MESSAGE_TTL_MS, AGY_REPLAY_RETRY_BASE_MS, agyHeldReplayDecision, agyHeldReplayPending } from '../core/agyCapacityWait.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { readbackAfterFailedRead, readbackChiefStep, readbackReadDue, type ReadbackReadState } from '../core/trustJourney/prDescriptionReadback.js';
+import { DEGRADE_REPEAT_MS, READINESS_HEARTBEAT_MS, degradeReportDue, readinessRecordDue } from '../core/trustJourney/prDescriptionReadiness.js';
 import { AGY_SWAP_GATES_NOT_READY, AGY_SWAP_TARGET_NOT_ADMITTED, agySwapSelectable } from '../core/QuotaAwareScheduler.js';
 
 /** A deterministic virtual clock — no real time, no randomness (a fixed adversary). */
@@ -6983,6 +6985,137 @@ const agySwapTargetScreening: SelfActionController = {
   },
 };
 
+/**
+ * pr-description-readback — CMT-2708 section 4. The lease holder reads each dispatched description edit
+ * back at 1, 5 and 15 minutes; a failed read retries with delays doubling from 30 s; a failed read at or
+ * past 30 minutes after the durable dispatch time is final (`unknown`). The result is posted once to the
+ * calling session (when recorded) and raised once to the Chief an hour later; raised results sit in a
+ * notice ledger on disk. Under a GitHub that always refuses, one edit settles at 7 reads plus 2 notices;
+ * reconstructed before every 30-second pass (the retry counters are in memory), reads are still bounded by
+ * the durable 30-minute give-up: at most one a pass, 59 in all. Driven through the real pure functions.
+ */
+function prDescriptionReadbackModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'pr-description-readback';
+  const durable = (f.durableState.get(KEY) as { dispatchedAtMs: number; recordedAtMs: number | null; ledger: Set<string> } | undefined)
+    ?? { dispatchedAtMs: f.clock.nowMs(), recordedAtMs: null, ledger: new Set<string>() };
+  f.durableState.set(KEY, durable);
+  // In memory only, like the real reader's maps: a restart forgets them.
+  const mem: ReadbackReadState & { failures: number; restarted: boolean } = { passed: -1, failures: 0, restarted: false };
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      if (durable.recordedAtMs === null) {
+        if (!readbackReadDue(mem, durable.dispatchedAtMs, now)) return;
+        sink.emit({ verb: 'retry', target: 'read:JKHeadley/instar#12' });
+        if (!f.targetAlwaysRejects()) return;
+        mem.failures += 1;
+        const next = readbackAfterFailedRead({ failures: mem.failures, dispatchedAtMs: durable.dispatchedAtMs, nowMs: now, final: mem.finalReadAt !== undefined });
+        if (next.action === 'unknown') {
+          durable.recordedAtMs = now;
+          sink.emit({ verb: 'notify', target: 'caller:echo-some-session' }); // posted once, when recorded
+        } else if (next.action === 'final') { mem.retryAt = undefined; mem.finalReadAt = next.atMs; }
+        else mem.retryAt = next.atMs;
+        return;
+      }
+      if (durable.ledger.has('raised')) return;
+      const step = readbackChiefStep({ sinceMs: durable.recordedAtMs, restarted: mem.restarted }, now, false);
+      if (step !== 'raise') return;
+      durable.ledger.add('raised');
+      sink.emit({ verb: 'notify', target: 'chief-of-staff' });
+    },
+  };
+}
+
+const prDescriptionReadback: SelfActionController = {
+  id: 'pr-description-readback',
+  actionVerb: 'retry',
+  models: 'src/core/trustJourney/prDescriptionReadback.ts (PrDescriptionReadback.tick — readbackReadDue, readbackAfterFailedRead, readbackChiefStep, notice ledger)',
+  modelsPath: 'src/core/trustJourney/prDescriptionReadback.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => prDescriptionReadbackModel(f, sink) },
+  boundK: 61,
+  perTargetBoundK: 59,
+  ticks: 4 * 60, // two hours of 30-second passes: past the 30-minute give-up and the Chief's hour
+  tickMs: 30_000,
+  makeUnderPressure: prDescriptionReadbackModel,
+};
+
+/**
+ * pr-description-readiness — CMT-2708 section 6. While the shell guard's switch is on and the route is not
+ * ready, the holder's 15-minute check reports a DegradationReporter entry: on a new message, else one repeat
+ * per 25 minutes (the last report time is kept in the guard's copy file, so a restart does not repeat it
+ * early). Under a cause that never clears it repeats every 30 minutes forever, so it is an eternal sentinel
+ * with a 25-minute rate floor. Driven through the real degradeReportDue.
+ */
+function prDescriptionReadinessDegradeModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'pr-description-readiness-degraded';
+  const message = 'Description card not ready: no GitHub read access to jkheadley/instar on this machine.';
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      if (!f.targetAlwaysRejects()) return; // ready: nothing to report
+      const last = (f.durableState.get(KEY) as { message: string; atMs: number } | undefined) ?? null;
+      if (!degradeReportDue(last, message, now)) return;
+      sink.emit({ verb: 'notify', target: 'degradation:pr-description-readiness' });
+      sink.emitTimesMs.push(now);
+      f.durableState.set(KEY, { message, atMs: now });
+    },
+  };
+}
+
+const prDescriptionReadiness: SelfActionController = {
+  id: 'pr-description-readiness',
+  actionVerb: 'notify',
+  models: 'src/core/trustJourney/prDescriptionReadiness.ts (PrDescriptionReadiness.health — degradeReportDue, repeat time kept in the readiness copy file)',
+  modelsPath: 'src/core/trustJourney/prDescriptionReadiness.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => prDescriptionReadinessDegradeModel(f, sink) },
+  boundK: 4 * 24 * 2 + 1,
+  perTargetBoundK: 4 * 24 * 2 + 1,
+  ticks: 4 * 24 * 2, // two days of 15-minute checks
+  tickMs: 15 * 60_000,
+  eternalSentinel: { reason: 'A route that is not ready stays reported while the guard switch is on (health must show it); it settles to one report every 30 minutes and never two closer than 25 minutes.', rateFloorMs: DEGRADE_REPEAT_MS },
+  delegatedGiveUp: 'Switching github.prDescriptionGuard.enabled off ends every check and clears the degradation; readiness returning clears it too',
+  makeUnderPressure: prDescriptionReadinessDegradeModel,
+};
+
+/**
+ * pr-description-readiness-heartbeat — CMT-2708 section 6. The holder writes a readiness record only on a
+ * change in result, holder or reasons, else one heartbeat 6 hours after the last record's durable time.
+ * Under a state that never changes that is one record every 6 hours forever: an eternal sentinel with a
+ * 6-hour rate floor. Driven through the real readinessRecordDue.
+ */
+function prDescriptionReadinessHeartbeatModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'pr-description-readiness-record';
+  const next = { ready: false, holder: 'm-holder', reasons: ['no GitHub read access to jkheadley/instar on this machine'] };
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      const latest = (f.durableState.get(KEY) as { ready: boolean; holder: string; reasons: string[]; at: string } | undefined) ?? null;
+      if (!readinessRecordDue(latest, next, now)) return;
+      sink.emit({ verb: 'notify', target: 'readiness-record' });
+      sink.emitTimesMs.push(now);
+      f.durableState.set(KEY, { ...next, at: new Date(now).toISOString() });
+    },
+  };
+}
+
+const prDescriptionReadinessHeartbeat: SelfActionController = {
+  id: 'pr-description-readiness-heartbeat',
+  actionVerb: 'notify',
+  models: 'src/core/trustJourney/prDescriptionReadiness.ts (PrDescriptionReadiness.tick — readinessRecordDue against the last record in the trust journal)',
+  modelsPath: 'src/core/trustJourney/prDescriptionReadiness.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => prDescriptionReadinessHeartbeatModel(f, sink) },
+  boundK: 4 * 4 + 1,
+  perTargetBoundK: 4 * 4 + 1,
+  ticks: 4 * 24 * 4, // four days of 15-minute checks
+  tickMs: 15 * 60_000,
+  eternalSentinel: { reason: 'The guard needs a readiness copy under 7 hours old; an unchanged state is re-stamped once every 6 hours and never more often.', rateFloorMs: READINESS_HEARTBEAT_MS },
+  delegatedGiveUp: 'Switching github.prDescriptionGuard.enabled off ends every check; losing the lease ends this machine\'s records',
+  makeUnderPressure: prDescriptionReadinessHeartbeatModel,
+};
+
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   intentStuckRequestRouting,
   roleRestartDeferral,
@@ -7152,4 +7285,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   agyRepairEventReemit,
   agyHeldConversationReplay,
   agySwapTargetScreening,
+  prDescriptionReadback,
+  prDescriptionReadiness,
+  prDescriptionReadinessHeartbeat,
 ];
