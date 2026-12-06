@@ -49,6 +49,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'cos-action': { cls: 'authority', why: 'a Chief of Staff action' },
   'cos-settle': { cls: 'authority', why: 'settles a Chief of Staff action' },
   'commitment-mutate': { cls: 'authority', why: 'changes a commitment' },
+  'order-write': { cls: 'work', why: 'records or updates an order on the lease holder; a refused write is stored locally and adopted later' },
   'notification-preference': { cls: 'authority', why: "changes the owner's notification settings" },
   'telegram-origin': { cls: 'conversation', why: "a standby's replies (submit) go through the holder's bot; from a below machine only for a topic it actively owns; its other actions are reads" },
   // ── Project Momentum purpose review ──

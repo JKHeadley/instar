@@ -2347,6 +2347,16 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   parallelWork: {
     actionNotes: { enabled: true, windowHours: 24 },
   },
+  // Orders come back (docs/specs/orders-come-back.md, Maturation plan): live on
+  // every agent with the release, because every send is an inter-session message
+  // and nothing reaches the person (ownerSummary "none"). Rollback is this switch;
+  // orders then stay as inert commitment rows. Add-missing on update.
+  followThrough: {
+    enabled: true,
+    digestHour: 8,
+    tickIntervalMs: 300000,
+    ownerSummary: 'none',
+  },
 
   conversationIdentity: {
     recording: {

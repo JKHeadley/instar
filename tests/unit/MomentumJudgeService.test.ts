@@ -276,3 +276,80 @@ describe('S12: budget skips and structured answers', () => {
     expect(body).not.toHaveProperty('ownerConfirm'); // the wait's accountable party is a shared resource
   });
 });
+
+// ── S12b (docs/specs/project-momentum-s12-states.md §0, §3) ──
+import type { InventorySnapshot } from '../../src/core/MomentumHeldAccess.js';
+
+describe('S12b: the inventory, the owner answers and the fix recheck, in the same call and only under the gate', () => {
+  const ownerWait = () => ({ ...waitBody(), accountableParty: 'owner' });
+  const snap = (over: Partial<InventorySnapshot> = {}): InventorySnapshot => ({ at: NOW, items: [{ source: 'profile', service: 'apple-developer', name: 'j***@x.com', machineId: 'm-studio' }], machines: [{ machineId: 'm-studio', ok: true, ageMs: null, lead: false, services: ['apple-developer'], joinedAt: null }], couldNotRead: [], ...over });
+  const confirmed = '{"dispositions":{"n1":"blocks"},"category":"external","reason":"the owner must act","recheckAt":null,"ownerConfirm":"confirmed","ownerAction":{"kind":"instruction","service":"apple-developer","instruction":"Approve the sign-in on your phone"}}';
+  const run = async (o: { gate: boolean; gateB?: boolean; inv?: InventorySnapshot | null; hold?: { held: boolean; machines: string[]; expired: string[] }; answer?: string; episodeOpen?: boolean; withS12?: boolean }) => {
+    const prompts: string[] = [];
+    const { svc, written } = setup({
+      judge: async (p, kind) => { prompts.push(p); return kind === 'wait' ? (o.answer ?? confirmed) : '{"verdict":"accepted","reason":"ok"}'; },
+      s12GateOpen: () => o.gate,
+      s12bGateOpen: () => o.gateB ?? o.gate,
+      ...(o.withS12 === false ? {} : { s12: { inventory: async () => (o.inv === undefined ? snap() : o.inv), awayHold: () => o.hold ?? { held: false, machines: [], expired: [] }, episodeOpen: () => o.episodeOpen === true } }),
+    }, [rec('milestone-node', nodeBody()), rec('momentum-wait', ownerWait())]);
+    await svc.runPass();
+    return { prompt: prompts.find((p) => p.includes('Nodes the wait holds')) ?? '', body: written.find((w) => w.type === 'wait-judgment')?.body ?? {} };
+  };
+  it('gate closed (or S12b not wired): the prompt and the record are exactly the parent\'s', async () => {
+    for (const r of [await run({ gate: false }), await run({ gate: true, withS12: false }), await run({ gate: true, gateB: false })]) { // the last: a mixed S12a/S12b pool
+      expect(r.prompt).not.toContain('held-access inventory');
+      expect(r.body).not.toHaveProperty('inventory');
+    }
+  });
+  it('gate open: the inventory is fenced as untrusted data and the owner answers are asked for an owner wait', async () => {
+    const r = await run({ gate: true });
+    expect(r.prompt).toMatch(/<untrusted-data label="held-access inventory">[\s\S]*apple-developer[\s\S]*<\/untrusted-data>/);
+    expect(r.prompt).toContain('"ownerConfirm"');
+    expect(r.body).toMatchObject({ ownerConfirm: 'confirmed', ownerAction: { kind: 'instruction', service: 'apple-developer' } });
+    expect(r.body.inventory).toMatchObject({ complete: true, items: ['profile:apple-developer:j***@x.com'], promptVersion: 'momentum-wait-s12b-v1' });
+    expect(String((r.body.inventory as { digest: string }).digest)).toMatch(/^[0-9a-f]{64}$/);
+  });
+  it('during the away hold the owner confirmation is couldnt-check and no action is kept; the holding machines are recorded', async () => {
+    const r = await run({ gate: true, hold: { held: true, machines: ['m-win'], expired: [] }, inv: snap({ machines: [...snap().machines, { machineId: 'm-win', ok: false, ageMs: 600_000, lead: true, services: ['apple-developer'], joinedAt: null }] }) });
+    expect(r.body).toMatchObject({ ownerConfirm: 'couldnt-check' });
+    expect(r.body).not.toHaveProperty('ownerAction');
+    expect(r.body.inventory).toMatchObject({ complete: false, heldBy: ['m-win'] });
+  });
+  it('after the hold (an away machine that does not hold the service): the judge rules on the readable machines plus aged leads, and the record stores that limitation', async () => {
+    const r = await run({ gate: true, hold: { held: false, machines: [], expired: ['m-win'] }, inv: snap({ machines: [...snap().machines, { machineId: 'm-win', ok: false, ageMs: 7 * 3_600_000, lead: true, services: ['microsoft'], joinedAt: null }] }) });
+    expect(r.body).toMatchObject({ ownerConfirm: 'confirmed' });
+    expect(r.body.inventory).toMatchObject({ complete: false, limited: 'aged-leads' });
+  });
+  it('no inventory readable: a confirmation cannot rest on it (couldnt-check)', async () => {
+    const r = await run({ gate: true, inv: null });
+    expect(r.prompt).not.toContain('held-access inventory');
+    expect(r.body).toMatchObject({ ownerConfirm: 'couldnt-check' });
+  });
+  it('an agent-fixable answer is rechecked at its expected minutes, clamped to 5–30; the look that is an open episode\'s recheck sets none', async () => {
+    const fix = (m: number) => `{"dispositions":{"n1":"blocks"},"category":"external","reason":"r","recheckAt":null,"agentFixable":{"fixKind":"handoff-to-owning-session","fixStep":"add an independent stop","expectedMinutes":${m},"securityCategory":"none"}}`;
+    expect((await run({ gate: true, answer: fix(2) })).body.recheckAt).toBe(new Date(NOW + 5 * 60_000).toISOString());
+    expect((await run({ gate: true, answer: fix(15) })).body.recheckAt).toBe(new Date(NOW + 15 * 60_000).toISOString());
+    expect((await run({ gate: true, answer: fix(240) })).body.recheckAt).toBe(new Date(NOW + 30 * 60_000).toISOString());
+    expect((await run({ gate: true, answer: fix(15), episodeOpen: true })).body.recheckAt).toBeNull();
+    expect((await run({ gate: false, answer: fix(15) })).body.recheckAt).toBeNull(); // gate closed: the parent's recheck
+  });
+  it('an invalid agent-fixable answer is dropped and recorded as doubt (gate open only)', async () => {
+    const bad = '{"dispositions":{"n1":"blocks"},"category":"external","reason":"r","recheckAt":null,"agentFixable":{"fixKind":"just-do-it","fixStep":"x","expectedMinutes":5,"securityCategory":"none"}}';
+    expect((await run({ gate: true, answer: bad })).body).toMatchObject({ droppedAnswers: ['agentFixable'] });
+    expect((await run({ gate: false, answer: bad })).body).not.toHaveProperty('droppedAnswers');
+  });
+  it('requestLook asks one look outside the schedule, then is spent', async () => {
+    const entries = [rec('milestone-node', nodeBody()), rec('momentum-wait', waitBody())];
+    const asked: string[] = [];
+    const { svc } = setup({ lastPass: () => null, write: (r) => { entries.push(rec(r.type, r.body, r.type === 'momentum-state' ? 'server' : 'judge', r.conversationKey)); return { outcome: 'emitted' }; }, judge: async (_p, kind) => { asked.push(kind); return kind === 'wait' ? '{"dispositions":{"n1":"blocks"},"category":"external","reason":"r","recheckAt":null}' : '{"verdict":"rejected","reason":"no"}'; } }, entries);
+    await svc.runPass(); // the first look
+    const n = asked.filter((k) => k === 'wait').length;
+    await svc.runPass();
+    expect(asked.filter((k) => k === 'wait').length).toBe(n); // nothing due
+    svc.requestLook(KEY, 'w1');
+    await svc.runPass();
+    expect(asked.filter((k) => k === 'wait').length).toBe(n + 1);
+    await svc.runPass();
+    expect(asked.filter((k) => k === 'wait').length).toBe(n + 1);
+  });
+});
