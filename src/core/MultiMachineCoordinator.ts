@@ -1313,6 +1313,14 @@ export class MultiMachineCoordinator extends EventEmitter {
     }
   }
 
+  /**
+   * The machine holding the writer lease, or null when unknown. Cheap: the same
+   * value `getSyncStatus().leaseHolder` reports, without counting awake machines.
+   */
+  currentLeaseHolder(): string | null {
+    return this.leaseCoordinator?.currentHolder() ?? (this.holdsLease() ? this._identity?.machineId ?? null : null);
+  }
+
   /** Whether this machine structurally holds the lease (false if none attached). */
   holdsLease(): boolean {
     return this.leaseCoordinator?.holdsLease() ?? this._role === 'awake';

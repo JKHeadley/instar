@@ -288,6 +288,25 @@ export type MeshCommand =
       request: { sinceSeq: number; incarnation?: string };
     }
   | {
+      // Orders come back (docs/specs/orders-come-back.md, "Where orders live"):
+      // every order write goes to the writer-lease holder. verifyEnvelope proves
+      // the sending machine; the handler copies that proven sender into the
+      // payload, so an issuer counts as verified only when the envelope proved
+      // its origin. hop is always 1: a forwarded write is never forwarded again.
+      type: 'order-write';
+      payload: {
+        op: 'create' | 'events' | 'adopt-mark';
+        orderId: string;
+        block?: unknown;
+        events?: unknown[];
+        patch?: Record<string, unknown>;
+        userRequest?: string;
+        hop: 1;
+        origin: string;
+        adoptedBy?: string;
+      };
+    }
+  | {
       // Commitments-coherence owner-routed MUTATION (COMMITMENTS-COHERENCE-
       // SPEC §3.4). NOT read/observe class — this verb has its OWN RBAC case
       // below. verifyEnvelope (registered peer + signature + recipient
@@ -741,6 +760,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'purposeBriefCurrent':
       return { ok: true, reason: 'ok' };
     case 'commitment-mutate':
+    // order-write: same posture as commitment-mutate; the order store re-validates every write.
+    case 'order-write':
     case 'telegram-origin':
     // email-send-forward (backup-email-sending, Who sends): the same posture. verifyEnvelope proves the sending
     // machine; the holder's handler re-runs the credential guard, the readers check on the carried topic, the
