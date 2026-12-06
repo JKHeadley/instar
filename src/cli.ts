@@ -2877,6 +2877,22 @@ program
     process.exit(exitCode);
   });
 
+// ── `instar dev:open-pr` — open a PR from a bound project session with the purpose-review link (S11 §6) ──
+
+program
+  .command('dev:open-pr')
+  .description('Open a pull request from a bound project session: a pre-push worktree reading, push, gh pr create with a Project: line, then the purpose-review pull request link')
+  .requiredOption('--title <title>', 'Pull request title')
+  .option('--body <body>', 'Pull request body')
+  .option('--project <key>', 'The bound project conversation key (default: INSTAR_PROJECT_KEY)')
+  .option('--project-name <name>', 'The project name for the Project: line')
+  .option('--base <branch>', 'Base branch (default main)')
+  .option('--repo <owner/repo>', 'Repository')
+  .action(async (opts: { title: string; body?: string; project?: string; projectName?: string; base?: string; repo?: string }) => {
+    const { runDevOpenPr } = await import('./commands/devOpenPr.js');
+    process.exit(await runDevOpenPr(opts));
+  });
+
 // ── `instar dev:claim-check [paths...]` — pre-build parallel-claim advisory ──
 
 program

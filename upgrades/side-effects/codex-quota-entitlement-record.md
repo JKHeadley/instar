@@ -136,8 +136,8 @@ Phase 5's trigger list is block/allow decisions on messaging or dispatch, sessio
 ## Evidence pointers
 
 - Live before/after on all five enrolled Codex accounts, run through the BUILT reader against the real config homes:
-  - before — `justin@sagemindai.io` blank, `headley.justin@gmail.com` blank, `dawn@sagemindai.io` blank, `amrch2388@gmail.com` 86%, `adriana@sagemindai.io` 96%
-  - after — `justin@sagemindai.io` 100% weekly (captured 2026-09-14), `headley.justin@gmail.com` 94% weekly (captured 2026-09-15), `amrch2388@gmail.com` 86%, `adriana@sagemindai.io` 96%, `dawn@sagemindai.io` `windowsUnavailable: true`
+  - before — `justin@sagemindai.io` blank, `owner-personal@example.com` blank, `dawn@sagemindai.io` blank, `other-person@example.com` 86%, `adriana@sagemindai.io` 96%
+  - after — `justin@sagemindai.io` 100% weekly (captured 2026-09-14), `owner-personal@example.com` 94% weekly (captured 2026-09-15), `other-person@example.com` 86%, `adriana@sagemindai.io` 96%, `dawn@sagemindai.io` `windowsUnavailable: true`
 - Root-cause evidence: one `justin@sagemindai.io` rollout contains 600 `limit_id: "codex"` records followed by exactly 1 `limit_id: "premium"` record, and the `premium` one is the final line of the file.
 - `dawn@sagemindai.io` has no `limit_id: "codex"` record in any sizeable rollout across 2026-09-16..20 — its blank card is an honest state, not a parse failure.
 - Tests: `tests/unit/codexRateLimitReader.test.ts` (15 pass; the 5 new cases were confirmed to FAIL against the pre-fix selection logic and pass after), `tests/unit/quota-poller.test.ts` (26 pass), `tests/unit/subscriptions-render.test.ts` (97 pass).

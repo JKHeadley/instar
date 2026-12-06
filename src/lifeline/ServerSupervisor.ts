@@ -265,7 +265,7 @@ export class ServerSupervisor extends EventEmitter {
   // tick. See preflightSelfHeal native-module branch.
   private consecutiveBindFailures = 0;
   private readonly bindFailureEscalationThreshold = 2;
-  private readonly processAliveThreshold = 6; // When process is alive but unresponsive (e.g., high CPU load), require 6 failures (~60s) before restarting
+  private readonly liveServerMissLimit: number | undefined;
   // CPU-starvation restart guard: when the box is so oversubscribed (load >>
   // cores) that the live server can't answer /health, restarting it does NOT
   // cure the starvation — the fresh server is starved too, it just drops the
@@ -365,6 +365,8 @@ export class ServerSupervisor extends EventEmitter {
     maintenanceWaitMinutes?: number;
     /** How long to wait after spawning before starting health checks. Default: 180 seconds (3 minutes). */
     startupGraceSeconds?: number;
+    /** Consecutive misses for a still-live server, including during wake. */
+    liveServerMissLimit?: number;
     /** Injectable CPU-load-ratio source (loadavg[0]/cpuCount) for tests. Default: cpuLoadRatio. */
     loadRatioProvider?: () => number;
     /** Sustained-failure threshold before the one-per-episode slow-retry escalation. Default: 12h. */
@@ -389,6 +391,16 @@ export class ServerSupervisor extends EventEmitter {
       'ready' | 'wait' | 'not-applicable' | Promise<'ready' | 'wait' | 'not-applicable'>;
   }) {
     super();
+    const missLimit = options.liveServerMissLimit;
+    if (missLimit !== undefined) {
+      if (!Number.isInteger(missLimit) || missLimit < this.unhealthyThreshold ||
+          missLimit >= this.starvationRestartThreshold) {
+        console.warn('[Supervisor] Ignoring invalid lifelineLiveServerMissLimit (expected integer 2–29)');
+      } else {
+        this.liveServerMissLimit = missLimit;
+        console.log(`[Supervisor] Configured live-server miss limit: ${missLimit} (including wake)`);
+      }
+    }
     this.projectDir = options.projectDir;
     this.projectName = options.projectName;
     this.port = options.port;
@@ -2181,9 +2193,8 @@ export class ServerSupervisor extends EventEmitter {
     // stalled, not the process dead. Use a much higher threshold to avoid
     // killing a server that would recover on its own.
     const inWakeTransition = Date.now() < this.wakeTransitionUntil;
-    const effectiveThreshold = inWakeTransition
-      ? this.unhealthyThreshold  // During wake transition: already lenient via counter reset
-      : this.processAliveThreshold;
+    const legacyWake = inWakeTransition && this.liveServerMissLimit === undefined;
+    const effectiveThreshold = this.liveServerMissLimit ?? (legacyWake ? this.unhealthyThreshold : 6);
 
     if (this.consecutiveFailures < effectiveThreshold) {
       if (this.consecutiveFailures === this.unhealthyThreshold) {
@@ -2211,8 +2222,8 @@ export class ServerSupervisor extends EventEmitter {
       this.handleUnhealthy();
     }
 
-    if (inWakeTransition) {
-      this.consecutiveFailures = 0; // Reset during wake transition as before
+    if (legacyWake) {
+      this.consecutiveFailures = 0; // Preserve the existing wake behavior when no override is set.
     }
   }
 
@@ -2279,7 +2290,7 @@ export class ServerSupervisor extends EventEmitter {
     }
     if (!m || !m.inFlight || m.stale) return false;
     this.inflightDeferCount += 1;
-    if (this.consecutiveFailures === this.processAliveThreshold) {
+    if (this.consecutiveFailures === (this.liveServerMissLimit ?? 6)) {
       console.log(`[Supervisor] Server alive but unresponsive (${this.consecutiveFailures} checks) AND an in-flight sync-op marker is set (ageMs=${m.ageMs}) — DEFERRING restart; a synchronous tmux/tunnel block burns ~0 CPU so the CPU-starvation guard can't see it. Will force-restart at ${this.starvationRestartThreshold} checks if it persists.`);
     }
     return true;

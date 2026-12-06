@@ -23,6 +23,7 @@
  *     If not set, falls back to reading authToken from config.json and deriving key.
  */
 
+import { unixSocketPath } from '../core/unixSocketPath.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -646,7 +647,7 @@ async function main(): Promise<void> {
     healthIntervalMs: 10 * 60 * 1000, // 10 minutes
     logPath: path.join(stateDir, 'logs', 'listener-daemon.log'),
     logMaxBytes: 10 * 1024 * 1024, // 10MB
-    socketPath: path.join(stateDir, 'listener.sock'),
+    socketPath: unixSocketPath(stateDir, 'listener.sock'),
   });
 
   await daemon.start();

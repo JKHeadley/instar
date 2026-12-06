@@ -97,8 +97,13 @@ describe('MessageFormatter', () => {
       const msg = makeMessage({ id: 'msg-hint', from: { agent: 'dawn-portal', session: 'deploy-job', machine: 'm_abc123' } });
       const result = formatter.formatInline(msg);
       expect(result).toContain('POST /messages/send to session "deploy-job" with to.machine "m_abc123"');
-      const noMachine = formatter.formatInline(makeMessage({ id: 'msg-hint2', from: { agent: 'dawn-portal', session: 'deploy-job' } as never }));
-      expect(noMachine).toContain('with to.machine "local"');
+    });
+
+    it.each([undefined, '', ' \t '])('asks for the destination when the sender machine is %j', (machine) => {
+      const from = { agent: 'dawn-portal', session: 'deploy-job', machine: machine as string };
+      const result = formatter.formatInline(makeMessage({ from }));
+      expect(result).toContain('set to.machine to the sender’s machine ID');
+      expect(result).toContain('only if the sender is on this machine');
     });
 
     it('uses delimiter lines for visual separation', () => {

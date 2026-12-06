@@ -172,7 +172,7 @@ describe('Inter-Agent Messaging API routes', () => {
       expect(injected).toHaveLength(1);
       expect(injected[0].session).toBe('session-2');
       expect(injected[0].text).toContain('Hello from integration test');
-      expect(injected[0].text).toContain('POST /messages/send to session "session-1"');
+      expect(injected[0].text).toContain('POST /messages/send to session "session-1" with to.machine "test-machine"');
       const stored = await messageStore.get(res.body.messageId);
       expect(stored!.delivery.phase).toBe('delivered');
     });
@@ -201,6 +201,7 @@ describe('Inter-Agent Messaging API routes', () => {
           .expect(400);
         expect(res.body.error).toContain('to.machine is required');
         expect(res.body.error).toContain('"local"');
+        expect(res.body.error).toContain('destination machine ID');
       }
       expect(injected).toHaveLength(0);
       if (before !== undefined) expect((await messageStore.queryInbox!('test-agent', {})).length).toBe(before);

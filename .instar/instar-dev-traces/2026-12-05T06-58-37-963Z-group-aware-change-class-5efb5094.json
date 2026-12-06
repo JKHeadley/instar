@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "group-aware-change-class",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T06:58:37.963Z",
+  "artifactPath": "upgrades/side-effects/group-aware-change-class.md",
+  "artifactSha256": "d21d28beda0db3d6727b18cea39821be3297122d358328aff425aa2c2c2cec1d",
+  "coveredFiles": [
+    "docs/specs/group-aware-change-class.eli16.md",
+    "docs/specs/group-aware-change-class.md",
+    "scripts/lib/change-class-github.mjs",
+    "scripts/lib/change-class.mjs",
+    "scripts/safe-merge.mjs",
+    "tests/unit/change-class-refusal.test.ts",
+    "upgrades/next/group-aware-change-class.md",
+    "upgrades/side-effects/group-aware-change-class.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Merge-tool change for group pull requests only (same repository, trusted author); ordinary pull requests unchanged; a revert restores the old refusal; per the Chief of Staff ruling of 4 Dec 22:28.",
+  "eli16Path": "docs/specs/group-aware-change-class.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-aware-change-class.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

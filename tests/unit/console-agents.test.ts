@@ -123,6 +123,14 @@ describe('pairing', () => {
     expect(cards[2].body).toContain('K7Q2');
     expect(cards[1].body).toContain('Mallory');
   });
+  it('a used, undecided invite past its finish window (expiry + 24 h) makes no Finish card, so it never reaches Needs you', () => {
+    const stale = { ...usedInvite, iid: '56'.repeat(16), exp: minsAgo(24 * 60 + 1) };
+    const edge = { ...usedInvite, iid: '78'.repeat(16), exp: minsAgo(24 * 60) };
+    const unreadable = { ...usedInvite, iid: '9a'.repeat(16), exp: 'soon' };
+    const p = pairingModel(pairings([]), invites({ invites: [stale, edge, unreadable] }), pool, NOW);
+    expect(p.finishPrompts.map((i) => i.iid)).toEqual([edge.iid, unreadable.iid]);
+    expect(waitingCards(p, NOW).filter((c) => c.kind === 'finish').map((c) => c.iid)).toEqual([edge.iid, unreadable.iid]);
+  });
   it('a 503 is told apart: turned off, relay on another machine (named from /pool), or can’t tell', () => {
     const o = pairingModel(off('verified pairing not enabled'), off('verified pairing not enabled'), pool, NOW);
     expect(o.state).toBe('off');

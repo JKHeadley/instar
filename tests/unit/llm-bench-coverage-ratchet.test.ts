@@ -73,6 +73,10 @@ const PENDING_BASELINE = [
   // project-momentum §2 (S8, 2026-11-28): the daily priority suggestions; graded by the owner's own verdict on each suggestion
   // (priority-suggestion-verdict records) until a bench battery lands. A suggestion never sets a priority. Off by default.
   'momentum-priority',
+  // Project Momentum S11 (2026-12-04): four purpose-review calls are queued for real bench tasks in the
+  // separate bench harness. Until those tasks exist, the owner-correction, paired-prototype and fixed-floor
+  // evidence can inform later review; no benchmark battery or per-point outcome grade is claimed here.
+  'purpose-records', 'purpose-daily', 'purpose-window', 'purpose-self-review',
   'ConversationSilenceJudge', // never-silent-conversation §3.7: its benchmark IS the held-out pane corpus that gates its actions (tracked CMT-1781); actions ship off until then
 ].sort();
 

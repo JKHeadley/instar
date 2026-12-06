@@ -1,0 +1,35 @@
+{
+  "version": 3,
+  "slug": "locked-proof-pack-buffer",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T23:33:44.837Z",
+  "artifactPath": "upgrades/side-effects/locked-proof-pack-buffer.md",
+  "artifactSha256": "1120cc0c1897ae242851015aceb6f489f50e3575eed34acc6145234029119735",
+  "coveredFiles": [
+    "scripts/build-locked-proof.mjs",
+    "scripts/lib/locked-proof-build.mjs",
+    "tests/unit/locked-proof-build.test.ts",
+    "upgrades/eli16/locked-proof-pack-buffer.md",
+    "upgrades/next/locked-proof-pack-buffer.md",
+    "upgrades/side-effects/locked-proof-pack-buffer.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A developer build script captures less child output; a revert fully undoes it and nothing at runtime changes.",
+  "eli16Path": "upgrades/eli16/locked-proof-pack-buffer.md",
+  "sideEffectsPath": "upgrades/side-effects/locked-proof-pack-buffer.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The patch changes how a developer build script captures one child process output. It adds no self-triggered action and changes no runtime decision."
+  }
+}

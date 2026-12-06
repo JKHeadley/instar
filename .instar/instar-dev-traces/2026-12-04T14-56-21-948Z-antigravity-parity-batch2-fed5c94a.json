@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "antigravity-parity-batch2",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T14:56:21.948Z",
+  "artifactPath": "upgrades/side-effects/antigravity-parity-batch2.md",
+  "artifactSha256": "cf2ad584de789ee51ca0f3815f85da1415f57e8aa4c21aeb55342111f505012c",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/AgyTopicSessions.ts",
+    "src/core/SessionManager.ts",
+    "src/core/TopicProfileOrchestrator.ts",
+    "src/core/classifyProfileChange.ts",
+    "tests/unit/antigravity-parity-batch2.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A profile change now keeps or sets aside the Antigravity conversation honestly; small, local, unit-tested, Claude and Codex unchanged.",
+  "eli16Path": "docs/eli16/antigravity-parity-batch2.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/antigravity-parity-batch2.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

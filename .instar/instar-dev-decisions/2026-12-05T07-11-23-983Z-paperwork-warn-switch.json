@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-05T07:11:23.983Z",
+  "slug": "paperwork-warn-switch",
+  "headCommit": "9c2951f0d8f1c1d9d87f43289aea9e9c90fdffcc",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 488,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/instar-dev-precommit.js",
+      "scripts/lib/paperwork-mode.mjs",
+      "scripts/pre-push-gate.js"
+    ],
+    "addedLines": 372,
+    "deletedLines": 116
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Off by default; with the switch off every refusal is byte-identical; the switch is machine-local (environment or home file), so a revert or deleting the file undoes it; engineering checks keep refusing.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T07-10-09-817Z-paperwork-warn-switch-ea07190d.json",
+      "hash": "c50fcc4ea3e6d06aa0c1d9513f457300761a7d71",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/paperwork-warn-switch.md",
+      "hash": "95b221eeb6de3dc11ffe96bb7f28f80ed9d60b57",
+      "stagedHash": "95b221eeb6de3dc11ffe96bb7f28f80ed9d60b57"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 592
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 2515
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 504
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 909
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 251
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1248
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 680
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 816
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 549
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 42
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 154
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 29
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "scripts/instar-dev-precommit.js",
+        "added": 234,
+        "deleted": 108,
+        "baseBlob": "9ac57b69c5bf0c8f7eda350a9f54f8aba4a86c8b",
+        "stagedBlob": "9636d80e7cfb5fb16ed36abc6066e8af608bc3cb"
+      },
+      {
+        "path": "scripts/lib/paperwork-mode.mjs",
+        "added": 100,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9fa5c2598e0b6d058a4bc449989bc5a5e6facd0d"
+      },
+      {
+        "path": "scripts/pre-push-gate.js",
+        "added": 38,
+        "deleted": 8,
+        "baseBlob": "084e8612dfa53f2ccc1bde5c1d94bb114de4ee6f",
+        "stagedBlob": "122649d3f1a94e4ca4ae1cab9c37ab2b05cf9859"
+      }
+    ]
+  }
+}

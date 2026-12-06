@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "areas": {
     "Building": {
-      "lastAuditedAt": "2026-11-28T00:45:00.000Z",
-      "auditRef": "docs/audits/backreference-infrastructure-population-building-2026-11-27.json",
-      "auditSha256": "3753029c62ebc5aeb52abaf06fe254ce2d48a59735d9de2016d5ce7c0427b334",
-      "areaSha256": "b1a2aa07825fab51c46454ae40547a8882d6192b9229dc124e46633236b76d57",
+      "lastAuditedAt": "2026-11-29T22:00:00.000Z",
+      "auditRef": "docs/audits/design-composes-with-in-progress-designs-building-2026-11-29.json",
+      "auditSha256": "cdb1602a91ab1faf8318e711241c6668eaaed32593ae980ffa67db4a2dfdcc72",
+      "areaSha256": "1de1977aedd7772beacff609e63268bd75984e53566733edfbd80152409f27ac",
       "refResolutionFloor": {
         "enforced": 34,
         "total": 40

@@ -31,6 +31,7 @@ import {
   resetSelfActionGovernorModuleForTest,
 } from '../../src/monitoring/selfaction/governor.js';
 import { resetAnchorForTest } from '../../src/monitoring/selfaction/anchor.js';
+import { AGE_KILL_PER_SESSION_CEILING } from '../../src/monitoring/selfaction/policies.js';
 import { classClosureEvidence } from '../../scripts/class-closure-lint.mjs';
 
 const DAY = 86_400_000;
@@ -216,9 +217,9 @@ describe('the governor records its would-deny rate without changing a verdict', 
     const h = governor().for('age-kill-backoff');
     const target = { key: 'session:s1', classId: 'session', keyIsVolatile: false };
     expect(h.admitSync(target).outcome).toBe('allow');
-    for (let i = 0; i < 4; i++) h.admitSync(target);
-    const sixth = h.admitSync(target);
-    expect(sixth).toMatchObject({ outcome: 'allow', reason: 'observe-would-deny' });
+    for (let i = 1; i < AGE_KILL_PER_SESSION_CEILING; i++) h.admitSync(target);
+    const pastCeiling = h.admitSync(target);
+    expect(pastCeiling).toMatchObject({ outcome: 'allow', reason: 'observe-would-deny' });
     const mine = rows().filter(r => r.featureId === 'intelligence.selfActionGovernor');
     expect(mine.map(r => r.kind).sort()).toEqual(['fired', 'held']);
     expect(mine[0].context).toMatchObject({ controllerId: 'age-kill-backoff', mode: 'observe' });

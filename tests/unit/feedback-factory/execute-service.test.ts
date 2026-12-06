@@ -34,6 +34,31 @@ async function toPrOpen(id = 'c1') {
 }
 
 describe('availability and refusal', () => {
+  it('asks only for a live approval decision backed by affirmative evidence', async () => {
+    h = await createExecHarness({ config: { maxStartsPerDay: 1, dryRun: false } });
+    h.identity.profileAccounts = [{ service: 'github', identity: 'Owner', vaultRefs: [] }];
+    expect((await h.exec.refreshAvailability()).reason).toBe('approver-not-independent');
+    expect(h.exec.summary().needsApproverAcceptance).toBe(true);
+    expect(h.exec.actionItems().some((item) => item.metaKey.startsWith('action_list:exec:approver:'))).toBe(true);
+
+    h.cfg.maxStartsPerDay = 0;
+    expect(h.exec.summary().needsApproverAcceptance).toBe(false);
+    h.cfg.maxStartsPerDay = 1;
+    h.cfg.dryRun = true;
+    expect(h.exec.summary().needsApproverAcceptance).toBe(false);
+    h.cfg.dryRun = false;
+
+    h.exec.setApproverAcceptance('Owner', ['browser-profile-account'], 'dashboard-pin:existing');
+    expect((await h.exec.refreshAvailability()).reason).toBe('ok');
+    const acceptance = h.exec.summary().approverAcceptance;
+    h.repo.viewer = null;
+    expect((await h.exec.refreshAvailability()).reason).toBe('approver-not-independent');
+    h.repo.viewer = 'Publisher';
+    expect((await h.exec.refreshAvailability()).reason).toBe('approver-not-independent');
+    expect(h.exec.summary()).toMatchObject({ needsApproverAcceptance: false, approverAcceptance: acceptance });
+    expect(h.exec.actionItems().some((item) => item.metaKey.startsWith('action_list:exec:approver:'))).toBe(false);
+  });
+
   it('refuses to run when the agent itself could act as the approver; a PIN-bound acceptance lets it run', async () => {
     h = await createExecHarness();
     h.repo.viewer = 'owner'; // the agent's own GitHub login IS the repository owner (case-insensitive)

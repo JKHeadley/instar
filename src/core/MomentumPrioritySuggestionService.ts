@@ -31,6 +31,11 @@ export interface SuggestionDeps {
   write: (r: SuggestionRecord) => { outcome: string };
   register: () => { available: boolean; priorities: Map<string, PriorityRecord>; projects: Array<{ conversationKey: string; title: string }> };
   purposeReview: () => PurposeReview | null;
+  /**
+   * S11's use-time access filter (docs/specs/project-momentum-s11-purpose-review.md §7, F20): withholds any rating whose
+   * cited sources narrowed since publication, or whose record is not held here. Absent: the review is used as read.
+   */
+  accessFilter?: (review: PurposeReview | null) => PurposeReview | null;
   /** Per-project Momentum evidence lines (targets past due, open waits, stalls), short and server-derived. */
   evidence: (conversationKey: string, entries: ReadonlyArray<MomentumUnionEntry>) => string[];
   /** The model call. `refused` (admission, budget, outage) is temporary and retried; `answer` is parsed strictly. */
@@ -138,6 +143,7 @@ export class MomentumPrioritySuggestionService {
     }
     let review: PurposeReview | null = null;
     try { review = this.d.purposeReview(); } catch { review = null; }
+    if (this.d.accessFilter) { try { review = this.d.accessFilter(review); } catch { review = null; /* @silent-fallback-ok: a filter that throws withholds the whole review (no purpose-review evidence is used), never serves it */ } }
     const used = new Set(bodies(entries, 'momentum-state').filter((b) => b.kind === 'priority-assessment' && typeof b.reviewFolder === 'string').map((b) => b.reviewFolder as string));
     if (!this.due(review, date, used)) return null;
     this.reviewFolder = review?.folder ?? null;
