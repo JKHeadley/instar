@@ -42121,7 +42121,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return (boot === undefined ? def : boot) as T;
     };
     const selfId = (): string => ctx.meshSelfId ?? ctx.coordinator?.identity?.machineId ?? 'local';
-    const orderPresent = createSessionPresentationResolver({ ...ctx, stateDir: ctx.config.stateDir });
+    // Name the presentation sources explicitly and build the resolver per call, as the two older
+    // callers do inside their request handlers. Spreading the whole route context (`{ ...ctx }`) here,
+    // at route-registration time, ran every getter on it, including unrelated lazy ones such as
+    // `ropeHealthMonitor`, before their owners were ready (passkeys-pool-read-path-routes failed six
+    // times on #4326). Building per call also keeps the topic registry and job list current.
+    const orderPresent: ReturnType<typeof createSessionPresentationResolver> = (s) => createSessionPresentationResolver({
+      stateDir: ctx.config.stateDir,
+      telegram: ctx.telegram,
+      slack: ctx.slack,
+      topicMemory: ctx.topicMemory,
+      conversationRegistry: ctx.conversationRegistry,
+      appConversations: ctx.appConversations,
+      scheduler: ctx.scheduler,
+    })(s);
     const conversationOfTmux = (tmux: string): string | null => {
       const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux);
       if (!s) return null;
