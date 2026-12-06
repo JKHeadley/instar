@@ -6,7 +6,7 @@
  * through the real bind-token route, and the purpose-pr-link record carries this machine's id from the route, never the
  * body. The priority register keeps serving with S11 on. No network call runs.
  */
-import { describe, it, expect, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, afterAll, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +23,7 @@ import { createConversationBindAuth } from '../../src/core/conversationBindToken
 import { startPurposeReviewRuntime } from '../../src/server/purposeReviewServiceRuntime.js';
 import { purposeReviewHub } from '../../src/server/purposeReviewRuntime.js';
 import { PURPOSE_REVIEW_CAPABILITY, purposeGateOpen } from '../../src/core/PurposeReviewRecords.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 
 const KEY = 'telegram:150870';
 const servers: AgentServer[] = [];
@@ -93,6 +94,39 @@ describe('Project Momentum S11 — production wiring', () => {
     const cov = await request(app).get('/work/projects/momentum/purpose/coverage').set(auth);
     expect(cov.status).toBe(200);
     expect(cov.body).toMatchObject({ enabled: true, configuredMode: 'observe', effectiveMode: 'observe', uninstrumentedReplyPaths: ['threadline'] });
+  });
+
+  it('refuses brief intake and reports a fixed reason if the local delivery store cannot open', async () => {
+    const { app, entries } = boot(true);
+    const marker = 'purpose-intake-private-fixture-marker';
+    const ref = 'startup-failure-brief';
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => undefined);
+    const makeDirectory = vi.spyOn(fs, 'mkdirSync').mockImplementationOnce(() => {
+      throw new Error(`EACCES: ${marker}`);
+    });
+    try {
+      const handleBrief = purposeReviewHub.meshHandlers().purposeBrief!;
+      const outcome = await handleBrief({
+        type: 'purposeBrief', briefId: ref, slotId: 'startup-failure-slot', epoch: 1,
+        destinationSession: 'echo-project-momentum', conversationKey: KEY,
+        envelope: '', envelopeHash: '', recordRevision: 1,
+        builtFrom: { epoch: 1, ownerMachine: 'm-studio', audienceAccess: 'owner', recordRevision: 1 },
+      }, 'm-studio', {} as Parameters<typeof handleBrief>[2]);
+      expect(makeDirectory).toHaveBeenCalledWith(path.join(dirs[dirs.length - 1], '.instar'), { recursive: true });
+      expect(outcome).toEqual({ outcome: 'refused', briefId: ref, reason: 'purpose-review-off' });
+      expect(entries.some((entry) => entry.data.recordType === 'purpose-intake-seen')).toBe(false);
+      const event = report.mock.calls.map(([input]) => input)
+        .find((input) => input.feature === 'ProjectMomentum.purposeReview.intake');
+      expect(event).toMatchObject({
+        reason: 'spawn-error',
+        fallback: "Refuse every brief on this machine (the sender records couldn't send)",
+      });
+      expect(JSON.stringify(event)).not.toContain(marker);
+    } finally {
+      makeDirectory.mockRestore();
+      report.mockRestore();
+    }
+    expect((await request(app).get('/work/projects/momentum/purpose/coverage').set(auth)).status).toBe(200);
   });
 
   it('gate open: a bound session records a pull request link; the machine id comes from the route, never the body', async () => {

@@ -16,6 +16,7 @@
  * The algorithm runs over an injected `FinalsRepo`, so it is tested with an in-memory fake; `createGitFinalsRepo` is the
  * real adapter.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { canonicalJson, sha256Hex, tiedEpochs, validatePurposeBody, type PoolPosture } from './PurposeReviewRecords.js';
@@ -242,7 +243,7 @@ export class LocalFinalsStore {
       return 'written';
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'EEXIST') return 'own-path-exists';
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.localFinal', primary: 'Write the pool-of-one final candidate', fallback: 'Leave the slot unfinalized (retried next pass)', reason: `local final write failed: ${(e as Error).message}`, impact: 'The daily folder is not published until the final can be written.' }, c.slotId);
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.localFinal', primary: 'Write the pool-of-one final candidate', fallback: 'Leave the slot unfinalized (retried next pass)', reason: `local final write failed: ${safeFailureClass(e)}`, impact: 'The daily folder is not published until the final can be written.' }, c.slotId);
       return 'failed';
     }
   }

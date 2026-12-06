@@ -25,6 +25,7 @@
  * Signal only: the comparison never changes a verdict, a rating or a send. It exists so the cutover can be refused until
  * the built-in agrees with the reference behaviour often enough.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { zonedInstant } from './PurposeSchedule.js';
@@ -312,7 +313,7 @@ export function hasPrototypeCheckFolders(dir: string): boolean {
   try { names = fs.readdirSync(dir); } catch (e) {
     const code = (e as NodeJS.ErrnoException)?.code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return false;
-    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.prototypeComparison', primary: 'Learn whether the prototype review\'s verdict folder exists', fallback: 'Treat it as existing, so the comparison still gates cutover', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'Cutover stays refused until the folder can be read.' }, 'exists');
+    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.prototypeComparison', primary: 'Learn whether the prototype review\'s verdict folder exists', fallback: 'Treat it as existing, so the comparison still gates cutover', reason: safeFailureClass(e), impact: 'Cutover stays refused until the folder can be read.' }, 'exists');
     return true;
   }
   return names.some((n) => /^purpose-check-\d{8}(?:-\d{4})?$/.test(n));

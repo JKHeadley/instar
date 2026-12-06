@@ -7,6 +7,7 @@
  * "🧭 Project Alignment" with no conversation: a synthetic entry the verdict call never sees, with server-computed health
  * checks, no result file of its own, and an omission on the manifest. No new conversation or topic is ever created.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import type { PurposeExtension, PurposePassContext } from './PurposeReviewService.js';
 import type { RegistryProject } from './PurposeSchedule.js';
 import { lastOccurrence, slotIdFor, DEFAULT_ZONE } from './PurposeSchedule.js';
@@ -103,7 +104,7 @@ export function standingProjectExtension(d: StandingDeps): PurposeExtension {
         if (last !== undefined && ctx.now - last < 86_400_000) continue;
         noted.set(reason, ctx.now);
         try { d.cosNote(reason, `The purpose review's own health check failed: ${f}.`); } catch (e) {
-          momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.standingNote', primary: 'Tell the Chief of Staff the purpose review failed a health check', fallback: 'The failure shows on the coverage route only', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'The Chief of Staff may not see this health failure until it reads coverage.' }, reason);
+          momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.standingNote', primary: 'Tell the Chief of Staff the purpose review failed a health check', fallback: 'The failure shows on the coverage route only', reason: safeFailureClass(e), impact: 'The Chief of Staff may not see this health failure until it reads coverage.' }, reason);
         }
       }
     },

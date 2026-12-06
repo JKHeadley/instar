@@ -97,6 +97,16 @@ export function safeErrorDetail(err: unknown): SafeErrorDetail {
   };
 }
 
+/** A closed classification without provider-controlled fields, even if inspection throws. */
+export function safeFailureClass(err: unknown): LlmErrorClass {
+  try {
+    return safeErrorDetail(err).errorClass;
+  } catch {
+    // @silent-fallback-ok: a secondary diagnostic failure must preserve the caller's original fallback.
+    return 'other';
+  }
+}
+
 /** One-line rendering of a SafeErrorDetail. Contains only fixed tokens and numbers. */
 export function formatSafeErrorDetail(d: SafeErrorDetail): string {
   const parts = [`class ${d.errorClass}`];
