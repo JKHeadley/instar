@@ -180,13 +180,20 @@ describe('ProjectRoundExecution.runRound', () => {
       .toBe('subscription unavailable');
   });
 
-  it('refuses to start after the selected Codex lease changes', async () => {
+  it.each([
+    { changed: false, label: 'starts with the selected Codex lease' },
+    { changed: true, label: 'refuses to start after the selected Codex lease changes' },
+  ])('$label', async ({ changed }) => {
     await newProject(tracker, 'p-stale-lease', ['i1'], targetRepo);
     const binaryPath = path.join(targetRepo, 'codex-fixture');
+    const launchMarker = path.join(stateDir, 'codex-round-launched');
+    const shellMarker = "'" + launchMarker.replaceAll("'", "'\"'\"'") + "'";
     fs.writeFileSync(binaryPath, [
       '#!/bin/sh',
       'if [ "$1" = "--version" ]; then echo "codex-cli 0.170.0"; exit 0; fi',
-      'touch stale-lease-started',
+      'if [ "$1" != "exec" ]; then exit 64; fi',
+      `printf 'actual launch' > ${shellMarker}`,
+      'exit 23',
     ].join('\n'), { mode: 0o755 });
     const manager = new SessionManager({
       tmuxPath: '/usr/bin/false', claudePath: '/usr/bin/false', projectDir: targetRepo,
@@ -205,13 +212,18 @@ describe('ProjectRoundExecution.runRound', () => {
       stateDir,
       prepareLaunch: async (profile, cwd) => {
         const launch = await manager.prepareProjectRoundLaunch(profile, cwd);
-        selected = 'second';
+        if (changed) selected = 'second';
         return launch;
       },
     });
     expect(result.outcome).toBe('failed');
-    expect(result.reason).toContain('account placement changed before launch');
-    expect(fs.existsSync(path.join(targetRepo, 'stale-lease-started'))).toBe(false);
+    if (changed) {
+      expect(result.reason).toContain('account placement changed before launch');
+      expect(fs.existsSync(launchMarker)).toBe(false);
+    } else {
+      expect(fs.readFileSync(launchMarker, 'utf8')).toBe('actual launch');
+      expect(tracker.get('p-stale-lease')?.rounds?.[0]?.lastChildExit?.code).toBe(23);
+    }
   });
 
   it('keeps local Codex rounds outside subscription placement', async () => {
