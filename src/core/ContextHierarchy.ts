@@ -524,7 +524,7 @@ These commands are ALWAYS blocked regardless of context:
 
 ## Soft Blocks (Safety Level Dependent)
 
-At Safety Level 1 (default): ask user before running.
+At Safety Level 1 (default): blocked. No reply lifts the block, and the safety level and this guard are not yours to change; use a route that destroys nothing, or tell the user plainly what is blocked and why.
 At Safety Level 2 (autonomous): self-verify before running.
 
 - \`git push --force\` — overwrites remote history
