@@ -28,13 +28,13 @@ import { HybridLogicalClock } from '../../src/core/HybridLogicalClock.js';
 import { WORK_CARD_KIND_REGISTRATION, WORK_BOARD_STORE_KEY, requestCardId, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import { WorkBoardRuntime } from '../../src/core/WorkBoardRuntime.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { waitFor } from '../helpers/setup.js';
 import type { TelegramRow } from '../../src/core/WorkBoardRequestGate.js';
 
 const AUTH = 'test-e2e-agent-work-cards';
 const PIN = '482913';
 const OWNER_TEXT = 'Please fix the venue list before Friday.';
 const tmpDirs: string[] = [];
-const tick = () => new Promise((r) => setTimeout(r, 20));
 
 function mkConfig(): { config: InstarConfig; stateDir: string } {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-work-cards-alive-')); tmpDirs.push(tmpDir);
@@ -121,7 +121,7 @@ describe('Agent work cards E2E (feature is alive)', () => {
       expect(r.status, JSON.stringify(r.body)).toBe(201);
       const ownerCard = requestCardId('m1', r.body.id);
       expect(r.body.cardId).toBe(ownerCard);
-      await tick();
+      await waitFor(() => rig.runtime.svc.cardIds().includes(ownerCard));
       const board = await request(app).get('/work-board').set(auth());
       expect(board.status).toBe(200);
       const withAgent = board.body.lanes.find((l: { lane: string }) => l.lane === 'with-agent').cards.map((c: { id: string }) => c.id);
@@ -143,8 +143,8 @@ describe('Agent work cards E2E (feature is alive)', () => {
       // A verified member request really needs owner approval; internal work never creates an aggregate.
       const m = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'sort the venue list', agentResponse: 'I will sort it', topicId: 42, source: 'agent', sourceMessageId: '2002', followThroughOptOutReason: 'tracked on the work board' });
       expect(m.status).toBe(201);
-      await tick();
       const memberCard = requestCardId('m1', m.body.id);
+      await waitFor(() => rig.runtime.svc.cardIds().includes(memberCard));
       expect((await request(app).get(`/work-board/cards/${memberCard}`).set(auth())).body.card.status).toBe('not-started');
       // The Needs-you list's work-board source is the console model over the board read (needsRoutes imports it); the
       // list itself self-reads every source over HTTP, which a port-0 test server cannot serve, so the derivation is

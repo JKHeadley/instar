@@ -7,7 +7,7 @@
  */
 // @ts-nocheck — the console modules are browser-native ESM (.js), no types.
 import path from 'node:path';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { composeProjects, type CosProjectRow } from '../../src/server/workProjectsRoutes.js';
 import { projectsView, checkAnswerWords } from '../../dashboard/console/projects-model.js';
@@ -144,7 +144,8 @@ describe('the section', () => {
 });
 
 describe('after Ask for an update the section refreshes', () => {
-  beforeEach(() => { installDom(); posts = []; });
+  beforeEach(() => { installDom(); posts = []; vi.useFakeTimers(); });
+  afterEach(() => vi.useRealTimers());
   it('the answer and an open Finished fold survive the refresh', async () => {
     const done = { schemaVersion: 1, projects: [{ ...composeProjects([row()], null, ctxNow).projects[0], state: 'done', stateWords: 'Done' }], notInProject: [], sources: [], complete: true, couldNotCheck: [] };
     answer = { status: 200, data: { ok: true, queued: false } };
@@ -157,8 +158,7 @@ describe('after Ask for an update the section refreshes', () => {
     const fold = document.querySelector('.projects-finished') as any;
     fold.open = true; fold.dispatchEvent(new (window as any).Event('toggle'));
     document.querySelector('.project-check-now').dispatchEvent(new (window as any).MouseEvent('click', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 1700));
-    for (let i = 0; i < 4; i++) await tick();
+    await vi.advanceTimersByTimeAsync(1500);
     expect((document.querySelector('.projects-finished') as any).open).toBe(true);
     expect(document.querySelector('.project-check-status').textContent).toBe('Checked just now.');
   });
