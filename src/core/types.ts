@@ -6849,8 +6849,9 @@ export interface NotificationPreferences {
  *
  * The PreToolUse hook system supports two safety levels:
  *
- * Level 1 (default): "Ask the user"
- *   - Risky commands are blocked. Agent must ask the user for confirmation.
+ * Level 1 (default): "Block"
+ *   - Risky commands are blocked. No reply lifts the block; the agent finds a
+ *     route that destroys nothing or tells the user plainly what is blocked.
  *   - Safe starting point. Human stays in the loop. Trust builds over time.
  *
  * Level 2: "Agent self-verifies"
