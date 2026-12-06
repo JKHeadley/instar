@@ -136,8 +136,9 @@ describeMaybe('E2E: Job Run History lifecycle', () => {
     scheduler.start();
 
     sessionManager.startMonitoring(500);
-    sessionManager.on('sessionComplete', () => {
+    sessionManager.on('sessionComplete', (session) => {
       scheduler.processQueue();
+      scheduler.notifyJobComplete(session.id, session.tmuxSession);
     });
 
     const config: InstarConfig = {
@@ -252,8 +253,8 @@ describeMaybe('E2E: Job Run History lifecycle', () => {
     expect(triggerRes.status).toBe(200);
     expect(triggerRes.body.result).toBe('triggered');
 
-    // Wait for spawn
-    await new Promise(r => setTimeout(r, 300));
+    await waitFor(() => scheduler.getRunHistory().query({ slug: 'hist-test-job' }).runs
+      .some(run => run.trigger === 'e2e-history-test'), 15_000);
 
     // Query history via API
     const histRes = await request(app)
@@ -274,17 +275,9 @@ describeMaybe('E2E: Job Run History lifecycle', () => {
   // ── Session completes → history records completion ──────────────
 
   it('records completion with output after session finishes', async () => {
-    // Wait for the mock claude session to complete (sleeps 2s then exits)
-    await waitFor(
-      () => {
-        const sessions = sessionManager.listRunningSessions();
-        return sessions.filter(s => s.jobSlug === 'hist-test-job').length === 0;
-      },
-      10000,
-    );
-
-    // Give the scheduler time to process completion
-    await new Promise(r => setTimeout(r, 500));
+    // The monitor allows a 15-second startup grace period before detecting a vanished pane.
+    await waitFor(() => scheduler.getRunHistory().query({ slug: 'hist-test-job' }).runs
+      .some(run => run.trigger === 'e2e-history-test' && run.completedAt !== undefined), 35_000);
 
     // Query history — should now have a completed run
     const histRes = await request(app)
@@ -293,15 +286,10 @@ describeMaybe('E2E: Job Run History lifecycle', () => {
 
     expect(histRes.status).toBe(200);
 
-    // Find the completed run
-    const completedRuns = histRes.body.runs.filter((r: any) => r.result === 'success' || r.result === 'failure' || r.result === 'timeout');
-
-    // At least one run should have completed
-    if (completedRuns.length > 0) {
-      const completed = completedRuns[0];
-      expect(completed.completedAt).toBeDefined();
-      expect(completed.durationSeconds).toBeGreaterThanOrEqual(0);
-    }
+    const completed = histRes.body.runs.find((run: { trigger: string }) => run.trigger === 'e2e-history-test');
+    expect(['success', 'failure', 'timeout']).toContain(completed?.result);
+    expect(completed.completedAt).toBeDefined();
+    expect(completed.durationSeconds).toBeGreaterThanOrEqual(0);
 
     // Stats should reflect the runs
     expect(histRes.body.stats).toHaveProperty('slug', 'hist-test-job');
@@ -319,7 +307,8 @@ describeMaybe('E2E: Job Run History lifecycle', () => {
 
     expect(triggerRes.status).toBe(200);
 
-    await new Promise(r => setTimeout(r, 300));
+    await waitFor(() => scheduler.getRunHistory().query({ slug: 'hist-secondary' }).runs
+      .some(run => run.trigger === 'e2e-multi-job'), 15_000);
 
     // Global history should have runs from both jobs
     const histRes = await request(app)
@@ -437,8 +426,6 @@ describeMaybe('E2E: Job Run History lifecycle', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`)
       .set('Connection', 'close')
       .send({ reason: 'e2e-spawn-error' });
-
-    await new Promise(r => setTimeout(r, 300));
 
     // Check history for spawn-error entries
     const histRes = await request(app)
