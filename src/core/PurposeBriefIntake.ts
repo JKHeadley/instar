@@ -12,6 +12,7 @@
  * Authority: the intake accepts a brief only from the machine its freshly pulled lease names as holder at the brief's
  * epoch. The mesh envelope's own single-use nonce authenticates the call; deduplication is on the brief id alone.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import type { MeshCommand, MeshCommandHandler, MachineId } from './MeshRpc.js';
 import { PurposeDeliveryRows, PurposeCustody, type CustodyEntry } from './PurposeDeliveryStore.js';
 import { envelopeHash, matchDelivery, matcherSupports } from './PurposeDeliveryMatcher.js';
@@ -109,7 +110,7 @@ export class PurposeBriefIntake {
       this.d.rows.upsertAccepted({ briefId: c.briefId, slotId: c.slotId, destinationSession, conversationKey: c.conversationKey, framework, envelopeHash: c.envelopeHash }, now);
       this.d.custody.commitHeld({ briefId: c.briefId, slotId: c.slotId, destinationSession, conversationKey: c.conversationKey, envelope: c.envelope, envelopeHash: c.envelopeHash, epoch: c.epoch, recordRevision: c.recordRevision, builtFrom: JSON.stringify(c.builtFrom ?? null), heldAt: now });
     } catch (err) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.intake', primary: 'Write the brief delivery row and custody entry', fallback: 'Refuse the brief (the sender retries with the same id)', reason: `store write failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'This brief is not taken into custody yet; it is retried by the sender.' });
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.intake', primary: 'Write the brief delivery row and custody entry', fallback: 'Refuse the brief (the sender retries with the same id)', reason: `store write failed: ${safeFailureClass(err)}`, impact: 'This brief is not taken into custody yet; it is retried by the sender.' });
       return { outcome: 'refused', briefId, reason: 'store-failed' };
     }
     this.d.writeRecord('purpose-intake-seen', { machineId: this.d.selfMachineId, briefId: c.briefId, slotId: c.slotId, expiresAt: this.d.retryWindowEnd(c.slotId), at: now });
@@ -143,7 +144,7 @@ export class PurposeBriefIntake {
       } catch (err) {
         // The text may already be in the session: the entry stays handoff-started, and the time limit closes it as
         // unknown. It is never re-submitted.
-        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.handoff', primary: 'Type the brief into its session', fallback: 'Leave the entry at handoff-started; the 2-minute limit closes it as unknown', reason: `inject failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'This brief may not reach its session; it is never sent twice.' }, e.briefId);
+        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.handoff', primary: 'Type the brief into its session', fallback: 'Leave the entry at handoff-started; the 2-minute limit closes it as unknown', reason: `inject failed: ${safeFailureClass(err)}`, impact: 'This brief may not reach its session; it is never sent twice.' }, e.briefId);
       }
     }
     this.matchPass();
@@ -186,7 +187,7 @@ export class PurposeBriefIntake {
 
   private safe<T>(fn: () => T, fallback: T, what: string): T {
     try { return fn(); } catch (err) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.intakeRead', primary: `Read ${what} for the brief intake`, fallback: 'Take the safe side (refuse, hold, or treat as not seen)', reason: `${what} threw: ${err instanceof Error ? err.message : String(err)}`, impact: 'A brief is held or refused this pass rather than handed off.' }, what);
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.intakeRead', primary: `Read ${what} for the brief intake`, fallback: 'Take the safe side (refuse, hold, or treat as not seen)', reason: `${what} threw: ${safeFailureClass(err)}`, impact: 'A brief is held or refused this pass rather than handed off.' }, what);
       return fallback;
     }
   }

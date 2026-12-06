@@ -9,6 +9,7 @@
  *
  * Signal only: a reading is evidence of direction, never of delivery.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import crypto from 'node:crypto';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 import { WORKTREE_READING_MAX_ENTRIES, WORKTREE_ENTRY_MAX_COMMITS } from './PurposeReviewRecords.js';
@@ -88,7 +89,7 @@ export async function readWorktree(w: WorktreeInput, d: WorktreeReaderDeps): Pro
     }
     return base;
   } catch (err) {
-    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.worktreeReading', primary: 'Read a worktree head, commits and patch ids', fallback: 'Record the worktree with a read error (incomplete coverage)', reason: `worktree read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'That project\'s in-progress evidence for this worktree is incomplete; a verdict that depends on it is couldn\'t-check.' }, base.pathHash);
+    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.worktreeReading', primary: 'Read a worktree head, commits and patch ids', fallback: 'Record the worktree with a read error (incomplete coverage)', reason: `worktree read failed: ${safeFailureClass(err)}`, impact: 'That project\'s in-progress evidence for this worktree is incomplete; a verdict that depends on it is couldn\'t-check.' }, base.pathHash);
     return { ...base, readError: 'git-failed' };
   }
 }

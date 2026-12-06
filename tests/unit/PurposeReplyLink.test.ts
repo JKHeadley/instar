@@ -1,12 +1,13 @@
 /**
  * Project Momentum S11 §5, F2b: the `purposeReplyOf` reply link (src/core/PurposeReplyLink.ts).
  */
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PurposeReplyLinkTracker, wirePurposeReplyLink, UNINSTRUMENTED_REPLY_PATHS, INSTRUMENTED_REPLY_PATHS } from '../../src/core/PurposeReplyLink.js';
+import { momentumDegradationReporter } from '../../src/core/momentumDegradationReporter.js';
 
 let dir: string;
 let gate = true;
@@ -88,6 +89,49 @@ describe('PurposeReplyLinkTracker', () => {
     const tr = new PurposeReplyLinkTracker({ stateDir: dir, gateOpen: () => { throw new Error('pool unreadable'); } });
     expect(() => tr.delivered({ sessionName: 'p', messageId: '1', conversationKey: null, fromOwner: false })).not.toThrow();
     expect(tr.stampFor({ sessionName: 'p', path: 'app-reply' })).toBeNull();
+  });
+
+  it('keeps a failed reply stamp unlinked and reports only a closed error class', () => {
+    const failure = Object.assign(new Error('provider timeout with private message'), {
+      cause: new Error('private cause'),
+      code: 'EDEMO_LABEL',
+      signal: 'SIGDEMO',
+    });
+    const report = vi.spyOn(momentumDegradationReporter, 'report').mockReturnValue(true);
+    try {
+      const tr = mk();
+      tr.delivered({ sessionName: 'proj', messageId: '777', conversationKey: 'telegram:42', fromOwner: true });
+      const candidate = { toString(): never { throw failure; } };
+      expect(tr.stampFor({ sessionName: 'proj', path: 'app-reply', candidate })).toBeNull();
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({
+        feature: 'ProjectMomentum.purposeReplyLink.stamp',
+        fallback: 'Send the reply with no link',
+        reason: 'timeout',
+      }), 'app-reply');
+      expect(JSON.stringify(report.mock.calls)).not.toMatch(/private message|private cause|EDEMO_LABEL|SIGDEMO/);
+    } finally {
+      report.mockRestore();
+    }
+  });
+
+  it('keeps the unlinked fallback when failure inspection itself throws', () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const failure = Object.assign(new Error('Command failed: private command'), { stderr: proxy });
+    const report = vi.spyOn(momentumDegradationReporter, 'report').mockReturnValue(true);
+    try {
+      const tr = mk();
+      tr.delivered({ sessionName: 'proj', messageId: '777', conversationKey: 'telegram:42', fromOwner: true });
+      const candidate = { toString(): never { throw failure; } };
+      expect(tr.stampFor({ sessionName: 'proj', path: 'app-reply', candidate })).toBeNull();
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({
+        feature: 'ProjectMomentum.purposeReplyLink.stamp',
+        fallback: 'Send the reply with no link',
+        reason: 'other',
+      }), 'app-reply');
+    } finally {
+      report.mockRestore();
+    }
   });
 
   it('S11 case 126: a turn-end capture between two deliveries leaves only the second in the current turn; no capture yet counts from session start', () => {
