@@ -1,0 +1,24 @@
+{
+  "generatedAt": "2026-12-06T00:33:41.689Z",
+  "slug": "orders-come-back",
+  "carriers": {
+    "CMT-2808": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Orders Come Back hands this to the owner of the agent-side grouping scripts after proposal 1 merges."
+    },
+    "CMT-2801": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Orders Come Back takes it: separate small PR after the proposal 1 PR is open."
+    },
+    "CMT-2809": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Orders Come Back hands this to the session-lifecycle owner after proposal 1 merges."
+    }
+  }
+}

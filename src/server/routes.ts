@@ -89,6 +89,8 @@ import { mountMobilePhonesMessagesRoutes, MAX_PEERS as MAX_PHONE_PEERS } from '.
 import { mountMobilePermissionsRoutes, actionsState as mobileActionsState, isTrustApprovalEnabled } from './mobilePermissionsRoutes.js';
 import { createMobileTrustPort } from './mobileTrustApproval.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
+import { registerOrderRoutes } from './orderRoutes.js';
+import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
@@ -1398,6 +1400,13 @@ export interface RouteContext {
   windowLifecycleTick?: (() => void) | null;
   /** Check-in reminder driver installed by createRoutes; AgentServer owns its timer. */
   checkInReminderTicker?: import('../monitoring/CheckInReminderTicker.js').CheckInReminderTicker | null;
+  /** Orders come back (docs/specs/orders-come-back.md): installed by createRoutes; AgentServer owns the timer. */
+  orderRuntime?: import('../orders/orderWiring.js').OrderRuntime | null;
+  /**
+   * Late-bound order hooks from the server boot: the signed `order-write`
+   * sender, the topic start path, and the slot the mesh handler calls back into.
+   */
+  ordersBridge?: import('../orders/orderBridge.js').OrdersBridge | null;
   /** W32 authoritative five-predicate run-liveness state. Null means dark. */
   windowRunLivenessAuthority?: WindowRunLivenessAuthority | null;
   /** Durable 30-minute receipt and 3-hour synthesis executor. Null means dark. */
@@ -42213,6 +42222,195 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
   ctx.checkInReminderTicker = ctx.commitmentTracker ? checkInReminderTicker : null;
 
+  /** Set below: records an unconfirmed order from a dated handoff/request message (spec, proposal 1 item 2). */
+  let orderCaptureFromSend: ((m: { messageId: string; type: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string }) => Promise<string | null>) | null = null;
+  // ── Orders come back (docs/specs/orders-come-back.md, proposal 1) ──
+  // Built whenever a commitment store exists; every route and the timer read
+  // `followThrough.enabled` live, so turning it off takes effect without a restart.
+  {
+    const ftCfg = <T,>(key: string, def: T): T => {
+      try { const live = ctx.liveConfig?.get<T | undefined>(`followThrough.${key}`, undefined); if (live !== undefined) return live; } catch { /* @silent-fallback-ok — boot value below */ }
+      const boot = (ctx.config as { followThrough?: Record<string, unknown> }).followThrough?.[key];
+      return (boot === undefined ? def : boot) as T;
+    };
+    const selfId = (): string => ctx.meshSelfId ?? ctx.coordinator?.identity?.machineId ?? 'local';
+    const orderPresent = createSessionPresentationResolver({ ...ctx, stateDir: ctx.config.stateDir });
+    const conversationOfTmux = (tmux: string): string | null => {
+      const s = ctx.sessionManager.listRunningSessions().find((x) => x.tmuxSession === tmux);
+      if (!s) return null;
+      return conversationRefForSession(tmux, orderPresent(s) as unknown as { platform: string; platformId?: number | string });
+    };
+    const poolListing = async (): Promise<unknown> => {
+      const r = await fetch(`http://127.0.0.1:${ctx.config.port}/sessions?scope=pool`, {
+        headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(10_000),
+      });
+      return r.ok ? r.json() : null;
+    };
+    const extraAllowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+    const peerReaderDeps: PeerOrderReaderDeps | undefined = ctx.resolvePeerUrls ? {
+      peers: () => (ctx.resolvePeerUrls?.() ?? []).filter((p) => isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, extraAllowlist).ok),
+      fetchPeer: async (peer, pathAndQuery) => {
+        const full = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === peer.machineId);
+        if (!full) return null;
+        try {
+          const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, full, pathAndQuery, {
+            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(2_500),
+          });
+          return { status: r.status, json: () => r.json() };
+        } catch { return null; /* @silent-fallback-ok — named as unreadable by the reader */ }
+      },
+    } : undefined;
+    const readPeers = peerReaderDeps ? buildPeerOrderReader(peerReaderDeps) : undefined;
+    const readPeerLedgers = peerReaderDeps ? buildPeerLedgerReader(peerReaderDeps) : undefined;
+    const ordersBridge = ctx.ordersBridge ?? null;
+    if (ctx.commitmentTracker) {
+      const runtime = buildOrderRuntime({
+        tracker: ctx.commitmentTracker,
+        stateDir: ctx.config.stateDir,
+        selfMachineId: selfId,
+        holdsLease: () => ctx.coordinator?.holdsLease() ?? true,
+        leaseHolder: () => {
+          if (!ctx.coordinator || !ctx.coordinator.enabled) return selfId();
+          try { return ctx.coordinator.currentLeaseHolder(); } catch { return null; /* @silent-fallback-ok — unknown holder writes locally */ }
+        },
+        conversationKnown: (key) => {
+          if (key.startsWith('telegram:')) {
+            if (!/^telegram:[1-9]\d{0,15}$/.test(key)) return false;
+            // A standby machine may not run the Telegram adapter; the agent's Telegram config, or a
+            // session here serving the topic, is enough to know the conversation exists.
+            const tgConfigured = (ctx.config.messaging ?? []).some((m) => (m as { type?: string }).type === 'telegram');
+            return !!ctx.telegram || tgConfigured || ctx.sessionManager.listRunningSessions().some((x) => conversationOfTmux(x.tmuxSession) === key);
+          }
+          const reg = ctx.appConversations?.deps.registry;
+          if (key.startsWith('slack:')) return !!reg?.resolveByKey(key);
+          if (key.startsWith('app:')) return !!ctx.appConversations;
+          return false;
+        },
+        readPeers,
+        readPeerLedgers,
+        forward: ordersBridge?.forward ? (m, p) => ordersBridge.forward!(m, p) : undefined,
+        locateSession: async (key) => {
+          // The conversation's owner, when ownership is readable, is the machine that matters;
+          // with no readable owner every unread machine counts (spec: pickup reality checks).
+          let matters: string[] | undefined;
+          const topic = /^telegram:(\d+)$/.exec(key);
+          if (topic && ctx.sessionOwnershipRegistry && ctx.meshSelfId) {
+            try { const owner = ctx.sessionOwnershipRegistry.ownerOf(topic[1]); if (owner) matters = [owner]; } catch { /* @silent-fallback-ok — unknown owner: every unread machine counts */ }
+          }
+          try { return locateFromPoolListing(await poolListing(), key, matters); } catch (err) {
+            return { state: 'unknown', reason: err instanceof Error ? err.message : String(err) };
+          }
+        },
+        send: async (to, msg) => {
+          if (!ctx.messageRouter) return { ok: false, reason: 'messaging not available' };
+          try {
+            const r = await ctx.messageRouter.send(
+              ctx.messageRouter.forceLocalSender({ agent: ctx.config.projectName ?? 'self', session: 'order-pass', machine: 'local' } as never),
+              { agent: ctx.config.projectName ?? 'self', session: to.session, machine: to.machineId } as never,
+              'info' as MessageType, 'medium' as MessagePriority, msg.subject, msg.body, undefined,
+            ) as { phase?: string; delivered?: boolean; failureReason?: string };
+            if (r.phase === 'failed' && r.delivered === false) return { ok: false, reason: r.failureReason ?? 'delivery failed' };
+            return { ok: true };
+          } catch (err) { return { ok: false, reason: err instanceof Error ? err.message : String(err) }; }
+        },
+        startConversation: ordersBridge?.startConversation ? (k, brief, o) => ordersBridge.startConversation!(k, brief, o) : undefined,
+        startBlocked: (key) => {
+          const q = ctx.quotaTracker?.shouldSpawnSession('medium');
+          if (q && !q.allowed) return `quota: ${q.reason}`;
+          const sched = ctx.scheduler?.guardStatus?.();
+          if (sched && ctx.scheduler && sched.enabled === false && sched.jobCount > 0) return 'the scheduler is paused';
+          try { if (ctx.chiefOfStaffLoop?.isOwnerPaused(key)) return 'the owner paused this conversation'; } catch { /* @silent-fallback-ok — no pause read is no pause */ }
+          // Stay below maxSessions (spec: pickup floor), counted the way the session limit counts.
+          const maxSessions = ctx.config.sessions?.maxSessions;
+          if (typeof maxSessions === 'number' && maxSessions > 0) {
+            try { if (ctx.sessionManager.listRunningSessions().length >= maxSessions) return `the session limit (${maxSessions}) is reached`; } catch { /* @silent-fallback-ok — an unreadable count leaves the start function's own admission */ }
+          }
+          const topic = /^telegram:(\d+)$/.exec(key);
+          if (topic) {
+            try { if (ctx.standDownRegistry?.getByTopic(Number(topic[1]))) return 'the conversation is standing down'; } catch { /* @silent-fallback-ok */ }
+          }
+          return null;
+        },
+        chiefOfStaffKey: () => ftCfg<string | null>('chiefOfStaffConversation', null),
+        enabled: () => ftCfg<boolean>('enabled', true) !== false,
+        digestHour: () => { const h = ftCfg<number>('digestHour', 8); return Number.isInteger(h) && h >= 0 && h <= 23 ? h : 8; },
+        timeZone: () => ftCfg<string | undefined>('timeZone', undefined),
+        intervalMs: ftCfg<unknown>('tickIntervalMs', undefined),
+        redact: (t) => scrubCorrectionSecrets(t),
+        onFailureStreak: (streak, error) => {
+          DegradationReporter.getInstance().report({
+            feature: 'FollowThroughTicker.pass',
+            primary: 'Run the order pass on the server timer',
+            fallback: 'No order notices or lists go out until a pass succeeds; the next tick retries',
+            reason: `${streak} consecutive passes failed: ${error}`,
+            impact: 'Overdue orders may not come back to the session that gave them',
+          });
+        },
+      });
+      ctx.orderRuntime = runtime;
+      orderCaptureFromSend = async (m) => {
+        if (ftCfg<boolean>('enabled', true) === false) return null;
+        if (m.type !== 'handoff' && m.type !== 'request') return null;
+        if (!m.to.session || m.to.session === m.fromSession) return null;
+        if (/\bord_[0-9a-f]{20}\b/.test(`${m.subject}\n${m.body}`)) return null;
+        const found = detectPromisedTime(m.body, Date.now(), ftCfg<string | undefined>('timeZone', undefined));
+        if (!found || found.dueAtMs <= Date.now()) return null;
+        const issuer = conversationOfTmux(m.fromSession);
+        if (!issuer) return null;
+        let assignee: string | null = null;
+        if (!m.to.machine || m.to.machine === 'local' || m.to.machine === selfId()) assignee = conversationOfTmux(m.to.session);
+        if (!assignee) {
+          const listing = await poolListing().catch((err: unknown) => {
+            // The send itself is unaffected; only the order record is skipped. Reported so a lost order is visible.
+            DegradationReporter.getInstance().report({ feature: 'FollowThrough.capture', primary: 'Record a dated hand-off to a session on another machine as an order', fallback: 'The message was sent but no order was recorded for it', reason: `The pool session listing failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'One dated hand-off will not come back if it goes overdue.' });
+            return null;
+          }) as { sessions?: Array<Record<string, unknown>> } | null;
+          const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === m.to.session && (!m.to.machine || m.to.machine === 'local' || r.machineId === m.to.machine));
+          assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
+        }
+        if (!assignee) return null;
+        const out = await runtime.service.create(
+          { assignee, softDeadlineAt: new Date(found.dueAtMs).toISOString(), expectedResult: m.subject, kind: 'routine', retryId: m.messageId, body: found.sentence },
+          { session: m.fromSession, conversationKey: issuer, verified: false },
+          { unconfirmed: true, sourceMessageId: m.messageId, localOnly: true },
+        );
+        return out.block.orderId;
+      };
+      if (ordersBridge) {
+        ordersBridge.applyForwarded = async (p) => (ftCfg<boolean>('enabled', true) !== false
+          ? runtime.service.applyForwarded(p)
+          : { kind: 'unreachable', reason: 'disabled' });
+      }
+    } else {
+      ctx.orderRuntime = null;
+    }
+    registerOrderRoutes(router, {
+      enabled: () => ftCfg<boolean>('enabled', true) !== false,
+      sentRows: () => ctx.orderRuntime?.ledger.all() ?? null,
+      service: () => ctx.orderRuntime?.service ?? null,
+      ticker: () => ctx.orderRuntime?.ticker ?? null,
+      selfMachineId: selfId,
+      conversationOfSessionId: (id) => {
+        const s = ctx.sessionManager.getSessionById(id);
+        return s ? conversationOfTmux(s.tmuxSession) : null;
+      },
+      caller: (req) => {
+        const mem = (req.res?.locals as { memorySession?: { sessionId?: string } } | undefined)?.memorySession;
+        if (mem?.sessionId) {
+          const s = ctx.sessionManager.getSessionById(mem.sessionId);
+          const key = s ? conversationOfTmux(s.tmuxSession) : null;
+          if (s && key) return { session: s.tmuxSession, conversationKey: key, verified: true };
+        }
+        const named = String(req.get('X-Instar-Session') ?? '').trim().slice(0, 120); // bounded-input-reviewed: a session name matched against running sessions, never sent to a model
+        if (named) {
+          const key = conversationOfTmux(named);
+          if (key) return { session: named, conversationKey: key, verified: false };
+        }
+        return { verified: false };
+      },
+    });
+  }
+
   /**
    * POST /commitments/check-in-reminder/pass — run ONE check-in reminder pass
    * (ACT-724; docs/specs/dated-commitment-reminder.md).
@@ -47448,7 +47646,23 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
       // S11 §5: purposeReplyOf on the stored session-to-session message (metadata only; after the send).
       stampPurposeReply('messages-send', null, typeof from?.session === 'string' ? from.session : null, (result as { messageId?: unknown }).messageId, req.body?.purposeReplyOf);
-      res.status(201).json(result);
+      // Orders come back: a dated handoff/request between two sessions is recorded as an
+      // unconfirmed order. Never fails or delays the send's answer beyond one local write.
+      let orderRecorded: string | undefined;
+      try {
+        const msgId = (result as { messageId?: unknown }).messageId;
+        const fromSession = (ctx.messageRouter.forceLocalSender(from) as { session?: unknown }).session;
+        if (orderCaptureFromSend && typeof msgId === 'string' && typeof fromSession === 'string' && typeof body === 'string' && typeof subject === 'string') {
+          // The send already happened; recording waits at most 1.5 s for the answer. A slower
+          // record (a remote recipient's lookup) finishes in the background without orderRecorded.
+          const capture = orderCaptureFromSend({ messageId: msgId, type: String(type), fromSession, to, subject, body });
+          capture.catch((err) => console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`)); // @silent-fallback-ok — the message itself was sent
+          orderRecorded = (await Promise.race([capture, new Promise<null>((r) => setTimeout(() => r(null), 1_500).unref?.())])) ?? undefined;
+        }
+      } catch (err) {
+        console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the message itself was sent
+      }
+      res.status(201).json(orderRecorded ? { ...result, orderRecorded } : result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Send failed' });
     }
