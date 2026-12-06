@@ -108,6 +108,7 @@ describe('Topic Profile migrations (TOPIC-PROFILE-SPEC §12/§12.5)', () => {
       expect(tp.maxConcurrentProfileRespawns).toBe(2);
       expect(tp.spawnFailureBreakerThreshold).toBe(3);
       expect(tp.switchNowConfirmTtlMs).toBe(300000);
+      expect(tp.proposalConfirmTtlMs).toBe(1800000);
       expect(tp.defaults).toEqual({});
     });
 
@@ -148,6 +149,7 @@ describe('Topic Profile migrations (TOPIC-PROFILE-SPEC §12/§12.5)', () => {
       expect(tp.maxConcurrentProfileRespawns).toBe(2);
       expect(tp.spawnFailureBreakerThreshold).toBe(3);
       expect(tp.switchNowConfirmTtlMs).toBe(300000);
+      expect(tp.proposalConfirmTtlMs).toBe(1800000);
       expect(tp.defaults).toEqual({});
       // The load-bearing invariant: migration must not decide enablement.
       expect(Object.prototype.hasOwnProperty.call(tp, 'enabled')).toBe(false);
@@ -183,6 +185,7 @@ describe('Topic Profile migrations (TOPIC-PROFILE-SPEC §12/§12.5)', () => {
       expect(tp.maxConcurrentProfileRespawns).toBe(2);
       expect(tp.spawnFailureBreakerThreshold).toBe(3);
       expect(tp.switchNowConfirmTtlMs).toBe(300000);
+      expect(tp.proposalConfirmTtlMs).toBe(1800000);
     });
 
     it('is idempotent — a second run changes nothing', () => {

@@ -16,7 +16,13 @@ describe('identified proposal controls', () => {
     expect((await p.reply('A', reply(12, 11), apply)).result).toEqual(saved);
     expect(apply).toHaveBeenCalledTimes(1); expect(p.get('A', a.request.id)).not.toBeNull();
   });
-  it.each(['1) yes', '> Use Codex\nyes', 'yes R-1234', 'yes!', 'YES', 'yes, but wait'])('passes %j through without any write', async text => {
+  it.each(['Yes', 'YES', 'yEs'])('accepts phone capitalization %j only as a native reply to the delivered question', async text => {
+    const p = new ProfileProposalRequests(); const a = arm(p); p.complete('A', a.request.id, a.attemptId, 10);
+    const apply = vi.fn(async () => saved);
+    expect((await p.reply('A', reply(11, 10, text), apply)).result).toEqual(saved);
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+  it.each(['1) yes', '> Use Codex\nyes', 'yes R-1234', 'yes!', 'yes, but wait'])('passes %j through without any write', async text => {
     const p = new ProfileProposalRequests(); const a = arm(p); p.complete('A', a.request.id, a.attemptId, 10);
     const apply = vi.fn(async () => saved);
     expect((await p.reply('A', reply(11, 10, text), apply)).matched).toBe(false);
@@ -33,6 +39,34 @@ describe('identified proposal controls', () => {
     const a = arm(p); now = 50; const reminder = arm(p); expect(reminder.request.id).toBe(a.request.id);
     const moved = p.begin('A', 'B', a.request.patch, a.request.core, 'epoch-3'); expect(moved.ok && moved.request.id).not.toBe(a.request.id);
     now = 101; expect(p.get('A', a.request.id)).toBeNull();
+  });
+  it('keeps the default identified question available for 30 minutes and prints its deadline', async () => {
+    let now = 0; const p = new ProfileProposalRequests({ now: () => now });
+    const a = arm(p); p.complete('A', a.request.id, a.attemptId, 10);
+    expect(a.text).toContain('expires in about 30 minutes');
+    now = 1_799_999;
+    expect((await p.reply('A', reply(11, 10, 'Yes'), async () => saved)).result).toEqual(saved);
+    const b = arm(p, 'C'); p.complete('A', b.request.id, b.attemptId, 12);
+    now = 3_600_001;
+    expect(p.get('A', b.request.id)).toBeNull();
+    const expired = await p.reply('A', reply(13, 12, 'Yes'), async () => saved);
+    expect(expired.reason).toBe('expired-request');
+    expect(expired.result?.ok).toBe(false);
+    expect(expired.result?.reply).toContain('expired');
+    now = 5_400_001;
+    const evicted = await p.reply('A', reply(14, 12, 'Yes'), async () => saved);
+    expect(evicted.matched).toBe(false);
+  });
+  it('does not deny an earlier successful change when a consumed question later expires', async () => {
+    let now = 0; const p = new ProfileProposalRequests({ now: () => now });
+    const a = arm(p); p.complete('A', a.request.id, a.attemptId, 10);
+    expect((await p.reply('A', reply(11, 10, 'Yes'), async () => saved)).result).toEqual(saved);
+    now = 1_800_001;
+    expect((await p.reply('A', reply(11, 10, 'Yes'), async () => saved)).result).toEqual(saved);
+    const later = await p.reply('A', reply(12, 10, 'Yes'), async () => saved);
+    expect(later.reason).toBe('expired-request');
+    expect(later.result?.reply).toContain('no additional change');
+    expect(later.result?.reply).not.toContain('I did not change the settings');
   });
   it.each([true, false])('preserves a successful reminder if the first attempt fails (%s)', async firstFailsFirst => {
     const p = new ProfileProposalRequests(); const a = arm(p); const b = arm(p);

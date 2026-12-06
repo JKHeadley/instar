@@ -1,5 +1,5 @@
 /** Identified, ephemeral confirmation controls. Prose never grants consent.
- * Governed by profile-confirmation-clarity: only exact yes + a delivered reply id.
+ * Only a single affirmative word + a delivered reply id grants consent.
  */
 import { randomBytes } from 'node:crypto';
 import type { ProfilePatchInput } from './topicProfileValidation.js';
@@ -28,6 +28,11 @@ const canonical = (v: unknown): string => {
   return JSON.stringify(v);
 };
 
+/** One unqualified affirmative word; capitalization from a phone is immaterial. */
+export function isExactProfileApproval(text: string): boolean {
+  return /^yes$/i.test(text.trim());
+}
+
 export class ProfileProposalRequests {
   private requests = new Map<string, Stored>();
   private sends = new Map<string, number[]>();
@@ -37,7 +42,7 @@ export class ProfileProposalRequests {
     now?: () => number; ttlMs?: () => number; maxSends?: number; windowMs?: number;
     receiptWaitMs?: number;
   } = {}) { this.now = options.now ?? Date.now; }
-  private ttl(): number { return this.options.ttlMs?.() ?? 300_000; }
+  private ttl(): number { return this.options.ttlMs?.() ?? 1_800_000; }
   private snapshot(r: Stored): ProfileProposal {
     const { attempts: _attempts, ordinal: _ordinal, ...p } = r;
     return copy(p);
@@ -46,9 +51,14 @@ export class ProfileProposalRequests {
     const now = this.now();
     for (const [id, r] of this.requests) if (now - r.armedAt > this.ttl()) {
       for (const a of r.attempts.values()) a.finish();
-      this.requests.delete(id);
+      r.attempts.clear();
+      // Keep the delivered receipt briefly after expiry so an exact native
+      // reply gets an honest expiry answer. It confers no write authority.
+      if (!r.receipts.length || now - r.armedAt > this.ttl() * 2) this.requests.delete(id);
     }
-    for (const [id, r] of this.replies) if (r.complete && now - r.at > this.ttl()) this.replies.delete(id);
+    // Keep the committed inbound result as long as its receipt tombstone, so
+    // late redelivery reports the original outcome rather than rewriting history.
+    for (const [id, r] of this.replies) if (r.complete && now - r.at > this.ttl() * 2) this.replies.delete(id);
     for (const [topic, times] of this.sends) {
       const kept = times.filter(t => now - t < (this.options.windowMs ?? 600_000));
       if (kept.length) this.sends.set(topic, kept); else this.sends.delete(topic);
@@ -88,7 +98,9 @@ export class ProfileProposalRequests {
   private attempt(r: Stored, created: boolean): ProposalSend {
     if (!this.reserveNotice(r.source)) return { ok: false, reason: 'send-budget' };
     const ordinal = ++r.ordinal;
-    const text = `${ordinal > 1 ? `Reminder ${ordinal}.\n` : ''}${r.core}\nRequest ${r.id}.\nReply to this message with yes.`;
+    const remainingMs = r.armedAt + this.ttl() - this.now();
+    const timeLeft = remainingMs < 60_000 ? 'less than a minute' : `about ${Math.ceil(remainingMs / 60_000)} minutes`;
+    const text = `${ordinal > 1 ? `Reminder ${ordinal}.\n` : ''}${r.core}\nRequest ${r.id}.\nReply Yes to this message to make the change above. If you do not approve it, today's setting stays. This question expires in ${timeLeft}.`;
     let finish!: () => void;
     const done = new Promise<void>(resolve => { finish = resolve; });
     const id = randomBytes(12).toString('hex');
@@ -129,8 +141,9 @@ export class ProfileProposalRequests {
   }
   /** Reserve before any await. The cached result excludes acknowledgment delivery. */
   reply(source: string, input: { text: string; messageId: number; replyTo: number; forwarded: boolean },
-    apply: (p: ProfileProposal) => Promise<ProfileWriteResult>): Promise<ProposalReply> {
-    if (input.forwarded || input.text.trim() !== 'yes' || !Number.isSafeInteger(input.messageId) || input.messageId <= 0 || !Number.isSafeInteger(input.replyTo) || input.replyTo <= 0) return Promise.resolve({ matched: false, reason: 'not-exact-consent' });
+    apply: (p: ProfileProposal) => Promise<ProfileWriteResult>,
+    eligible?: (p: ProfileProposal) => boolean): Promise<ProposalReply> {
+    if (input.forwarded || !isExactProfileApproval(input.text) || !Number.isSafeInteger(input.messageId) || input.messageId <= 0 || !Number.isSafeInteger(input.replyTo) || input.replyTo <= 0) return Promise.resolve({ matched: false, reason: 'not-exact-consent' });
     this.cleanup();
     const key = `${source}:${input.messageId}`;
     const old = this.replies.get(key);
@@ -144,10 +157,21 @@ export class ProfileProposalRequests {
       } };
       r ??= find();
       if (!r) return { matched: false, reason: 'unknown-request' };
-      if (r.consumed || this.now() - r.armedAt > this.ttl() || input.messageId <= input.replyTo) return {
+      if (this.now() - r.armedAt > this.ttl()) return {
+        matched: true, reason: 'expired-request', result: { ok: false,
+          reply: r.consumed
+            ? 'That confirmation question expired. This reply made no additional change. Check the current settings if you need to confirm the earlier result.'
+            : 'That confirmation question expired. This reply made no change. Please ask me to send a fresh question.',
+          refusal: { reason: 'expired-request' } },
+      };
+      if (r.consumed || input.messageId <= input.replyTo) return {
         matched: true, reason: 'inactive-request', result: { ok: false,
           reply: 'I did not apply a profile change from this reply. Ask me for a fresh question if needed.', refusal: { reason: 'inactive-request' } },
       };
+      if (eligible && !eligible(this.snapshot(r))) return { matched: true, reason: 'ineligible-owner', result: {
+        ok: false, reply: 'I did not make that change because this reply was not authorized for the question.',
+        refusal: { reason: 'ineligible-owner' },
+      } };
       r.consumed = true;
       return { matched: true, result: await apply(this.snapshot(r)) };
     }).catch((): ProposalReply => ({ matched: true, reason: 'write-failed', result: {

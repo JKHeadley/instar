@@ -104,6 +104,16 @@ describe('Owner framework confirmation is alive through production composition',
     expect(JSON.stringify(persisted)).toContain('codex-cli');
   });
 
+  it('does not let another authorized sender consume the owner\'s pending question', async () => {
+    const h = harness();
+    const proposed = await h.propose(SOURCE);
+    expect(proposed.status).toBe(200);
+    expect((await h.confirm(888, proposed.body.requestId, 'Yes', 950)).written).toBe(false);
+    expect(h.slots.proposals.get(String(SOURCE), proposed.body.requestId)).not.toBeNull();
+    expect((await h.confirm(OWNER, proposed.body.requestId, 'Yes', 951)).written).toBe(true);
+    expect(h.store.resolve(TARGET)?.framework).toBe('codex-cli');
+  });
+
   it('carries a real polling update reply receipt into confirmation instead of inventing one in the fixture', async () => {
     const h = harness(); const proposed = await h.propose(SOURCE); expect(proposed.status).toBe(200);
     let outcome: Awaited<ReturnType<typeof h.confirm>> | null = null;
@@ -114,7 +124,7 @@ describe('Owner framework confirmation is alive through production composition',
     };
     const polling = h.telegram as unknown as { processUpdate(update: unknown): Promise<void> };
     const update = { message_id: 990, message_thread_id: SOURCE, date: Math.floor(Date.now() / 1000),
-      from: { id: OWNER, first_name: 'Fixture operator' }, chat: { id: -1001, type: 'supergroup' }, text: 'yes', reply_to_message: { message_id: 901 } };
+      from: { id: OWNER, first_name: 'Fixture operator' }, chat: { id: -1001, type: 'supergroup' }, text: 'Yes', reply_to_message: { message_id: 901 } };
     await polling.processUpdate({ update_id: 1, message: { ...update, reply_to_message: { message_id: 899 } } });
     expect(h.store.resolve(TARGET)).toBeNull();
     await polling.processUpdate({ update_id: 2, message: { ...update, message_id: 991 } });
