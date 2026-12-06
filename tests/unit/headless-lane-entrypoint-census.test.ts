@@ -39,7 +39,7 @@ function walk(dir: string, out: string[] = []): string[] {
 /**
  * CALL sites only — an import or a mention inside a comment is not a way into
  * the lane. Matches `buildHeadlessLaunch(` and drops lines that are an import or
- * a comment, which is what separates the 2 real entrypoints from the textual
+ * a comment, which is what separates the real entrypoints from the textual
  * mentions.
  */
 function headlessCallSites(): { file: string; line: number }[] {
@@ -69,25 +69,14 @@ describe('headless-lane entrypoint census', () => {
     expect(headlessCallSites().length).toBeGreaterThan(0);
   });
 
-  it('there are exactly TWO ways into the headless lane, and these are they', () => {
-    const owners = headlessCallSites()
-      .map((h) => h.file)
-      .sort();
-
-    // Each entry is a consumer that DIES on a grok-only agent while the lane is
-    // closed. BOTH were discovered by running it, not by reading:
-    //   core/SessionManager.ts   — scheduled jobs (the 33 failing ones), and the
-    //                              path POST /sessions/spawn arrives through
-    //   threadline/PipeSession…  — agent-to-agent INGRESS (found 2026-08-15;
-    //                              messages accepted, queued, never handled)
-    //
-    // I first wrote THREE here, counting server/routes.ts, because that file
-    // names `buildHeadlessLaunch` in a comment about validating the framework
-    // set. It does not call it — POST /sessions/spawn reaches the lane THROUGH
-    // SessionManager, which is the correct shape. This test caught that before
-    // the wrong number reached the spec, which is the entire reason to measure a
-    // census rather than assert one.
-    expect(owners).toEqual(['core/SessionManager.ts', 'threadline/PipeSessionSpawner.ts']);
+  it('counts the two SessionManager launch sites and the Threadline launch site', () => {
+    const owners = headlessCallSites().map(({ file }) => file).sort();
+    // SessionManager builds both ordinary headless launches and project-round children.
+    expect(owners).toEqual([
+      'core/SessionManager.ts',
+      'core/SessionManager.ts',
+      'threadline/PipeSessionSpawner.ts',
+    ]);
   });
 
   it('CONTROL: comments and imports are NOT counted as entrypoints', () => {

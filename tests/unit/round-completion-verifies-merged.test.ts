@@ -336,14 +336,10 @@ describe('the seam cannot default to silence again', () => {
     expect(/resolveCanonicalMainRef\(/.test(s)).toBe(true);
   });
 
-  it('records NO round status for an unverifiable outcome', () => {
-    const s = src();
-    const idx = s.indexOf('const map: Record<');
-    expect(idx).toBeGreaterThan(0);
-    const window = s.slice(Math.max(0, idx - 600), idx + 600);
-    expect(
-      /outcome === 'unverifiable'\)\s*return/.test(window),
-      'an unverifiable round must return before writing a status — it has no verdict to record',
-    ).toBe(true);
+  it('records no verdict for an unverifiable outcome even if child diagnostics are saved', () => {
+    const recorder = src().match(/async function recordOutcome[\s\S]*?(?=\ninterface ExitResult)/)?.[0];
+    expect(recorder).toMatch(/outcome === 'halted' \|\| outcome === 'unverifiable' \? undefined : statuses\[outcome\]/);
+    expect(recorder).toMatch(/verdict && !round\.haltedAt \? \{ status: verdict,/);
+    expect(recorder).toContain('...(lastChildExit ? { lastChildExit } : {})');
   });
 });
