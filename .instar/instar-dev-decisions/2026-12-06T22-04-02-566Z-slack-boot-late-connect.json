@@ -1,0 +1,124 @@
+{
+  "ts": "2026-12-06T22:04:02.566Z",
+  "slug": "slack-boot-late-connect",
+  "headCommit": "b84595991cc6710522aa50de3ce475f2ece5d33a",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 215,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/slack/SlackAdapter.ts",
+      "src/messaging/slack/SlackApiClient.ts",
+      "src/messaging/slack/SocketModeClient.ts",
+      "src/monitoring/DegradationReporter.ts"
+    ],
+    "addedLines": 189,
+    "deletedLines": 26
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: Slack boot connection lifecycle in 5 source files (~190 LOC); a plain revert fully undoes it (no state, config, schema or migration). It decides whether Slack runs at all, a floor signal for a messaging channel boot; recorded deliberately below that floor because it is revert-safe and was independently reviewed (4 concerns, all fixed; reviewer concurred on the re-check).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T21-50-45-476Z-slack-boot-late-connect-b55ae399.json",
+      "hash": "f3ded8dc26222710b7db5ec42540d5db4272b763",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/slack-boot-late-connect.md",
+      "hash": "9ecf4d8347f410226c43d019e67a219a3eac63ff",
+      "stagedHash": "9ecf4d8347f410226c43d019e67a219a3eac63ff"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 262
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 713
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 444
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 187
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 133
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1554
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 275
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 492
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 89
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2006
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "c02182709f83ecb90a91bb3639f9f555fd9e462a",
+        "stagedBlob": "24f47e54f582ff0c3b0c9dbc847aaa00f232091f"
+      },
+      {
+        "path": "src/messaging/slack/SlackAdapter.ts",
+        "added": 149,
+        "deleted": 21,
+        "baseBlob": "41e6c6d676ff7128686c868fddf9b898c4c110eb",
+        "stagedBlob": "34c18714854df280e191f2cf4f1af932776dd02a"
+      },
+      {
+        "path": "src/messaging/slack/SlackApiClient.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "a86f7bbfa1b5331ad6027b214c0c5f3a228087ba",
+        "stagedBlob": "6718bf0553221542d5836ad9d4b5d889189e032f"
+      },
+      {
+        "path": "src/messaging/slack/SocketModeClient.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "2cfb613629576b85cf00cbb997c8b95afd8c8436",
+        "stagedBlob": "ddc98593a1325d600c83bb83f1a538001b637268"
+      },
+      {
+        "path": "src/monitoring/DegradationReporter.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "68198f439ec4853387f163f0ebdd1d28c46b8614",
+        "stagedBlob": "b3985cbc1691fa8ee5616fc2d59d06926c722ff2"
+      }
+    ]
+  }
+}
