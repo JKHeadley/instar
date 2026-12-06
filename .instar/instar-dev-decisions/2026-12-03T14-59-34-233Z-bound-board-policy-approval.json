@@ -1,0 +1,113 @@
+{
+  "ts": "2026-12-03T14:59:34.233Z",
+  "slug": "bound-board-policy-approval",
+  "headCommit": "30c6b8a04789c85235fd9057e1d56009857dd6c7",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WriteDomainRegistry.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Registry classification only; the recovery loop it belongs to is bounded per consumption (outcome ends it, refreshes capped at 3)."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Follow-on to the bound board-policy approval commit: classifies its new owner-approval route in the multi-machine write-domain registry, same tier as the feature (trust surface, replicated state).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T14-54-41-788Z-bound-board-policy-approval-163257f1.json",
+      "hash": "7561a2c4976a83cf78cb1c912b6bc250b2c71c04",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/bound-board-policy-approval.md",
+      "hash": "9f9a6dd04b9b35881629b4f7b5376e86f42cfa96",
+      "stagedHash": "9f9a6dd04b9b35881629b4f7b5376e86f42cfa96"
+    },
+    "spec": {
+      "path": "docs/specs/bound-board-policy-approval.md",
+      "hash": "d9150679152d3dbcd3ae4ee4aafa0391b1c3500a",
+      "stagedHash": "d9150679152d3dbcd3ae4ee4aafa0391b1c3500a",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/bound-board-policy-approval-convergence.md",
+        "stagedHash": "f89bfae52c18bbdabba3d7ae0b16326c99172037"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1764
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1197
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 353
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 453
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 272
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2274
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1522
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 599
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 339
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 159
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 197
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1340
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "6b67557a1a054dddc3a37fd65eec6a461bf750e4",
+        "stagedBlob": "f802d020e22085f15ece2c5c673101a0acb16455"
+      }
+    ]
+  }
+}

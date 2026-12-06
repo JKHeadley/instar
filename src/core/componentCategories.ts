@@ -150,6 +150,7 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   LLMConflictResolver: 'reflector',      // resolve divergent multi-machine state
   openConversationBrief: 'reflector',    // generate an A2A conversation brief
   'a2a-checkin': 'reflector',            // summarize A2A check-in threads (server:a2a-checkin)
+  'intent-alignment': 'reflector',       // User Intent Alignment judges: intake, promise reading, review (docs/specs/user-intent-alignment.md); labels are intent-alignment/<judge>
   'correction-learning': 'reflector',    // distill recurring corrections → preference (server:correction-learning)
   'correction-class-review': 'reflector', // standards/process class review proposal for each correction
   'completion-claim-verify': 'reflector', // observe-only completion evidence assessment
