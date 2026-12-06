@@ -2909,3 +2909,42 @@ describe('coordinator — signed-import provenance', () => {
     expect(c.svc.signedImportProvenance(rec)).toEqual({ qualifies: false, reason: 'no-attempt' });
   });
 });
+
+describe('protected-main read immediately before dispatch', () => {
+  const oldHead = sha('d');
+  const newHead = sha('e');
+
+  it.each(['healthy', 'main-suspect', 'main-red'] as const)(
+    'retargets a queued %s main run before local start',
+    async (state) => {
+      const c = coordinator({ watermark: { state, redHead: state === 'healthy' ? null : oldHead } });
+      c.setForeignHolders([9001]);
+      c.seams.readMainForDispatch = async () => newHead;
+      c.svc.noteMainHead(oldHead);
+      expect(c.svc.snapshot().queue).toEqual(expect.arrayContaining([expect.objectContaining({ headSha: oldHead })]));
+      c.setForeignHolders([]);
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.spawned).toHaveLength(1);
+      expect(JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf-8')))
+        .toMatchObject({ kind: 'main', headSha: newHead, baseSha: newHead });
+    },
+  );
+
+  it('keeps work pending after an unreadable ref and only offers the freshly read head to the peer', async () => {
+    const c = coordinator({ mainOnPeers: true });
+    c.setForeignHolders([9001]);
+    let live: string | null = null;
+    c.seams.readMainForDispatch = async () => live;
+    c.svc.noteMainHead(oldHead);
+    await c.runTimers();
+    expect(c.peer.runs()).toEqual([]);
+    expect(c.svc.snapshot().queue).toEqual(expect.arrayContaining([expect.objectContaining({ headSha: oldHead })]));
+
+    live = newHead;
+    c.advance(61_000);
+    await c.svc.tick();
+    await c.runTimers();
+    expect(c.peer.runs()).toEqual([expect.objectContaining({ kind: 'main', headSha: newHead, baseSha: newHead })]);
+  });
+});

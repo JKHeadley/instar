@@ -1,0 +1,240 @@
+{
+ "source": "Studio Local Verify journal, read 2026-12-06 00:53 PT; landed trees from GitHub git/commits",
+ "records": [
+  {
+   "repo": "JKHeadley/instar",
+   "pr": 4339,
+   "headSha": "fa0a73051d59fe5263d435558254b45941ae9f97",
+   "baseSha": "5675aa1cd72e3ae1b84eb731ee996d1996055ccd",
+   "baseRefName": "main",
+   "mergeTree": "70a13826f8e3e2647dbee662fecaed78cd161f4e",
+   "lanes": [
+    {
+     "name": "unit",
+     "gating": true,
+     "files": 4486,
+     "tests": 82908,
+     "passed": 82875,
+     "failed": 0,
+     "skipped": 33,
+     "todo": 0,
+     "seconds": 1660
+    },
+    {
+     "name": "integration",
+     "gating": true,
+     "files": 1084,
+     "tests": 8587,
+     "passed": 8561,
+     "failed": 0,
+     "skipped": 26,
+     "todo": 0,
+     "seconds": 1239
+    },
+    {
+     "name": "e2e",
+     "gating": true,
+     "files": 758,
+     "tests": 4601,
+     "passed": 4565,
+     "failed": 0,
+     "skipped": 33,
+     "todo": 3,
+     "seconds": 943
+    }
+   ],
+   "nodeVersion": "v24.14.1",
+   "machineId": "m_a804869356b259820b3236e7c5a2ae7d",
+   "startedAt": "2026-12-06T05:21:08.980Z",
+   "finishedAt": "2026-12-06T05:50:25.142Z",
+   "outcome": "success",
+   "harnessChanging": true,
+   "protectedPath": true,
+   "skipsAdded": false,
+   "testsRemoved": false,
+   "verifierVersion": "vh3:8a724d3bfe0480a9828060382803db55",
+   "policyHash": "a109be9d04b30cac309d62370aa5fd004a90c8f98b7e32fc7a5d0903f1f188a8",
+   "firstPart": {
+    "setting": "off",
+    "group": "without",
+    "ran": false
+   },
+   "switchedOff": {
+    "status": "measured",
+    "added": [],
+    "left": []
+   },
+   "attempt": {
+    "id": "226239be750f951dd7e06755bddebf23",
+    "coordinatorMachineId": "m_9a4a7b7338e7e5aebeda73c0e853ae4c",
+    "leaseEpoch": 23905
+   }
+  },
+  {
+   "repo": "JKHeadley/instar",
+   "pr": 4339,
+   "headSha": "fa0a73051d59fe5263d435558254b45941ae9f97",
+   "baseSha": "c8cc0e37d27bb3d3ad02d1b91afaba75941e25bc",
+   "baseRefName": "main",
+   "mergeTree": "70a13826f8e3e2647dbee662fecaed78cd161f4e",
+   "lanes": [
+    {
+     "name": "unit",
+     "gating": true,
+     "files": 4486,
+     "tests": 82908,
+     "passed": 82875,
+     "failed": 0,
+     "skipped": 33,
+     "todo": 0,
+     "seconds": 1646
+    },
+    {
+     "name": "integration",
+     "gating": true,
+     "files": 1084,
+     "tests": 8587,
+     "passed": 8561,
+     "failed": 0,
+     "skipped": 26,
+     "todo": 0,
+     "seconds": 1214
+    },
+    {
+     "name": "e2e",
+     "gating": true,
+     "files": 758,
+     "tests": 4601,
+     "passed": 4565,
+     "failed": 0,
+     "skipped": 33,
+     "todo": 3,
+     "seconds": 935
+    }
+   ],
+   "nodeVersion": "v24.14.1",
+   "machineId": "m_a804869356b259820b3236e7c5a2ae7d",
+   "startedAt": "2026-12-06T06:20:30.518Z",
+   "finishedAt": "2026-12-06T06:49:32.917Z",
+   "outcome": "success",
+   "harnessChanging": true,
+   "protectedPath": false,
+   "skipsAdded": false,
+   "testsRemoved": false,
+   "independentReview": {
+    "trace": ".instar/instar-dev-traces/2026-12-06T02-24-33-202Z-replay-recut-four-494cf559-d9179c96.json",
+    "concurred": true
+   },
+   "verifierVersion": "vh3:8a724d3bfe0480a9828060382803db55",
+   "policyHash": "a109be9d04b30cac309d62370aa5fd004a90c8f98b7e32fc7a5d0903f1f188a8",
+   "firstPart": {
+    "setting": "off",
+    "group": "without",
+    "ran": false
+   },
+   "switchedOff": {
+    "status": "measured",
+    "added": [],
+    "left": []
+   },
+   "attempt": {
+    "id": "0c8807a55f664fe9a7fdbea06c1de30c",
+    "coordinatorMachineId": "m_9a4a7b7338e7e5aebeda73c0e853ae4c",
+    "leaseEpoch": 23905
+   }
+  },
+  {
+   "repo": "JKHeadley/instar",
+   "pr": 4346,
+   "headSha": "5ba3a3a64b1ae6eddeeaf10fb76838c600b7c602",
+   "baseSha": "cb882acd9b1bd4f9d606bccc1a726335a916276a",
+   "baseRefName": "main",
+   "mergeTree": "91bbd2e3ad13bf9126d06f004f2080d507a4884b",
+   "lanes": [
+    {
+     "name": "unit",
+     "gating": true,
+     "files": 4486,
+     "tests": 82908,
+     "passed": 82878,
+     "failed": 0,
+     "skipped": 30,
+     "todo": 0,
+     "seconds": 1854
+    },
+    {
+     "name": "integration",
+     "gating": true,
+     "files": 1084,
+     "tests": 8587,
+     "passed": 8561,
+     "failed": 0,
+     "skipped": 26,
+     "todo": 0,
+     "seconds": 1965
+    },
+    {
+     "name": "e2e",
+     "gating": true,
+     "files": 758,
+     "tests": 4601,
+     "passed": 4565,
+     "failed": 0,
+     "skipped": 33,
+     "todo": 3,
+     "seconds": 2801
+    }
+   ],
+   "nodeVersion": "v24.14.1",
+   "machineId": "m_9a4a7b7338e7e5aebeda73c0e853ae4c",
+   "startedAt": "2026-12-06T07:08:39.899Z",
+   "finishedAt": "2026-12-06T07:57:17.357Z",
+   "outcome": "success",
+   "harnessChanging": false,
+   "protectedPath": true,
+   "skipsAdded": false,
+   "testsRemoved": false,
+   "independentReview": {
+    "trace": ".instar/instar-dev-traces/2026-12-06T06-30-49-487Z-project-outcomes-independent-review-0fd9955b.json",
+    "concurred": true
+   },
+   "verifierVersion": "vh3:8a724d3bfe0480a9828060382803db55",
+   "policyHash": "a109be9d04b30cac309d62370aa5fd004a90c8f98b7e32fc7a5d0903f1f188a8",
+   "firstPart": {
+    "setting": "on",
+    "group": "with",
+    "ran": true
+   },
+   "switchedOff": {
+    "status": "measured",
+    "added": [],
+    "left": []
+   }
+  }
+ ],
+ "landed": [
+  {
+   "pr": 4339,
+   "mergeCommit": "cb882acd9b1bd4f9d606bccc1a726335a916276a",
+   "parents": [
+    "c8cc0e37d27bb3d3ad02d1b91afaba75941e25bc",
+    "fa0a73051d59fe5263d435558254b45941ae9f97"
+   ],
+   "tree": "70a13826f8e3e2647dbee662fecaed78cd161f4e"
+  },
+  {
+   "pr": 4346,
+   "mergeCommit": "08fc2c7c6014d57bc82052059662ab452f482479",
+   "parents": [
+    "cb882acd9b1bd4f9d606bccc1a726335a916276a",
+    "5ba3a3a64b1ae6eddeeaf10fb76838c600b7c602"
+   ],
+   "tree": "91bbd2e3ad13bf9126d06f004f2080d507a4884b"
+  }
+ ],
+ "expect": {
+  "pr4339_firstRecordTreeEqualsLanded": true,
+  "pr4339_secondRunWouldBeCreditedByTree": true,
+  "pr4346_recordTreeEqualsLanded": true
+ }
+}

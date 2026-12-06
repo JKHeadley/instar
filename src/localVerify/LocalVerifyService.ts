@@ -1749,7 +1749,7 @@ export class LocalVerifyService {
    * The remote `main` head as observed by the reconcile loop. Enqueues a `main`
    * verify whenever it differs from the last enqueued or verified head, debounced.
    */
-  noteMainHead(sha: string | null): void {
+  noteMainHead(sha: string | null, schedule = true): void {
     if (sha === null || !isValidSha(sha)) {
       // One failed read ⇒ the current head is unknown ⇒ no repair admission
       // (the repair exception compares against the CURRENT main head).
@@ -1774,7 +1774,7 @@ export class LocalVerifyService {
     const d = decideMainHeadEnqueue(o, sha, now, MAIN_VERIFY_LIMITS, { healthy: this.health.isHealthy() });
     o.head = d.next.head; o.since = d.next.since; o.firstUnverifiedAt = d.next.firstUnverifiedAt;
     o.handled = d.next.handled; o.immediate = d.next.immediate;
-    if (d.enqueue) {
+    if (d.enqueue && schedule) {
       if (!this.seams.commitInfo) this.enqueueMain(sha, 'head-changed');
       else {
         // A release commit of a head already queued or verified never starts a verify of its own.
@@ -4812,10 +4812,9 @@ export class LocalVerifyService {
       entry.baseSha = fresh;
       entry.errorRetries = 0;
     }
-    if (this.mainObs.head === fresh) {
-      this.mainObs.handled = fresh;
-      this.mainObs.firstUnverifiedAt = null;
-    }
+    if (this.mainObs.head !== fresh) this.noteMainHead(fresh, false);
+    this.mainObs.handled = fresh;
+    this.mainObs.firstUnverifiedAt = null;
   }
 
   private async refreshMainThenStart(entry: QueueEntry): Promise<void> {
