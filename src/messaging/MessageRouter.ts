@@ -945,6 +945,7 @@ export class MessageRouter implements IMessageRouter {
     let target = requested;
     let success = false;
     let outcomeUnknown = false;
+    let queuedNotTyped = false;
     let reason = '';
     let owned = true;
     let holderPending = false;
@@ -1031,6 +1032,7 @@ export class MessageRouter implements IMessageRouter {
       try {
         const result = await this.delivery.deliverToSession(target, envelope);
         success = result.success;
+        queuedNotTyped = result.success && result.queuedNotTyped === true;
         outcomeUnknown = result.outcomeUnknown === true;
         reason = result.failureReason ?? '';
         if (!result.success && !result.shouldRetry) owned = false;
@@ -1044,8 +1046,14 @@ export class MessageRouter implements IMessageRouter {
     // phase by name, so a downgrade cannot deliver to a reused session name.
     const to = success ? 'delivered' : holderPending ? 'received' : owned ? 'queued' : 'failed';
     const from = envelope.delivery.phase;
+    // A message the session's delivery queue accepted but has not typed yet says
+    // so (CMT-2795): "injected" was recorded for 46 messages on 5 Dec 2026 that
+    // were never typed. Custody is still handed over, so the phase stays
+    // delivered and no retry lane types it a second time.
     const transitionReason = success
-      ? `injected into session ${target}${resolvedNote}`
+      ? queuedNotTyped
+        ? `queued for session ${target}${resolvedNote}: accepted by its delivery queue, not typed yet; it is typed after the messages ahead of it`
+        : `injected into session ${target}${resolvedNote}`
       : holderPending
         ? `same-agent delivery waiting for a holder: ${refusalDetail ?? reason}`
         : `same-agent delivery deferred: ${refusalDetail ?? reason}`;

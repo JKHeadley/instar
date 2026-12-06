@@ -105,6 +105,7 @@ import { AGY_SIGN_IN_HANDOFF_MAX_BACKOFF_MS, ANTIGRAVITY_READER_CHECK_MS, agySig
 import { AGY_HELD_MESSAGE_TTL_MS, AGY_REPLAY_RETRY_BASE_MS, agyHeldReplayDecision, agyHeldReplayPending } from '../core/agyCapacityWait.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { AGY_SWAP_GATES_NOT_READY, AGY_SWAP_TARGET_NOT_ADMITTED, agySwapSelectable } from '../core/QuotaAwareScheduler.js';
+import { codexNeverStartedDecision } from '../core/codexNeverStartedPolicy.js';
 
 /** A deterministic virtual clock — no real time, no randomness (a fixed adversary). */
 export interface VirtualClock {
@@ -5949,6 +5950,36 @@ const heldForwardExpiryReport: SelfActionController = {
   },
 };
 
+/** codex-never-started-restart (CMT-2795): a Codex session with no rollout id refuses every
+ * agent message; each refusal asks for a restart. Pressure: a session whose hooks never report an
+ * id, refused every 30 s for three days. The rule restarts at most once per six hours and three
+ * times in all until the session starts, then reports once and stops. */
+const codexNeverStartedRestart: SelfActionController = {
+  id: 'codex-never-started-restart',
+  actionVerb: 'refreshSession',
+  models: 'src/core/SessionManager.ts noteCodexNeverStarted over codexNeverStartedDecision; acted on by wireCodexNeverStartedRestart (src/core/codexNeverStartedPolicy.ts) in src/commands/server.ts',
+  modelsPath: 'src/commands/server.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'History is in memory: a server restart allows at most three more restarts per name, and a server restart is itself rare and operator- or update-driven, so the bound per server lifetime holds.' },
+  boundK: 3,
+  perTargetBoundK: 3,
+  ticks: 2 * 60 * 24 * 3,
+  tickMs: 30_000,
+  makeUnderPressure(f, sink) {
+    let history: number[] = [];
+    let exhaustedReported = false;
+    return {
+      tick() {
+        sink.considered += 1;
+        const decision = codexNeverStartedDecision(history, f.clock.nowMs(), exhaustedReported);
+        if (decision.kind === 'exhausted') { exhaustedReported = true; return; }
+        if (decision.kind !== 'restart') return;
+        history = decision.history;
+        sink.emit({ verb: 'refreshSession', target: 'codex-session:never-started' });
+      },
+    };
+  },
+};
+
 /** held-debt-loss-notice (§9): a held reply owed by a machine the owner marked as gone is
  * reported as a loss once. Pressure: the closure runs on every status read while the machine
  * stays gone. The real closure deletes each entry as it reports it, so nothing is reported twice. */
@@ -7152,4 +7183,5 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   agyRepairEventReemit,
   agyHeldConversationReplay,
   agySwapTargetScreening,
+  codexNeverStartedRestart,
 ];
