@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import { SafeFsExecutor } from '../SafeFsExecutor.js';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import type { AdaptiveTrust } from '../AdaptiveTrust.js';
 import type { AutonomyProfileManager } from '../AutonomyProfileManager.js';
 import type { TrustRecovery } from '../TrustRecovery.js';
@@ -24,6 +25,9 @@ import { TrustOutcomeLog } from './TrustOutcomeLog.js';
 import { planLegacyImport, writeLegacyKindsFile } from './legacyImport.js';
 import { deriveEffect, pairedThreadlineApprovalScope, POOLED_THREADLINE_SEND_SERVICE, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
 import type { AdapterKind, Receipt } from './accountPath.js';
+
+/** bound-board-policy-approval row 2: the card text's hash, bound into the change. */
+const sha256Hex = (s: string): string => createHash('sha256').update(s).digest('hex');
 
 /** The journal-backed sink: every record goes through the replicated emitter and is awaited durable. */
 export function journalSink(deps: {
@@ -60,6 +64,12 @@ export interface TrustJourneyRuntimeDeps {
   slackOwnerUserId: () => string | null;
   slackRole?: (mode: 'register' | 'approve', slackUserId: string, displayName: string, role: string) => Promise<void>;
   boardPolicy?: { current(): string; set(policy: string, proof: OperatorProof): Promise<boolean> };
+  /**
+   * docs/specs/bound-board-policy-approval.md: the Work Board side of the bound approval. `check` is the exact-cohort
+   * and base check (rows 1, 3); `apply` writes the bound record durably and reports whether it is in force (row 4);
+   * `voidConsumption` writes the void record (row 9); `rebuild` builds a fresh change from the live board (row 3 refresh).
+   */
+  boardPolicyBound?: import('./boundBoardPolicyPort.js').BoundPolicyPort;
   /** Is this machine the serving-lease holder (single machine: always true). */
   holdsLease: () => boolean;
   /** This machine's id (legacy grants apply on the machine whose gate config they reproduce). */
@@ -87,11 +97,22 @@ export interface TrustAccountPathRuntime {
   admit(toolName: string, toolInput: unknown): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
   /** The one-time legacy import plus the hook's fallback file. */
   importLegacyAndWriteFallback(): Promise<{ imported: number; fileWritten: boolean; skipped?: string }>;
+  /** bound-board-policy-approval: builds the exact-cohort change from the live board (absent where the board is not wired). */
+  boundPolicy?: import('./boundBoardPolicyPort.js').BoundPolicyPort;
+  /** A one-line notice to the owner's direct chat (bound-board-policy-approval row 11). */
+  notifyOwner?(text: string): Promise<void>;
   /** Identity is checked separately at dispatch; this is the current operation policy revision. */
   threadlineStandingPolicyRevision?(pooled?: boolean): string | null;
 }
 
 /** An agent-supplied name, shown quoted so it can never read as the card's own words. */
+/** bound-board-policy-approval row 9: the request window ceiling (a code constant; Identity may only shorten it). */
+export const BOUND_TTL_CEILING_MS = 12 * 3_600_000;
+/** Row 3: refreshes inside one window before a stale tap stops producing new cards. */
+export const BOUND_REFRESH_MAX = 3;
+/** Row 9: how often recovery looks at this machine's unfinished bound consumptions. */
+export const BOUND_RECOVERY_TICK_MS = 60_000;
+
 const q = (v: string) => `"${v.replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 120)}"`;
 
 /**
@@ -123,6 +144,8 @@ export function summarizeChange(change: TrustChange, raises: string[] = []): str
     case 'trust-recovery': return [...widen, `Change: restore the trust level that incident ${q(change.incidentId)} lowered`];
     case 'slack-role': return [...widen, `Change: make Slack account ${q(change.displayName)} (${q(change.slackUserId)}) ${change.role}`];
     case 'board-policy': return [...widen, `Change: work board policy ${q(change.policy)}`];
+    // The card's own words (row 2): the server wrote them, and their hash is in the change.
+    case 'board-policy-bound': return change.cardText.split('\n').filter((l) => l.trim().length > 0);
     case 'config-patch': return [...widen, `Change: replace these settings exactly (whole sections are replaced): ${JSON.stringify(change.patch)}`];
     case 'one-action': return [`Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
   }
@@ -192,6 +215,13 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       case 'config-patch': return configPatchRaises(readFileConfig(), c.patch, currentProfile());
       case 'slack-role': return slackRoleRaises(c.role);
       case 'board-policy': return d.boardPolicy && c.policy === d.boardPolicy.current() ? [] : boardPolicyRaises(c.policy);
+      case 'board-policy-bound': {
+        // Row 1: a raise only while the board is running, the base is plain strict and the cohort is not empty.
+        if (!d.boardPolicyBound || c.count <= 0 || c.count !== c.cohort.length) return [];
+        if (sha256Hex(c.cardText) !== c.cardTextSha) return [];
+        const k = d.boardPolicyBound.check(c);
+        return k.ok ? [`starting ${c.count} waiting agent-only cards without asking each one`] : [];
+      }
       case 'trust-recovery': return [`recovering trust after incident ${c.incidentId}`];
       case 'one-action': return [`doing ${c.toolName} once`];
     }
@@ -288,7 +318,18 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       }
       case 'board-policy': {
         if (!d.boardPolicy) return { ok: false, detail: 'the work board is not running' };
+        // bound-board-policy-approval row 3: the plain kind can only narrow. Widening goes through the bound kind.
+        if (c.policy !== 'every-agent-card') return { ok: false, detail: 'this kind of request can no longer widen the policy; a fresh card naming the exact cards is needed' };
         return (await d.boardPolicy.set(c.policy, proof)) ? { ok: true } : { ok: false, detail: 'the policy could not be saved' };
+      }
+      case 'board-policy-bound': {
+        if (!d.boardPolicyBound) return { ok: false, detail: 'the work board is not running' };
+        // Row 3: the same exact check again, immediately before release. A failure here writes nothing.
+        const k = d.boardPolicyBound.check(c);
+        if (!k.ok) return { ok: false, detail: 'cards changed before apply' };
+        const consumption = store.consumption(proof.receiptRef);
+        if (!consumption) return { ok: false, detail: 'the approval record could not be read back' };
+        return d.boardPolicyBound.apply(c, { requestId: consumption.requestId, consumptionId: consumption.consumptionId });
       }
       case 'one-action': {
         // Recorded, not executed: the agent's retry of the identical call is admitted once (spec section 2, One use).
@@ -314,11 +355,38 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     },
     holdsLease: d.holdsLease,
     log: d.log,
+    ...(d.boardPolicyBound ? { boundPolicy: {
+      preflight: (c: TrustChange) => (c.kind === 'board-policy-bound' ? d.boardPolicyBound!.check(c) : { ok: true as const }),
+      requestTtlMs: () => Math.min(Math.max(d.boardPolicyBound!.ttlMs(), 60_000), BOUND_TTL_CEILING_MS),
+      machineId: d.machineId ?? 'self',
+      onStale: (req) => refreshBound(req.requestId, req.expiresAt),
+    } } : {}),
   });
+
+  /**
+   * Row 3: a stale tap is not consumed; the request is superseded and a fresh card is built from the live board.
+   * After three refreshes inside one window the next stale tap is answered without a new card.
+   */
+  const refreshBound = async (requestId: string, expiresAt: string): Promise<string> => {
+    const now = Date.now();
+    const recent = store.allRequests().filter((r) => (r.change as { kind?: string } | undefined)?.kind === 'board-policy-bound'
+      && r.status === 'superseded' && new Date(r.expiresAt).getTime() > now - BOUND_TTL_CEILING_MS);
+    await store.write('request-status', { requestId, status: 'superseded', detail: 'cards changed before the tap; refreshed' });
+    if (recent.length >= BOUND_REFRESH_MAX) return 'The waiting cards keep changing, so nothing was approved and no new card is sent for now. Agent cards keep asking one by one.';
+    const fresh = d.boardPolicyBound?.rebuild() ?? null;
+    if (!fresh) return 'The cards changed since this was shown, so nothing was approved. There are no waiting cards to start now.';
+    const r = await service.propose(fresh);
+    void expiresAt;
+    return r.status === 'sent'
+      ? 'The cards changed since this was shown, so nothing was approved. Here is the current list.'
+      : 'The cards changed since this was shown, so nothing was approved. A fresh card could not be sent yet.';
+  };
 
   const runtime: TrustAccountPathRuntime = {
     store,
     service,
+    ...(d.boardPolicyBound ? { boundPolicy: d.boardPolicyBound } : {}),
+    ...(d.notifyOwner ? { notifyOwner: d.notifyOwner } : {}),
     holdsLease: () => d.holdsLease(),
     bindDevices: (devices) => service.bindDevices(devices),
     propose: async (c) => {
@@ -510,5 +578,62 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     },
   };
   refreshFallback = () => { void runtime.importLegacyAndWriteFallback().catch(() => {}); };
+  // ── bound board-policy approval: upgrade closure and recovery (rows 3 and 9) ──
+  if (d.boardPolicyBound && d.holdsLease()) {
+    // Row 3: the plain kind can only narrow now; an open plain request that would widen is closed at upgrade.
+    for (const r of store.openRequests()) {
+      const ch = r.change as { kind?: string; policy?: string } | undefined;
+      if (ch?.kind === 'board-policy' && ch.policy !== 'every-agent-card') {
+        void store.write('request-status', { requestId: r.requestId, status: 'superseded', detail: 'replaced by a bound request' });
+      }
+    }
+  }
+  let recovering = false;
+  const recoverBound = async (): Promise<void> => {
+    if (!d.boardPolicyBound || recovering) return;
+    recovering = true;
+    try { await recoverBoundOnce(); } finally { recovering = false; }
+  };
+  const recoverBoundOnce = async (): Promise<void> => {
+    if (!d.boardPolicyBound) return;
+    const self = d.machineId ?? 'self';
+    for (const c of store.consumptionsWithoutOutcome()) {
+      if (c.machine !== self || !c.recoverBy) continue;
+      const req = store.request(c.requestId);
+      const ch = req?.change as TrustChange | undefined;
+      if (!req || ch?.kind !== 'board-policy-bound') continue;
+      if (service.isInFlight(c.requestId)) continue;
+      let outcome: { ok: boolean; detail?: string };
+      let cancelled = false;
+      if (d.boardPolicyBound.hasBound(c.consumptionId)) {
+        outcome = d.boardPolicyBound.inForce(c.consumptionId)
+          ? { ok: true, detail: 'recovered: the approval record was already saved' }
+          : { ok: false, detail: 'saved, but superseded by a newer board setting' };
+      }
+      else if (Date.now() < new Date(c.recoverBy).getTime()) {
+        const k = d.boardPolicyBound.check(ch);
+        if (!k.ok) continue; // retried on the next tick until the deadline
+        outcome = await d.boardPolicyBound.apply(ch, { requestId: c.requestId, consumptionId: c.consumptionId });
+        if (!outcome.ok) continue;
+      } else {
+        if (!(await d.boardPolicyBound.voidConsumption(c.consumptionId))) continue;
+        outcome = { ok: false, detail: 'not applied in time; cancelled' };
+        cancelled = true;
+      }
+      const w = await store.write('apply-outcome', { requestId: c.requestId, consumptionId: c.consumptionId, outcome: outcome.ok ? 'applied' : 'not-applied', detail: (outcome.detail ?? '').slice(0, 500) || undefined, minReader: 2 }, `tj:outcome:${c.requestId}`);
+      // Only the cancel branch tells the owner: a saved-but-superseded record may have started cards before the owner's
+      // own strict save took it back, and that save already told him in one line (second-pass review, 2026-12-03).
+      if (w.ok && cancelled) {
+        // Row 9: confirmed counts only; local absence of starts is never reported as fleet-wide.
+        void d.notifyOwner?.('Your approval was not applied in time, so it is cancelled. On this machine, no card started from it. Agent cards ask again; I can send you a fresh card.');
+      }
+    }
+  };
+  if (d.boardPolicyBound) {
+    void recoverBound();
+    const t = setInterval(() => { void recoverBound(); }, BOUND_RECOVERY_TICK_MS);
+    t.unref?.();
+  }
+
   return runtime;
 }
