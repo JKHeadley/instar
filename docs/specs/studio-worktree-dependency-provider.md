@@ -56,4 +56,4 @@ First run report-only and opt-in fixtures. The separate read-only steward prefli
 - **fleet:** Consider default-on for development-role macOS hosts that can publish and verify a compatible APFS seed. Ordinary fleet hosts retain the existing path until their supported host profile passes the same installation and isolation checks.
 - **graduation criterion:** The same manager path produces dependency isolation, native readiness and lower physical consumption under representative checkout activity. Separate checkout entry points graduate only after equivalent wiring proof.
 - **dark-window:** From candidate deployment until the representative checkout verification and before/after storage receipt are both available.
-- **ladder:** Disposable fixture, Studio development rollout, then eligible fleet hosts.
+- **ladder:** not applicable: the agent-local worktree.verifiedDependencyStore setting is not a shipped config default, so the steward-driven rungs above carry its rollout.
