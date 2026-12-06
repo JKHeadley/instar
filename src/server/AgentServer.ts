@@ -12232,6 +12232,14 @@ export class AgentServer {
             return typeof t === 'number' && Number.isInteger(t) ? t : null;
           } catch { return null; } // @silent-fallback-ok — no readable topic means nothing is raised, the safe side
         },
+        silentTopic: () => {
+          try {
+            const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as { maturation?: { ladder?: { silentTopic?: unknown } } };
+            const t = raw.maturation?.ladder?.silentTopic;
+            return typeof t === 'number' && Number.isInteger(t) ? t : null;
+          } catch { return null; } // @silent-fallback-ok — no readable topic means silent raises use the review topic, or none
+        },
+        stateFile: path.join(config.stateDir, 'maturation-ladder-state.json'), /* state-registry: maturation-ladder-state */
         isCoherenceCritical: p => coherenceCritical.has(p),
         setConfig: (dotPath, value) => {
           if (!options.liveConfig) throw new Error('live config unavailable');

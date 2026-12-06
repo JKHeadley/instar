@@ -1,0 +1,59 @@
+{
+  "version": 3,
+  "slug": "gap-fix-ladder-truth",
+  "sessionId": "3f223a65-dcdd-4b33-bd0f-aa9a375e106b",
+  "timestamp": "2026-12-06T06:26:42.502Z",
+  "artifactPath": "upgrades/side-effects/gap-fix-ladder-truth.md",
+  "artifactSha256": "b200fbd1f6edf21306b42522270ae5d4db88af32ce0820be74bbf236665c8b85",
+  "specPath": "docs/specs/gap-fix-ladder-truth.md",
+  "coveredFiles": [
+    "docs/specs/gap-fix-ladder-truth.eli16.md",
+    "docs/specs/gap-fix-ladder-truth.md",
+    "docs/specs/reports/gap-fix-ladder-truth-convergence.md",
+    "package.json",
+    "scripts/lib/config-read-scan.mjs",
+    "scripts/lint-unladdered-code-default.mjs",
+    "src/data/awareness/maturation-ladder-silent.md",
+    "src/data/feature-ladders.json",
+    "src/data/state-coherence-registry.json",
+    "src/monitoring/LadderEvidenceReader.ts",
+    "src/monitoring/MaturationLadder.ts",
+    "src/monitoring/MaturationLadderService.ts",
+    "src/monitoring/MaturationLadderState.ts",
+    "src/server/AgentServer.ts",
+    "src/server/maturationBoardRoutes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/e2e/maturation-ladder-alive.test.ts",
+    "tests/integration/maturation-ladder-route.test.ts",
+    "tests/unit/MaturationLadder.test.ts",
+    "tests/unit/MaturationLadderService.test.ts",
+    "tests/unit/MaturationLadderState.test.ts",
+    "tests/unit/config-read-scan.test.ts",
+    "tests/unit/feature-ladders-unset.test.ts",
+    "tests/unit/lint-chain-completeness.test.ts",
+    "tests/unit/lint-unladdered-code-default.test.ts",
+    "upgrades/next/gap-fix-ladder-truth.md",
+    "upgrades/side-effects/gap-fix-ladder-truth.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "New commit-time check that can refuse commits, new persisted ladder state, and a change to how every ladder entry reads; a revert restores behaviour, but the lint holds blocking authority, so Tier 2 with a converged spec.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/gap-fix-ladder-truth-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "src/testing/selfActionRegistry.ts#maturation-ladder-raise",
+      "howCaught": "the silent reason fires at most once per open commitment under maturation-silent:<id> and again only one freshness bound (at most 7 days) after its last raise, read back from the audit and saved state across restarts, inside the unchanged five-per-pass cap on the lease holder; the convergence ratchet re-checks the controller entry"
+    }
+  }
+}

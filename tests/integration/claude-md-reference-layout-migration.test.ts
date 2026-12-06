@@ -21,6 +21,8 @@ import {
   findCoreRegion,
 } from '../../src/scaffold/claudeMdLayout.js';
 
+import { AGENT_SPEED_DEADLINES_SECTION } from '../../src/scaffold/agentSpeedDeadlines.js';
+
 describe('CLAUDE.md reference layout — full migrate() on a legacy agent', () => {
   let tmp: string;
   let projectDir: string;
@@ -56,6 +58,7 @@ describe('CLAUDE.md reference layout — full migrate() on a legacy agent', () =
     expect(findCoreRegion(claudeMd)).not.toBeNull();
     expect(claudeMd).toContain('Never ship on Fridays.');
     expect(claudeMd).toContain('I am Legacy,');
+    expect(claudeMd).toContain(AGENT_SPEED_DEADLINES_SECTION);
     expect(fs.readFileSync(path.join(projectDir, CLAUDE_MD_LEGACY_BACKUP_REL), 'utf-8').length).toBeGreaterThanOrEqual(legacy.length);
     const refDir = path.join(projectDir, REFERENCE_DIR_REL);
     const files = fs.readdirSync(refDir);
@@ -74,6 +77,7 @@ describe('CLAUDE.md reference layout — full migrate() on a legacy agent', () =
   it('AGENTS.md mirroring still gets its capability sections', () => {
     const agents = fs.readFileSync(path.join(projectDir, 'AGENTS.md'), 'utf-8');
     expect(agents).toContain('### Quota-enforcement scheduler pause');
+    expect(agents).toContain(AGENT_SPEED_DEADLINES_SECTION);
   });
 
   it('a second migrate() leaves CLAUDE.md and the reference files unchanged', () => {
@@ -168,5 +172,58 @@ describe('awareness entry registry — full migrate() with a fixture entry', () 
     expect(read('AGENTS.md')).toBe(before.agents);
     expect(referenceFiles()).toEqual(before.refs);
     expect(third.upgraded.filter(u => /CLAUDE\.md|reference|AGENTS\.md/.test(u))).toEqual([]);
+  }, 300_000);
+});
+
+describe('agent-speed deadlines on a Claude-free upgrade', () => {
+  it('adds the shared instructions once and preserves operator text', () => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-speed-upgrade-'));
+    const stateDir = path.join(projectDir, '.instar');
+    fs.mkdirSync(stateDir);
+    try {
+      const shadow = path.join(projectDir, 'AGENTS.md');
+      const old = '# AGENTS.md\r\n\r\nOperator instructions.\r\n';
+      fs.writeFileSync(shadow, old);
+      fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'deadlines', port: 4043 }));
+      const migrate = () => new PostUpdateMigrator({
+        projectDir, stateDir, port: 4043, hasTelegram: false, projectName: 'deadlines',
+      }).migrate();
+      migrate();
+      const updated = fs.readFileSync(shadow, 'utf8');
+      expect(updated).toBe(old + '\r\n' + AGENT_SPEED_DEADLINES_SECTION.replaceAll('\n', '\r\n') + '\r\n');
+      migrate();
+      expect(fs.readFileSync(shadow, 'utf8')).toBe(updated);
+      expect(fs.existsSync(path.join(projectDir, 'CLAUDE.md'))).toBe(false);
+    } finally {
+      SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/integration/claude-md-reference-layout-migration.test.ts' });
+    }
+  }, 300_000);
+});
+
+describe('agent-speed deadlines in an existing full Claude file', () => {
+  it('adds the guidance once and keeps operator instructions', () => {
+    const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-speed-full-upgrade-'));
+    const stateDir = path.join(projectDir, '.instar');
+    fs.mkdirSync(stateDir);
+    try {
+      const file = path.join(projectDir, 'CLAUDE.md');
+      const operatorText = '## Project rules\n\nKeep the operator instructions.\n';
+      fs.writeFileSync(file, '# Existing agent\n\n' + operatorText);
+      fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({
+        projectName: 'deadlines', port: 4043, claudeMd: { layout: 'full' },
+      }));
+      const migrate = () => new PostUpdateMigrator({
+        projectDir, stateDir, port: 4043, hasTelegram: false, projectName: 'deadlines',
+      }).migrate();
+      migrate();
+      const updated = fs.readFileSync(file, 'utf8');
+      expect(updated.split(AGENT_SPEED_DEADLINES_SECTION)).toHaveLength(2);
+      migrate();
+      expect(fs.readFileSync(file, 'utf8')).toBe(updated);
+      expect(updated).toContain(operatorText);
+      expect(findCoreRegion(updated)).toBeNull();
+    } finally {
+      SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'tests/integration/claude-md-reference-layout-migration.test.ts' });
+    }
   }, 300_000);
 });

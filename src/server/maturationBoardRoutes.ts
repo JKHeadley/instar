@@ -281,6 +281,8 @@ export function collectLocalOwners(ctx: BoardCtx, now: number): { owners: OwnerE
             title: f.title, rung: f.rung, next: f.next, state: f.state, because: f.because ?? null,
             passing: f.passing, total: f.total, soakDays: f.soak.days, soakNeeded: f.soak.needed,
             composedInto: f.composedInto ?? null,
+            silent: f.silent ? f.silent.kind : null,
+            silentDays: f.silent ? f.silent.days : null,
           },
           at: null,
         });
