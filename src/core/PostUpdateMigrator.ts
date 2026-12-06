@@ -1,5 +1,6 @@
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
+import { PR_DESCRIPTION_GUARD } from './prDescriptionGuard.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
@@ -22483,6 +22484,7 @@ if echo "$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9
   exit 2
 fi
 
+${PR_DESCRIPTION_GUARD}
 # Deployment/push commands — check coherence gate first
 for pattern in "vercel deploy" "vercel --prod" "git push" "npm publish" "npx wrangler deploy" "fly deploy" "railway up"; do
   if echo "$INPUT" | grep -qi -e "$pattern"; then

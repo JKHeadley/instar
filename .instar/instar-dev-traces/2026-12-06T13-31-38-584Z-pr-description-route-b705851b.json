@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "slug": "pr-description-route",
+  "sessionId": "49e24850-d5ef-47cc-a75e-61f8dab2413f",
+  "timestamp": "2026-12-06T13:31:38.584Z",
+  "artifactPath": "upgrades/side-effects/pr-description-route.md",
+  "artifactSha256": "dc3f3273c6f8c601b7c75874f81cb9ecd6cb9ab6e33b2e3e729b4a7079299fd5",
+  "specPath": "docs/specs/pr-description-route.md",
+  "coveredFiles": [
+    "src/core/WriteDomainRegistry.ts",
+    "upgrades/side-effects/pr-description-route.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One registry row under the converged CMT-2708 spec: the new readback resolve route is classified cluster-shared, matching the other trust-journal write routes, so the write-domain ratchet passes. No behaviour change.",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/pr-description-route-convergence.md",
+      "iterations": 6,
+      "verified": true
+    }
+  }
+}

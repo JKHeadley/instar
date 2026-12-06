@@ -26,8 +26,9 @@ export const TRUST_JOURNEY_STORE_KEY = 'trustJourney';
 /**
  * 2: the `board-policy-bound` kind (docs/specs/bound-board-policy-approval.md row 7). Its request, consumption and
  * outcome carry `minReader: 2`, so an older reader closes the request and can never consume it.
+ * 3: reads pr-description-diff requests (CMT-2708; trust-journey section 6a).
  */
-export const TRUST_READER_VERSION = 2;
+export const TRUST_READER_VERSION = 3;
 
 export const TRUST_RECORD_TYPES = ['request', 'request-status', 'receipt', 'acceptance-sent', 'acceptance', 'acceptance-withdrawn', 'consumption', 'change', 'legacy-grant', 'action-approval', 'dispatch',
   // Approving from the Instar app (docs/specs/app-trust-approval.md): a device's acceptance, its
@@ -36,7 +37,12 @@ export const TRUST_RECORD_TYPES = ['request', 'request-status', 'receipt', 'acce
   // Delivery metadata only: an older reader's schema rejects this unknown record type and its
   // fold has no matching case. The original request and approval checks remain valid; no grant,
   // acceptance or consumption meaning changes, so this does not raise minReader.
-  'request-carrier'] as const;
+  'request-carrier',
+  // Pull request description edits (CMT-2708, docs/specs/pr-description-route.md sections 3, 4 and 6). Each is
+  // its own type rather than an existing type with extra fields: an older reader rejects an unknown type
+  // through its schema, so it asks again instead of admitting a baseline-bound approval as an ordinary one.
+  'pr-description-approval', 'pr-description-resolution', 'pr-description-target', 'pr-description-readback',
+  'pr-description-closure', 'pr-description-readiness'] as const;
 export type TrustRecordType = typeof TRUST_RECORD_TYPES[number];
 
 /** A change the person can approve, as structured data the server renders and hashes. */
@@ -53,7 +59,94 @@ export type TrustChange =
   | { kind: 'board-policy-bound'; basePolicyRecordId: string; cohort: string[]; cohortDigest: string; pausedIds: string[]; count: number; cardText: string; cardTextSha: string }
   | { kind: 'trust-recovery'; incidentId: string }
   /** One exact action, once (spec section 2, the ask): bound to its action identity. */
-  | { kind: 'one-action'; actionIdentity: string; toolName: string; effectKind: string; input: string };
+  | { kind: 'one-action'; actionIdentity: string; toolName: string; effectKind: string; input: string }
+  /**
+   * One pull request description replacement, once (CMT-2708 section 3), shown as the diff against the live
+   * description whose exact-bytes hash is `oldBodySha`. The action identity covers the whole new body;
+   * `newBodySha` is its exact-bytes hash. `entries` and `title` are exactly as shown (escaped), so the
+   * full bodies are never stored.
+   */
+  | { kind: 'pr-description-diff'; actionIdentity: string; toolName: string; effectKind: string; repository: string; prNumber: number; title: string; oldBodySha: string; newBodySha: string; entries: string[] };
+
+/** A description card's approval, bound to the description it was shown against (CMT-2708). */
+export interface PrDescriptionApprovalRecord {
+  approvalId: string;
+  actionIdentity: string;
+  consumptionId: string;
+  expiresAt: string;
+  oldBodySha: string;
+  newBodySha: string;
+  at: string;
+}
+
+/**
+ * The single resolution of a description approval: `dispatch` (the edit was let through) or `void`
+ * (`baseline-changed` or `baseline-taken`). One key per approval, so a dispatch and a void can never both win.
+ * `caller` is the calling session, a delivery hint for the readback only, with no authority.
+ */
+export interface PrDescriptionResolutionRecord {
+  approvalId: string;
+  outcome: 'dispatch' | 'void';
+  reason?: 'baseline-changed' | 'baseline-taken';
+  actionIdentity: string;
+  repository: string;
+  prNumber: number;
+  oldBodySha: string;
+  newBodySha: string;
+  caller?: string;
+  at: string;
+}
+
+/** A small one-action description edit's readback target, written before its ordinary dispatch. */
+export interface PrDescriptionTargetRecord {
+  approvalId: string;
+  actionIdentity: string;
+  repository: string;
+  prNumber: number;
+  newBodySha: string;
+  caller?: string;
+  at: string;
+}
+
+/** What a readback found (section 4). `not-matched` is a small edit's non-match, handled like `mismatch`. */
+export type PrDescriptionReadbackResult = 'match' | 'previous-text' | 'mismatch' | 'not-matched' | 'unknown';
+
+export interface PrDescriptionReadbackRecord {
+  approvalId: string;
+  prNumber: number;
+  repository: string;
+  result: PrDescriptionReadbackResult;
+  observedSha?: string;
+  at: string;
+}
+
+/** A session's closure of an open readback result: a signal, never an erasure (it is still listed to the Chief). */
+export interface PrDescriptionClosureRecord {
+  approvalId: string;
+  reason: 'superseded-by-person' | 'no-longer-wanted' | 'made-again';
+  closedBy: string;
+  at: string;
+}
+
+/** The holder's readiness for the shell guard (section 6). */
+export interface PrDescriptionReadinessRecord {
+  ready: boolean;
+  holder: string;
+  /** Why it is not ready (empty when ready). */
+  reasons: string[];
+  at: string;
+}
+
+/** A description edit the readback reads: a dispatch resolution, or a small edit's target once its ordinary dispatch is durable. */
+export interface PrDescriptionReadable {
+  approvalId: string;
+  repository: string;
+  prNumber: number;
+  oldBodySha: string | null;
+  newBodySha: string;
+  caller?: string;
+  at: string;
+}
 
 export interface ChangeLogRecord {
   changeId: string;
@@ -158,6 +251,8 @@ const KNOWN = new Set([
   'approverAcceptanceId', 'reason', 'outcome', 'detail', 'kind',
   // bound board-policy approval (minReader 2)
   'recoverBy',
+  // pull request description records (CMT-2708): every field of every new type
+  'oldBodySha', 'newBodySha', 'repository', 'prNumber', 'caller', 'result', 'observedSha', 'closedBy', 'ready', 'holder', 'reasons',
 ]);
 
 const str = (v: unknown, max = 4000): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -243,6 +338,16 @@ export class TrustJourneyStore {
   private consumptionByRequest = new Map<string, ConsumptionRecord>();
   private actionApprovals = new Map<string, Array<{ approvalId: string; consumptionId: string; expiresAt?: string }>>();
   private dispatchedApprovals = new Set<string>();
+  /** Description approvals by action identity (CMT-2708). */
+  private descriptionApprovals = new Map<string, PrDescriptionApprovalRecord[]>();
+  /** Description approvals with a resolution (either outcome): one used set, order-independent. */
+  private usedDescriptionApprovals = new Set<string>();
+  private resolutions = new Map<string, PrDescriptionResolutionRecord>();
+  private targets = new Map<string, PrDescriptionTargetRecord>();
+  /** Readbacks and closures by approval id: the first recorded wins. */
+  private readbacks = new Map<string, PrDescriptionReadbackRecord>();
+  private closures = new Map<string, PrDescriptionClosureRecord>();
+  private readiness: PrDescriptionReadinessRecord | null = null;
   /** Keys being written right now (reserved before the durable wait). */
   private pendingKeys = new Set<string>();
   /** Records kept as evidence but not used for permission (reader rule). */
@@ -250,7 +355,11 @@ export class TrustJourneyStore {
   /** Keys whose change history holds a record this build cannot read: treated as "Ask me first". */
   private unreadableKeys = new Set<string>();
 
-  constructor(private readonly sink: TrustRecordSink, private readonly now: () => Date = () => new Date()) {
+  /**
+   * `readerVersion` is this build's TRUST_READER_VERSION; a test passes an older one to read the journal as an
+   * earlier build would (the reader rule is the same code in every build).
+   */
+  constructor(private readonly sink: TrustRecordSink, private readonly now: () => Date = () => new Date(), private readonly readerVersion: number = TRUST_READER_VERSION) {
     for (const r of sink.loadAll()) this.fold(String(r.recordKey ?? ''), r);
   }
 
@@ -263,7 +372,7 @@ export class TrustJourneyStore {
 
   private readable(r: TrustRecord): boolean {
     const mr = typeof r.minReader === 'number' ? r.minReader : 1;
-    if (mr > TRUST_READER_VERSION) return false;
+    if (mr > this.readerVersion) return false;
     for (const k of Object.keys(r)) if (!KNOWN.has(k)) return false;
     return true;
   }
@@ -285,6 +394,8 @@ export class TrustJourneyStore {
       }
       if (r.recordType === 'request-status' && typeof r.requestId === 'string') this.closedRequests.set(r.requestId, 'superseded');
       if (r.recordType === 'dispatch' && typeof r.approvalId === 'string') this.dispatchedApprovals.add(r.approvalId);
+      // CMT-2708: a description resolution this build cannot read still uses its approval up (it only restricts).
+      if (r.recordType === 'pr-description-resolution' && typeof r.approvalId === 'string') this.usedDescriptionApprovals.add(r.approvalId);
       if (r.recordType === 'request' && typeof r.requestId === 'string') this.closedRequests.set(r.requestId, 'superseded');
       return;
     }
@@ -356,6 +467,42 @@ export class TrustJourneyStore {
         break;
       }
       case 'dispatch': this.dispatchedApprovals.add(r.approvalId as string); break;
+      case 'pr-description-approval': {
+        const a = r as unknown as PrDescriptionApprovalRecord;
+        if (!str(a.approvalId) || !str(a.actionIdentity) || !str(a.oldBodySha, 64) || !str(a.newBodySha, 64) || !str(a.expiresAt, 40)) break;
+        const list = this.descriptionApprovals.get(a.actionIdentity) ?? [];
+        list.push(a);
+        this.descriptionApprovals.set(a.actionIdentity, list);
+        break;
+      }
+      case 'pr-description-resolution': {
+        const x = r as unknown as PrDescriptionResolutionRecord;
+        if (!str(x.approvalId)) break;
+        this.usedDescriptionApprovals.add(x.approvalId);
+        if ((x.outcome === 'dispatch' || x.outcome === 'void') && str(x.repository, 200) && typeof x.prNumber === 'number'
+          && str(x.oldBodySha, 64) && str(x.newBodySha, 64) && !this.resolutions.has(x.approvalId)) this.resolutions.set(x.approvalId, x);
+        break;
+      }
+      case 'pr-description-target': {
+        const t = r as unknown as PrDescriptionTargetRecord;
+        if (str(t.approvalId) && str(t.repository, 200) && typeof t.prNumber === 'number' && str(t.newBodySha, 64) && !this.targets.has(t.approvalId)) this.targets.set(t.approvalId, t);
+        break;
+      }
+      case 'pr-description-readback': {
+        const rb = r as unknown as PrDescriptionReadbackRecord;
+        if (str(rb.approvalId) && str(rb.result, 20) && !this.readbacks.has(rb.approvalId)) this.readbacks.set(rb.approvalId, rb);
+        break;
+      }
+      case 'pr-description-closure': {
+        const c = r as unknown as PrDescriptionClosureRecord;
+        if (str(c.approvalId) && str(c.reason, 40) && !this.closures.has(c.approvalId)) this.closures.set(c.approvalId, c);
+        break;
+      }
+      case 'pr-description-readiness': {
+        const x = r as unknown as PrDescriptionReadinessRecord;
+        if (typeof x.ready === 'boolean' && str(x.holder, 200) && (!this.readiness || x.at >= this.readiness.at)) this.readiness = { ...x, reasons: Array.isArray(x.reasons) ? x.reasons : [] };
+        break;
+      }
     }
   }
 
@@ -442,6 +589,41 @@ export class TrustJourneyStore {
   legacyGrants(key: string) { return this.legacy.get(key) ?? []; }
   /** Every kind key holding a legacy grant from any machine. */
   legacyKeys(): string[] { return [...this.legacy.keys()]; }
+  // ── pull request description edits (CMT-2708) ──
+  /**
+   * The unused, unexpired description approval for this exact edit, whatever its baseline. Any approval
+   * with a resolution (dispatch or void), or one being written right now, is used.
+   */
+  unusedDescriptionApproval(actionIdentity: string, now: Date = this.now()): PrDescriptionApprovalRecord | null {
+    return (this.descriptionApprovals.get(actionIdentity) ?? []).find((a) => !this.usedDescriptionApprovals.has(a.approvalId)
+      && !this.pendingKeys.has(`tj:pr-description-resolution:${a.approvalId}`) && new Date(a.expiresAt) > now) ?? null;
+  }
+  resolution(approvalId: string) { return this.resolutions.get(approvalId) ?? null; }
+  /** Dispatch resolutions on one pull request, newest first. */
+  dispatchesOn(repository: string, prNumber: number): PrDescriptionResolutionRecord[] {
+    return [...this.resolutions.values()].filter((x) => x.outcome === 'dispatch' && x.prNumber === prNumber && x.repository.toLowerCase() === repository.toLowerCase())
+      .sort((a, b) => b.at.localeCompare(a.at));
+  }
+  /**
+   * Everything the readback reads, oldest first: dispatch resolutions, and small-edit targets whose
+   * ordinary dispatch is durable (an orphan target never records an outcome).
+   */
+  descriptionReadables(): PrDescriptionReadable[] {
+    const out: PrDescriptionReadable[] = [];
+    for (const x of this.resolutions.values()) if (x.outcome === 'dispatch') out.push({ approvalId: x.approvalId, repository: x.repository, prNumber: x.prNumber, oldBodySha: x.oldBodySha, newBodySha: x.newBodySha, ...(x.caller ? { caller: x.caller } : {}), at: x.at });
+    for (const t of this.targets.values()) if (this.dispatchedApprovals.has(t.approvalId) && !this.resolutions.has(t.approvalId)) out.push({ approvalId: t.approvalId, repository: t.repository, prNumber: t.prNumber, oldBodySha: null, newBodySha: t.newBodySha, ...(t.caller ? { caller: t.caller } : {}), at: t.at });
+    return out.sort((a, b) => a.at.localeCompare(b.at));
+  }
+  /** Readables with no readback yet: rebuilt from the records at boot and on lease acquisition. */
+  pendingDescriptionReadbacks(): PrDescriptionReadable[] {
+    return this.descriptionReadables().filter((x) => !this.readbacks.has(x.approvalId) && !this.pendingKeys.has(`tj:pr-description-readback:${x.approvalId}`));
+  }
+  readback(approvalId: string) { return this.readbacks.get(approvalId) ?? null; }
+  allReadbacks(): PrDescriptionReadbackRecord[] { return [...this.readbacks.values()]; }
+  closure(approvalId: string) { return this.closures.get(approvalId) ?? null; }
+  allClosures(): PrDescriptionClosureRecord[] { return [...this.closures.values()]; }
+  /** The latest readiness record, or null. */
+  descriptionReadiness(): PrDescriptionReadinessRecord | null { return this.readiness; }
   /** An approval for this exact action not yet used for a dispatch, if any. */
   unusedActionApproval(actionIdentity: string, now: Date = this.now()) {
     return (this.actionApprovals.get(actionIdentity) ?? []).find((a) => !this.dispatchedApprovals.has(a.approvalId)

@@ -401,6 +401,7 @@ import { appOwnerName } from './mobileConversationRoutes.js';
 import { mediaOffBody } from './mobileMediaOff.js';
 import { mountMobileOpsRoutes, machineKey, summarizeMachines } from './mobileOpsRoutes.js';
 import { mountOwnerPresenceRoutes, mountPhoneSessionBinding } from './mobileOwnerPresenceRoutes.js';
+import { PR_READ_BUDGET_FORWARDED_MS, PR_READ_BUDGET_LOCAL_MS } from '../core/trustJourney/prDescriptionDiff.js';
 import { joinTelegramHistory, withTelegramMediaForDevice } from './mobileConversationRoutes.js';
 import { SLACK_CHANNEL_ID_RE, SLACK_THREAD_TS_RE } from '../core/conversationIdentity.js';
 import { buildBiasToActionWouldFire } from '../core/bias-to-action-telemetry.js';
@@ -39977,7 +39978,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return res.json({ action: 'block', reason: `Standing send refused: ${why}` });
       }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
-        const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {});
+        // CMT-2708: a description diff card reads GitHub inside this answer: 5 s here, 3.5 s on a forwarded
+        // call (the forward allows 6 s); the rest of the hook's 8 s is left for proposing the card. The
+        // calling session is passed as a delivery hint for the readback, with no authority.
+        const forwardedAdmission = !!req.get(TRUST_ADMISSION_FORWARDED_HEADER);
+        const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {}, {
+          readBudgetMs: forwardedAdmission ? PR_READ_BUDGET_FORWARDED_MS : PR_READ_BUDGET_LOCAL_MS,
+          ...(typeof sessionName === 'string' && sessionName ? { caller: sessionName } : {}),
+        });
         const now = new Date().toISOString();
         if (adm.verdict === 'not-gated' || adm.verdict === 'proceed' || adm.verdict === 'proceed-once') {
           return res.json({ action: 'proceed', reason: adm.verdict === 'not-gated' ? `not gated (${adm.why})` : adm.verdict === 'proceed-once' ? 'approved once by the person' : `the person set this kind to ${adm.level}`, trust: adm, llmEvaluated: false, evaluatedAt: now });
@@ -40004,7 +40012,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         if (adm.verdict === 'ask') {
           const st = ask && (ask.status === 'sent' || ask.status === 'awaiting-acceptance' || ask.status === 'undelivered') ? ask.status : 'other';
-          return res.json({ action: 'ask', reason: askSentence(adm.why, st, ask && 'message' in ask ? ask.message : undefined), trust: adm, ...(ask && 'requestId' in ask ? { requestId: ask.requestId } : {}), llmEvaluated: false, evaluatedAt: now });
+          // CMT-2708: results the agent can tell apart, each with its own sentence in `reason`.
+          const cardResult = ask && (ask.status === 'too-large' || ask.status === 'too-large-change' || ask.status === 'baseline-unreadable' || ask.status === 'baseline-taken' || ask.status === 'no-change') ? { result: ask.status } : {};
+          return res.json({ action: 'ask', reason: askSentence(adm.why, st, ask && 'message' in ask ? ask.message : undefined), trust: adm, ...(ask && 'requestId' in ask ? { requestId: ask.requestId } : {}), ...cardResult, llmEvaluated: false, evaluatedAt: now });
         }
         if (adm.verdict === 'refused') {
           return res.json({ action: 'block', reason: 'The person set this kind of action to "Don\'t do this", so it is refused. Only the person can change that setting.', trust: adm, llmEvaluated: false, evaluatedAt: now });
@@ -40023,6 +40033,46 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Evaluation failed' });
     }
+  });
+
+  // POST /github/pr-description/readback/:approvalId/resolve — CMT-2708 section 4: a session closes an open
+  // description readback result with a reason. Bearer-authenticated; changes nothing on GitHub. A closure is a
+  // signal, not an erasure: it stops the alert, and the closed result is still listed to the Chief of Staff.
+  // Written on the lease holder; another machine forwards it there once.
+  router.post('/github/pr-description/readback/:approvalId/resolve', async (req, res) => {
+    const readback = ctx.trustAccountPath?.prDescription?.readback;
+    if (!ctx.trustAccountPath || !readback) return res.status(503).json({ error: 'pr-description-readback-unavailable' });
+    const approvalId = String(req.params.approvalId ?? '');
+    const reason = req.body?.reason;
+    const closedBy = typeof req.body?.closedBy === 'string' && req.body.closedBy ? req.body.closedBy : (typeof req.body?.sessionName === 'string' ? req.body.sessionName : '');
+    if (!/^[A-Za-z0-9:_.-]{1,200}$/.test(approvalId) || typeof reason !== 'string' || !closedBy) {
+      return res.status(400).json({ error: 'approvalId, reason and closedBy (the closing session) are required' });
+    }
+    if (!ctx.trustAccountPath.holdsLease() && !req.get(TRUST_ADMISSION_FORWARDED_HEADER)) {
+      const holderUrl = ctx.resolveRouterUrl?.() ?? null;
+      if (!holderUrl) return res.status(409).json({ error: 'not-holder', detail: 'The lead machine could not be reached; try again shortly.' });
+      try {
+        const ac = new AbortController();
+        const t = setTimeout(() => ac.abort(), TRUST_ADMISSION_FORWARD_TIMEOUT_MS);
+        const fr = await fetch(`${holderUrl.replace(/\/$/, '')}/github/pr-description/readback/${encodeURIComponent(approvalId)}/resolve`, {
+          method: 'POST', signal: ac.signal,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ctx.config.authToken ?? ''}`, [TRUST_ADMISSION_FORWARDED_HEADER]: '1' },
+          body: JSON.stringify({ reason, closedBy }),
+        }).finally(() => clearTimeout(t));
+        // The holder answered: whatever it did is its own record now, so a body this side cannot read is
+        // reported as unknown, never as "nothing was closed".
+        const text = await fr.text().catch(() => '');
+        let parsed: Record<string, unknown> | null = null;
+        try { const v = JSON.parse(text); if (v && typeof v === 'object' && !Array.isArray(v)) parsed = v as Record<string, unknown>; } catch { /* @silent-fallback-ok: an unreadable holder reply is reported as unknown below */ }
+        if (!parsed) return res.status(502).json({ error: 'holder-reply-unreadable', outcome: 'unknown', status: fr.status, detail: 'The lead machine answered, but its reply could not be read, so whether the result was closed is unknown. Check it on the lead machine before closing it again.', handledBy: 'holder-proxy' });
+        return res.status(fr.status).json({ ...parsed, handledBy: 'holder-proxy' });
+      } catch {
+        // @silent-fallback-ok: the caller is told the outcome is unknown and to check before retrying
+        return res.status(409).json({ error: 'not-holder', outcome: 'unknown', detail: 'The lead machine did not answer in time, so whether it closed the result is unknown. Check the result, then try again if it is still open.' });
+      }
+    }
+    const r = await readback.close(approvalId, reason as never, closedBy);
+    return r.ok ? res.json({ ok: true, approvalId, reason, closedBy }) : res.status(r.status).json({ error: r.error });
   });
 
   // GET /operations/log — recent operation history
