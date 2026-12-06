@@ -173,6 +173,7 @@ import { readShadowFolds, summarizeShadowFolds } from '../monitoring/foldShadowL
 import { loadJobsDetailed } from '../scheduler/JobLoader.js';
 import { JobCoverageMonitor } from '../core/JobCoverageMonitor.js';
 import { isLoopbackPeer } from '../core/desktopTransport.js';
+import { mayBeLocalArrival } from '../core/requestArrival.js';
 import { DESKTOP_CHECK_FAILED_REASON, desktopProbeUnavailableReason } from '../core/DesktopProbeReadiness.js';
 import { desktopPeerCheckReason } from './desktopPeerRopeFetch.js';
 import { mountTelegramOriginRoutes, sendOriginHoldResponse } from './telegramOriginRoutes.js';
@@ -27501,7 +27502,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       ...project,
       rounds: (project.rounds ?? []).map((round, roundIndex) => {
         const derived = deriveProjectRound(round, childrenById);
-        const localDiagnostic = isLoopbackPeer(req.socket.remoteAddress)
+        const localDiagnostic = mayBeLocalArrival(req) && isLoopbackPeer(req.socket.remoteAddress)
           && !req.headers['x-forwarded-for'] && !req.headers['cf-connecting-ip'];
         const diagnostic = localDiagnostic ? readProjectRoundDiagnostic(
           ctx.config.stateDir, project.id, roundIndex, round.lastChildExit?.diagnosticRef,
