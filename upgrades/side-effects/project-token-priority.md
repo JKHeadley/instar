@@ -58,3 +58,16 @@ Revert the additive schema, route and presentation. Old code ignores preference 
 Tests first failed with the missing priority implementation. Unit tests cover validation, HLC ordering and unchanged bindings. Real HTTP tests cover bearer-only refusal, durable owner writes, restart, read-cache projection and durability failure. Production server lifecycle uses a real PIN unlock and proves the new route is alive. DOM tests verify the actual owner header, server redraw and unconfirmed-save wording. Normal complete verification remains required before merge; targeted checks do not claim publication or live installation.
 
 Final focused evidence:121 unit checks across store, priority, real DOM controls, existing project rows/reads and awareness registry;5 integration checks including real two-machine journal replication;2 production-server lifecycle checks with real owner unlock. Type checking passed. New tests prove the preference crosses the actual replicated stream without changing lifecycle state or starting another run. Independent review concurred with no material findings.
+
+## Priority journal failure logging
+
+Tier 1. Two existing exception handlers in `src/core/ChiefOfStaffLoop.ts` log the failing operation and still return `write-refused`. One handler covers reading the project journal before a write. The other covers waiting for an accepted event to become durable. The production server supplies its existing Chief of Staff logger. Small Failures reported independent concurrence on the code in handoff 8664d029. The rule scanner reported 495 findings before this repair and 493 after it against the existing limit. The final candidate's hooked checks are pending.
+
+- **Over-block.** The same successful requests still reach the existing write path. The repair does not add a condition for refusing a request.
+- **Under-block.** A journal read exception still stops the write. An exception while waiting for durability still returns a refusal. The diagnostic makes no claim about whether an event already reached storage.
+- **Layer.** The loop knows which journal operation failed and uses its existing log dependency. The route retains its existing response mapping.
+- **Signal and authority.** The log is informational under [Signal vs Authority](../../docs/signal-vs-authority.md). The patch adds neither an authority decision nor a heuristic for weighing conflicting signals.
+- **Interactions.** Each catch logs its own exception once per call. The patch introduces no retries, journal events, network calls, or cache invalidation.
+- **External surfaces.** The server log identifies the failed operation and records the error message without attaching the request body or credentials. The route still returns the existing refusal. Deployment and admission remain held under CMT-2400.
+- **Multi-machine.** The serving machine writes the diagnostic to its own server log. Journal replication and writer selection continue through the existing path. The logs do not coordinate writes across machines.
+- **Rollback.** Reverting the logging change removes the two diagnostics. The repair changes no stored records and requires no migration.

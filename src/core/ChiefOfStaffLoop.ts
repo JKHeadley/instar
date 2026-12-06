@@ -1174,12 +1174,22 @@ export class ChiefOfStaffLoop {
       const complete = this.d.journal.loadUnionComplete ? this.d.journal.loadUnionComplete() : this.d.journal.loadUnion();
       if (!complete) return { ok: false, reason: 'write-refused' };
       union = complete;
-    } catch { return { ok: false, reason: 'write-refused' }; }
+    } catch (error) {
+      // @silent-fallback-ok: the journal read failure is logged and no priority record is written.
+      this.d.log?.(`[chief-of-staff] could not read the project journal before setting priority: ${(error as Error)?.message}`);
+      return { ok: false, reason: 'write-refused' };
+    }
     if (!boundProjects(union).some((p) => p.conversationKey === conversationKey)) return { ok: false, reason: 'unknown-project' };
     const result = this.d.journal.emit(`priority:${conversationKey}`, buildProjectPriorityPut({ conversationKey, priority, confirmedBy: 'owner', confirmedAt: new Date(this.d.now()).toISOString() }));
     if (result.outcome !== 'emitted' && result.outcome !== 'accepted') return { ok: false, reason: 'write-refused' };
     if (result.seq === undefined) return { ok: false, reason: 'write-refused' };
-    try { await this.d.journal.awaitDurable(result.seq); } catch { return { ok: false, reason: 'write-refused' }; }
+    try {
+      await this.d.journal.awaitDurable(result.seq);
+    } catch (error) {
+      // @silent-fallback-ok: the durability failure is logged and the caller receives a refusal.
+      this.d.log?.(`[chief-of-staff] could not confirm the project priority write was durable: ${(error as Error)?.message}`);
+      return { ok: false, reason: 'write-refused' };
+    }
     this.memo = null;
     return { ok: true, priority };
   }
