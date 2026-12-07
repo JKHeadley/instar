@@ -765,6 +765,15 @@ export const PARITY_PASS_TIMEOUT_MS = 360_000;
 export const POOL_TRANSFER_TIMEOUT_MS = 75_000;
 
 /**
+ * Member-loss prepare and confirm probe every peer inside the conversation graph's one-at-a-time lane
+ * (CMT-2786), so they first wait for any owner step holding it. Member loss usually happens while a peer is
+ * asleep or gone, and one upkeep pass against such a peer can hold the lane for 10 s or more (5 s per peer
+ * call); the planning probe then adds its own peer calls. Under the 30 s default the owner would get a 408
+ * while the handler kept running. 90 s covers a slow upkeep pass plus the probe with margin.
+ */
+export const GRAPH_MEMBER_LOSS_ROUTE_TIMEOUT_MS = 90_000;
+
+/**
  * Route budget (ms) for the Gemini pay-per-use calls (gemini-payg-metered-lane §1, §6, §8):
  * `/intelligence/gemini` (second opinion), `/intelligence/gemini/review` and
  * `/routing-spend/release-proof`. A paid Gemini call may take up to the transport's
@@ -961,6 +970,11 @@ export function buildRequestTimeoutOverrides(opts?: {
     // WS1.2: the deterministic transfer awaits the owner-side drain (≤ drain
     // bound + the 50s remote-call cap) synchronously — see POOL_TRANSFER_TIMEOUT_MS.
     '/pool/transfer': POOL_TRANSFER_TIMEOUT_MS,
+    // Member-loss planning waits for the graph's one-at-a-time lane — see GRAPH_MEMBER_LOSS_ROUTE_TIMEOUT_MS.
+    '/conversation-graph/member-loss/prepare': GRAPH_MEMBER_LOSS_ROUTE_TIMEOUT_MS,
+    '/conversation-graph/member-loss/confirm': GRAPH_MEMBER_LOSS_ROUTE_TIMEOUT_MS,
+    '/mobile/conversation-graph/member-loss/prepare': GRAPH_MEMBER_LOSS_ROUTE_TIMEOUT_MS,
+    '/mobile/conversation-graph/member-loss/confirm': GRAPH_MEMBER_LOSS_ROUTE_TIMEOUT_MS,
     '/intelligence/gemini': GEMINI_PAYG_ROUTE_TIMEOUT_MS,
     '/routing-spend/release-proof': GEMINI_PAYG_ROUTE_TIMEOUT_MS,
     '/mobile/sessions/move': MOBILE_SESSION_MOVE_TIMEOUT_MS,

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { buildRequestTimeoutOverrides, GRAPH_MEMBER_LOSS_ROUTE_TIMEOUT_MS } from '../../src/server/middleware.js';
 import { it, expect, describe } from 'vitest';
 import { isPeerUrlAllowedForCredentials } from '../../src/server/peerUrlGuard.js';
 import { graphPeerUrlAllowlist, ConversationGraphDefault } from '../../src/server/ConversationGraphDefault.js';
@@ -35,6 +36,11 @@ describe('graph-peer-url-allowlist wiring', () => {
   });
 });
 
+// Object.create skips field initializers: give a fake the one-at-a-time lane's own state.
+function laneFields(fake: Record<string, unknown>): void {
+  Object.assign(fake, { chain: Promise.resolve(), closed: false, ownerStepName: 'nothing (idle)', ownerStepAt: Date.now(), slowStepLoggedAt: new Map() });
+}
+
 describe('member-loss planning on its own probe (part two, items 5-6)', () => {
   const planning = (outcomes: Map<string, string>, roster: string[] = ['L', 'A', 'B']) => {
     const fake = Object.create(ConversationGraphDefault.prototype) as Record<string, unknown>;
@@ -44,6 +50,7 @@ describe('member-loss planning on its own probe (part two, items 5-6)', () => {
     fake.custodyAuthorityValue = {};
     fake.synchronizeFrontiers = async () => outcomes;
     fake.frontier = () => ({ assertNoForeignNegativeEvidence: () => undefined });
+    laneFields(fake);
     return (removed: string[]) => (ConversationGraphDefault.prototype.assertMemberLossPlanningFresh as (r: string[]) => Promise<void>).call(fake, removed);
   };
   it('refuses when a KEPT machine was policy-blocked while removing another', async () => {
@@ -61,5 +68,58 @@ describe('member-loss planning on its own probe (part two, items 5-6)', () => {
   });
   it('passes when every probed machine answered or was only unreachable', async () => {
     await expect(planning(new Map([['A', 'unavailable'], ['B', 'answered']]))(['A'])).resolves.toBeUndefined();
+  });
+});
+
+describe('member-loss planning probes inside the one-at-a-time lane (CMT-2786)', () => {
+  // Before 7 Dec 2026 the planning probe ran outside the lane, so it could start beside the 10 s upkeep's probe of
+  // the same peer: the second beginProbe replaced the first challenge and a false unverified-peer row was written.
+  it('waits for owner work already holding the lane before it probes, and holds the lane while it probes', async () => {
+    const order: string[] = [];
+    let releaseUpkeep!: () => void, releaseProbe!: () => void;
+    const fake = Object.create(ConversationGraphDefault.prototype) as Record<string, unknown>;
+    fake.native = { identity: { loadIdentity: () => ({ machineId: 'L' }) } };
+    fake.roster = () => [{ machineId: 'L' }, { machineId: 'A' }];
+    fake.publication = () => ({});
+    fake.custodyAuthorityValue = {};
+    fake.frontier = () => ({ assertNoForeignNegativeEvidence: () => undefined });
+    fake.synchronizeFrontiers = async () => { order.push('planning probe start'); await new Promise<void>((r) => { releaseProbe = r; }); order.push('planning probe end'); return new Map([['A', 'answered']]); };
+    laneFields(fake);
+    const serialized = (ConversationGraphDefault.prototype as unknown as { serialized: (w: () => Promise<unknown>) => Promise<unknown> }).serialized;
+    const upkeep = serialized.call(fake, async () => { order.push('upkeep start'); await new Promise<void>((r) => { releaseUpkeep = r; }); order.push('upkeep end'); });
+    const planning = (ConversationGraphDefault.prototype.assertMemberLossPlanningFresh as (r: string[]) => Promise<void>).call(fake, ['A']);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(order).toEqual(['upkeep start']); // the planning probe has not started beside the upkeep
+    releaseUpkeep();
+    await upkeep;
+    await new Promise((r) => setTimeout(r, 10));
+    expect(order).toEqual(['upkeep start', 'upkeep end', 'planning probe start']);
+    const nextUpkeep = serialized.call(fake, async () => { order.push('next upkeep start'); });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(order).not.toContain('next upkeep start'); // the next upkeep waits for the planning probe
+    releaseProbe();
+    await planning;
+    await nextUpkeep;
+    expect(order).toEqual(['upkeep start', 'upkeep end', 'planning probe start', 'planning probe end', 'next upkeep start']);
+  });
+
+  it('a closed manager refuses planning instead of probing', async () => {
+    const fake = Object.create(ConversationGraphDefault.prototype) as Record<string, unknown>;
+    let probed = false;
+    fake.synchronizeFrontiers = async () => { probed = true; return new Map(); };
+    laneFields(fake);
+    fake.closed = true;
+    await expect((ConversationGraphDefault.prototype.assertMemberLossPlanningFresh as (r: string[]) => Promise<void>).call(fake, ['A'])).rejects.toThrow('graph-default-closed');
+    expect(probed).toBe(false);
+  });
+});
+
+describe('member-loss routes get a timeout that covers the lane wait (CMT-2786)', () => {
+  it('prepare and confirm, on both surfaces, outlast the 30 s default', () => {
+    const o = buildRequestTimeoutOverrides();
+    for (const p of ['/conversation-graph/member-loss/prepare', '/conversation-graph/member-loss/confirm', '/mobile/conversation-graph/member-loss/prepare', '/mobile/conversation-graph/member-loss/confirm']) {
+      expect(o[p], p).toBe(GRAPH_MEMBER_LOSS_ROUTE_TIMEOUT_MS);
+    }
+    expect(GRAPH_MEMBER_LOSS_ROUTE_TIMEOUT_MS).toBeGreaterThan(30_000);
   });
 });
