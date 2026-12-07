@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { guardChildStdin } from './pipeErrorGuard.js';
 
 const SHA = /^[0-9a-f]{40}$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -555,6 +556,10 @@ export function scriptApprover(scriptPath: string, nodePath: string = process.ex
       } catch { /* @silent-fallback-ok — unreadable output reads as error; GitHub decides anyway */ }
       end(outcome, step);
     });
+    // An approver that exits before reading its input closes the pipe. Absorb only that EPIPE so the stream
+    // error cannot reach the process unhandled. The guard sets no outcome: the close handler above still
+    // parses the child's stdout, with 'error' as its default.
+    guardChildStdin(child.stdin, 'github-owner-approve');
     child.stdin?.end(JSON.stringify(input));
   });
 }
