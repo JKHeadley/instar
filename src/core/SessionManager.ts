@@ -119,6 +119,8 @@ import { toPaneTailLines, type PermissionPromptAutoResolver, RESOLVER_PREGATE_RE
 const execFileAsync = promisify(execFile);
 import type { Session, SessionManagerConfig, SessionStatus, ModelTier } from './types.js';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
+import { applyClaudeChildAuth } from './claudeChildAuth.js';
+import type { ProjectRoundLaunch, ProjectRoundLaunchProfile } from './ProjectRoundExecution.js';
 import {
   resolveBaselineServers,
   resolveSessionMcpServers,
@@ -163,7 +165,12 @@ import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { ClaudeBinaryRetainer, resolveRetainerEnabled, type RetainerStatus } from './ClaudeBinaryRetainer.js';
 import { placeResumeTranscript } from './claudeResumeTranscript.js';
 import { placeCodexResumeRollout, type CodexRolloutPlacement } from './codexResumeRollout.js';
-import { CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
+import {
+  ANTIGRAVITY_CLI_FRAMEWORK,
+  CLAUDE_CODE_FRAMEWORK,
+  CODEX_CLI_FRAMEWORK,
+  resolveFrameworkAlias,
+} from './frameworkFacts.js';
 import {
   InboundDeliveryStore,
   InboundDeliveryStoreUnavailableError,
@@ -177,6 +184,8 @@ import { createPhysicalEffectLock } from './PhysicalEffectLock.js';
 import { TrackedPhysicalEffectDispatcher } from './TrackedPhysicalEffectDispatcher.js';
 import { InjectionSequencer, injectionDelay } from './InjectionSequencer.js';
 import { hasEarlierDrainablePrepared, type PreparedRowShape } from './preparedDeliveryOrder.js';
+import { agentMessageIdIn } from '../messaging/earlierSessionCloseout.js';
+import { CODEX_NEVER_STARTED_GRACE_MS, CODEX_NEVER_STARTED_REFLAG_MS, codexNeverStartedDecision } from './codexNeverStartedPolicy.js';
 import { AgeKillBackoff } from './AgeKillBackoff.js';
 import { governor, consumeAdmissionToken } from '../monitoring/selfaction/governor.js';
 import type { DerivedTarget } from '../monitoring/selfaction/types.js';
@@ -399,6 +408,11 @@ const STARTUP_TAIL_WINDOW_MS = 120_000;
 /** How long a rerouted session must keep showing the expired-login frame before
  *  the monitor ends it (one frame alone never ends a session). */
 const LOGIN_EXPIRED_DWELL_MS = 60_000;
+/** Leading whitespace and rule/box characters skipped before an injection marker is taken (CMT-2795). */
+const INJECTION_MARKER_LEADING_NOISE = /^[\s━─═┃│▔▁-]+/u;
+/** A prepared row queued this long before its session started is from an earlier session and is closed, not typed (CMT-2795). */
+export const EARLIER_SESSION_ROW_GRACE_MS = 15 * 60 * 1000;
+export { CODEX_NEVER_STARTED_GRACE_MS, CODEX_NEVER_STARTED_REFLAG_MS, CODEX_NEVER_STARTED_MAX_RESTARTS } from './codexNeverStartedPolicy.js';
 /** Interactive sessions: how often the live tail is checked for the expired-login frame
  *  (cheaper than every 5 s tick; well inside the ~1 minute recovery budget). */
 const INTERACTIVE_LOGIN_CHECK_INTERVAL_MS = 20_000;
@@ -944,6 +958,35 @@ export function isExecTimeout(err: unknown): boolean {
   const e = err as { code?: string; signal?: string | null; killed?: boolean } | null;
   if (!e) return false;
   return e.code === 'ETIMEDOUT' || (e.killed === true && (e.signal === 'SIGKILL' || e.signal === 'SIGTERM'));
+}
+
+/**
+ * Whether the process behind a dead tmux pane has exited, for a pane tmux marked
+ * dead before reporting an exit status. ESRCH (no such process) means it ended.
+ * EPERM means it still exists under another user. Any other error is reported,
+ * and the session is treated as still running so a later pass can check again.
+ */
+export function deadPaneProcessGone(
+  processId: number,
+  tmuxSession: string,
+  probe: (pid: number, signal: 0) => unknown = (pid, signal) => process.kill(pid, signal),
+): boolean {
+  try {
+    probe(processId, 0);
+    return false;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ESRCH') return true;
+    if (code === 'EPERM') return false;
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.reconcileDeadJobSlots',
+      primary: `Confirm whether the process behind dead pane ${processId} of "${tmuxSession}" has exited`,
+      fallback: 'Treat the job session as still running and check again on the next pass',
+      reason: `process.kill(${processId}, 0) failed with ${code ?? 'no error code'}: ${error instanceof Error ? error.message : String(error)}`,
+      impact: `Job session "${tmuxSession}" may keep its slot until a later pass can confirm it ended`,
+    });
+    return false;
+  }
 }
 
 /** Generic tier words agy resolves to its own default (never a model pin to check for withdrawal).
@@ -1505,6 +1548,14 @@ export class SessionManager extends EventEmitter {
   private worktreeManager: import('./WorktreeManager.js').WorktreeManager | null = null;
   private buildContextStore: SessionBuildContextStore | null = null;
   private pendingInjects!: PendingInjectStore;
+  /** Sessions whose latest accepted message was queued in the delivery ledger, not typed (CMT-2795). */
+  private readonly queuedNotTyped = new Set<string>();
+  /** tmux session name → when noteCodexNeverStarted asked for its restarts since it last started. */
+  private readonly codexNeverStartedFlagged = new Map<string, number[]>();
+  /** Session names whose never-started restarts ran out and were reported once. */
+  private readonly codexNeverStartedExhausted = new Set<string>();
+  /** Session ids with a pending never-started recheck (one per incarnation). */
+  private readonly neverStartedRecheckArmed = new Set<string>();
   private inboundDeliveries: InboundDeliveryStore | null = null;
   private inboundDeliveryHmacKey: string | null = null;
   private trackedPhysicalEffects: TrackedPhysicalEffectDispatcher | null = null;
@@ -3229,6 +3280,29 @@ rm()  { "${shimRunner}" rm  "$@"; }
     return decision;
   }
 
+  private applyLeasedCodexLaunchSettings(argv: string[], env: NodeJS.ProcessEnv): void {
+    argv.splice(2, 0, '-c', 'cli_auth_credentials_store="file"');
+    for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_ORG_ID', 'OPENAI_PROJECT_ID', 'INSTAR_DISABLE_RULE1_OPENAI']) {
+      env[key] = '';
+    }
+  }
+
+  private assertCodexLaunchLease(
+    pinned: { accountId: string; validUntil?: unknown },
+    pinnedHome: string | undefined,
+    context: RoutineCodexPlacementContext,
+  ): void {
+    const current = this.codexHeadlessPlacement(context);
+    const now = Date.now();
+    if (!current || !current.validUntil || now >= current.validUntil
+      || typeof pinned.validUntil !== 'number' || now >= pinned.validUntil
+      || current.accountId !== pinned.accountId || this.resolvePinnedSpawnHome(current) !== pinnedHome) {
+      const error = new Error('routine-codex-placement: account placement changed before launch') as Error & { code?: string };
+      error.code = 'codex-accounts-walled';
+      throw error;
+    }
+  }
+
   /**
    * Wire the credential re-pointing gate (census #5/#6). Called from server startup; absent /
    * flag-off keeps spawn placement on the enrollment home exactly as today.
@@ -4430,6 +4504,48 @@ rm()  { "${shimRunner}" rm  "$@"; }
   }
 
   /**
+   * A Codex session with no rollout id (no hook ever reported one) and no
+   * pending first message has never started a conversation: the first message
+   * was typed but never submitted. Stage B refuses every later message to it
+   * (no transcript to verify against), and only conversational ingress paths
+   * respawn on that refusal, so agent messages stay refused forever (seen live
+   * 5 Dec 2026: echo-solving-puzzles refused nine messages over eleven hours).
+   * Emits `codexIncarnationNeverStarted` after a grace period that leaves a
+   * slow first submit time to land, and at most once per session name every
+   * six hours, so a session whose hooks never report an id cannot restart in
+   * a loop. Signal only: the server decides whether and how to restart it.
+   */
+  noteCodexNeverStarted(session: Session, nowMs: number = Date.now()): boolean {
+    if ((session.framework ?? CLAUDE_CODE_FRAMEWORK) !== CODEX_CLI_FRAMEWORK) return false;
+    if (session.claudeSessionId) return false;
+    const startedMs = Date.parse(session.startedAt ?? '');
+    if (!Number.isFinite(startedMs) || nowMs - startedMs < CODEX_NEVER_STARTED_GRACE_MS) return false;
+    if (this.pendingInjects.hasReplayablePendingInject(session.tmuxSession)) return false;
+    const decision = codexNeverStartedDecision(
+      this.codexNeverStartedFlagged.get(session.tmuxSession) ?? [], nowMs,
+      this.codexNeverStartedExhausted.has(session.tmuxSession),
+    );
+    if (decision.kind === 'wait') return false;
+    if (decision.kind === 'exhausted') {
+      if (decision.firstTime) {
+        this.codexNeverStartedExhausted.add(session.tmuxSession);
+        DegradationReporter.getInstance().report({
+          feature: 'SessionManager.codexNeverStarted',
+          primary: `Restart the Codex session "${session.tmuxSession}" so it starts a conversation`,
+          fallback: 'Stopped restarting it: it was restarted several times and never reported a conversation id; messages to it stay with their senders',
+          reason: 'codex session never started after repeated restarts',
+          impact: `Agent messages to "${session.tmuxSession}" are refused until the session is restarted by hand or its hooks report a conversation id.`,
+        });
+      }
+      return false;
+    }
+    this.codexNeverStartedFlagged.set(session.tmuxSession, decision.history);
+    console.warn(`[SessionManager] Codex session "${session.tmuxSession}" never started a conversation (no rollout id ${Math.round((nowMs - startedMs) / 1000)}s after start); asking for a restart`);
+    this.emit('codexIncarnationNeverStarted', { session, tmuxSession: session.tmuxSession });
+    return true;
+  }
+
+  /**
    * Associate a Claude Code session UUID with an instar session.
    * Called on hook events from a Claude Code session, allowing
    * SubagentTracker lookups to bridge the two ID spaces.
@@ -4455,6 +4571,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const sessions = this.state.listSessions({ status: 'running' });
     const session = sessions.find(s => s.id === instarSessionId);
     if (!session || session.claudeSessionId === claudeSessionId) return;
+    // A conversation id means the session started: its never-started restart history ends (CMT-2795).
+    this.codexNeverStartedFlagged.delete(session.tmuxSession);
+    this.codexNeverStartedExhausted.delete(session.tmuxSession);
     if (session.claudeSessionId) {
       console.log(
         `[SessionManager] claudeSessionId rotated for "${session.tmuxSession}": ` +
@@ -4713,90 +4832,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           featureEvidence.record('monitoring.tmuxResilience.asyncHotPath', { kind: 'fired', reason: 'probe-classified-session-dead', context: { session: session.tmuxSession } });
         }
         if (alive === false) {
-          const lastSample = this.startupTails.get(session.tmuxSession);
-          const knownExitCode = this.terminalExitCodes.get(session.tmuxSession);
-          const exitCode = knownExitCode ?? 0;
-          // Retained Codex panes preserve the terminal error after the process exits.
-          // Read at the death boundary so a later 429 is not missed by startup sampling.
-          const exitTail = session.framework === 'codex-cli'
-            ? (await this.captureOutputMaybeAsync(session.tmuxSession, 60)) || lastSample?.tail || ''
-            : lastSample?.tail || '';
-          const codexRateLimited = session.framework === 'codex-cli'
-            && knownExitCode !== undefined && knownExitCode !== 0
-            && /(?:\b429\b[^\n]*too many requests|too many requests[^\n]*\b429\b)/i.test(exitTail);
-          // CAS re-read after the Codex capture await: an operator kill (or another killer)
-          // can land mid-probe, so re-read the live record before mutating it —
-          // mirrors terminateSession's status CAS. If it already drifted off
-          // 'running', another writer owns the transition; skip this inline
-          // mark-completed (which lacks terminateSession's own CAS guard).
-          const fresh = this.state.getSession(session.id);
-          if (!fresh || fresh.status !== 'running') {
-            continue;
-          }
-          // Check if this session had a pending Telegram injection that never got a response
-          const pendingInjection = this.pendingInjections.get(session.tmuxSession);
-          if (pendingInjection) {
-            console.warn(`[SessionManager] Session "${session.name}" died with unanswered Telegram injection for ${topicRef(pendingInjection.topicId)} (injected ${Math.round((Date.now() - pendingInjection.injectedAt) / 1000)}s ago)`);
-            this.pendingInjections.delete(session.tmuxSession);
-            this.emit('injectionDropped', {
-              topicId: pendingInjection.topicId,
-              sessionName: session.tmuxSession,
-              text: pendingInjection.text,
-              injectedAt: pendingInjection.injectedAt,
-            });
-          }
-          // The process ended ON ITS OWN — no reaper, no operator, no kill path
-          // owns this transition. Stamp WHY so the record is not a reason-less
-          // `completed` (2026-08-22: the codex interactive death class was
-          // invisible in the records precisely because this branch wrote
-          // nothing), and hand the last startup-window tail sample to the
-          // reap-log `exited` row via `sessionExited`. `sessionComplete` still
-          // fires for every existing listener — this ADDS a record, it changes
-          // no existing semantics.
-          const uptimeSeconds = fresh.startedAt
-            ? Math.max(0, Math.round((Date.now() - new Date(fresh.startedAt).getTime()) / 1000))
-            : undefined;
-          this.terminalExitCodes.delete(session.tmuxSession);
-          // A headless one-shot (`claude -p` / completionMode 'exit') finishes BY exiting, often well
-          // inside the startup window. Under `remain-on-exit failed` a failed exit keeps its pane and
-          // status, so one that vanished after the option was set exited 0: it finished its work, it
-          // did not die starting up (instar-proof-1, 2026-11-03: every short job was counted as a
-          // start failure and the machine dropped itself from placement). Interactive sessions keep
-          // the old rule: a clean exit at an update or trust prompt is still a failed start.
-          const finishedHeadless = knownExitCode === undefined
-            && fresh.launchLane === 'headless'
-            && fresh.completionMode !== 'pattern'
-            && this.failedExitRetained.has(session.tmuxSession);
-          this.failedExitRetained.delete(session.tmuxSession);
-          const duringStartup = !finishedHeadless && uptimeSeconds !== undefined && uptimeSeconds * 1000 < STARTUP_TAIL_WINDOW_MS;
-          const midWork = exitCode !== 0;
-          this.startupTails.delete(session.tmuxSession);
-          fresh.status = codexRateLimited ? 'failed' : 'completed';
-          fresh.endedAt = new Date().toISOString();
-          fresh.endedReason = codexRateLimited ? 'codex-rate-limited'
-            : duringStartup ? 'process-exited-during-startup' : 'process-exited';
-          this.state.saveSession(fresh);
-          console.warn(
-            `[SessionManager] Session "${fresh.name}" (${fresh.framework ?? 'unknown framework'}) exited on its own` +
-            `${uptimeSeconds !== undefined ? ` after ${uptimeSeconds}s` : ''} — not killed by instar.` +
-            `${duringStartup ? ' Died DURING STARTUP.' : ''}` +
-            `${lastSample ? ` Last pane tail sampled ${Math.round((Date.now() - lastSample.at) / 1000)}s before detection (recorded in reap-log).` : ' No startup tail sample was available.'}`,
-          );
-          this.emit('sessionExited', {
-            session: fresh,
-            reason: fresh.endedReason,
-            uptimeSeconds,
-            lastTail: exitTail || undefined,
-            exitCode,
-            midWork,
-            outcome: midWork ? 'stopped-mid-work' : 'completed',
-          });
-          if (codexRateLimited) this.#emitListenersIsolated('codexRateLimitExit', fresh);
-          this.revokeOriginSession(fresh.id);
-          this.emit('sessionComplete', fresh);
-          // The result is recorded; a job's retained dead pane has no further
-          // use. Job names are unique per run, so no later spawn reclaims it.
-          if (fresh.jobSlug) await this.removeDeadJobPane(fresh.tmuxSession);
+          await this.completeExitedSession(session);
           continue;
         }
 
@@ -5410,6 +5446,93 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Emits a transition-only log line when the resolved lane CHANGES for this
    * framework (mirrors PR1's onRoute — a line per change, not per spawn).
    */
+  /**
+   * Prepare a direct child for a project round. The round owns the process
+   * group, so the regular tmux handoff cannot provide its actual exit and stderr.
+   */
+  async prepareProjectRoundLaunch(profile: ProjectRoundLaunchProfile, cwd: string): Promise<ProjectRoundLaunch> {
+    const { framework, codexLocalProvider } = profile;
+    if (await this.shouldRerouteToInteractive(framework)) {
+      throw new Error('Claude requires the interactive subscription lane on this agent. '
+        + 'This project round needs a direct child to record the exit and stderr.');
+    }
+    if (headlessLaneIsClosed(framework) ||
+      (framework === resolveFrameworkAlias('grok') && isInstarSourceTree(cwd))) {
+      throw new Error(`The ${framework} framework cannot run a headless round in this checkout`);
+    }
+
+    const binaryPath = profile.binaryPath ?? resolveFrameworkBinaryPath({
+      framework,
+      frameworkBinaryPaths: this.config.frameworkBinaryPaths,
+      claudePath: this.config.claudePath,
+      configuredFramework: this.config.framework,
+    });
+    if (!binaryPath) throw new Error(`No binary configured for ${framework}`);
+    const selectedModel = await this.resolveCodexLaunchModel(framework, profile.model, codexLocalProvider, binaryPath);
+    const model = codexLocalProvider ? selectedModel ?? 'llama3.2:latest'
+      : resolveInteractiveLaunchModel(framework, selectedModel);
+    const skillRoot = framework === CLAUDE_CODE_FRAMEWORK ? '.claude' : '.agents';
+    const autonomousSkill = path.join(this.config.projectDir, skillRoot, 'skills', 'autonomous', 'SKILL.md');
+    const { argv, envOverrides } = buildHeadlessLaunch(framework, {
+      binaryPath, model, codexLocalProvider, effort: profile.effort, thinkingMode: profile.thinkingMode,
+      prompt: `Read the installed autonomous skill at ${JSON.stringify(autonomousSkill)} and run the project round. `
+        + 'The project and round are provided in the INSTAR_PROJECT_ID, '
+        + 'INSTAR_ROUND_INDEX and INSTAR_ROUND_ITEM_IDS environment variables. Work only on those items. '
+        + 'Use INSTAR_AGENT_HOME for agent files and INSTAR_SERVER_URL for project API calls. '
+        + 'Do the project work in the assigned item worktree. '
+        + 'The server has checked permission to start this round. Check recorded pull requests before requesting '
+        + 'any decision about an item, and recheck a linked pull request immediately before acting on that item. '
+        + 'Use INSTAR_STOP_CONDITION as the completion condition and exit when done.',
+    });
+    const codexPlacementContext = {
+      model: resolveModelForFramework(framework, model ?? 'balanced'),
+      routine: true,
+    };
+    const codexAccount = framework === CODEX_CLI_FRAMEWORK && !codexLocalProvider
+      ? this.codexHeadlessPlacement(codexPlacementContext) : null;
+    const claudeAccount = framework === CLAUDE_CODE_FRAMEWORK ? this.poolAccountForSpawn({
+      model: model ?? null,
+      modelSource: profile.model ? 'explicit' : 'unknown',
+      sessionName: 'project-round',
+    }) : null;
+    if (codexAccount) envOverrides.CODEX_HOME = this.resolvePinnedSpawnHome(codexAccount);
+    if (claudeAccount) envOverrides.CLAUDE_CONFIG_DIR = this.resolvePinnedSpawnHome(claudeAccount);
+    const leased = codexAccount && 'validUntil' in codexAccount ? codexAccount : null;
+    if (leased) this.applyLeasedCodexLaunchSettings(argv, envOverrides);
+    assertBrowserMcpProfilesSafe(cwd, framework, this.originConfigHome(framework, envOverrides), this.config.projectDir);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...envOverrides,
+      INSTAR_AGENT_HOME: this.config.projectDir,
+      INSTAR_AGENT_ID: this.config.projectName ?? process.env.INSTAR_AGENT_ID,
+      INSTAR_SERVER_URL: this.config.port ? `http://localhost:${this.config.port}` : process.env.INSTAR_SERVER_URL,
+      INSTAR_AUTH_TOKEN: this.config.authToken ?? process.env.INSTAR_AUTH_TOKEN,
+      DATABASE_URL: '', DIRECT_DATABASE_URL: '', DATABASE_URL_PROD: '',
+      DATABASE_URL_DEV: '', DATABASE_URL_TEST: '', XAI_API_KEY: '', GROK_DEPLOYMENT_KEY: '',
+    };
+    if (claudeAccount) {
+      // A pinned round uses the selected login store. Environment credentials can override it.
+      for (const key of [
+        'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
+        'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS', 'CLAUDE_CODE_USE_BEDROCK',
+        'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE',
+        'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+      ]) {
+        delete env[key];
+      }
+    } else if (framework === CLAUDE_CODE_FRAMEWORK) {
+      applyClaudeChildAuth(env);
+    }
+    if (framework === CODEX_CLI_FRAMEWORK && !leased) delete env.OPENAI_API_KEY;
+    const [command, ...args] = argv;
+    return {
+      command, args, env, model,
+      assertReadyToSpawn: leased
+        ? () => this.assertCodexLaunchLease(leased, envOverrides.CODEX_HOME, codexPlacementContext)
+        : undefined,
+    };
+  }
+
   private async shouldRerouteToInteractive(
     framework: IntelligenceFramework,
   ): Promise<boolean> {
@@ -6262,8 +6385,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (headlessFramework === 'codex-cli') {
         headlessSpec.envOverrides.CODEX_HOME = pinnedHome;
         if ('validUntil' in pinnedAccount) {
-          headlessSpec.argv.splice(2, 0, '-c', 'cli_auth_credentials_store="file"');
-          for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OPENAI_ORG_ID', 'OPENAI_PROJECT_ID', 'INSTAR_DISABLE_RULE1_OPENAI']) headlessSpec.envOverrides[key] = '';
+          this.applyLeasedCodexLaunchSettings(headlessSpec.argv, headlessSpec.envOverrides);
         }
       } else {
         headlessSpec.envOverrides.CLAUDE_CONFIG_DIR = pinnedHome;
@@ -6316,15 +6438,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // Origin-token preparation above can await. Recheck the LIVE policy/account/home
       // after it, immediately before the synchronous launch; a queued choice is not authority.
       if (pinnedAccount && 'validUntil' in pinnedAccount) {
-        const current = this.codexHeadlessPlacement(codexPlacementContext);
-        if (!current || !current.validUntil || Date.now() >= current.validUntil
-          || typeof pinnedAccount.validUntil !== 'number' || Date.now() >= pinnedAccount.validUntil
-          || current.accountId !== pinnedAccount.accountId
-          || this.resolvePinnedSpawnHome(current) !== headlessSpec.envOverrides.CODEX_HOME) {
-          const error = new Error('routine-codex-placement: account placement changed before launch') as Error & { code?: string };
-          error.code = 'codex-accounts-walled';
-          throw error;
-        }
+        this.assertCodexLaunchLease(pinnedAccount, headlessSpec.envOverrides.CODEX_HOME, codexPlacementContext);
       }
       // §B in-flight marker: this spawn is EXCLUDED from §A async conversion
       // (its synchronous timing is part of the spawn contract) but still funnels
@@ -8601,13 +8715,75 @@ rm()  { "${shimRunner}" rm  "$@"; }
   /**
    * Send input to a running tmux session.
    */
-  sendInput(tmuxSession: string, input: string): boolean {
+  /**
+   * True when the last message this process accepted for `tmuxSession` was
+   * queued in the delivery ledger rather than typed (the pane was busy, or an
+   * older message of the conversation was still waiting). Read once: the flag
+   * is cleared as it is returned. Read it straight after the accepting call;
+   * the drain types the message later (CMT-2795).
+   */
+  consumeQueuedNotTyped(tmuxSession: string): boolean {
+    return this.queuedNotTyped.delete(tmuxSession);
+  }
+
+  /** The transport state of one delivery-ledger row, or null when there is no ledger or no row (CMT-2795 close replay). */
+  inboundDeliveryTransportState(conversationId: string, deliveryId: string): string | null {
+    try { return this.inboundDeliveries?.get(conversationId, deliveryId)?.transportState ?? null; }
+    catch { return null; /* @silent-fallback-ok: unreadable reads as unknown, and unknown replays nothing */ }
+  }
+
+  /**
+   * A session's first message was left queued (CMT-2795): the ledger now holds it, but the drain
+   * serves only sessions with a rollout id, which this session gets only from that first turn.
+   * Check once, just after the never-started grace has passed: if the session still has no
+   * rollout id, ask for its restart (bounded by codexNeverStartedPolicy), so the waiting message
+   * reaches a typed or sender-visible outcome without needing another message to arrive.
+   */
+  private scheduleNeverStartedRecheck(session: Session, atMs?: number): void {
+    // One pending recheck per session incarnation; the chain re-arms itself until the session
+    // starts, ends, or the bounded policy reports it (codexNeverStartedPolicy), so a quiet session
+    // is never left between a cooldown and its next allowed restart.
+    if (this.neverStartedRecheckArmed.has(session.id)) return;
+    const startedMs = Date.parse(session.startedAt ?? '');
+    const target = atMs ?? (Number.isFinite(startedMs) ? startedMs + CODEX_NEVER_STARTED_GRACE_MS + 5_000 : Date.now() + CODEX_NEVER_STARTED_GRACE_MS);
+    this.neverStartedRecheckArmed.add(session.id);
+    const timer = setTimeout(() => {
+      this.neverStartedRecheckArmed.delete(session.id);
+      try {
+        const now = this.state.listSessions({ status: 'running' }).find((s) => s.id === session.id);
+        if (!now || now.claudeSessionId || (now.framework ?? CLAUDE_CODE_FRAMEWORK) !== CODEX_CLI_FRAMEWORK) return;
+        this.noteCodexNeverStarted(now);
+        const next = this.nextNeverStartedEligibleAt(now.tmuxSession);
+        if (next !== null) this.scheduleNeverStartedRecheck(now, next + 5_000);
+      } catch (err) {
+        console.error(`[SessionManager] Never-started recheck for "${session.tmuxSession}" failed: ${err instanceof Error ? err.message : String(err)}`);
+        DegradationReporter.getInstance().report({
+          feature: 'SessionManager.codexNeverStarted',
+          primary: `Recheck whether the Codex session "${session.tmuxSession}" started, and restart it if not`,
+          fallback: 'This recheck did not run; the next message to the session or the next drain pass re-arms it',
+          reason: `never-started recheck failed: ${err instanceof Error ? err.message : String(err)}`,
+          impact: `A queued first message for "${session.tmuxSession}" may wait until another message arrives.`,
+        });
+      }
+    }, Math.max(1_000, target - Date.now()));
+    timer.unref?.();
+  }
+
+  /** When the bounded policy next allows a restart for this name, or null once it has reported and stopped. */
+  private nextNeverStartedEligibleAt(tmuxSession: string): number | null {
+    if (this.codexNeverStartedExhausted.has(tmuxSession)) return null;
+    const history = this.codexNeverStartedFlagged.get(tmuxSession) ?? [];
+    if (history.length === 0) return Date.now() + CODEX_NEVER_STARTED_GRACE_MS;
+    return history[history.length - 1] + CODEX_NEVER_STARTED_REFLAG_MS;
+  }
+
+  sendInput(tmuxSession: string, input: string, onSubmitted?: () => void): boolean {
     // One production injection funnel. Historically this method duplicated a
     // raw `tmux send-keys` implementation and silently bypassed the Stage-B
     // journal/lock used by injectMessage(). Every in-process caller now reaches
     // the same rawInject authority; InputGuard remains the responsibility of
     // the external injectMessage boundary.
-    return this.rawInject(tmuxSession, input);
+    return this.rawInject(tmuxSession, input, undefined, undefined, onSubmitted);
   }
 
   /** Privacy-safe lifecycle counts for authenticated diagnostics. */
@@ -9005,6 +9181,140 @@ rm()  { "${shimRunner}" rm  "$@"; }
       return out.state === 'success';
     } finally {
       this.tmuxInflightCount = Math.max(0, this.tmuxInflightCount - 1);
+    }
+  }
+
+  private async completeExitedSession(session: Session, backstop?: { exitCode?: number; retained: boolean }): Promise<boolean> {
+    const lastSample = this.startupTails.get(session.tmuxSession);
+    const knownExitCode = backstop?.exitCode ?? this.terminalExitCodes.get(session.tmuxSession);
+    const unknownJobExit = backstop?.retained === true && knownExitCode === undefined;
+    const exitCode = knownExitCode ?? 0;
+    // Retained Codex panes preserve the terminal error after the process exits.
+    // Read at the death boundary so a later 429 is not missed by startup sampling.
+    const exitTail = session.framework === 'codex-cli'
+      ? (await (backstop ? this.captureOutputAsync(session.tmuxSession, 60)
+        : this.captureOutputMaybeAsync(session.tmuxSession, 60))) || lastSample?.tail || ''
+      : lastSample?.tail || '';
+    const codexRateLimited = session.framework === 'codex-cli'
+      && knownExitCode !== undefined && knownExitCode !== 0
+      && /(?:\b429\b[^\n]*too many requests|too many requests[^\n]*\b429\b)/i.test(exitTail);
+    // CAS re-read after the Codex capture await: an operator kill (or another killer)
+    // can land mid-probe, so re-read the live record before mutating it —
+    // mirrors terminateSession's status CAS. If it already drifted off
+    // 'running', another writer owns the transition; skip this inline
+    // mark-completed (which lacks terminateSession's own CAS guard).
+    const fresh = this.state.getSession(session.id);
+    if ((backstop && (this.state.readOnly || this.isAwakeMachine?.() === false)) ||
+        !fresh || fresh.status !== 'running' || fresh.tmuxSession !== session.tmuxSession ||
+        fresh.startedAt !== session.startedAt) {
+      return false;
+    }
+    // Check if this session had a pending Telegram injection that never got a response
+    const pendingInjection = this.pendingInjections.get(session.tmuxSession);
+    if (pendingInjection) {
+      console.warn(`[SessionManager] Session "${session.name}" died with unanswered Telegram injection for ${topicRef(pendingInjection.topicId)} (injected ${Math.round((Date.now() - pendingInjection.injectedAt) / 1000)}s ago)`);
+      this.pendingInjections.delete(session.tmuxSession);
+      this.emit('injectionDropped', {
+        topicId: pendingInjection.topicId,
+        sessionName: session.tmuxSession,
+        text: pendingInjection.text,
+        injectedAt: pendingInjection.injectedAt,
+      });
+    }
+    // The process ended ON ITS OWN — no reaper, no operator, no kill path
+    // owns this transition. Stamp WHY so the record is not a reason-less
+    // `completed` (2026-08-22: the codex interactive death class was
+    // invisible in the records precisely because this branch wrote
+    // nothing), and hand the last startup-window tail sample to the
+    // reap-log `exited` row via `sessionExited`. `sessionComplete` still
+    // fires for every existing listener — this ADDS a record, it changes
+    // no existing semantics.
+    const uptimeSeconds = fresh.startedAt
+      ? Math.max(0, Math.round((Date.now() - new Date(fresh.startedAt).getTime()) / 1000))
+      : undefined;
+    this.terminalExitCodes.delete(session.tmuxSession);
+    // A headless one-shot (`claude -p` / completionMode 'exit') finishes BY exiting, often well
+    // inside the startup window. Under `remain-on-exit failed` a failed exit keeps its pane and
+    // status, so one that vanished after the option was set exited 0: it finished its work, it
+    // did not die starting up (instar-proof-1, 2026-11-03: every short job was counted as a
+    // start failure and the machine dropped itself from placement). Interactive sessions keep
+    // the old rule: a clean exit at an update or trust prompt is still a failed start.
+    const finishedHeadless = knownExitCode === undefined
+      && fresh.launchLane === 'headless'
+      && fresh.completionMode !== 'pattern'
+      && this.failedExitRetained.has(session.tmuxSession);
+    this.failedExitRetained.delete(session.tmuxSession);
+    const duringStartup = !finishedHeadless && uptimeSeconds !== undefined && uptimeSeconds * 1000 < STARTUP_TAIL_WINDOW_MS;
+    const midWork = unknownJobExit || exitCode !== 0;
+    this.startupTails.delete(session.tmuxSession);
+    const failedJobExit = backstop?.retained === true && midWork;
+    fresh.status = codexRateLimited || failedJobExit ? 'failed' : 'completed';
+    fresh.endedAt = new Date().toISOString();
+    fresh.endedReason = unknownJobExit ? 'job-pane-exited-without-status' : codexRateLimited ? 'codex-rate-limited'
+      : failedJobExit ? 'job-pane-exited-nonzero'
+      : duringStartup ? 'process-exited-during-startup' : 'process-exited';
+    this.state.saveSession(fresh);
+    console.warn(
+      `[SessionManager] Session "${fresh.name}" (${fresh.framework ?? 'unknown framework'}) exited on its own` +
+      `${uptimeSeconds !== undefined ? ` after ${uptimeSeconds}s` : ''} — not killed by instar.` +
+      `${duringStartup ? ' Died DURING STARTUP.' : ''}` +
+      `${lastSample ? ` Last pane tail sampled ${Math.round((Date.now() - lastSample.at) / 1000)}s before detection (recorded in reap-log).` : ' No startup tail sample was available.'}`,
+    );
+    this.emit('sessionExited', {
+      session: fresh,
+      reason: fresh.endedReason,
+      uptimeSeconds,
+      lastTail: exitTail || undefined,
+      exitCode,
+      midWork,
+      outcome: midWork ? 'stopped-mid-work' : 'completed',
+    });
+    if (codexRateLimited) this.#emitListenersIsolated('codexRateLimitExit', fresh);
+    this.revokeOriginSession(fresh.id);
+    this.emit('sessionComplete', fresh);
+    // The result is recorded; a job's retained dead pane has no further
+    // use. Job names are unique per run, so no later spawn reclaims it.
+    if (fresh.jobSlug) await this.removeDeadJobPane(fresh.tmuxSession);
+    return true;
+  }
+
+  /**
+   * Capacity backstop for tracked jobs, independent of the general monitor.
+   * A retained pane may be dead even if tmux still has its session name.
+   */
+  async reconcileDeadJobSlots(): Promise<void> {
+    const jobs = this.state.listSessions({ status: 'running' }).filter(session =>
+      session.jobSlug && !this.config.protectedSessions.includes(session.tmuxSession) &&
+      Date.now() - Date.parse(session.startedAt) >= 15_000,
+    );
+    if (!jobs.length || this.state.readOnly || this.isAwakeMachine?.() === false) return;
+    const verdicts = await this.livenessOracle.probeAll(jobs.map(session => session.tmuxSession));
+    for (const session of jobs) {
+      if (this.state.readOnly || this.isAwakeMachine?.() === false) return;
+      const verdict = verdicts.get(session.tmuxSession)?.liveness;
+      if (verdict === 'dead') {
+        await this.completeExitedSession(session, { retained: false });
+      } else if (verdict === 'alive') {
+        const panes = await this.tmuxExecAsync([
+          'list-panes', '-s', '-t', `=${session.tmuxSession}:`, '-F',
+          '#{pane_dead}||#{pane_dead_status}||#{pane_dead_signal}||#{pane_pid}',
+        ]);
+        if (panes.state !== 'success') continue;
+        const fields = panes.stdout.trim().split('\n').map(line => line.split('||'));
+        const terminal = fields.every(([dead, status, signal, pid]) => {
+          if (dead !== '1') return false;
+          if (/^\d+$/.test(status?.trim() ?? '') || signal?.trim()) return true;
+          // Some tmux versions report a dead PTY before the child exits.
+          // Only a missing process can corroborate a pane without exit metadata.
+          const processId = Number(pid);
+          if (!Number.isSafeInteger(processId) || processId <= 0) return false;
+          return deadPaneProcessGone(processId, session.tmuxSession);
+        });
+        if (!terminal) continue;
+        const status = fields[0][1]?.trim();
+        const exitCode = status && /^\d+$/.test(status) ? Number(status) : undefined;
+        await this.completeExitedSession(session, { retained: true, exitCode });
+      }
     }
   }
 
@@ -9425,6 +9735,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     framework: IntelligenceFramework,
     requestedModel: string | undefined,
     localProvider?: string,
+    binaryPath?: string,
   ): Promise<string | undefined> {
     const swapCfg = (this.config as { codex?: { rateLimitModelSwap?: CodexModelSwapConfig } })
       .codex?.rateLimitModelSwap;
@@ -9445,7 +9756,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (framework === 'codex-cli' && !localProvider) {
       const concrete = resolveModelForFramework(framework, selected ?? 'balanced') ?? selected;
       if (concrete && CODEX_OLDER_CLI_FALLBACKS[concrete]) {
-        const binary = resolveFrameworkBinaryPath({
+        const binary = binaryPath ?? resolveFrameworkBinaryPath({
           framework,
           frameworkBinaryPaths: this.config.frameworkBinaryPaths,
           claudePath: this.config.claudePath,
@@ -10891,7 +11202,18 @@ rm()  { "${shimRunner}" rm  "$@"; }
     for (let delivery of prepared) {
       if (eligibleEffects >= 4) break;
       const session = runningByTmux.get(delivery.incarnation);
-      if (!session || delivery.framework !== 'codex-cli' || !session.claudeSessionId) continue;
+      if (!session || delivery.framework !== 'codex-cli') continue;
+      // A row queued for an EARLIER session under this name is never typed into
+      // the current one (CMT-2795): it was meant for a conversation state that is
+      // gone, and released hours later it lands out of context (69 such rows sat
+      // on the Studio after Stage B was switched off on 5 Dec 2026).
+      if (this.closeRowFromEarlierIncarnation(delivery, session) !== 'current') continue;
+      if (!session.claudeSessionId) {
+        // A session that has not started holds a queued row the drain cannot serve. Arm its
+        // never-started recheck (idempotent), which also rebuilds the chain after a server restart.
+        this.scheduleNeverStartedRecheck(session);
+        continue;
+      }
       // A submit is still in flight for this pane (CMT-2537): leave the row
       // prepared; the next monitor tick drains it once the pane is free.
       if (this.injectionSequencer().isBusy(delivery.incarnation)) continue;
@@ -10969,6 +11291,105 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if ((this.trackedPhysicalEffects?.liveEffects().length ?? 0) > 0) return false;
     this.inboundDeliveries!.reconcileInterruptedEffects();
     return true;
+  }
+
+  /**
+   * The first message of a Codex session that has not started a conversation
+   * yet may go ahead of the conversation's older active rows (CMT-2795).
+   *
+   * Those rows wait for a reply in a transcript, and a blank pane has none:
+   * nothing this process is typing into the pane is in flight, so every active
+   * row was typed into an earlier incarnation and cannot be answered here.
+   * Deferring the first message behind them left it `prepared`, and the drain
+   * only dispatches rows for a session with a rollout id, which a session gets
+   * only from its first turn: the session never started. Anything in flight
+   * for this pane or conversation in this process keeps the FIFO wait.
+   */
+  private bootstrapMayPassStaleActiveRows(tmuxSession: string, conversationId: string, preRolloutBootstrap: boolean, session: Session | undefined): boolean {
+    if (!preRolloutBootstrap || !session || !this.inboundDeliveries) return false;
+    if (this.injectionSequencer().isBusy(tmuxSession)) return false;
+    const effects = this.trackedPhysicalEffects;
+    if (!effects || effects.hasTailInFlight(tmuxSession)) return false;
+    if (effects.liveEffects().some((e) => e.conversationId === conversationId)) return false;
+    // Identity, not only idleness: every unanswered row must have been created before this
+    // session started (so it was typed into an earlier one). A row created since, for
+    // example by a process that stopped right after typing this same first message, keeps
+    // the wait. A full page or an unreadable start time also keeps it.
+    const startedMs = Date.parse(session.startedAt ?? '');
+    if (!Number.isFinite(startedMs)) return false;
+    const page = this.inboundDeliveries.observableDeliveries(100);
+    if (page.length >= 100) return false;
+    if (page.some((row) => row.conversationId === conversationId && row.createdAt >= startedMs)) return false;
+    console.warn(`[SessionManager] First message for "${tmuxSession}" goes ahead of conversation ${conversationId}'s older unanswered rows: the session has not started a conversation, so they cannot be answered in it`);
+    return true;
+  }
+
+  /**
+   * Close a prepared row created before the running session under its name
+   * started (CMT-2795). Uses the store's own terminal transition
+   * (prepared -> dispatch-failed, the same one a gone pane gets), so the row is
+   * never typed or replayed, and appends one audit line. Returns true when the
+   * row was closed. An unreadable start time closes nothing. A row queued in the
+   * last minutes before a restart is still typed: it is current, and a restart
+   * often happens precisely to deliver it.
+   */
+  private closeRowFromEarlierIncarnation(
+    delivery: { conversationId: string; deliveryId: string; incarnation: string; createdAt: number },
+    session: Session,
+  ): 'closed' | 'hold' | 'current' {
+    const startedMs = Date.parse(session.startedAt ?? '');
+    if (!Number.isFinite(startedMs) || !(delivery.createdAt < startedMs - EARLIER_SESSION_ROW_GRACE_MS)) return 'current';
+    let text: string | null = null;
+    try {
+      text = this.inboundDeliveryHmacKey
+        ? this.inboundDeliveries?.openReplayEnvelope(delivery.conversationId, delivery.deliveryId, this.inboundDeliveryHmacKey) ?? null
+        : null;
+    } catch { /* @silent-fallback-ok: only the sender notice needs the text; the close still happens */ }
+    const messageId = agentMessageIdIn(text);
+    // The close log is written BEFORE the row is closed, so a stop between the two leaves a log
+    // line for a row that is still prepared (the next pass closes it, the boot replay marks the
+    // sender's message failed; both idempotent), never a closed row the log does not name. If the
+    // line cannot be written the row is neither closed nor typed this pass.
+    try {
+      const logDir = path.join(this.agyStateDir(), 'logs');
+      fs.mkdirSync(logDir, { recursive: true });
+      fs.appendFileSync(path.join(logDir, 'stale-prepared-closeout.jsonl'), JSON.stringify({
+        ts: new Date().toISOString(), source: 'prepared-drain', conversationId: delivery.conversationId,
+        deliveryId: delivery.deliveryId, incarnation: delivery.incarnation,
+        createdAt: new Date(delivery.createdAt).toISOString(), sessionStartedAt: new Date(startedMs).toISOString(),
+        from: 'prepared', to: 'dispatch-failed', reason: 'queued-for-earlier-session', messageId, phase: 'intent',
+      }) + '\n');
+    } catch (err) {
+      console.error(`[SessionManager] Holding queued message ${delivery.deliveryId} for "${delivery.incarnation}": its close could not be logged (${err instanceof Error ? err.message : String(err)}), so it is neither closed nor typed this pass`);
+      return 'hold';
+    }
+    if (!this.inboundDeliveries?.transition(delivery.conversationId, delivery.deliveryId, 'prepared', 'dispatch-failed')) return 'hold';
+    // The confirmation line: only an intent with this line counts as a close for an earlier session
+    // (a row that became dispatch-failed another way, such as a gone pane, never has it).
+    try {
+      fs.appendFileSync(path.join(this.agyStateDir(), 'logs', 'stale-prepared-closeout.jsonl'), JSON.stringify({
+        ts: new Date().toISOString(), source: 'prepared-drain', conversationId: delivery.conversationId,
+        deliveryId: delivery.deliveryId, phase: 'closed',
+      }) + '\n');
+    } catch (err) {
+      console.error(`[SessionManager] Closed queued message ${delivery.deliveryId} but could not confirm it in the close log (${err instanceof Error ? err.message : String(err)}); it will be reported as unattributed at the next start`);
+      DegradationReporter.getInstance().report({
+        feature: 'codex-lifecycle.earlierSessionCloseout',
+        primary: 'Confirm each closed queued message in the close log so its sender is told',
+        fallback: 'The row is closed but unconfirmed; the next start reports it as unattributed instead of telling the sender',
+        reason: `close confirmation write failed: ${err instanceof Error ? err.message : String(err)}`,
+        impact: `The sender of queued message ${delivery.deliveryId} for "${delivery.incarnation}" is not told automatically.`,
+      });
+    }
+    console.warn(`[SessionManager] Closed queued message ${delivery.deliveryId} for "${delivery.incarnation}": it was queued for an earlier session (queued ${new Date(delivery.createdAt).toISOString()}, session started ${new Date(startedMs).toISOString()}), so it is not typed`);
+    // The sender learns it was closed (A Refusal Stays a Refusal): the server marks the agent
+    // message failed with the reason (and replays the log at boot), and tells a Telegram
+    // conversation in one grouped notice; an origin it cannot resolve is reported.
+    this.emit('codexEarlierSessionRowClosed', {
+      conversationId: delivery.conversationId, deliveryId: delivery.deliveryId,
+      incarnation: delivery.incarnation, messageId,
+    });
+    return 'closed';
   }
 
   /** A newer tracked delivery waits behind an older one the drain will still dispatch (CMT-2537). */
@@ -11380,6 +11801,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
        * name the signing agent and the account that carried the message.
        */
       signedByAgent?: string;
+      onSubmitted?: () => void;
     },
   ): boolean {
     // Structural dedup at the delivery chokepoint: a given Telegram messageId
@@ -11450,8 +11872,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const topicTag = buildInjectionTag(topicId, safeTopic, safeName, telegramUserId, opts?.reDelivered, opts?.signedByAgent);
     const taggedText = `${topicTag} ${transformed}`;
 
+    const onSubmitted = () => {
+      this.emitTelegramDelivered(tmuxSession, topicId, messageId, telegramUserId);
+      opts?.onSubmitted?.();
+    };
     if (taggedText.length <= FILE_THRESHOLD) {
-      return this.injectMessage(tmuxSession, taggedText) !== false;
+      return this.injectMessage(tmuxSession, taggedText, { onSubmitted }) !== false;
     }
 
     // Write full message to a project-local inbound file readable by sandboxed agents.
@@ -11468,7 +11894,17 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // falsy flag returns `[telegram:N]`, byte-identical to the previous literal.
     const refTag = buildInjectionTag(topicId, safeTopic, undefined, undefined, opts?.reDelivered, opts?.signedByAgent);
     const ref = `${refTag} [Long message saved to ${filepath} — read it to see the full message]`;
-    return this.injectMessage(tmuxSession, ref) !== false;
+    return this.injectMessage(tmuxSession, ref, { onSubmitted }) !== false;
+  }
+
+  /**
+   * Project Momentum S11 §5: a Telegram message with a real id reached a session. Listeners (the `purposeReplyOf`
+   * reply-link tracker) add it to the session's current turn. Metadata only: a listener can never change the inject.
+   */
+  private emitTelegramDelivered(tmuxSession: string, topicId: number, messageId: number | undefined, telegramUserId: number | undefined): void {
+    if (typeof messageId !== 'number' || messageId <= 0) return;
+    try { this.emit('telegramMessageDelivered', { tmuxSession, topicId, messageId, telegramUserId: telegramUserId ?? null }); }
+    catch { /* @silent-fallback-ok: a listener error must not change a delivered inject; the reply link is metadata */ }
   }
 
   /**
@@ -11614,6 +12050,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
        *  landed, not merely pasted), or it was durably handed to the delivery journal, which
        *  delivers it from there. The bootstrap clears its pending-inject record here (CMT-2537). */
       onHandedOff?: () => void;
+      /** Observes a successful pane submit in this process. Durable custody alone does not fire it. */
+      onSubmitted?: () => void;
     },
   ): boolean {
     text = this.withInboundFilesInScope(tmuxSession, text);
@@ -11632,7 +12070,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           });
         } catch { /* logging must never block a bootstrap injection */ }
       }
-      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff);
+      return this.rawInject(tmuxSession, text, opts.conversationId, opts.onHandedOff, opts.onSubmitted);
     }
 
     // ── Input Guard: Layer 1 + 1.5 (deterministic, synchronous) ──
@@ -11684,7 +12122,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             }
             if (action === 'warn') {
               // Inject the message, then inject warning afterward
-              const result = this.rawInject(tmuxSession, text, opts?.conversationId);
+              const result = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted);
               // Small delay so warning arrives after message
               setTimeout(() => {
                 const warning = this.inputGuard!.buildWarning(binding, `Matched injection pattern: ${pattern}`);
@@ -11697,7 +12135,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
           // Layer 2: Async LLM topic coherence review (non-blocking)
           // Inject immediately, review in background
-          const injected = this.rawInject(tmuxSession, text, opts?.conversationId);
+          const injected = this.rawInject(tmuxSession, text, opts?.conversationId, undefined, opts?.onSubmitted);
           this.inputGuard.reviewTopicCoherence(text, binding).then(result => {
             if (result.verdict === 'suspicious') {
               const action = this.inputGuard!['config'].action ?? 'warn';
@@ -11729,7 +12167,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
 
     // ── Normal injection (verified provenance or no InputGuard) ──
-    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff);
+    return this.rawInject(tmuxSession, text, opts?.conversationId, opts?.onHandedOff, opts?.onSubmitted);
   }
 
   /**
@@ -11903,7 +12341,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Raw tmux send-keys injection. No validation — just sends text to the session.
    * Used by injectMessage after provenance checks pass.
    */
-  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void): boolean {
+  private rawInject(tmuxSession: string, text: string, authoritativeConversationId?: string, onHandedOff?: () => void, onSubmitted?: () => void): boolean {
+    this.queuedNotTyped.delete(tmuxSession);
     if (this.confinedWriteRefused(tmuxSession, 'text')) return false;
     // Shutting down (CMT-2537): refuse before anything is journaled, so the sender keeps sole
     // custody and a retry after restart can never race a journal row delivering the same text.
@@ -11983,6 +12422,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
         // custody, and (for conversational routes) respawns the stale session.
         if (!preRolloutBootstrap && (!transcriptPath || !rolloutId || baseline < 0)) {
           console.error(`[SessionManager] Refusing unverifiable Codex injection for ${tmuxSession}: rollout baseline unavailable`);
+          // Not every ingress respawns on `false` (agent messages do not), so a
+          // Codex incarnation that never started a conversation would refuse
+          // every message forever. Flag it once so the server restarts it.
+          if (match && !rolloutId) this.noteCodexNeverStarted(match);
           return false;
         }
         const admission = studioTraceBegin('delivery-admission', { characters: text.length });
@@ -11997,12 +12440,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
             ownerMachineId: this.localMachineId(),
             ownerEpoch: this.ownerEpochForConversation(conversationId),
           });
-          if (this.inboundDeliveries.hasOtherActiveDispatch(conversationId, delivery.deliveryId)) {
+          if (this.inboundDeliveries.hasOtherActiveDispatch(conversationId, delivery.deliveryId)
+            && !this.bootstrapMayPassStaleActiveRows(tmuxSession, conversationId, preRolloutBootstrap, match)) {
             // FIFO: custody is already durable, but only the oldest row may own
             // an unconsumed physical dispatch. The monitor drains this prepared
             // row after the predecessor reaches a terminal response.
             this.refreshLifecycleCompatibilityProjection();
             handedOff(); // custody is the durable journal row now
+            this.queuedNotTyped.add(tmuxSession);
+            if (preRolloutBootstrap && match) this.scheduleNeverStartedRecheck(match);
             outcome = 'deferred';
             return true;
           }
@@ -12014,6 +12460,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
             // at dispatch time. Dispatching this one now could overtake the older one.
             this.refreshLifecycleCompatibilityProjection();
             handedOff();
+            this.queuedNotTyped.add(tmuxSession);
             outcome = 'deferred';
             return true;
           }
@@ -12063,6 +12510,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       } catch (err) {
         console.error(`[SessionManager] Post-submit bookkeeping failed for ${tmuxSession}: ${err instanceof Error ? err.message : String(err)}`);
       }
+      try { onSubmitted?.(); } catch { /* @silent-fallback-ok: submission observers cannot change delivery */ }
     };
     const paneReplaced = new Error('the session ended or was respawned while this message waited for the pane');
     const incarnationAtAccept = this.injectionIncarnationId(tmuxSession);
@@ -12076,6 +12524,13 @@ rm()  { "${shimRunner}" rm  "$@"; }
           this.refreshLifecycleCompatibilityProjection();
         }
         throw paneReplaced;
+      }
+      if (this.confinedWriteRefused(tmuxSession, 'text')) {
+        if (trackedDelivery) {
+          this.inboundDeliveries?.transition(conversationId, trackedDelivery.deliveryId, 'prepared', 'dispatch-failed');
+          this.refreshLifecycleCompatibilityProjection();
+        }
+        return { value: false };
       }
       if (trackedDelivery) {
         const ownerMachineId = trackedDelivery.ownerMachineId;
@@ -12268,8 +12723,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
   private verifyInjection(tmuxSession: string, injectedText: string): void {
     // Extract a distinguishing first-40-chars marker from the injected text.
     // Strip leading whitespace/newlines so we match what's visible at the prompt.
-    const marker = injectedText.replace(/^\s+/, '').slice(0, 40).trim();
-    if (!marker || marker.length < 8) return; // too short to be a reliable marker
+    const marker = SessionManager.extractInjectionMarker(injectedText);
+    if (!marker) return; // too short to be a reliable marker
 
     // Polling schedule in ms from injection. Each entry is the absolute
     // time-from-injection at which that attempt fires. Stops on success
@@ -12463,20 +12918,36 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (!marker || marker.length < 8) return false;
     const lines = pane.split('\n');
     const shortMarker = marker.slice(0, 30);
+    // Only the LIVE input counts (CMT-2795). Codex draws every sent message in its history with
+    // the same `›` it uses for the input line, so a marker matched on any `›` line read a submitted
+    // message as still waiting. A prompt line is one that STARTS (after spaces and box borders)
+    // with a prompt character; the live prompt is the last such line. A multi-line draft can carry
+    // a later line that itself starts with `›` or `❯` (a quoted transcript), which then reads as
+    // the last prompt line, so the marker also counts when it sits on an earlier prompt line whose
+    // run of non-blank lines reaches the live prompt without a gap: that run is one input box.
+    // History is separated from the input by blank lines, so it never joins the run.
+    const isPromptLine = (line: string): boolean => {
+      const t = line.replace(/^[\s│┃║|]+/, '');
+      return t.startsWith('❯') || t.startsWith('›') || /^│\s+\*/.test(line.trimStart());
+    };
+    const hasMarker = (i: number): boolean =>
+      lines[i].includes(marker) || Boolean(lines[i + 1] && lines[i + 1].includes(shortMarker));
+    let livePromptIdx = -1;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (isPromptLine(lines[i])) { livePromptIdx = i; break; }
+    }
+    if (livePromptIdx >= 0) {
+      let start = livePromptIdx;
+      while (start > 0 && lines[start - 1].trim() !== '') start -= 1;
+      for (let i = start; i <= livePromptIdx; i++) {
+        if (isPromptLine(lines[i]) && hasMarker(i)) return true;
+      }
+    }
+    // Prompt characters: Claude Code `❯`, Codex `›`, and Gemini CLI's input line inside a
+    // rounded border, `│ * <text>`. The marker must still be on that line, so a bulleted output
+    // line cannot false-fire.
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      // Claude Code uses ❯, codex uses › as the input-prompt char. Gemini CLI has
-      // NEITHER — it renders its input inside a rounded border, and the active
-      // input line is "│ * <text>" (box pipe + bullet). Without recognizing that,
-      // an injected message sitting unsubmitted in a Gemini box was never detected
-      // as stuck, so verifyInjection's Enter-recovery never fired for Gemini and
-      // forwarded prompts stalled in the input box. The marker-in-line check below
-      // still gates it, so "│ *" only matches when the injected marker is on that
-      // line — a normal bulleted output line can't false-fire.
-      const hasPromptChar = line.includes('❯') || line.includes('›') || /│\s+\*/.test(line);
-      if (hasPromptChar && (line.includes(marker) || (lines[i + 1] && lines[i + 1].includes(shortMarker)))) {
-        return true;
-      }
       // pi has NO prompt char at all — its input box is a bare text line
       // SANDWICHED between two horizontal-rule lines (verified by live pane
       // capture, P0.1 eval pi 0.78.1):
@@ -12508,7 +12979,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * the recorded marker and the verification marker can never drift apart.
    */
   static extractInjectionMarker(injectedText: string): string | null {
-    const marker = injectedText.replace(/^\s+/, '').slice(0, 40).trim();
+    // Skip a leading banner of rule characters (agent messages open with a
+    // `━━━` line). Every such message shares that banner, so a marker taken
+    // from it matches any earlier message and reads a submitted message as
+    // still waiting (CMT-2795).
+    const marker = injectedText.replace(INJECTION_MARKER_LEADING_NOISE, '').slice(0, 40).trim();
     if (!marker || marker.length < 8) return null;
     return marker;
   }

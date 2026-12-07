@@ -18,7 +18,7 @@
 
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { FailureEvidence, FAILURE_EVIDENCE_FILE } from './failureEvidence.js';
+import { FailureEvidence, FAILURE_EVIDENCE_FILE, keepRawReports } from './failureEvidence.js';
 import type { UnitProcessOutput } from './unitProcessOutput.js';
 
 export interface UnitProcessTranscript {
@@ -98,7 +98,7 @@ export interface GitCallOpts {
 export interface OrchestratorFs {
   exists(p: string): boolean;
   mkdirp(p: string): void;
-  writeFile(p: string, data: string, options?: { mode: number; flag: 'wx' }): void;
+  writeFile(p: string, data: string | Uint8Array, options?: { mode: number; flag: 'wx' }): void;
   /** null when absent or unreadable. */
   readFile(p: string): string | null;
   /** Size in bytes, null when absent or unreadable. Absent seam ⇒ the duration history is never read. */
@@ -119,6 +119,12 @@ export interface OrchestratorFs {
   inUse?(dir: string): boolean | null;
   /** Bytes under `dir` (every file, recursively); null when that cannot be read. Absent seam ⇒ kept entries are listed without a size. */
   treeSize?(dir: string): number | null;
+  /**
+   * Reads at most `maxBytes` of a regular file, never blocking on a FIFO or device and never
+   * following a symlink. `over: true` when the file holds more than `maxBytes` (judged on bytes
+   * actually read, so a file growing while it is read is caught). Absent seam ⇒ raw reports are not kept.
+   */
+  readRegularBounded?(p: string, maxBytes: number): { data: Uint8Array; bytes: number } | { skipped: 'over' | 'not-regular' | 'unreadable' };
 }
 
 export interface OrchestratorSeams {
@@ -487,6 +493,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   const ourPids = new Set<number>();
   const laneRuns: LaneRunInput[] = [];
   const tempDirs: string[] = [];
+  /** Raw lane and re-run reports written this run; a red run keeps them (bounded) beside its record. */
+  const rawReportFiles: string[] = [];
   let mergeTree = '';
   let mergeCommit = '';
   let worktreeCreated = false;
@@ -931,6 +939,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const runPart = async (key: string, fileArgs: readonly string[], afterFirst: boolean): Promise<Part> => {
         const reportPath = path.join(p.reportsDir, `${key}.json`);
         const errorsPath = path.join(p.reportsDir, `${key}.errors.json`);
+        rawReportFiles.push(reportPath, errorsPath);
         const pTmp = seams.fs.mkdtemp('lv-tmp-');
         const pTmux = seams.fs.mkdtemp('lv-tmux-');
         tempDirs.push(pTmp, pTmux);
@@ -1174,11 +1183,25 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         if (decision.reason === 'eligible' && decision.rerun.length > 0 && report) {
           const named = input.namedFlakeRetry ? namedFlakeRetrySelection(report, decision.rerun) : null;
           const cost = named ? [...named.values()].reduce((sum, names) => sum + names.length, 0) : decision.rerun.length;
-          if (input.namedFlakeRetry && (input.namedFlakeRetry.unavailable || exit !== 1 || !named || cost > rerunBudget
-            || input.namedFlakeRetry.quarantined.some(({ file, test }) => named.get(file)?.includes(test)))) {
-            seams.log({ event: 'named-flake-retry-refused', lane: lane.name, ...(part ? { part } : {}) });
+          // A failure that is not one uniquely named assertion (a test timeout, a hook or file-level
+          // error) cannot be proved by a name filter. It falls back to the ordinary whole-file re-run
+          // below, the same proof every lane used before named retries. With no fallback, Studio main
+          // 1680e43f, 549dc15c and 8ef27fa1 (2026-12-05/06) each lost a 50-minute run to one e2e file
+          // that passed alone. A quarantined file or an unreadable history still gets no retry.
+          const nfr = input.namedFlakeRetry;
+          const refusedBy = !nfr ? null
+            : nfr.unavailable ? 'history-unavailable'
+            : exit !== 1 ? 'lane-exit'
+            : named && cost > rerunBudget ? 'budget'
+            : (named
+              ? nfr.quarantined.some(({ file, test }) => named.get(file)?.includes(test))
+              : nfr.quarantined.some(({ file }) => decision.rerun.includes(file))) ? 'quarantined'
+            : null;
+          if (refusedBy) {
+            seams.log({ event: 'named-flake-retry-refused', lane: lane.name, reason: refusedBy, ...(part ? { part } : {}) });
             return exitCode;
           }
+          if (input.namedFlakeRetry && !named) seams.log({ event: 'named-flake-retry-whole-file-fallback', lane: lane.name, files: decision.rerun, ...(part ? { part } : {}) });
           rerunBudget -= cost;
           reran = true;
           const threePass = new Map(decision.threePass.map((f) => [f, classed.importRelated.get(f)!]));
@@ -1591,6 +1614,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         }
         const out = path.join(p.reportsDir, `${namePrefix}-rerun-${k}-${n}.json`);
         const errs = path.join(p.reportsDir, `${namePrefix}-rerun-${k}-${n}.errors.json`);
+        rawReportFiles.push(out, errs);
         // A fresh TMPDIR and TMUX_TMPDIR for each re-run (nothing from the lane run, or an earlier solo run, leaks in).
         const rTmp = seams.fs.mkdtemp('lv-tmp-');
         const rTmux = seams.fs.mkdtemp('lv-tmux-');
@@ -1928,6 +1952,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             seams.log({ event: 'failure-evidence-kept', path: evidencePath, bytes: Buffer.byteLength(evidence) });
           } catch {
             seams.log({ event: 'failure-evidence-write-failed', path: evidencePath });
+          }
+          try {
+            const raw = await keepRawReports(seams.fs, p.runDir, rawReportFiles);
+            seams.log({ event: 'raw-reports-kept', path: raw.dir, files: raw.kept, bytes: raw.bytes, ...(raw.skipped.length > 0 ? { skipped: raw.skipped } : {}) });
+          } catch (e) {
+            seams.log({ event: 'raw-reports-write-failed', detail: e instanceof Error ? e.message : String(e) });
           }
           await keepFailed(seams, p);
         } else {

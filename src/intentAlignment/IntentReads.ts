@@ -1,0 +1,161 @@
+/**
+ * The server-side reads of the standing review (docs/specs/user-intent-alignment.md §6 "Reads").
+ *
+ * The server performs every read; the judges have no tools. Movement reads (pull request, commit, card and
+ * commitment state) can never make a request done. Outcome reads: a published release containing the change, the
+ * effective switch on every machine, the installed app build on the requester's devices, a delivery record in the
+ * request's own conversation, and the surfaces on the code-owned allowlist of read-only routes below. Any other
+ * surface is `unknown`. Every read returns `measured: false` rather than guessing when its source can't answer.
+ */
+import crypto from 'node:crypto';
+import type { ReadResult } from './IntentJudges.js';
+
+/** The code-owned allowlist of read-only surfaces a request may name (§6), each with its output audience. */
+export const SURFACE_ALLOWLIST = [
+  { id: 'needs', path: '/needs', headers: { 'X-Instar-Needs-Contract': 'in-place-v1' } as Record<string, string>, audience: 'owner' as const, label: 'the Needs-you list' },
+  { id: 'work-projects', path: '/work/projects', headers: {} as Record<string, string>, audience: 'owner' as const, label: 'the projects list' },
+  { id: 'work-board', path: '/work-board', headers: {} as Record<string, string>, audience: 'owner' as const, label: 'the Work Board' },
+] as const;
+export type SurfaceId = typeof SURFACE_ALLOWLIST[number]['id'];
+export const SURFACE_IDS: ReadonlySet<string> = new Set(SURFACE_ALLOWLIST.map((s) => s.id));
+
+export interface ReadSeams {
+  /** GET one of this server's own routes with the agent's bearer (read-only). */
+  getLocal: (pathAndQuery: string, headers?: Record<string, string>) => Promise<{ status: number; body: unknown }>;
+  /** `gh api` style JSON GET against GitHub (absent: no GitHub runtime, reads are unmeasured). */
+  gh?: (args: string[]) => Promise<unknown>;
+  /** The published npm version, bypassing caches (absent: unmeasured). */
+  latestRelease?: () => Promise<string | null>;
+  repo: string;
+  /** The requester's active devices and their installed build. */
+  devicesOf: (personKey: string) => Array<{ deviceId: string; appBuild: string | null }>;
+  /** Documents whose primary conversation is this one, created since a time. */
+  documentsIn: (conversationKey: string, sinceIso: string) => Array<{ id: string; title: string; createdAt: string }>;
+}
+
+const sha = (v: unknown): string => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
+
+export interface PrState { number: number; state: 'open' | 'merged' | 'closed' | 'unknown'; mergeSha: string | null; title: string }
+
+export class IntentReads {
+  private releaseCache: { at: number; v: string | null } | null = null;
+  private guardsCache: { at: number; body: unknown } | null = null;
+  constructor(private readonly s: ReadSeams, private readonly now: () => number = Date.now) {}
+
+  /** Movement: one batched GitHub query for every PR the pass needs (paged by 50). */
+  async prStates(numbers: number[]): Promise<Map<number, PrState>> {
+    const out = new Map<number, PrState>();
+    const uniq = [...new Set(numbers)].filter((n) => Number.isSafeInteger(n) && n > 0);
+    if (!this.s.gh || !uniq.length) { for (const n of uniq) out.set(n, { number: n, state: 'unknown', mergeSha: null, title: '' }); return out; }
+    const [owner, name] = this.s.repo.split('/');
+    for (let i = 0; i < uniq.length; i += 50) {
+      const page = uniq.slice(i, i + 50);
+      const q = `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { ${page.map((n) => `p${n}: pullRequest(number: ${n}) { number state title mergeCommit { oid } }`).join(' ')} } }`;
+      try {
+        const res = await this.s.gh(['api', 'graphql', '-f', `query=${q}`]) as { data?: { repository?: Record<string, { number: number; state: string; title: string; mergeCommit?: { oid: string } | null } | null> } };
+        const repo = res?.data?.repository ?? {};
+        for (const n of page) {
+          const pr = repo[`p${n}`];
+          out.set(n, pr ? { number: n, state: pr.state === 'MERGED' ? 'merged' : pr.state === 'OPEN' ? 'open' : pr.state === 'CLOSED' ? 'closed' : 'unknown', mergeSha: pr.mergeCommit?.oid ?? null, title: String(pr.title ?? '').slice(0, 200) } : { number: n, state: 'unknown', mergeSha: null, title: '' });
+        }
+      } catch { for (const n of page) out.set(n, { number: n, state: 'unknown', mergeSha: null, title: '' }); /* @silent-fallback-ok — an unreachable GitHub is an unmeasured read, never a state */ }
+    }
+    return out;
+  }
+
+  /** Outcome: is the merge commit inside the latest published release? */
+  async released(pr: PrState): Promise<ReadResult> {
+    const readId = `release-pr${pr.number}`;
+    if (pr.state !== 'merged' || !pr.mergeSha) return { readId, kind: 'outcome', measured: false, summary: `PR ${pr.number} is not merged, so no release can contain it` };
+    let version: string | null = null;
+    try {
+      if (!this.releaseCache || this.now() - this.releaseCache.at > 10 * 60_000) this.releaseCache = { at: this.now(), v: this.s.latestRelease ? await this.s.latestRelease() : null };
+      version = this.releaseCache.v;
+    } catch { version = null; /* @silent-fallback-ok — registry unreachable: unmeasured */ }
+    if (!version || !this.s.gh) return { readId, kind: 'outcome', measured: false, summary: `could not read the published release for PR ${pr.number}` };
+    try {
+      const cmp = await this.s.gh(['api', `repos/${this.s.repo}/compare/${pr.mergeSha}...v${version}`]) as { status?: string };
+      const inside = cmp?.status === 'ahead' || cmp?.status === 'identical';
+      return { readId, kind: 'outcome', measured: true, summary: inside ? `PR ${pr.number} is in published release ${version}` : `PR ${pr.number} is merged but NOT in published release ${version}`, detail: `release=${version};in=${inside}` };
+    } catch { return { readId, kind: 'outcome', measured: false, summary: `could not compare PR ${pr.number} with release ${version}` }; }
+  }
+
+  /** Outcome: the effective state of named switches on every machine (`GET /guards?scope=pool`). */
+  async switches(keys: string[]): Promise<ReadResult[]> {
+    if (!keys.length) return [];
+    try {
+      if (!this.guardsCache || this.now() - this.guardsCache.at > 5 * 60_000) this.guardsCache = { at: this.now(), body: (await this.s.getLocal('/guards?scope=pool')).body };
+    } catch { this.guardsCache = null; }
+    const body = this.guardsCache?.body as { guards?: Array<{ key: string; effective: string }>; pool?: { machines?: Array<{ machineId: string; nickname?: string; guards?: Array<{ key: string; effective: string }> }>; failed?: Array<{ machineId: string }> } } | undefined;
+    return keys.map((key) => {
+      const readId = `switch-${key.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80)}`;
+      if (!body) return { readId, kind: 'outcome' as const, measured: false, summary: `could not read switch ${key}` };
+      const machines = body.pool?.machines?.length ? body.pool.machines : [{ machineId: 'this machine', guards: body.guards }];
+      const per = machines.map((m) => ({ m: m.nickname ?? m.machineId, e: m.guards?.find((g) => g.key === key)?.effective ?? null }));
+      const silent = (body.pool?.failed?.length ?? 0) > 0;
+      if (per.some((p) => p.e === null) || silent) return { readId, kind: 'outcome' as const, measured: false, summary: `switch ${key} is unlisted on a machine or a machine did not answer` };
+      const allOn = per.every((p) => String(p.e).startsWith('on'));
+      return { readId, kind: 'outcome' as const, measured: true, summary: `switch ${key}: ${per.map((p) => `${p.m}=${p.e}`).join(', ')}`, detail: `allOn=${allOn}` };
+    });
+  }
+
+  /** Outcome: the installed app build on each of the requester's active devices. App release tags do not record changes yet, so this is unmeasured. */
+  installedBuilds(personKey: string): ReadResult {
+    const devs = this.s.devicesOf(personKey);
+    const summary = devs.length ? `installed app builds: ${devs.map((d) => d.appBuild ?? 'unknown').join(', ')}; whether a build contains the change is unmeasurable until app releases are tagged` : 'no active app device for this person';
+    return { readId: 'app-build', kind: 'outcome', measured: false, summary };
+  }
+
+  /** Outcome: delivery records (documents) in the request's own conversation since it was made. */
+  deliveries(conversationKey: string, sinceIso: string): ReadResult {
+    let docs: Array<{ id: string; title: string; createdAt: string }> = [];
+    try { docs = this.s.documentsIn(conversationKey, sinceIso); } catch { return { readId: 'delivery', kind: 'outcome', measured: false, summary: 'could not read documents in this conversation' }; }
+    return { readId: 'delivery', kind: 'outcome', measured: true, summary: docs.length ? `documents delivered here since the request: ${docs.slice(0, 5).map((d) => `"${d.title.slice(0, 80)}"`).join(', ')}` : 'no document delivered in this conversation since the request', detail: `count=${docs.length}` };
+  }
+
+  /** Outcome: one allowlisted surface. Returns the read plus a hash of its deciding fields (minus ages). */
+  async surface(id: SurfaceId): Promise<{ read: ReadResult; hash: string | null; items: Array<{ id: string; title: string }>; complete: boolean }> {
+    const s = SURFACE_ALLOWLIST.find((x) => x.id === id)!;
+    const readId = `surface-${id}`;
+    try {
+      const r = await this.s.getLocal(s.path, s.headers);
+      if (r.status !== 200) return { read: { readId, kind: 'outcome', measured: false, summary: `${s.label} answered ${r.status}` }, hash: null, items: [], complete: false };
+      const items = extractItems(r.body);
+      const could = (r.body as { couldNotCheck?: unknown[] })?.couldNotCheck;
+      const complete = !Array.isArray(could) || could.length === 0;
+      const hash = sha(items.map((i) => [i.id, i.title]).sort());
+      return { read: { readId, kind: 'outcome', measured: true, summary: `${s.label} shows ${items.length} item(s)${complete ? '' : '; some of its sources could not be checked'}`, detail: items.slice(0, 15).map((i) => `- ${i.title}`).join('\n') }, hash, items, complete };
+    } catch { return { read: { readId, kind: 'outcome', measured: false, summary: `could not read ${s.label}` }, hash: null, items: [], complete: false }; }
+  }
+}
+
+/** Items from a surface body: arrays of objects with an id and a title or name (deciding fields only, never ages). */
+export function extractItems(body: unknown): Array<{ id: string; title: string }> {
+  const out: Array<{ id: string; title: string }> = [];
+  const visit = (v: unknown, depth: number) => {
+    if (depth > 3 || !v || typeof v !== 'object') return;
+    if (Array.isArray(v)) {
+      for (const x of v) {
+        if (x && typeof x === 'object' && !Array.isArray(x)) {
+          const o = x as Record<string, unknown>;
+          const id = o.id ?? o.key ?? o.conversationKey; const title = o.title ?? o.name ?? o.label;
+          if ((typeof id === 'string' || typeof id === 'number') && typeof title === 'string') out.push({ id: String(id), title: title.slice(0, 200) });
+        }
+      }
+      return;
+    }
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (k === 'items' || k === 'projects' || k === 'cards' || k === 'columns' || Array.isArray(x)) visit(x, depth + 1);
+  };
+  visit(body, 0);
+  const seen = new Set<string>();
+  return out.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
+}
+
+/** PR numbers from texts: `#1234` next to "PR"/"pull", or a github.com/<repo>/pull/N link. */
+export function prNumbersIn(text: string, repo: string): number[] {
+  const out = new Set<number>();
+  const esc = repo.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  for (const m of text.matchAll(new RegExp(`github\\.com/${esc}/pull/(\\d{1,7})`, 'g'))) out.add(Number(m[1]));
+  for (const m of text.matchAll(/\b(?:PR|pull request|pull)\s*#?(\d{2,7})\b/gi)) out.add(Number(m[1]));
+  return [...out];
+}

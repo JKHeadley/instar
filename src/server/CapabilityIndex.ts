@@ -24,6 +24,7 @@
  * Spec: docs/specs/capabilities-introspection.md (PR #N — follow-up #2 of two).
  */
 
+import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { configuredVoiceProvider, describeVoiceTranscription } from '../core/VoiceTranscription.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -261,6 +262,21 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /desktop/requests/:id', 'GET /desktop/requests/:id/displays', 'POST /desktop/requests/:id/ticket',
         'POST /desktop/requests/:id/revoke', 'WebSocket /desktop-stream'],
     }),
+  },
+  {
+    key: 'userIntentAlignment',
+    // The top-level 'intent' prefix is already classified (INTERNAL_PREFIXES, the decision journal); the
+    // discoverability lint reads top-level prefixes only, so this sub-feature lists its endpoints in build()
+    // and claims no prefix (the empty-prefix precedent, as the /pool/* sub-feature entries do).
+    prefixes: [],
+    description: 'User Intent Alignment (docs/specs/user-intent-alignment.md): a request ledger filled by a model from every message the owner and team members send, with their words sealed, the agent\'s promises, and a standing review that checks each open request against real outcome reads (merged, released, switched on, delivered), not activity. Read it before saying a request is done or answering "what has my person asked for?". Read-only: no session sets a state or closes a request. A scoped session sees only its own conversation\'s requests; a team member only their own.',
+    build: () => {
+      const rt = getIntentAlignmentRuntime();
+      return {
+        enabled: !!rt && rt.enabled(),
+        endpoints: ['GET /intent/requests (?open=1, ?state=, ?project=, ?conversation=, ?includeMessages=1)', 'GET /intent/requests/:id', 'GET /intent/watchlist', 'GET /intent/review/latest'],
+      };
+    },
   },
   {
     key: 'guardPosture',
@@ -1361,7 +1377,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       enabled: true,
       endpoints: [
         'GET /tokens/summary — aggregate token usage',
-        'GET /tokens/sessions — per-session token usage',
+        'GET /tokens/sessions — per-session token usage (?since=&until=&limit=, epoch ms; until reaches older windows)',
         'GET /tokens/by-project — usage grouped by project',
         'GET /tokens/orphans — sessions with no project binding',
       ],

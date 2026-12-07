@@ -1903,10 +1903,13 @@ describe('a main verify on whichever host is free', () => {
       c.setForeignHolders([]);
       await c.svc.tick();
       await c.runTimers();
+      c.seams.readMainForDispatch = async () => sha('e');
       await mainRun(c, 0, 'failure'); // first strike: suspect, rerun queued
       await c.flush();
       await c.svc.tick();
       await c.runTimers();
+      expect(JSON.parse(fs.readFileSync(c.spawned[1]!.inputPath, 'utf-8')))
+        .toMatchObject({ kind: 'main', headSha: HEAD, baseSha: HEAD });
       await mainRun(c, 1, 'failure'); // second strike: red
       await c.flush();
       expect(c.svc.mainHealth().state).toBe('main-red');
@@ -2782,5 +2785,169 @@ describe('coordinator — a peer with deadlineScale (CMT-2085 D1)', () => {
     plain.svc.noteMainHead(sha('d'));
     await plain.runTimers();
     expect(plain.peer.runs().filter((r) => r.kind === 'main')).toHaveLength(1);
+  });
+});
+
+// ── signed-import provenance ───────────────────────────────────────────
+
+describe('coordinator — signed-import provenance', () => {
+  const KEY2 = { repo: REPO, pr: 2, headSha: sha('c'), baseSha: sha('b'), baseRefName: 'main' };
+  async function dispatched(views?: Record<number, PrView>) {
+    const c = coordinator();
+    if (views) Object.assign(c.views, views);
+    await c.svc.request(1);
+    await c.svc.request(2);
+    await c.runTimers();
+    const req = c.peer.runs()[0];
+    return { c, req };
+  }
+  const peerRecord = (req: PeerRunRequest, over: Partial<LocalVerifyRecord> = {}) => record({
+    pr: req.pr, headSha: req.headSha, baseSha: req.baseSha, machineId: 'peer1', startedAt: new Date(Date.parse('2026-10-21T12:00:00.000Z') + 60_000).toISOString(),
+    attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 }, ...over,
+  });
+  const proofLines = (c: { svc: LocalVerifyService }) => (fs.existsSync(c.svc.signedImportProofsPath) ? fs.readFileSync(c.svc.signedImportProofsPath, 'utf-8').split('\n').filter(Boolean) : []);
+  async function imported() {
+    const d = await dispatched();
+    d.c.peer.setResult(() => ({ state: 'done', record: peerRecord(d.req) }));
+    await d.c.svc.tick();
+    return d;
+  }
+  function restarted(stateDir: string, opts: { prOpen?: boolean } = {}) {
+    const h2 = harness({ stateDir });
+    if (opts.prOpen === false) h2.setPrOpen(false);
+    h2.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }], client: fakePeer().client, lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'coord' }, keyLookupFactory: pinnedPeerKeys });
+    return h2;
+  }
+
+  it('an original signed import writes one proof bound to the request digest, and the record qualifies', async () => {
+    const { c, req } = await imported();
+    const rec = c.svc.getRecord(2, sha('c'), 'main')!;
+    expect(rec).toMatchObject({ machineId: 'peer1', attempt: { id: req.attemptId } });
+    expect(proofLines(c)).toHaveLength(1);
+    const v = c.svc.signedImportProvenance(rec);
+    expect(v.qualifies).toBe(true);
+    if (v.qualifies) expect(v.proof).toMatchObject({ attemptId: req.attemptId, requestDigest: requestDigest(req), mergeTree: rec.mergeTree, peerMachineId: 'peer1', coordinatorMachineId: 'coord' });
+    expect(c.svc.retainedSignedImport(KEY2)?.verdict.qualifies).toBe(true);
+  });
+
+  it('the proof is already readable when record listeners run (before the merge handoff reads it)', async () => {
+    const d = await dispatched();
+    const seen: unknown[] = [];
+    d.c.seams.onRecord = (r) => { if (r.pr === 2) seen.push(d.c.svc.signedImportProvenance(r)); };
+    d.c.peer.setResult(() => ({ state: 'done', record: peerRecord(d.req) }));
+    await d.c.svc.tick();
+    expect(seen).toEqual([expect.objectContaining({ qualifies: true })]);
+  });
+
+  it('after a restart the same record still qualifies', async () => {
+    const { c } = await imported();
+    c.svc.shutdown();
+    const h2 = restarted(c.stateDir);
+    await h2.svc.boot();
+    const rec = h2.svc.getRecord(2, sha('c'), 'main')!;
+    expect(rec).not.toBeNull();
+    expect(h2.svc.signedImportProvenance(rec).qualifies).toBe(true);
+  });
+
+  it('a PR closed (merged) before the restart is left out of the index but found and qualified in the retained journal', async () => {
+    const { c } = await imported();
+    c.svc.shutdown();
+    const h2 = restarted(c.stateDir, { prOpen: false });
+    await h2.svc.boot();
+    expect(h2.svc.getRecord(2, sha('c'), 'main')).toBeNull(); // not in the active index
+    const found = h2.svc.retainedSignedImport(KEY2);
+    expect(found?.record).toMatchObject({ pr: 2, machineId: 'peer1' });
+    expect(found?.verdict.qualifies).toBe(true);
+    expect(proofLines(h2)).toHaveLength(1); // compaction kept the proof for the retained row
+    expect(h2.svc.retainedSignedImport({ ...KEY2, baseSha: sha('e') })).toBeNull(); // exact key only
+  });
+
+  it('a derived copy for another queued PR with the same head and base carries the attempt but does not qualify', async () => {
+    const { c, req } = await dispatched({ 3: view({ headRefOid: sha('c') }) });
+    await c.svc.request(3);
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+    await c.svc.tick();
+    const copy = c.svc.getRecord(3, sha('c'), 'main');
+    expect(copy).toMatchObject({ pr: 3, attempt: { id: req.attemptId } });
+    expect(c.svc.signedImportProvenance(copy!)).toEqual({ qualifies: false, reason: 'derived-copy' });
+    expect(proofLines(c)).toHaveLength(1); // only the original import wrote a proof
+  });
+
+  it('a missing proof (a legacy row with an attempt), a malformed proof and a conflicting duplicate are all ineligible', async () => {
+    const { c, req } = await imported();
+    const rec = c.svc.getRecord(2, sha('c'), 'main')!;
+    const [line] = proofLines(c);
+    fs.writeFileSync(c.svc.signedImportProofsPath, '');
+    expect(c.svc.signedImportProvenance(rec)).toEqual({ qualifies: false, reason: 'no-proof' });
+    fs.writeFileSync(c.svc.signedImportProofsPath, JSON.stringify({ ...JSON.parse(line), mergeTree: 'not-a-tree' }) + '\n');
+    expect(c.svc.signedImportProvenance(rec)).toEqual({ qualifies: false, reason: 'proof-malformed' });
+    fs.writeFileSync(c.svc.signedImportProofsPath, line + '\n' + JSON.stringify({ ...JSON.parse(line), recordDigest: 'e'.repeat(64) }) + '\n');
+    expect(c.svc.signedImportProvenance(rec)).toEqual({ qualifies: false, reason: 'proof-ambiguous' });
+    expect(req.attemptId).toBe(rec.attempt?.id);
+  });
+
+  it('an answer refused at the signature check writes no proof', async () => {
+    const { c, req } = await dispatched();
+    c.peer.signAs(null);
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req) }));
+    await c.svc.tick();
+    expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+    expect(proofLines(c)).toHaveLength(0);
+  });
+
+  it('an answer refused at the field checks (wrong head) writes no proof', async () => {
+    const { c, req } = await dispatched();
+    c.peer.setResult(() => ({ state: 'done', record: peerRecord(req, { headSha: sha('9') }) }));
+    await c.svc.tick();
+    expect(proofLines(c)).toHaveLength(0);
+  });
+
+  it('a coordinator-local run carries no attempt and is not a signed import', async () => {
+    const c = coordinator();
+    await c.svc.request(1);
+    await c.runTimers();
+    await c.finish(0, ok(record({ machineId: 'coord' })));
+    const rec = c.svc.getRecord(1, sha('a'), 'main')!;
+    expect(rec).not.toBeNull();
+    expect(c.svc.signedImportProvenance(rec)).toEqual({ qualifies: false, reason: 'no-attempt' });
+  });
+});
+
+describe('protected-main read immediately before dispatch', () => {
+  const oldHead = sha('d');
+  const newHead = sha('e');
+
+  it.each(['healthy', 'main-suspect', 'main-red'] as const)(
+    'retargets a queued %s main run before local start',
+    async (state) => {
+      const c = coordinator({ watermark: { state, redHead: state === 'healthy' ? null : oldHead } });
+      c.setForeignHolders([9001]);
+      c.seams.readMainForDispatch = async () => newHead;
+      c.svc.noteMainHead(oldHead);
+      expect(c.svc.snapshot().queue).toEqual(expect.arrayContaining([expect.objectContaining({ headSha: oldHead })]));
+      c.setForeignHolders([]);
+      await c.svc.tick();
+      await c.runTimers();
+      expect(c.spawned).toHaveLength(1);
+      expect(JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf-8')))
+        .toMatchObject({ kind: 'main', headSha: newHead, baseSha: newHead });
+    },
+  );
+
+  it('keeps work pending after an unreadable ref and only offers the freshly read head to the peer', async () => {
+    const c = coordinator({ mainOnPeers: true });
+    c.setForeignHolders([9001]);
+    let live: string | null = null;
+    c.seams.readMainForDispatch = async () => live;
+    c.svc.noteMainHead(oldHead);
+    await c.runTimers();
+    expect(c.peer.runs()).toEqual([]);
+    expect(c.svc.snapshot().queue).toEqual(expect.arrayContaining([expect.objectContaining({ headSha: oldHead })]));
+
+    live = newHead;
+    c.advance(61_000);
+    await c.svc.tick();
+    await c.runTimers();
+    expect(c.peer.runs()).toEqual([expect.objectContaining({ kind: 'main', headSha: newHead, baseSha: newHead })]);
   });
 });

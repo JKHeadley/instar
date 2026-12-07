@@ -24,7 +24,13 @@ import { TopicSpawnBriefStore } from '../../src/core/TopicSpawnBriefStore.js';
 import type { ResolvedTopicProfile } from '../../src/core/TopicProfileResolver.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createMockSessionManager, type MockSessionManager } from '../helpers/setup.js';
-import { makeOrchestratorDeps, newRecorder, type OrchestratorRecorder } from '../helpers/topicProfileOrchestratorDeps.js';
+import {
+  drainAndDispose,
+  makeOrchestratorDeps,
+  newRecorder,
+  trackStoreOperations,
+  type OrchestratorRecorder,
+} from '../helpers/topicProfileOrchestratorDeps.js';
 
 const TOPIC = 4242;
 
@@ -33,6 +39,7 @@ describe('POST /sessions/spawn — topic profile at spawn time', () => {
   let app: express.Express;
   let sm: MockSessionManager;
   let store: TopicProfileStore;
+  let pendingStoreOperations: Set<Promise<unknown>>;
   let briefs: TopicSpawnBriefStore;
   let orch: TopicProfileOrchestrator;
   let rec: OrchestratorRecorder;
@@ -56,6 +63,7 @@ describe('POST /sessions/spawn — topic profile at spawn time', () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'spawn-topic-profile-'));
     fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
     store = new TopicProfileStore({ stateFilePath: path.join(tmpDir, 'state', 'topic-profiles.json') });
+    pendingStoreOperations = trackStoreOperations(store);
     await store.mutate(String(TOPIC), { model: 'claude-opus-5-5', updatedBy: 'api-token' });
     briefs = new TopicSpawnBriefStore(tmpDir);
     rec = newRecorder();
@@ -73,8 +81,8 @@ describe('POST /sessions/spawn — topic profile at spawn time', () => {
     app.use(createRoutes(ctx));
   });
 
-  afterEach(() => {
-    orch.dispose();
+  afterEach(async () => {
+    await drainAndDispose(orch, pendingStoreOperations);
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/integration/sessions-spawn-topic-profile.test.ts' });
   });
 

@@ -93,6 +93,13 @@ export interface LocalVerifyConfigBlock {
    * announced to it as an agent message; absent ⇒ an attention item instead. Read live.
    */
   operatorSession?: string;
+  /**
+   * Planned gaps (src/localVerify/PlannedGapStore.ts): the session whose delivered booking message
+   * makes a gap binding (`bookerSession`), optionally the machine it must come from
+   * (`bookerMachine`), and the session whose basis message a `holdsMain` gap needs
+   * (`chiefSession`). Absent `bookerSession` ⇒ no gap binds. Read live.
+   */
+  plannedGaps?: { bookerSession?: string; bookerMachine?: string; chiefSession?: string };
   /** macOS: run each verify as an Interactive launchd job so it uses the performance cores (default true). */
   performanceCores?: boolean;
 }

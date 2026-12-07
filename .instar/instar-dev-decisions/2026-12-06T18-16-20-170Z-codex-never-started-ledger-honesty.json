@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-06T18:16:20.170Z",
+  "slug": "codex-never-started-ledger-honesty",
+  "headCommit": "6cb4309e33b3f5e5398c36e31e9d38c57e76dbe0",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 57,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/messaging/earlierSessionCloseout.ts"
+    ],
+    "addedLines": 37,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Follow-up to the CMT-2795 delivery change from its second-pass review: two detection fixes in inbound dispatch bookkeeping and the review record.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T18-15-37-708Z-codex-never-started-ledger-honesty-b7e323a5.json",
+      "hash": "d973fb6fcf53ee2bae015c40dff12388290cfe25",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/codex-never-started-ledger-honesty.md",
+      "hash": "40895df1f7cb962c0c0b925fb9b088f83de981cc",
+      "stagedHash": "40895df1f7cb962c0c0b925fb9b088f83de981cc"
+    },
+    "spec": {
+      "path": "docs/specs/codex-never-started-ledger-honesty.md",
+      "hash": "3031fea0b570912dfba38f28531013972bb97be6",
+      "stagedHash": "3031fea0b570912dfba38f28531013972bb97be6",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/codex-never-started-ledger-honesty-convergence.md",
+        "stagedHash": "cb213f19039565ef70a38d051aa540fa65b7598d"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 561
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 643
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 317
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 369
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 304
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 823
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 891
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 811
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 317
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 63
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 42
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1820
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 24,
+        "deleted": 18,
+        "baseBlob": "4c161a1fcabdc7253d408a71805f9516bf1e06a7",
+        "stagedBlob": "b2326e92bddf62059df9b6715bf3d3a77e2eafe7"
+      },
+      {
+        "path": "src/messaging/earlierSessionCloseout.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "dfee7729832119cdbde97338fb29836d33752ef4",
+        "stagedBlob": "b9c4994d112d4ecaa894e93dd26fdefc1ae3446f"
+      }
+    ]
+  }
+}

@@ -298,6 +298,29 @@ describe('origin service durable delivery', () => {
     expect(diagnose).toHaveBeenCalledOnce();
     expect(await h.store.undiagnosedOrigins()).toEqual([]);
   });
+  it('cancels a diagnostic at the consult deadline and records it as unavailable', async () => {
+    const h = await harness();
+    vi.spyOn(h.store, 'reserveDiagnostic').mockResolvedValue(true);
+    const complete = vi.spyOn(h.store, 'completeDiagnostic').mockResolvedValue(true);
+    let diagnosticSignal: AbortSignal | undefined;
+    h.service.options.diagnoseUnknown = async (_originId, _reason, signal) => {
+      diagnosticSignal = signal;
+      return new Promise(() => {});
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      h.service.requestDiagnosis('origin-under-diagnosis', 'transport-acceptance-unknown');
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(diagnosticSignal?.aborted).toBe(false);
+      expect(complete).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(diagnosticSignal?.aborted).toBe(true);
+      expect(complete).toHaveBeenCalledOnce();
+      expect(complete).toHaveBeenCalledWith({ originId: 'origin-under-diagnosis' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it.each([false, true])('renders nested album captions while preserving entities and avoiding companions when hidden=%s', async hidden => {
     const h = await harness(hidden);
     const media = [{ type: 'photo', media: 'file-one', caption: '<b>First</b>', parse_mode: 'HTML' },

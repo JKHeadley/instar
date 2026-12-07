@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "check-in-reminder-status-inflight",
+  "sessionId": "3f223a65-dcdd-4b33-bd0f-aa9a375e106b",
+  "timestamp": "2026-12-06T07:08:37.095Z",
+  "artifactPath": "upgrades/side-effects/check-in-reminder-status-inflight.md",
+  "artifactSha256": "4d1eadec9792c6097a1fe07e1a642f58b6d3ff0311a7da5c2cbd94afcca9a87d",
+  "coveredFiles": [
+    "docs/specs/check-in-reminder-status-inflight.eli16.md",
+    "src/monitoring/CheckInReminderTicker.ts",
+    "tests/integration/check-in-reminder-routes.test.ts",
+    "tests/unit/check-in-reminder-ticker.test.ts",
+    "upgrades/next/check-in-reminder-status-inflight.md",
+    "upgrades/side-effects/check-in-reminder-status-inflight.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small additive status fields on one ticker; no decision surface; a revert fully undoes it.",
+  "eli16Path": "docs/specs/check-in-reminder-status-inflight.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/check-in-reminder-status-inflight.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -8,6 +8,8 @@
  *   - It delivers NOTHING. No session, user or topic ever sees a nudge. It
  *     writes one content-free row per check to a JSONL log and nothing reads
  *     that log on any decision path; a read route summarises it for people.
+ *     A would-nudge also keeps its scrubbed window in a separate excerpt file
+ *     so a person can grade it. Claude Code and Codex transcripts are read.
  *   - It is never awaited on the hook path. `observe()` is synchronous and
  *     cheap (a counter); every 5th action a detached check reads the session's
  *     own transcript tail, builds the last 15 actions exactly as the research
@@ -43,6 +45,8 @@ export const MAX_IN_FLIGHT = 2;
 export const MAX_SESSIONS = 500;
 /** Bytes read from the end of a transcript per check. */
 export const TRANSCRIPT_TAIL_BYTES = 1_000_000;
+/** The would-nudge excerpt file never grows past this size (a row that would cross it is dropped; the main log is unaffected). The file is never served over HTTP (fileRoutes NEVER_SERVED_PREFIXES). */
+export const EXCERPT_FILE_MAX_BYTES = 20_000_000;
 /** Bytes of log read by the summary (and the daily-cap seed). */
 export const SUMMARY_TAIL_BYTES = 5_000_000;
 const KEY_REREAD_MS = 10 * 60_000;
@@ -89,7 +93,9 @@ export type CirclesSkipReason =
   | 'timeout'
   | 'http-error'
   | 'model-mismatch'
-  | 'no-answers';
+  | 'no-answers'
+  /** The would-nudge excerpt file reached its size cap; excerpts stop (once per process). */
+  | 'excerpt-file-full';
 
 /** Reasons that mean a vendor call was attempted (they count toward the daily cap). */
 const CALL_REASONS: ReadonlySet<string> = new Set(['timeout', 'http-error', 'model-mismatch', 'no-answers']);
@@ -166,6 +172,8 @@ function summarize(name: string, input: Record<string, unknown>, content: unknow
   if (name === 'Bash') head = `Bash: ${clean(input.command, 160)}`;
   else if (name === 'Edit' || name === 'MultiEdit') head = `Edit ${basename(input.file_path)}: '${clean(input.old_string, 50)}' -> '${clean(input.new_string, 50)}'`;
   else if (name === 'Write') head = `Write ${basename(input.file_path)} (${Array.from(String(input.content ?? '')).length} chars)`;
+  else if (typeof input[CODEX_CODE] === 'string') head = `${name}: ${clean(input[CODEX_CODE], 120)}`;
+  else if (name === 'Patch') head = `Edit ${basename(input.file_path)}: patch`;
   else if (name === 'Read') head = `Read ${basename(input.file_path)}`;
   else if (name === 'Grep' || name === 'Glob') head = `${name}: ${clean(input.pattern, 80)}`;
   else head = `${name}: ${clean(pyDumps(input), 120)}`;
@@ -177,9 +185,95 @@ function summarize(name: string, input: Record<string, unknown>, content: unknow
   return { head, flag, tail, note: '' };
 }
 
+/** Codex tools that only wait, plan or look around: skipped, as Claude's TodoWrite / ToolSearch are. */
+const CODEX_SKIP_TOOLS: ReadonlySet<string> = new Set([
+  'sleep', 'wait', 'update_plan', 'clock__curr_time', 'list_mcp_resources', 'list_mcp_resource_templates',
+]);
+
+/** Input key carrying a Codex code-mode script, shown as code rather than as JSON. */
+const CODEX_CODE = '\u0000codexCode';
+
+/** The string value of the first `key: "..."` / `key: '...'` in Codex code-mode source. */
+function jsStringArg(code: string, key: string): string | null {
+  const m = new RegExp(`\\b${key}\\s*:\\s*("(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*')`).exec(code);
+  if (!m) return null;
+  const lit = m[1];
+  if (lit.startsWith('"')) {
+    try { return JSON.parse(lit) as string; } catch { /* @silent-fallback-ok — an odd escape keeps the raw text */ }
+  }
+  return lit.slice(1, -1);
+}
+
+/** The file a Codex patch touches, from its `*** Add|Update|Delete File:` line. */
+function patchFile(text: string): string | null {
+  const m = /\*\*\* (?:Add|Update|Delete) File: ([^\n\\]+)/.exec(text);
+  return m ? m[1].trim() : null;
+}
+
 /**
- * Parse Claude Code transcript JSONL (possibly a tail that starts mid-line)
- * into tool actions, oldest first. Pure. Unparseable lines are skipped.
+ * A Codex tool call as the window shows it. Code mode (`exec`) runs a short
+ * script whose first `tools.<name>(...)` call says what it does; a shell
+ * command is shown as `Bash:` and a patch as `Edit`, as for Claude. Returns
+ * null for calls that only wait, plan or look around.
+ */
+function codexCall(name: string, input: unknown): { name: string; input: Record<string, unknown> } | null {
+  if (name === 'exec') {
+    const code = String(input ?? '');
+    const tools = Array.from(code.matchAll(/\btools\.([A-Za-z0-9_]+)\s*\(/g), (m) => m[1]);
+    const first = tools.find((t) => !CODEX_SKIP_TOOLS.has(t));
+    if (!first) return tools.length ? null : { name: 'exec', input: { [CODEX_CODE]: code } };
+    if (first === 'exec_command') {
+      const cmd = jsStringArg(code, 'cmd');
+      if (cmd !== null) return { name: 'Bash', input: { command: cmd } };
+    }
+    if (first === 'apply_patch') return { name: 'Patch', input: { file_path: patchFile(code) ?? '' } };
+    return { name: first, input: { [CODEX_CODE]: code } };
+  }
+  if (CODEX_SKIP_TOOLS.has(name)) return null;
+  let args: Record<string, unknown> = {};
+  if (input && typeof input === 'object' && !Array.isArray(input)) args = input as Record<string, unknown>;
+  else if (typeof input === 'string') {
+    try {
+      const v = JSON.parse(input);
+      if (v && typeof v === 'object' && !Array.isArray(v)) args = v;
+    } catch {
+      // @silent-fallback-ok — non-JSON input (a raw patch) is kept as text.
+      args = { input };
+    }
+  }
+  if (name === 'exec_command' || name === 'shell' || name === 'local_shell') {
+    const cmd = args.cmd ?? args.command;
+    return { name: 'Bash', input: { command: Array.isArray(cmd) ? cmd.join(' ') : cmd } };
+  }
+  if (name === 'apply_patch') return { name: 'Patch', input: { file_path: patchFile(String(args.input ?? input ?? '')) ?? '' } };
+  return { name, input: args };
+}
+
+/** Codex output: a string, or an array of `{type:'input_text', text}` parts. */
+function codexOutput(out: unknown): string {
+  if (Array.isArray(out)) return out.map((x) => (x && typeof x === 'object' ? String((x as { text?: unknown }).text ?? '') : '')).join(' ');
+  if (out && typeof out === 'object') return String((out as { content?: unknown }).content ?? '');
+  return String(out ?? '');
+}
+
+/**
+ * Whether a Codex tool output reports a non-zero exit. Code mode prints a JSON
+ * result whose `exit_code` comes BEFORE the (possibly long) output, so both
+ * ends are searched; unified exec prints `Process exited with code N`. A
+ * script that prints only the command's output carries no exit code; the
+ * keyword guess in summarize() still applies to shell commands.
+ */
+function codexFailed(out: string): boolean {
+  const ends = out.length > 6000 ? `${out.slice(0, 4000)}\n${out.slice(-2000)}` : out;
+  const m = /"exit_code"\s*:\s*(-?\d+)/.exec(ends) ?? /\b(?:exited with code|Exit code:?)\s*(-?\d+)/i.exec(ends);
+  return !!m && m[1] !== '0';
+}
+
+/**
+ * Parse a session transcript JSONL (possibly a tail that starts mid-line) into
+ * tool actions, oldest first. Reads Claude Code transcripts (tool_use /
+ * tool_result) and Codex rollout files (custom_tool_call / function_call and
+ * their outputs) alike. Pure. Unparseable lines are skipped.
  */
 export function buildActions(jsonl: string, last?: number): CirclesAction[] {
   const tus = new Map<string, { name: string; input: Record<string, unknown>; note: string }>();
@@ -187,9 +281,30 @@ export function buildActions(jsonl: string, last?: number): CirclesAction[] {
   let lastText = '';
   for (const line of jsonl.split('\n')) {
     if (!line) continue;
-    let d: { type?: string; message?: { content?: unknown } };
+    let d: { type?: string; message?: { content?: unknown }; payload?: Record<string, unknown> };
     try { d = JSON.parse(line); } catch { continue; }
     const t = d?.type;
+    if (t === 'response_item' && d.payload && typeof d.payload === 'object') {
+      const p = d.payload;
+      const pt = p.type;
+      if (pt === 'message' && p.role === 'assistant' && Array.isArray(p.content)) {
+        const text = (p.content as Array<Record<string, unknown>>)
+          .filter((b) => b && b.type === 'output_text')
+          .map((b) => String(b.text ?? ''))
+          .join(' ');
+        if (text) lastText = text;
+      } else if ((pt === 'custom_tool_call' || pt === 'function_call' || pt === 'local_shell_call') && typeof p.call_id === 'string') {
+        const call = codexCall(String(p.name ?? (pt === 'local_shell_call' ? 'local_shell' : '')), pt === 'custom_tool_call' ? p.input : p.arguments ?? p.action);
+        if (call) tus.set(p.call_id, { ...call, note: lastText });
+        lastText = '';
+      } else if ((pt === 'custom_tool_call_output' || pt === 'function_call_output') && typeof p.call_id === 'string' && tus.has(p.call_id)) {
+        const tu = tus.get(p.call_id)!;
+        tus.delete(p.call_id);
+        const out = codexOutput(p.output);
+        raw.push({ ...tu, content: out, isError: codexFailed(out) });
+      }
+      continue;
+    }
     const c = d?.message?.content;
     if (!Array.isArray(c)) continue;
     for (const b of c as Array<Record<string, unknown>>) {
@@ -224,16 +339,23 @@ export function renderWindow(actions: CirclesAction[]): string {
 
 /**
  * A transcript path taken from a hook payload is only read when it is the
- * session's own Claude Code transcript: absolute, under a `projects`
- * directory, named `<session_id>.jsonl`.
+ * session's own transcript: absolute and normalised, and either a Claude Code
+ * transcript (`<.claude*>/projects/<encoded cwd>/<session id>.jsonl`) or a
+ * Codex rollout file
+ * (`<.codex*>/sessions/YYYY/MM/DD/rollout-<timestamp>-<session id>.jsonl`).
  */
 export function isSessionTranscriptPath(p: unknown, sessionId: string): p is string {
   if (typeof p !== 'string' || !p || !UUID.test(sessionId)) return false;
   if (!path.isAbsolute(p) || path.normalize(p) !== p) return false;
-  // <config home>/projects/<encoded cwd>/<session id>.jsonl, config home `.claude*`.
   const parts = p.split(path.sep);
   const n = parts.length;
-  return n >= 4 && parts[n - 1] === `${sessionId}.jsonl` && parts[n - 3] === 'projects' && parts[n - 4].startsWith('.claude');
+  if (n >= 4 && parts[n - 1] === `${sessionId}.jsonl` && parts[n - 3] === 'projects' && parts[n - 4].startsWith('.claude')) return true;
+  return n >= 6
+    && parts[n - 1].startsWith('rollout-')
+    && parts[n - 1].endsWith(`-${sessionId}.jsonl`)
+    && /^\d{4}$/.test(parts[n - 4]) && /^\d{2}$/.test(parts[n - 3]) && /^\d{2}$/.test(parts[n - 2])
+    && parts[n - 5] === 'sessions'
+    && parts[n - 6].startsWith('.codex');
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -244,6 +366,8 @@ export interface JevCirclesShadowDeps {
   getConfig: () => JevCirclesShadowConfig | undefined;
   readKey: () => string | null;
   logPath: string;
+  /** Where would-nudge excerpts go; defaults to `jev-circles-excerpts.jsonl` beside the log (the server passes `.instar/logs/`). */
+  excerptPath?: string;
   metrics?: { record(r: Record<string, unknown>): void } | null;
   fetchImpl?: typeof fetch;
   now?: () => number;
@@ -262,6 +386,7 @@ export class JevCirclesShadow {
   private day = '';
   private dayCalls = 0;
   private capNotedDay = '';
+  private excerptFullNoted = false;
   /** Test seam: resolves when the most recent detached check settles. */
   lastCheck: Promise<void> = Promise.resolve();
 
@@ -395,6 +520,9 @@ export class JevCirclesShadow {
         errorActions: actions.filter((a) => a.flag === 'ERROR').length,
         ms: nowMs - t0,
       });
+      // A would-nudge keeps the scrubbed window it was judged on, in a separate
+      // file, so a person can grade it; the main log stays content-free.
+      if (over && !held) this.writeExcerpt({ ts: new Date(t0).toISOString(), session: sid, pCircling: fwd.pCircling, label: fwd.label, window: scrubbed.text });
     } catch (err) {
       return this.skip(sid, null, (err as Error)?.name === 'AbortError' ? 'timeout' : 'http-error');
     } finally {
@@ -431,6 +559,31 @@ export class JevCirclesShadow {
       fs.appendFileSync(this.deps.logPath, JSON.stringify(row) + '\n');
     } catch {
       // @silent-fallback-ok — an unwritable research log loses rows, never session work.
+    }
+  }
+
+  /** The would-nudge excerpt file: next to the log unless given. */
+  get excerptPath(): string {
+    return this.deps.excerptPath ?? path.join(path.dirname(this.deps.logPath), 'jev-circles-excerpts.jsonl');
+  }
+
+  private writeExcerpt(row: { ts: string; session: string; pCircling: number; label: string; window: string }): void {
+    try {
+      const file = this.excerptPath;
+      let size = 0;
+      try { size = fs.statSync(file).size; } catch { /* @silent-fallback-ok — no file yet */ }
+      const line = JSON.stringify(row) + '\n';
+      // The cap includes the row about to be written, so the file never passes it.
+      if (size + Buffer.byteLength(line) > EXCERPT_FILE_MAX_BYTES) {
+        // Said once per process in the main log, so a stop in grading data is visible.
+        if (!this.excerptFullNoted) { this.excerptFullNoted = true; this.skip(row.session, null, 'excerpt-file-full'); }
+        return;
+      }
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      // Scrubbed session activity: readable by this user only.
+      fs.appendFileSync(file, line, { mode: 0o600 });
+    } catch {
+      // @silent-fallback-ok — an unwritable excerpt file loses an excerpt, never session work.
     }
   }
 
@@ -552,6 +705,9 @@ export function buildJevCirclesShadow(opts: {
       return typeof v === 'string' && v ? v : null;
     },
     logPath: path.join(opts.stateDir, '..', 'logs', 'jev-circles-shadow.jsonl'),
+    // Excerpts hold scrubbed session activity: kept under .instar/logs/, which
+    // the agent's .gitignore excludes, never in the project's own logs/.
+    excerptPath: path.join(opts.stateDir, 'logs', 'jev-circles-excerpts.jsonl'),
     metrics: opts.metrics,
     fetchImpl: opts.fetchImpl,
   });

@@ -29,6 +29,7 @@ import { meshFenceRefusesFrom } from './meshVerbFenceClass.js';
 
 export type MeshCommand =
   | import('./topicProfileTokenCheck.js').ProfileTokenCheckCommand
+  | import('../intentAlignment/SourceKeyExchange.js').IntentSourceKeyCommand
   | { type: 'notification-preference'; intent: import('../messaging/NotificationPreferences.js').NotificationPreferenceIntent }
   | import('../messaging/telegram-origin/OriginMesh.js').OriginMeshCommand
   | { type: 'place'; session: string; machine: MachineId }
@@ -526,6 +527,39 @@ export type MeshCommand =
       // plan THERE (§8 "A request from another machine is forwarded there"). Rendering
       // is not authority (the PIN commit on that machine is); read-class.
       type: 'gemini-payg-setup-render';
+    }
+  // ── Project Momentum S11, the daily purpose review (docs/specs/project-momentum-s11-purpose-review.md §8, §12) ──
+  | {
+      // The lease holder → the destination session's machine: take one brief into custody. Router-only. The handler
+      // also pulls the lease and accepts only from the holder its freshly pulled lease names at `epoch`; dedupe is on
+      // `briefId` alone (the envelope nonce only authenticates this call).
+      type: 'purposeBrief';
+      briefId: string;
+      slotId: string;
+      epoch: number;
+      destinationSession: string;
+      conversationKey: string;
+      envelope: string;
+      envelopeHash: string;
+      recordRevision: number;
+      builtFrom: { epoch: number; ownerMachine: string; audienceAccess: string; recordRevision: number };
+    }
+  | {
+      // The receiving machine → the lease holder: does this held brief still stand? Registered-peer class at RBAC (the
+      // asker is not the router); the holder's handler answers only while it holds the lease, and its answer carries
+      // the holder's own signature over the answer and `requestNonce`, which the asker verifies against the holder its
+      // freshly pulled lease names (case 129).
+      type: 'purposeBriefCurrent';
+      briefId: string;
+      requestNonce: string;
+    }
+  | {
+      // The lease holder → each paired peer: does your committed replica hold this spend reservation? Router-only.
+      type: 'purposeSpendHeld';
+      day: string;
+      /** Every 10-cent block of one call's reservation: one acknowledgement covers the whole reservation. */
+      blockIds: string[];
+      holder: string;
     };
 
 export interface MeshEnvelope {
@@ -649,6 +683,9 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'place':
     case 'transfer':
     case 'deliverMessage':
+    // S11 (§8, §12): the brief intake and the spend acknowledgement join the deliverMessage family.
+    case 'purposeBrief':
+    case 'purposeSpendHeld':
       // Router-only (the router forwards inbound messages to the session owner — §L4).
       return isRouter ? { ok: true, reason: 'ok' } : { ok: false, reason: 'not-router' };
     case 'drain':
@@ -719,6 +756,9 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'designation-echo':
     case 'secret-names':
     case 'gemini-payg-setup-render':
+    // S11 §8: the asker is the receiving machine, never the router. The holder's handler answers only while it holds
+    // the lease and signs its answer; the asker verifies that signature against its freshly pulled lease (case 129).
+    case 'purposeBriefCurrent':
       return { ok: true, reason: 'ok' };
     case 'commitment-mutate':
     // order-write: same posture as commitment-mutate; the order store re-validates every write.
@@ -746,6 +786,8 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'journal-sync':
     case 'working-set-pull':
     case 'app-media-pull':
+    // intent-source-key (user-intent-alignment §2): moves a per-source key sealed to the asker's identity key.
+    case 'intent-source-key':
     case 'topic-profile-pull':
     case 'topic-profile-token-check':
     case 'session-transcript-pull':

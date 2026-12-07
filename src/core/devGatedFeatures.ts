@@ -44,6 +44,12 @@ export interface DevGatedFeature {
 
 export const DEV_GATED_FEATURES: DevGatedFeature[] = [
   {
+    name: 'internalCallLogin',
+    configPath: 'sessions.internalCallLogin',
+    description: "Pool login for the fold's three Claude calls (docs/specs/internal-call-pool-login.md): the audit, probe-question and grading calls run on a subscription account chosen in a fixed order (configured token, named account, pool pick) and refuse to start when none is fit; omitted ⇒ live on a development agent, dark on the fleet.",
+    justification: 'No new cost: it changes which already-pooled login pays for calls that already run, never how many. It never falls back to the inherited login or a pay-per-use key, so the worst case is a fold that stops at no-judge. Its only outputs are a readback file, one deduped degradation notice and the existing poller re-read. enabled:false returns the calls to today\'s login choice and leaves nothing behind that acts.',
+  },
+  {
     name: 'bootSlowCallbacks',
     configPath: 'monitoring.bootSlowCallbacks',
     description: 'Boot slow-callback attributor (fb-756ec068-89d): for 120 s after boot, logs any callback that holds the event loop over 1 s with the code that scheduled it; omitted ⇒ live on a development agent, dark on the fleet.',

@@ -555,6 +555,14 @@ export interface SessionManagerConfig {
   anthropicApiKey?: string;
   /** Off switch for handing the sign-in key to server-side `claude` children (spec cloud-key-internal-calls). */
   claudeChildAuth?: { enabled?: boolean };
+  /**
+   * Which login the fold's three Claude calls use (spec internal-call-pool-login). Omitted ⇒ the pool
+   * login resolver is live on a development agent and dark on the fleet (resolveDevAgentGate); the
+   * locked-down launch applies whatever this says. Off returns the calls to today's login choice.
+   */
+  internalCallLogin?: { enabled?: boolean };
+  /** The pool account the fold's calls use first, by id (operator-only: it chooses who pays). */
+  internalCallLoginAccount?: string;
   /** Off switch for dead-key detection and recovery (spec cloud-key-internal-calls). */
   claudeKeyHealth?: { enabled?: boolean };
   /**
@@ -6849,8 +6857,9 @@ export interface NotificationPreferences {
  *
  * The PreToolUse hook system supports two safety levels:
  *
- * Level 1 (default): "Ask the user"
- *   - Risky commands are blocked. Agent must ask the user for confirmation.
+ * Level 1 (default): "Block"
+ *   - Risky commands are blocked. No reply lifts the block; the agent finds a
+ *     route that destroys nothing or tells the user plainly what is blocked.
  *   - Safe starting point. Human stays in the loop. Trust builds over time.
  *
  * Level 2: "Agent self-verifies"

@@ -24,7 +24,7 @@ describe('relay deployment package', () => {
     fs.mkdirSync(path.join(root, 'scripts'));
     fs.copyFileSync(path.resolve('scripts/relay-entrypoint.mjs'), path.join(root, 'scripts/relay-entrypoint.mjs'));
     const result = spawnSync(process.execPath, [
-      path.resolve('node_modules/typescript-native/bin/tsc'), '--project', 'tsconfig.relay.json',
+      path.resolve('node_modules/typescript-native/bin/tsc'), '--project', 'tsconfig.relay.json', // in-place-build-ok: compiles inside this test's private temp copy (cwd: root)
     ], { cwd: root, encoding: 'utf8', timeout: 30_000 });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stdout + result.stderr).toBe(0);

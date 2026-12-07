@@ -52,6 +52,10 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'order-write': { cls: 'work', why: 'records or updates an order on the lease holder; a refused write is stored locally and adopted later' },
   'notification-preference': { cls: 'authority', why: "changes the owner's notification settings" },
   'telegram-origin': { cls: 'conversation', why: "a standby's replies (submit) go through the holder's bot; from a below machine only for a topic it actively owns; its other actions are reads" },
+  // ── Project Momentum purpose review ──
+  purposeBrief: { cls: 'authority', why: 'the lease holder authorizes taking a brief into custody for later injection' },
+  purposeBriefCurrent: { cls: 'read', why: 'checks a held brief with the current lease holder' },
+  purposeSpendHeld: { cls: 'read', why: 'checks committed reservation blocks; never creates or renews a reservation' },
   // ── reads ──
   'capacity-report': { cls: 'read', why: 'reports load' },
   'session-status': { cls: 'read', why: 'reports session state' },
@@ -71,6 +75,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'session-transcript-pull': { cls: 'read', why: 'reads a transcript' },
   'working-set-pull': { cls: 'read', why: 'reads working-set files' },
   'app-media-pull': { cls: 'read', why: 'reads app media blobs' },
+  'intent-source-key': { cls: 'read', why: 'moves a sealed per-source quote key; never authority (user-intent-alignment §2)' },
   'owner-record-push': { cls: 'read', why: 'gated separately by piece 2c (confirmed peers only)' },
   'owner-record-pull': { cls: 'read', why: 'gated separately by piece 2c (confirmed peers only)' },
   // ── Gemini pay-per-use lane (docs/specs/gemini-payg-metered-lane.md §6) ──

@@ -64,6 +64,15 @@ describe('Feedback Routes', () => {
 
     feedback = new FeedbackManager(fakeConfig.feedback);
     updateChecker = new UpdateChecker(project.stateDir);
+    // check() queries the npm registry; on CI that call can hang past the 10s
+    // test timeout. These tests cover the route, not the registry, so answer
+    // with a fixed result.
+    vi.spyOn(updateChecker, 'check').mockResolvedValue({
+      currentVersion: '1.0.0',
+      latestVersion: '1.0.0',
+      updateAvailable: false,
+      checkedAt: new Date().toISOString(),
+    });
 
     server = new AgentServer({
       config: fakeConfig,
@@ -170,12 +179,34 @@ describe('Feedback Routes', () => {
   });
 
   describe('POST /feedback/retry', () => {
-    it('returns retry results', async () => {
-      const res = await request(app).post('/feedback/retry');
-      expect(res.status).toBe(200);
-      expect(res.body.ok).toBe(true);
-      expect(typeof res.body.retried).toBe('number');
-      expect(typeof res.body.succeeded).toBe('number');
+    it('retries queued feedback through the webhook and persists successful delivery', async () => {
+      const webhook = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('fixture offline'));
+      try {
+        const submission = await request(app).post('/feedback').send({
+          type: 'bug',
+          title: 'Feedback queued for retry',
+          description: 'The first delivery attempt failed.',
+        });
+        expect(submission.status).toBe(201);
+        const pendingIds = feedback.list().filter(item => !item.forwarded).map(item => item.id);
+        expect(pendingIds).toContain(submission.body.id);
+
+        webhook.mockClear();
+        webhook.mockImplementation(async () => new Response(null, { status: 204 }));
+        const res = await request(app).post('/feedback/retry');
+
+        expect(res.status).toBe(200);
+        expect(res.body).toMatchObject({ ok: true, retried: pendingIds.length, succeeded: pendingIds.length });
+        const attemptedIds = webhook.mock.calls.map(([url, options]) => {
+          expect(url).toBe(fakeConfig.feedback.webhookUrl);
+          expect(options?.method).toBe('POST');
+          return JSON.parse(String(options?.body)).feedbackId;
+        });
+        expect(attemptedIds.sort()).toEqual(pendingIds.sort());
+        expect(feedback.list().filter(item => !item.forwarded)).toEqual([]);
+      } finally {
+        webhook.mockRestore();
+      }
     });
   });
 

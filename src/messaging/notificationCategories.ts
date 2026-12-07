@@ -16,6 +16,9 @@ export const notificationCategories = [
   ['memory-limited-start', 'Limited session access'],
   ['owner-decision', 'Decisions only you can make'],
   ['promise-notice', 'Promises made to you'],
+  // Project Momentum S11 (docs/specs/project-momentum-s11-purpose-review.md §10): the daily review's summary. Feed by
+  // default; pushed only after the owner turns the category on with proof. Held-decision cards do not use it.
+  ['purpose-review', 'Daily purpose review'],
   ['uncategorized', 'Other automated notices'],
 ] as const;
 export type NotificationCategoryId = typeof notificationCategories[number][0];
@@ -77,24 +80,26 @@ export const PRODUCER_NOTIFICATION_CATEGORIES: Readonly<Record<string, Notificat
   'reap-notifier': 'reap-notice',
   'never-silent': 'never-silent-notice',
   'memory-limited-start': 'memory-limited-start',
+  'purpose-review': 'purpose-review',
 };
 export function categoryForProducer(producerId: string | undefined, jobSlug?: string): NotificationCategoryId {
   return producerId && PRODUCER_NOTIFICATION_CATEGORIES[producerId] || (jobSlug ? 'job-status' : 'uncategorized');
 }
+/** Attention source families and their categories (read by the silent-by-default ratchet test). */
+export const ATTENTION_FAMILY_CATEGORIES: Readonly<Record<string, NotificationCategoryId>> = {
+  'resume-queue': 'resume-queue-notice',
+  'promise-beacon-escalation': 'commitment-deadletter',
+  'outbound-advisory': 'advisory-escalation',
+  'outbound-advisory-escalation': 'advisory-escalation',
+  'machine-coherence': 'mesh-alert',
+  'machine-coherence-guard': 'mesh-alert',
+  'rope-recovery-probe': 'mesh-alert',
+  'rope-health': 'mesh-alert',
+};
 /** Composite attention producer retains its structured source family. */
 export function categoryForAttention(source: string | undefined, lane?: string): NotificationCategoryId {
   if (lane === 'agent-health') return 'agent-health';
-  const families: Readonly<Record<string, NotificationCategoryId>> = {
-    'resume-queue': 'resume-queue-notice',
-    'promise-beacon-escalation': 'commitment-deadletter',
-    'outbound-advisory': 'advisory-escalation',
-    'outbound-advisory-escalation': 'advisory-escalation',
-    'machine-coherence': 'mesh-alert',
-    'machine-coherence-guard': 'mesh-alert',
-    'rope-recovery-probe': 'mesh-alert',
-    'rope-health': 'mesh-alert',
-  };
-  return source && families[source] || 'attention-item';
+  return source && ATTENTION_FAMILY_CATEGORIES[source] || 'attention-item';
 }
 
 /** Existing PA-5 authority: only a real upgrade-notify job and promoted release guide. */

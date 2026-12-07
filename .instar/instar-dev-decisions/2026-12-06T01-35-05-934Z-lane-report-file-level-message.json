@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-06T01:35:05.934Z",
+  "slug": "lane-report-file-level-message",
+  "headCommit": "e2c90e49c8b9b5f5693ca47d37fc2363f4ab238b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 95,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/failureEvidence.ts",
+      "src/localVerify/laneReport.ts",
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 93,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow diagnostic fix in Local Verify: a non-empty message for silent file-level failures and a bounded copy of raw reports in a kept failed run. No verdict, gate or retry reads either; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T01-33-07-084Z-lane-report-file-level-message-67fdbd1d.json",
+      "hash": "7dee5608485566a955dc2e3285058f4ae17ed599",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/lane-report-file-level-message.md",
+      "hash": "6e1862bb8cefe041e9047259a44f624e79435600",
+      "stagedHash": "6e1862bb8cefe041e9047259a44f624e79435600"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 35
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 15
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 148
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 78
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 297
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 264
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 65
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/failureEvidence.ts",
+        "added": 56,
+        "deleted": 0,
+        "baseBlob": "c4dbb0ca7016418e090bbf5f40dcaf78423717fc",
+        "stagedBlob": "cc959bebf5572cbd7af40bb704b1fd181ca5e306"
+      },
+      {
+        "path": "src/localVerify/laneReport.ts",
+        "added": 26,
+        "deleted": 1,
+        "baseBlob": "bd517c69316bf058d0c8516bd3c9a958d8186899",
+        "stagedBlob": "14895b482c82a0ac6c200a31692163f1156ebe74"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "57c5c46368a7c47e8a7d55d3c256c3ef180275fe",
+        "stagedBlob": "6233fa214ef59bde2376ff1d9dd704c8f3626f4a"
+      }
+    ]
+  }
+}

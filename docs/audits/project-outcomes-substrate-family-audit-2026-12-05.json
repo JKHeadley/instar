@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-06T04:15:02.717Z",
+  "reviewers": [
+    "echo/constitutional-alignment"
+  ],
+  "findingDisposition": {
+    "noUnresolvedDesign": true,
+    "resolvedFindings": 0
+  },
+  "convergenceReport": "docs/specs/reports/project-outcomes-substrate-family-audit-2026-12-05.md",
+  "convergenceSha256": "15e2a26a68a09ecc41c7ee2d10798b9c7d5cca2effca2b766fa7e0b28b653c55",
+  "areas": {
+    "The Substrate": {
+      "areaSha256": "d01c257ef8da07d6c6d9bc6e8f0d35979f5ce5644a3d20c6fc652fe1e30a6e62",
+      "verdict": "accepted"
+    }
+  }
+}

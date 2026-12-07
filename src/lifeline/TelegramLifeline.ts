@@ -545,10 +545,10 @@ export class TelegramLifeline {
       skipRetention: true,
       diagnosticMode: 'delegate',
       holdsLease: () => this.polling && shouldOwnTelegramPoll(this.projectConfig),
-      diagnoseUnknown: async (originId, reason) => {
+      diagnoseUnknown: async (originId, reason, signal) => {
         const response = await fetch(`http://127.0.0.1:${this.projectConfig.port}/telegram/origins/diagnose`, {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.projectConfig.authToken}` },
-          body: JSON.stringify({ originId, reason }), signal: AbortSignal.timeout(30_000),
+          body: JSON.stringify({ originId, reason }), signal,
         });
         if (response.status !== 202) throw new Error('origin diagnostic server unavailable');
       },

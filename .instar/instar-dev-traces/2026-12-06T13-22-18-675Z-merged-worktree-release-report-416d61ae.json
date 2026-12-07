@@ -1,0 +1,38 @@
+{
+  "version": 3,
+  "slug": "merged-worktree-release-report",
+  "sessionId": "6650976f-577a-40c6-8e16-64a92f584cdc",
+  "timestamp": "2026-12-06T13:22:18.675Z",
+  "artifactPath": "upgrades/side-effects/merged-worktree-release-report.md",
+  "artifactSha256": "ab01c260ed1d3fa925ee9df3c0d12a60328d2f341c252285dbe73dd0cb3a5155",
+  "specPath": "docs/specs/merged-worktree-release.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-12-06T08-25-44-727Z-merged-worktree-release-report.json",
+    ".instar/instar-dev-decisions/2026-12-06T08-54-52-333Z-merged-worktree-release-report.json",
+    "docs/specs/merged-worktree-release.eli16.md",
+    "docs/specs/merged-worktree-release.md",
+    "docs/specs/merged-worktree-removal-followup.md",
+    "docs/specs/reports/merged-worktree-release-convergence.md",
+    "scripts/report-merged-worktrees.mjs",
+    "tests/fixtures/merged-worktrees/eligible.json",
+    "tests/fixtures/merged-worktrees/mismatched.json",
+    "tests/fixtures/merged-worktrees/missing.json",
+    "tests/fixtures/merged-worktrees/recent.json",
+    "tests/fixtures/merged-worktrees/stale.json",
+    "tests/unit/scripts/report-merged-worktrees.test.ts",
+    "upgrades/next/merged-worktree-release-report.md",
+    "upgrades/side-effects/merged-worktree-release-report.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The whole PR adds a manually invoked report. Independent review concurs on the exact removal-reference wording and carries the earlier whole-PR review.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/merged-worktree-release-convergence.md",
+      "iterations": 9,
+      "verified": true
+    }
+  }
+}
