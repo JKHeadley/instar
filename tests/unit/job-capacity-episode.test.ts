@@ -4,6 +4,7 @@ import path from 'node:path';
 import { JobScheduler } from '../../src/scheduler/JobScheduler.js';
 import { RerouteRefusedError } from '../../src/core/rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from '../../src/core/sessionCapacityRefusedError.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { createTempProject, createMockSessionManager } from '../helpers/setup.js';
 import type { TempProject, MockSessionManager } from '../helpers/setup.js';
 
@@ -37,7 +38,7 @@ describe('job reroute capacity episode', () => {
     scheduler.start();
   });
 
-  afterEach(() => { scheduler.stop(); project.cleanup(); vi.useRealTimers(); });
+  afterEach(() => { scheduler.stop(); project.cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
   it('classifies only the typed refusal as waiting; a same-text Error is a real failure', async () => {
     sessions.spawnSession = vi.fn().mockRejectedValueOnce(new RerouteRefusedError('cap'))
@@ -149,6 +150,24 @@ describe('job reroute capacity episode', () => {
     expect(project.state.getJobState('health-check')?.consecutiveFailures).toBe(1);
     expect(project.state.get('job-capacity-episode')).toBeNull();
     expect(scheduler.getQueue()).toHaveLength(0);
+  });
+
+  it('reports a queued trigger that throws and puts the waiting job back in the queue', async () => {
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    sessions.spawnSession = vi.fn().mockRejectedValueOnce(new RerouteRefusedError('cap'))
+      .mockImplementation(createMockSessionManager().spawnSession);
+    await scheduler.triggerJob('health-check', 'scheduled');
+    await vi.waitFor(() => expect(scheduler.getQueue()).toHaveLength(1));
+    const realTrigger = scheduler.triggerJob.bind(scheduler);
+    vi.spyOn(scheduler, 'triggerJob').mockImplementationOnce(() => Promise.reject(new Error('admission store unreadable')))
+      .mockImplementation(realTrigger);
+    available = true;
+    await vi.advanceTimersByTimeAsync(15_000);
+    const queued = report.mock.calls.map(([event]) => event).filter(event => event.feature === 'JobScheduler.processQueue');
+    expect(queued).toHaveLength(1);
+    expect(queued[0].reason).toContain('admission store unreadable');
+    expect(queued[0].fallback).toContain('back in the capacity queue');
+    expect(scheduler.getQueue().map(entry => entry.slug)).toEqual(['health-check']);
   });
 
   it('does not give a new critical wait the age of an older low-priority wait', async () => {

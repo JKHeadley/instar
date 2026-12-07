@@ -489,7 +489,10 @@ export class DeliveryRetryManager {
               from: fromPhase,
               to: 'delivered',
               at: new Date().toISOString(),
-              reason: `Retry attempt ${state.attempts}`,
+              // CMT-2795: say when the target's delivery queue accepted it without typing it yet.
+              reason: result.queuedNotTyped
+                ? `Retry attempt ${state.attempts}: queued for session ${targetSession}, not typed yet`
+                : `Retry attempt ${state.attempts}`,
             });
             envelope.delivery.attempts = state.attempts;
             await this.store.updateEnvelope(envelope);

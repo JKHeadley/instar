@@ -152,3 +152,7 @@ Both checks pass after the fix: 5 files, 197 tests, under NODE_ENV=test.
 - **ResumeHeartbeat.test pins:** two source and call pins still described the pre-§1 shape (no account argument). They now expect the account argument: the heartbeat existence check and Slack save pass the session's account, and all six save-before-kill `findUuidForSession` calls pass framework then account.
 
 Verified with NODE_ENV=test: the 3 Mini failures, ResumeHeartbeat, the five TopicResumeMap files, moveContinuity, moveContinuityWiring, SessionRefresh-move-continuity, no-silent-fallbacks, MaturationLadder and machine-coherence-episode-manager all pass (14 files), and `tsc --noEmit` is clean.
+
+## Follow-up: merge onto main 2898bca9 (7 Dec 00:05)
+
+Main moved from cf2d54d7 to 2898bca9 (#4386 train, #4387). One conflict, in `src/testing/selfActionRegistry.ts`: both sides added an import on the same line (this branch's `StrandedDeferralCounter`, main's `codexNeverStartedDecision`). Kept both. `server.ts`, `routes.ts`, `templates.ts` and `feature-ladders.json` merged automatically. The ladder file parses, the framework-id ratchet is still clean at 1099, `tsc --noEmit` is clean, and 14 focused files pass (self-action convergence/detect/lint/token coverage, ratchet, MaturationLadder, no-silent-fallbacks, ResumeHeartbeat, TopicResumeMap-slots, moveContinuity, moveContinuityWiring, SessionRefresh-move-continuity, the heartbeat integration and e2e files; 1302 tests, NODE_ENV=test).

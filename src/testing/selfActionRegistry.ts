@@ -106,6 +106,7 @@ import { AGY_HELD_MESSAGE_TTL_MS, AGY_REPLAY_RETRY_BASE_MS, agyHeldReplayDecisio
 import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { AGY_SWAP_GATES_NOT_READY, AGY_SWAP_TARGET_NOT_ADMITTED, agySwapSelectable } from '../core/QuotaAwareScheduler.js';
 import { StrandedDeferralCounter } from '../core/moveContinuity.js';
+import { codexNeverStartedDecision } from '../core/codexNeverStartedPolicy.js';
 
 /** A deterministic virtual clock — no real time, no randomness (a fixed adversary). */
 export interface VirtualClock {
@@ -2163,6 +2164,39 @@ const jobCapacityEpisode: SelfActionController = {
         if (f.clock.nowMs() < 10 * 60_000 || f.durableState.get('capacity-episode-alerted')) return;
         sink.emit({ verb: 'job-alert-notify', target: 'capacity-episode' });
         f.durableState.set('capacity-episode-alerted', true);
+      },
+    };
+  },
+};
+
+/**
+ * The in-memory scheduler queue owns its stall episode. A stuck job cannot
+ * generate repeated stall diagnostics, and a reconciled session leaves the set
+ * of running jobs before the next maintenance tick.
+ */
+const jobQueueStall: SelfActionController = {
+  id: 'job-queue-stall',
+  actionVerb: 'job-alert-notify',
+  models: 'src/scheduler/JobScheduler.ts (one stall record per non-advancing queue episode)',
+  modelsPath: 'src/scheduler/JobScheduler.ts',
+  boundK: 1,
+  perTargetBoundK: 1,
+  ticks: 120,
+  tickMs: 5 * 60_000,
+  restartPosture: {
+    pressureSurvives: false,
+    resetSafeReason: 'The in-memory queue is rebuilt after restart. Any new queue episode waits a full scheduler timeout before it can raise another diagnostic.',
+  },
+  makeUnderPressure(f, sink) {
+    const queuedAt = f.clock.nowMs();
+    const longestTimeoutMs = 60 * 60_000;
+    let reported = false;
+    return {
+      tick() {
+        sink.considered += 1;
+        if (reported || f.clock.nowMs() - queuedAt <= longestTimeoutMs) return;
+        reported = true;
+        sink.emit({ verb: 'job-alert-notify', target: 'local-queue' });
       },
     };
   },
@@ -5984,6 +6018,36 @@ const heldForwardExpiryReport: SelfActionController = {
   },
 };
 
+/** codex-never-started-restart (CMT-2795): a Codex session with no rollout id refuses every
+ * agent message; each refusal asks for a restart. Pressure: a session whose hooks never report an
+ * id, refused every 30 s for three days. The rule restarts at most once per six hours and three
+ * times in all until the session starts, then reports once and stops. */
+const codexNeverStartedRestart: SelfActionController = {
+  id: 'codex-never-started-restart',
+  actionVerb: 'refreshSession',
+  models: 'src/core/SessionManager.ts noteCodexNeverStarted over codexNeverStartedDecision; acted on by wireCodexNeverStartedRestart (src/core/codexNeverStartedPolicy.ts) in src/commands/server.ts',
+  modelsPath: 'src/commands/server.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'History is in memory: a server restart allows at most three more restarts per name, and a server restart is itself rare and operator- or update-driven, so the bound per server lifetime holds.' },
+  boundK: 3,
+  perTargetBoundK: 3,
+  ticks: 2 * 60 * 24 * 3,
+  tickMs: 30_000,
+  makeUnderPressure(f, sink) {
+    let history: number[] = [];
+    let exhaustedReported = false;
+    return {
+      tick() {
+        sink.considered += 1;
+        const decision = codexNeverStartedDecision(history, f.clock.nowMs(), exhaustedReported);
+        if (decision.kind === 'exhausted') { exhaustedReported = true; return; }
+        if (decision.kind !== 'restart') return;
+        history = decision.history;
+        sink.emit({ verb: 'refreshSession', target: 'codex-session:never-started' });
+      },
+    };
+  },
+};
+
 /** held-debt-loss-notice (§9): a held reply owed by a machine the owner marked as gone is
  * reported as a loss once. Pressure: the closure runs on every status read while the machine
  * stays gone. The real closure deletes each entry as it reports it, so nothing is reported twice. */
@@ -7136,6 +7200,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   meteredReserveExpirySweep,
   jobFailureAlertDelivery,
   jobCapacityEpisode,
+  jobQueueStall,
   checkInReminderPass,
   undatedActionResurfacer,
   spendStalePriceAlert,
@@ -7188,4 +7253,5 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   agyRepairEventReemit,
   agyHeldConversationReplay,
   agySwapTargetScreening,
+  codexNeverStartedRestart,
 ];

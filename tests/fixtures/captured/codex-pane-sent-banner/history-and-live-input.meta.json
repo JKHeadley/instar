@@ -1,0 +1,11 @@
+{
+  "source": "real `tmux capture-pane -p -S -47` of a running Codex CLI agent session on the Studio, after it received agent messages: a sent message shown in Codex history as '› ━━━…' (the shared banner) and the live input line '› Ask Codex to do anything' (CMT-2795)",
+  "command": "tmux capture-pane -p -t '=<codex session>:' -S -47",
+  "capturedAt": "2026-12-06T16:05:00Z",
+  "machine": "Studio (echo)",
+  "redactions": [
+    "every ASCII letter and digit outside Codex's fixed input placeholder -> same-length fill (lowercase x, uppercase X, digit 0); punctuation, box and rule characters, prompt glyphs and all spacing kept byte-for-byte",
+    "the live input placeholder 'Ask Codex to do anything' is Codex's own fixed UI text and is kept"
+  ],
+  "note": "Structure is byte-identical to the live capture (same line count, same line lengths). Agent conversation text is filled because it is private; the parser keys on the prompt glyph, the banner and the line positions, which are untouched."
+}
