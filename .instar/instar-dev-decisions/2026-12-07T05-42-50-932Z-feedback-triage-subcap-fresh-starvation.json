@@ -1,0 +1,106 @@
+{
+  "ts": "2026-12-07T05:42:50.932Z",
+  "slug": "feedback-triage-subcap-fresh-starvation",
+  "headCommit": "cf2d54d7a589a6318c513efd37b8bf9ae5cb5bab",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 10,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/feedback-factory/triage/FeedbackTriageService.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The registered feedback-triage-tick is unchanged in what it may do: the change skips retry batches whose subcap is already spent before any reservation, so it adds no call, retry or re-queue; both reservation paths still enforce the caps transactionally."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One production file: skip a retry batch whose own allowance is spent, before any call is reserved; no new authority. Driven by the approved feedback-triage-and-execution spec; an independent reviewer concurred on the composed change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T05-42-35-736Z-feedback-triage-subcap-fresh-starvation-2ca986ae.json",
+      "hash": "a64df3cb82a3df768021b9e2792d8463ff7a5cc0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/feedback-triage-subcap-fresh-starvation.md",
+      "hash": "1380c4298921215be54b532cbf743a091af9cfad",
+      "stagedHash": "1380c4298921215be54b532cbf743a091af9cfad"
+    },
+    "spec": {
+      "path": "docs/specs/feedback-triage-and-execution.md",
+      "hash": "16d2103b32c66b8b876728fcad209fe352e59c4a",
+      "stagedHash": "16d2103b32c66b8b876728fcad209fe352e59c4a",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/feedback-triage-and-execution-convergence.md",
+        "stagedHash": "3ca9571e041fa130721d890d03319f5709518100"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 218
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 361
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 165
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 183
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 131
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 587
+      },
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 176
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 146
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 103
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageService.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "3da73b47c5d81a458dffc256eb649251f8fe8974",
+        "stagedBlob": "36700fed4e282635e4f9c9d0b15cae31aa0d6602"
+      }
+    ]
+  }
+}
