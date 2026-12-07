@@ -1,0 +1,40 @@
+{
+  "version": 3,
+  "slug": "telegram-send-timing",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T05:57:30.420Z",
+  "artifactPath": "upgrades/side-effects/telegram-send-timing.md",
+  "artifactSha256": "fa891aef5b06ee8fbde3422fcdb298235014dfc1820090e7132a30e5a0490230",
+  "coveredFiles": [
+    "docs/specs/telegram-send-timing.eli16.md",
+    "src/data/awareness/telegram-send-timing.md",
+    "src/messaging/TelegramSendTiming.ts",
+    "src/messaging/telegram-egress.ts",
+    "tests/e2e/telegram-send-timing-alive.test.ts",
+    "tests/integration/telegram-send-timing-http.test.ts",
+    "tests/unit/telegram-send-timing.test.ts",
+    "upgrades/next/telegram-send-timing.md",
+    "upgrades/side-effects/telegram-send-timing.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Observation-only timing records around the existing Telegram send; no new authority, no retry or resend, transport deadlines unchanged. The December 6 refresh marks six deliberate observational fallbacks; a second independent reader concurred.",
+  "eli16Path": "docs/specs/telegram-send-timing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/telegram-send-timing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}
