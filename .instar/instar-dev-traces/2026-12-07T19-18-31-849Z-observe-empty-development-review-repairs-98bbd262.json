@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "observe-empty-development-review-repairs",
+  "sessionId": "53331440-68aa-497b-b5cd-60af81f687b1",
+  "timestamp": "2026-12-07T19:18:31.849Z",
+  "artifactPath": "upgrades/side-effects/observe-empty-development-review-repairs.md",
+  "artifactSha256": "165bbef4ddb1188083a4a71da99257e9f7b9589269df6885a22a9bbc13012a4c",
+  "coveredFiles": [
+    "docs/specs/observe-empty-development-review-repairs.eli16.md",
+    "src/data/awareness/development-review-observation.md",
+    "src/server/AgentServer.ts",
+    "upgrades/side-effects/observe-empty-development-review-repairs.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two-file repair, +2/-1 lines: a reviewed-fallback comment marker and a shorter awareness entry; no runtime behaviour change; a revert fully undoes it.",
+  "eli16Path": "docs/specs/observe-empty-development-review-repairs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/observe-empty-development-review-repairs.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

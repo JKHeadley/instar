@@ -3219,6 +3219,7 @@ export class AgentServer {
         });
       }
     } catch (err) {
+      // @silent-fallback-ok: the token ledger is optional; init failure leaves it null and the server runs
       console.warn('[instar] token-ledger init failed (non-fatal):', err);
       this.tokenLedger = null;
     }
