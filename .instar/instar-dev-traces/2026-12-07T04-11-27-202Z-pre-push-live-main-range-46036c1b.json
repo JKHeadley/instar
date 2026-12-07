@@ -1,0 +1,36 @@
+{
+  "version": 3,
+  "slug": "pre-push-live-main-range",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T04:11:27.202Z",
+  "artifactPath": "upgrades/side-effects/pre-push-live-main-range.md",
+  "artifactSha256": "6c2f4bd500a231b66718d38c6423245e648ad278ea599e572ec41fea12c95aeb",
+  "coveredFiles": [
+    ".husky/pre-push",
+    "scripts/pre-push-gate.js",
+    "tests/unit/pre-push-gate.test.ts",
+    "upgrades/next/pre-push-live-main-range.md",
+    "upgrades/side-effects/pre-push-live-main-range.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Local pre-push tooling only: the gate reads GitHub's main live for canonical pushes and fails closed when it cannot; no product code, no agent state. Identity concurred on the exact patch and its Mini proof.",
+  "eli16Path": "upgrades/next/pre-push-live-main-range.md",
+  "sideEffectsPath": "upgrades/side-effects/pre-push-live-main-range.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "echo-identity-and-security-levels",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}

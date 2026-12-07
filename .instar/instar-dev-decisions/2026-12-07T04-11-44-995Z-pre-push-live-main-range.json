@@ -1,0 +1,73 @@
+{
+  "ts": "2026-12-07T04:11:44.995Z",
+  "slug": "pre-push-live-main-range",
+  "headCommit": "cf2d54d7a589a6318c513efd37b8bf9ae5cb5bab",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 109,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      ".husky/pre-push",
+      "scripts/pre-push-gate.js"
+    ],
+    "addedLines": 99,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Local pre-push tooling only: the gate reads GitHub's main live for canonical pushes and fails closed when it cannot; no product code, no agent state. Identity concurred on the exact patch and its Mini proof.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T04-11-27-202Z-pre-push-live-main-range-46036c1b.json",
+      "hash": "a3169b00a2f92351179ea0c739d989b585efec2b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pre-push-live-main-range.md",
+      "hash": "e190d23f43bb9e1336fa8b00e25374b06ee9d933",
+      "stagedHash": "e190d23f43bb9e1336fa8b00e25374b06ee9d933"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 623
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": ".husky/pre-push",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "2ab7bca327d408395a9e63e2a3b572974f3322c1",
+        "stagedBlob": "a96a7b6b4fe5209e1192a5d37826018953d1e467"
+      },
+      {
+        "path": "scripts/pre-push-gate.js",
+        "added": 98,
+        "deleted": 9,
+        "baseBlob": "122649d3f1a94e4ca4ae1cab9c37ab2b05cf9859",
+        "stagedBlob": "b9253463ba41834d06b84e5d22eab2f06768ec72"
+      }
+    ]
+  }
+}
