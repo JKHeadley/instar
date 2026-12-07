@@ -21,6 +21,7 @@ single-run-completable: true
 frontloaded-decisions: 9
 cheap-to-change-tags: 1
 contested-then-cleared: 1
+related-work-review-sha256: ae9eacb141953fdc9b4b43b45ac58d278f68e57b585d76892185c02c2d3af4a9
 ---
 
 # Feedback Triage and Execution
@@ -49,6 +50,225 @@ The pipeline therefore only grows. Close the Loop is violated at the last edge: 
 - Fleet dispatch delivery (`dispatch/`). Unchanged.
 - Bypassing repository review. Executor pull requests merge only through this feature's review gate (§4, step 9); repository rules, where present, are a second layer.
 - A general workflow engine. The executor is purpose-built and closed: one fixed sequence over two tables in the parent's drain database, reusing the parent's lease, epoch-fencing and outbox patterns, with no user-defined steps. Its size comes from confinement. Alternatives considered: GitHub Actions runners (excluded — the operator runs verification locally and Actions are not part of this repository's path); containers or VMs (stronger isolation, but no container runtime is guaranteed on the operated macOS host and the agent's toolchain lives on the host); the job scheduler (no confinement). The OS sandbox is native on the host; a container-based confinement adapter can be added later and is eligible as soon as it passes the canary.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-07T05:57:00Z",
+  "paths": [
+    "src/feedback-factory/triage/FeedbackTriageService.ts",
+    "tests/unit/feedback-factory/triage-service.test.ts",
+    "src/monitoring/QueuePace.ts",
+    "src/monitoring/QueuePaceTuner.ts"
+  ],
+  "keywords": [
+    "retriage",
+    "re-triage",
+    "RETRIAGE_SUBCAP",
+    "triage subcap",
+    "feedback triage"
+  ],
+  "semanticScope": "Feedback triage tick ordering when the separate daily retry allowance is spent while fresh reports wait.",
+  "mergedLookbackHours": 350,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on the Studio agent listed 32 projects; none mention feedback triage or retry allowances.",
+      "locator": "evidence:studio-get-projects-2026-12-07T05:56Z",
+      "matches": [],
+      "matchCount": 0
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep for the keywords across docs/specs on main cf2d54d7 found three design documents and two reports.",
+      "locator": "repo:docs/specs",
+      "matches": [
+        {
+          "ref": "repo:docs/specs/feedback-triage-and-execution.md",
+          "decision": "extend",
+          "reason": "The governing approved design; this section is added to it."
+        },
+        {
+          "ref": "repo:docs/specs/queue-pace.md",
+          "decision": "set-aside",
+          "reason": "Reads the tick stop reason. A second reader noted that call-cap-reached is still reported when fresh work was decided; that behaviour is pre-existing on main, is unchanged here, and Small Failures holds a separate commitment for it."
+        },
+        {
+          "ref": "repo:docs/specs/feedback-triage-pool-quota.md",
+          "decision": "set-aside",
+          "reason": "Account-aware quota admission; unchanged by this batch skip."
+        },
+        {
+          "ref": "repo:docs/specs/reports/feedback-triage-pool-quota-convergence.md",
+          "decision": "set-aside",
+          "reason": "Convergence report, not a design."
+        },
+        {
+          "ref": "repo:docs/specs/reports/standards-building-tcc-protected-directories-2026-10-24.md",
+          "decision": "set-aside",
+          "reason": "Unrelated report that mentions triage."
+        }
+      ],
+      "matchCount": 5
+    },
+    "open-prs": {
+      "coverage": "checked",
+      "evidence": "GraphQL paged all 281 open PRs with their files and matched the paths and titles above.",
+      "locator": "evidence:graphql-open-prs-281-2026-12-07T05:57Z",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/2637",
+          "decision": "extend",
+          "reason": "The original of this change; this refresh carries it onto current main and joins its head as history."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3902",
+          "decision": "set-aside",
+          "reason": "Dashboard authority cards; touches only a triage routes test."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3984",
+          "decision": "set-aside",
+          "reason": "Owner context restore; its triage lifecycle-wait records do not touch batch ordering."
+        }
+      ],
+      "matchCount": 3
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "GraphQL search of 501 PRs merged since 2026-11-22 matched three that touch triage source.",
+      "locator": "evidence:graphql-merged-since-2026-11-22-2026-12-07T05:58Z",
+      "matches": [
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4193",
+          "decision": "set-aside",
+          "reason": "Dashboard actionable approvals; touched FeedbackTriageService outside the tick loop, and the composition onto main kept its lines."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/4051",
+          "decision": "set-aside",
+          "reason": "Account selector budget parity; separate file."
+        },
+        {
+          "ref": "https://github.com/JKHeadley/instar/pull/3914",
+          "decision": "set-aside",
+          "reason": "Verified pinned account for readiness; separate file."
+        }
+      ],
+      "matchCount": 3
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "GET /initiatives on the Studio agent listed 2740 entries; 20 match the keywords.",
+      "locator": "evidence:studio-get-initiatives-2026-12-07T05:56Z",
+      "matches": [
+        {
+          "ref": "feedback-triage-and-execution",
+          "decision": "extend",
+          "reason": "This change applies the approved triage design: a spent retry allowance must not stall fresh reports."
+        },
+        {
+          "ref": "feedback-factory-operating-drain",
+          "decision": "set-aside",
+          "reason": "Parent drain design; this change does not alter intake or the drain contract."
+        },
+        {
+          "ref": "feedback-triage-pool-quota",
+          "decision": "set-aside",
+          "reason": "Archived account-aware quota admission; this change does not touch account choice or quota."
+        },
+        {
+          "ref": "feedback-770c4ac1-75b5-4ee8-96bd-aa65c9da84a4",
+          "decision": "set-aside",
+          "reason": "Dashboard wording of the triage spend cap; separate surface."
+        },
+        {
+          "ref": "feedback-17c6f9ee-84d2-4004-8c2b-f3bc118f7c83",
+          "decision": "set-aside",
+          "reason": "Jobs skipping while triage is dark; this change runs only once triage is live."
+        },
+        {
+          "ref": "feedback-88ac63f0-3697-4dbb-b82a-7b26bb8053e5",
+          "decision": "set-aside",
+          "reason": "Continuity alerts on a dark job; separate monitor."
+        },
+        {
+          "ref": "feedback-3e81b5ba-1afd-40e6-a8b5-2546202a091b",
+          "decision": "set-aside",
+          "reason": "Triage gate 503 skips; separate route availability problem."
+        },
+        {
+          "ref": "feedback-9b2f873e-fae0-4cfb-847a-9c03b8f8f502",
+          "decision": "set-aside",
+          "reason": "Triage summary 503 to the job gate; separate route availability problem."
+        },
+        {
+          "ref": "feedback-5e8bb716-f3a4-4f6e-87f5-4577bc3c9d10",
+          "decision": "set-aside",
+          "reason": "Triage endpoint 503; separate route availability problem."
+        },
+        {
+          "ref": "feedback-8afa87d9-e749-47f8-8ccb-b946019bd83c",
+          "decision": "set-aside",
+          "reason": "Job gate skips; separate scheduling problem."
+        },
+        {
+          "ref": "feedback-37643c01-3223-4642-8e84-2549f6507123",
+          "decision": "set-aside",
+          "reason": "Stall triage nurse Codex timeout; different component that shares only the word triage."
+        },
+        {
+          "ref": "feedback-factory-migration",
+          "decision": "set-aside",
+          "reason": "Dawn to Echo migration plan; does not touch batch ordering."
+        },
+        {
+          "ref": "session-triage-agent-spec",
+          "decision": "set-aside",
+          "reason": "Session triage, a different component that shares only the word triage."
+        },
+        {
+          "ref": "feedback-triage-and-execution-convergence",
+          "decision": "set-aside",
+          "reason": "Archived convergence report for the governing design."
+        },
+        {
+          "ref": "feedback-factory-operating-drain-convergence",
+          "decision": "set-aside",
+          "reason": "Archived convergence report for the parent drain."
+        },
+        {
+          "ref": "feedback-triage-pool-quota-convergence",
+          "decision": "set-aside",
+          "reason": "Archived convergence report."
+        },
+        {
+          "ref": "job-cost-reduction-convergence",
+          "decision": "set-aside",
+          "reason": "Archived report on Jev triage supervision; unrelated."
+        },
+        {
+          "ref": "standards-building-8020-triage-2026-10-22",
+          "decision": "set-aside",
+          "reason": "Archived standards review; unrelated meaning of triage."
+        },
+        {
+          "ref": "round1-triage",
+          "decision": "set-aside",
+          "reason": "Archived review round; unrelated."
+        },
+        {
+          "ref": "round2-triage",
+          "decision": "set-aside",
+          "reason": "Archived review round; unrelated."
+        }
+      ],
+      "matchCount": 20
+    }
+  }
+}
+```
 
 ## Terms
 
