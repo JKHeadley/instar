@@ -705,6 +705,24 @@ describe('runVerify — failures', () => {
     expect(quarantined.execCalls.some((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toBe(false);
   });
 
+  it('a failure the named retry cannot select falls back to the whole-file re-run, unless the file is quarantined', async () => {
+    // Studio main 8ef27fa1 (2026-12-06): one e2e file failed with no single named assertion, the
+    // named retry refused, and with no fallback the run was red although the file passed alone.
+    const file = 'tests/integration/b.test.ts';
+    // A failed beforeAll/afterAll hook: every test passed or was skipped, the file itself is red.
+    const hookFailed = { tests: [{ name: 'suite case', status: 'passed' }], message: 'Hook timed out in 30000ms.' };
+    const opts = (): FakeOpts => ({ diff: 'M\tsrc/index.ts\n', laneNamed: { integration: { [file]: hookFailed } }, rerun: { [file]: ['passed'] } });
+    const f = fake(opts());
+    const result = await runVerify(input({ namedFlakeRetry: { quarantined: [] } }), f.seams);
+    expect(result).toMatchObject({ kind: 'record', record: { outcome: 'success' } });
+    expect(f.execCalls.some((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toBe(false);
+    expect(f.execCalls.filter((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toHaveLength(1);
+    const q = fake(opts());
+    expect(await runVerify(input({ namedFlakeRetry: { quarantined: [{ file, test: 'suite case' }] } }), q.seams))
+      .toMatchObject({ kind: 'record', record: { outcome: 'failure' } });
+    expect(q.execCalls.some((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toBe(false);
+  });
+
   it('a failed test that fails again on its isolation re-run is a failure and the worktree is kept', async () => {
     const r = await runVerify(input(), fake({ laneStatuses: { integration: ['passed', 'failed'] }, rerun: { 'tests/integration/b.test.ts': ['passed', 'failed'] } }).seams);
     expect(r.kind).toBe('record');

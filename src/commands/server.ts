@@ -12895,9 +12895,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           await slackRouteAndDispatch(message, slackDispatchOrHold);
         });
 
+        // start() returns without Slack connected when the boot dial outlasts its
+        // budget on a poor link; the adapter keeps retrying in the background and
+        // everything below is wired now, so the late connect is fully live (CMT-2842).
         await slackAdapter.start();
         _slackAdapter = slackAdapter;
-        console.log(pc.green(`  Slack connected (workspace: ${(slackConfig.config as Record<string, unknown>).workspaceName || 'unknown'})`));
+        console.log(slackAdapter.bootConnectPending
+          ? pc.yellow(`  Slack starting (workspace: ${(slackConfig.config as Record<string, unknown>).workspaceName || 'unknown'}): not connected yet, retrying in the background`)
+          : pc.green(`  Slack connected (workspace: ${(slackConfig.config as Record<string, unknown>).workspaceName || 'unknown'})`));
 
         // Ensure Slack system channels exist
         ensureSlackAttentionChannel(slackAdapter, state).catch(err => {
