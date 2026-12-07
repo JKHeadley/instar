@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-07T05:57:46.008Z",
+  "slug": "telegram-send-timing",
+  "headCommit": "cf2d54d7a589a6318c513efd37b8bf9ae5cb5bab",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 99,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/telegram-send-timing.md",
+      "src/messaging/TelegramSendTiming.ts",
+      "src/messaging/telegram-egress.ts"
+    ],
+    "addedLines": 94,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Observation-only timing records around the existing Telegram send; no new authority, no retry or resend, transport deadlines unchanged. The December 6 refresh marks six deliberate observational fallbacks; a second independent reader concurred.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T05-57-30-420Z-telegram-send-timing-e03977a7.json",
+      "hash": "cc361aabbc477e2acfe2a376905daad04b266cff",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/telegram-send-timing.md",
+      "hash": "2d17c4ea109be72c11b41ce65c874cc2276af081",
+      "stagedHash": "2d17c4ea109be72c11b41ce65c874cc2276af081"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 100
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 325
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 270
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 203
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 140
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 486
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 368
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 326
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 169
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 441
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/telegram-send-timing.md",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ad2525d19853f7334c0d035b113fda93fc2f51fa"
+      },
+      {
+        "path": "src/messaging/TelegramSendTiming.ts",
+        "added": 76,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "cf5a06cb9bad789352d25f3ec7c71c12b433fb62"
+      },
+      {
+        "path": "src/messaging/telegram-egress.ts",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "afa492819800dcb0c88a22a254df077271b34465",
+        "stagedBlob": "569afae991a8d9501e30f59579d3a0ef7d62b8b6"
+      }
+    ]
+  }
+}

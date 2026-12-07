@@ -1,0 +1,35 @@
+{
+  "version": 3,
+  "slug": "watchdog-git-helper-interrupt-context",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T07:45:48.561Z",
+  "artifactPath": "upgrades/side-effects/watchdog-git-helper-interrupt-context.md",
+  "artifactSha256": "6ac448a0fd0e2d708976fb73a14bae4e638840bf04bb056d4f50cc2465df75c4",
+  "coveredFiles": [
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/integration/session-watchdog-safe-wait.test.ts",
+    "upgrades/next/watchdog-git-helper-interrupt-context.md",
+    "upgrades/side-effects/watchdog-git-helper-interrupt-context.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Recording-only: one optional field on the intervention event and escalation state, fed by a bounded per-PID map pruned on exit; no verdict, threshold or authority changes. An independent second reader concurred.",
+  "eli16Path": "upgrades/next/watchdog-git-helper-interrupt-context.md",
+  "sideEffectsPath": "upgrades/side-effects/watchdog-git-helper-interrupt-context.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}
