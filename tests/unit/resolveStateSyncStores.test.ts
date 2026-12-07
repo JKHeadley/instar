@@ -59,8 +59,8 @@ describe('resolveFinalStateSyncStores — everything off', () => {
 
 describe('resolveFinalStateSyncStores — each flag on by itself', () => {
   const single: Array<[string, Partial<FinalStateSyncStoresInput>, Record<string, { enabled: boolean }>]> = [
-    ['_appNativeOn', { _appNativeOn: true }, { appConversations: { enabled: true }, mobileDeviceKeyLedger: { enabled: true }, listPins: { enabled: true } }],
-    ['_appNativeOn + _appUnreadOn', { _appNativeOn: true, _appUnreadOn: true }, { appConversations: { enabled: true }, mobileDeviceKeyLedger: { enabled: true }, readMarkers: { enabled: true }, listPins: { enabled: true } }],
+    ['_appNativeOn', { _appNativeOn: true }, { appConversations: { enabled: true }, mobileDeviceKeyLedger: { enabled: true }, listPins: { enabled: true }, level1Endorsement: { enabled: true } }],
+    ['_appNativeOn + _appUnreadOn', { _appNativeOn: true, _appUnreadOn: true }, { appConversations: { enabled: true }, mobileDeviceKeyLedger: { enabled: true }, readMarkers: { enabled: true }, listPins: { enabled: true }, level1Endorsement: { enabled: true } }],
     ['_accountFollowMeEnabled', { _accountFollowMeEnabled: true }, { subscriptionAccountMeta: { enabled: true } }],
     ['_pinReplicateEnabled', { _pinReplicateEnabled: true }, { topicPins: { enabled: true } }],
     ['_staleOwnerReleaseResolved', { _staleOwnerReleaseResolved: true }, { topicClaimAnnotations: { enabled: true } }],
@@ -131,6 +131,13 @@ describe('resolveFinalStateSyncStores — kill switches with the journal on', ()
 });
 
 describe('resolveFinalStateSyncStores — mixed case', () => {
+  it('level1Endorsement: rides with the device-key ledger; explicit false in the base is the kill switch', () => {
+    const killed = resolveFinalStateSyncStores(allOff({ _appNativeOn: true, _stateSyncStoresBase: { level1Endorsement: { enabled: false } } }));
+    expect(killed?.level1Endorsement).toEqual({ enabled: false });
+    expect(killed?.mobileDeviceKeyLedger).toEqual({ enabled: true });
+    expect(resolveFinalStateSyncStores(allOff({ _workBoardOn: true }))?.level1Endorsement).toBeUndefined();
+  });
+
   it('keeps base entries, overrides forced ones, and never mutates the base', () => {
     const base = { preferences: { enabled: true, dryRun: true }, workBoard: { enabled: false }, telegramTopicNames: { enabled: true } };
     const snapshot = JSON.parse(JSON.stringify(base));
@@ -156,6 +163,7 @@ describe('resolveFinalStateSyncStores — mixed case', () => {
       appConversations: { enabled: true },
       mobileDeviceKeyLedger: { enabled: true },
       listPins: { enabled: true },
+      level1Endorsement: { enabled: true },
       topicPins: { enabled: true },
       trustJourney: { enabled: true },
       trustJourneyOutcomes: { enabled: true },

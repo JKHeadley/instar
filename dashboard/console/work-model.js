@@ -149,7 +149,7 @@ export function principalWords(p) {
 export function byWords(by) {
   if (!isObj(by)) return 'someone unknown';
   if (by.kind === 'person') {
-    const proof = { phone: 'their phone', 'console PIN': 'the console PIN', 'their own request': 'their own request' }[by.proof];
+    const proof = { phone: 'their phone', 'your phone (one tap)': 'their phone (one tap)', 'a Telegram button': 'a Telegram button', 'console PIN': 'the console PIN', 'their own request': 'their own request' }[by.proof];
     return `${by.name || 'a person'}${typeof proof === 'string' ? `, proved by ${proof}` : ''}`;
   }
   if (by.kind === 'session') return 'the agent (in the card’s conversation)';

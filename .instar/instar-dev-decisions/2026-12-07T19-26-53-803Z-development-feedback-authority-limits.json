@@ -1,0 +1,92 @@
+{
+  "ts": "2026-12-07T19:26:53.803Z",
+  "slug": "development-feedback-authority-limits",
+  "headCommit": "ad77c117b73712fd0cd87347182dc166b387d4bd",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/feedback-factory/drain/readinessAuthorityProposal.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Audit the exact previously reviewed feedback status wording against live base; no runtime policy change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T19-23-55-302Z-development-feedback-authority-limits-aec5ef79.json",
+      "hash": "369177a6e47baf28a578216f2802792d51aac4c3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/development-feedback-authority-limits.md",
+      "hash": "b8f98b4ff3bd96133bd1e35030ec745470725198",
+      "stagedHash": "b8f98b4ff3bd96133bd1e35030ec745470725198"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 152
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 219
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 182
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 152
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 205
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 213
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 139
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 184
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 100
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 344
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/feedback-factory/drain/readinessAuthorityProposal.ts",
+        "added": 1,
+        "deleted": 2,
+        "baseBlob": "600df2e1e261c1eef28ff089ebe67fc1e0ca09a6",
+        "stagedBlob": "a191c8c520a994555d29425ac36d4f84ee56411c"
+      }
+    ]
+  }
+}

@@ -238,7 +238,7 @@ import { SessionStartFailureTracker } from '../core/startFailureTracker.js';
 import { isClaudeForbidden } from '../core/claudeForbiddenGuard.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
-import { lastInternalCodexAccountId, resolveInternalCodexAccount, setInternalCodexAccountSource } from '../core/internalCodexAccount.js';
+import { flushInternalCodexCalls, lastInternalCodexAccountId, recordInternalCodexCall, resolveInternalCodexAccount, setInternalCodexAccountSource, setInternalCodexCallSink } from '../core/internalCodexAccount.js';
 import { FeedbackManager } from '../core/FeedbackManager.js';
 import { FeedbackAnomalyDetector } from '../monitoring/FeedbackAnomalyDetector.js';
 import { lifelineOwnsPoll as lifelineOwnsTelegramPoll } from '../lifeline/TelegramPollOwnerLease.js';
@@ -6377,6 +6377,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     // whenever native app conversations are on, so a signed record can be checked on any machine).
     const { DEVICE_KEY_LEDGER_KIND_REGISTRATION } = await import('../core/MobileDeviceKeyLedgerReplicatedStore.js');
     replicatedKindRegistry.register(DEVICE_KEY_LEDGER_KIND_REGISTRATION);
+    // docs/specs/level1-everyday-answers.md §1 — the `level1-endorsement` kind (reader release): registered so the
+    // journal and peers accept and read it; the store rides with the device-key ledger. Nothing writes it yet.
+    const { LEVEL1_ENDORSEMENT_KIND_REGISTRATION } = await import('../core/Level1EndorsementReplicatedStore.js');
+    replicatedKindRegistry.register(LEVEL1_ENDORSEMENT_KIND_REGISTRATION);
     // docs/specs/no-data-loss-on-machine-death.md §1.2 — the `owned-repo` kind: each machine's repositories and
     // whether their work exists anywhere else, so a survivor can name a dead machine's single-copy work.
     const { OWNED_REPO_KIND_REGISTRATION } = await import('../core/OwnedRepoReplicatedStore.js');
@@ -8978,6 +8982,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }) ?? undefined,
         ...(resolveCodexExecJson ? { resolveExecJson: resolveCodexExecJson } : {}),
         resolveAccount: resolveInternalCodexAccount, // codex-cli only; see internalCodexAccount.ts
+        onCallObserved: recordInternalCodexCall, // which account served it, per hour
         ...(subscriptionPathOption ? { subscriptionPath: subscriptionPathOption } : {}),
         ...(framework === 'gemini-cli' && config.monitoring?.quotaTracking
           ? {
@@ -9121,6 +9126,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // uses — the kill-switch must reach it too.
           ...(fw === 'codex-cli' && resolveCodexExecJson ? { resolveExecJson: resolveCodexExecJson } : {}),
           resolveAccount: resolveInternalCodexAccount, // codex-cli only
+          onCallObserved: recordInternalCodexCall,
           ...(fw === 'claude-code' && subscriptionPathOption
             ? { subscriptionPath: subscriptionPathOption }
             : {}),
@@ -18120,6 +18126,16 @@ export async function startServer(options: StartOptions): Promise<void> {
     // login (fb-feb1652a-948). intelligence.codexAccountSelection.enabled=false ⇒ ambient.
     setInternalCodexAccountSource(config.intelligence?.codexAccountSelection?.enabled === false
       ? null : () => pickInternalCallAccount(subscriptionPool.list(), CODEX_CLI_FRAMEWORK));
+    // One JSONL row per account per finished hour: which account served the internal calls
+    // (/metrics/features counts them per component only). Bounded: ~accounts x 24 rows a day.
+    {
+      const servedLog = path.join(config.stateDir, 'logs', 'internal-codex-account-calls.jsonl');
+      setInternalCodexCallSink((rows) => {
+        fs.mkdirSync(path.dirname(servedLog), { recursive: true });
+        /* state-registry: audit-internal-codex-account-calls */ fs.appendFileSync(servedLog, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+      });
+      process.once('exit', () => flushInternalCodexCalls());
+    }
     if (subscriptionPool.getAvailability().state === 'ready' && subscriptionPool.size() > 0) {
       console.log(pc.green(`  Subscription pool: ${subscriptionPool.size()} account(s) registered`));
     }

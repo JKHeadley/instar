@@ -54,3 +54,74 @@ export function resolveInternalCodexAccount(): CodexCallAccount | null {
     return null;
   }
 }
+
+// ── Which account served the internal calls (fix 2 of the 2026-12-07 gate-timeout report) ──
+//
+// /metrics/features records each internal call against the COMPONENT that asked, never the
+// account that answered, so "how much of Dawn SageMind's 70% is gate calls" could only be
+// inferred from the picker's rule (2026-12-07 09:54 PST). The provider's per-call observer
+// feeds this tally: per clock hour and account, calls, failures and total latency. At each
+// hour change the finished hour is handed to the sink (the server appends it as JSONL rows,
+// one per account per hour, so the file grows by ~accounts x 24 rows a day).
+
+export interface InternalCodexCallSample { accountId: string; latencyMs: number; ok: boolean }
+export interface InternalCodexHourRow {
+  hour: string; // ISO hour start, UTC
+  accountId: string;
+  calls: number;
+  failed: number;
+  avgLatencyMs: number;
+}
+type HourSink = (rows: InternalCodexHourRow[]) => void;
+
+let tallyHour: string | null = null;
+let tally = new Map<string, { calls: number; failed: number; latencyMs: number }>();
+let hourSink: HourSink | null = null;
+
+function hourOf(ms: number): string {
+  return new Date(Math.floor(ms / 3_600_000) * 3_600_000).toISOString();
+}
+
+/** Where finished hours go (null: kept in memory only, readable via internalCodexCallTally). */
+export function setInternalCodexCallSink(next: HourSink | null): void {
+  hourSink = next;
+}
+
+/** The current (unfinished) hour's rows. */
+export function internalCodexCallTally(): InternalCodexHourRow[] {
+  if (!tallyHour) return [];
+  const hour = tallyHour;
+  return [...tally.entries()].map(([accountId, t]) => ({
+    hour,
+    accountId,
+    calls: t.calls,
+    failed: t.failed,
+    avgLatencyMs: t.calls > 0 ? Math.round(t.latencyMs / t.calls) : 0,
+  }));
+}
+
+/** Hand the current hour to the sink and start empty (hour change, shutdown, tests). Never throws. */
+export function flushInternalCodexCalls(): void {
+  const rows = internalCodexCallTally();
+  tallyHour = null;
+  tally = new Map();
+  if (rows.length === 0 || !hourSink) return;
+  try {
+    hourSink(rows);
+  } catch {
+    /* @silent-fallback-ok: the tally is a gauge; a failing sink must never break a call. */
+  }
+}
+
+/** The provider's onCallObserved for internal Codex calls. Never throws. */
+export function recordInternalCodexCall(sample: InternalCodexCallSample, nowMs: number = Date.now()): void {
+  if (!sample || typeof sample.accountId !== 'string' || sample.accountId.length === 0) return;
+  const hour = hourOf(nowMs);
+  if (tallyHour !== null && tallyHour !== hour) flushInternalCodexCalls();
+  tallyHour = hour;
+  const t = tally.get(sample.accountId) ?? { calls: 0, failed: 0, latencyMs: 0 };
+  t.calls += 1;
+  if (!sample.ok) t.failed += 1;
+  t.latencyMs += Number.isFinite(sample.latencyMs) && sample.latencyMs > 0 ? sample.latencyMs : 0;
+  tally.set(sample.accountId, t);
+}

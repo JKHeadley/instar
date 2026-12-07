@@ -1219,6 +1219,24 @@
       }
     },
     {
+      "category": "audit-internal-codex-account-calls",
+      "description": "Hourly per-account tally of internal Codex calls (gates, sentinels, extractors): which pool account served them, calls, failures and average latency. One row per account per finished hour; ids and counts only, never prompts or replies.",
+      "scope": "machine-local",
+      "freshness": "n/a",
+      "conflictShape": "append-only",
+      "transport": "none",
+      "paths": [
+        "logs/internal-codex-account-calls.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "A",
+        "access": "streamed",
+        "maxBytes": 33554432,
+        "keepSegments": 4
+      }
+    },
+    {
       "category": "audit-destructive-ops",
       "description": "Destructive-ops audit stream (411M live -- needs rotation, census \u00a77). Append-only per-machine.",
       "scope": "machine-local",
