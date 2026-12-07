@@ -17,6 +17,7 @@
  *   - a conversation another machine owns: unknown for that project only (its session's store is on that machine);
  *   - an app conversation: unknown (no session binding is recorded for one).
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import type { SessionMessage, SourceRead } from './PurposeEvidence.js';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 
@@ -36,7 +37,7 @@ const BATCH = 16;
 export async function readStoreWindow(storeDir: string, window: { start: number; end: number }, fs: StoreFs): Promise<StoreSnapshot> {
   let names: string[];
   try { names = (await fs.list(storeDir)).filter((f) => f.endsWith('.json')); } catch (e) {
-    return { ok: false, failed: true, reason: `message store not readable: ${String((e as Error)?.message ?? e).slice(0, 80)}` };
+    return { ok: false, failed: true, reason: `message store not readable: ${safeFailureClass(e)}` };
   }
   const out: StoredMessage[] = [];
   const skipped: string[] = [];

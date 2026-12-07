@@ -11,6 +11,7 @@
  * It applies only when the configured review dir is S11's dispatch folder (keyed on the dir, not the flag, so it keeps
  * running after a rollback while old files age out). Files from another configured review folder pass unchanged.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import path from 'node:path';
 import type { PurposeReview, PurposeReviewResult } from './MomentumPurposeReview.js';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
@@ -88,7 +89,7 @@ export function purposeReviewAccessFilter(review: PurposeReview, d: AccessFilter
   for (const [key, r] of review.results) {
     let reason: WithholdReason | null;
     try { reason = check(r, d, root); } catch (e) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.accessFilter', primary: 'Re-check a published rating\'s source access before it is used', fallback: 'Withhold the rating', reason: `access check failed: ${(e as Error)?.message ?? e}`, impact: 'The project shows no purpose-review rating until the check succeeds.' }, key);
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.accessFilter', primary: 'Re-check a published rating\'s source access before it is used', fallback: 'Withhold the rating', reason: `access check failed: ${safeFailureClass(e)}`, impact: 'The project shows no purpose-review rating until the check succeeds.' }, key);
       reason = 'check-failed';
     }
     if (reason) { try { d.count?.(reason); } catch { /* @silent-fallback-ok: a failing counter never serves a withheld rating */ } continue; }
