@@ -2092,10 +2092,10 @@ export async function spawnSessionForTopic(
     if (parkedId) {
       DegradationReporter.getInstance().report({
         feature: 'spawnSessionForTopic.failedResumePark',
-        primary: `Resume topic ${topicId}'s saved ${framework} conversation`,
+        primary: `Resume the saved ${framework} conversation in ${topicRef(topicId)}`,
         fallback: 'The saved conversation id was parked and this spawn starts a fresh conversation',
         reason: `The previous resume of this id failed (strict ${framework} resume path)`,
-        impact: `Topic ${topicId} starts fresh; the parked id stays on disk and can be restored`,
+        impact: `${TopicRef(topicId)} starts fresh; the parked id stays on disk and can be restored`,
       });
     }
   } catch (err) {
@@ -38916,7 +38916,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 fenceDisagreementReported.add(k);
                 DegradationReporter.getInstance().report({
                   feature: 'TopicProfileOrchestrator.codexFenceCapture',
-                  primary: `Record topic ${topic}'s Codex conversation id at a profile-change stop`,
+                  primary: `Record the Codex conversation id of ${topicRef(topic)} at a profile-change stop`,
                   fallback: 'The fence scan found a different id than the one saved; the saved id is kept',
                   reason: 'Fence capture disagreed with the saved codex-cli slot',
                   impact: 'The restart resumes the saved conversation; if that is the wrong one the topic may continue an older thread',

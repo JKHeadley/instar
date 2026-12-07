@@ -156,3 +156,12 @@ Verified with NODE_ENV=test: the 3 Mini failures, ResumeHeartbeat, the five Topi
 ## Follow-up: merge onto main 2898bca9 (7 Dec 00:05)
 
 Main moved from cf2d54d7 to 2898bca9 (#4386 train, #4387). One conflict, in `src/testing/selfActionRegistry.ts`: both sides added an import on the same line (this branch's `StrandedDeferralCounter`, main's `codexNeverStartedDecision`). Kept both. `server.ts`, `routes.ts`, `templates.ts` and `feature-ladders.json` merged automatically. The ladder file parses, the framework-id ratchet is still clean at 1099, `tsc --noEmit` is clean, and 14 focused files pass (self-action convergence/detect/lint/token coverage, ratchet, MaturationLadder, no-silent-fallbacks, ResumeHeartbeat, TopicResumeMap-slots, moveContinuity, moveContinuityWiring, SessionRefresh-move-continuity, the heartbeat integration and e2e files; 1302 tests, NODE_ENV=test).
+
+## Follow-up: Studio full of 33c7fe03 (4 unit failures, 7 Dec 07:25)
+
+The Studio full ran every test and found four unit failures that the Mini's diff-based selection had not run. All four came from this branch:
+- **Bare topic ids (topic-ref ratchet):** three new owner-facing texts in `server.ts` (the failed-resume park question and its impact line, and the profile-change Codex record question) printed `topic ${id}` without the name. They now use `topicRef` / `TopicRef`, so the owner sees the topic name. This is a real fix to owner-facing text.
+- **Stale source pins (topic-profile-server-wiring):** the pins still described the single-slot calls. They now expect the per-framework forms: `getProvenance(n, CLAUDE_CODE_FRAMEWORK)`, `park(n, reason, CLAUDE_CODE_FRAMEWORK)`, and `setWriteGate((topicId, framework) => …resumeWriteGateFor(topicId, framework))`. A new assertion checks that a claude-code write still goes through `claudeResumeWriteGate`, so the §8(2) guarantee is still pinned. (The `park` pin was masked in the Studio run because the assertion before it failed first.)
+- **Slack resume record (slack-resume-guards):** the record now carries `accountId` (null when the session's account is unknown), as §1 intends. The expectation is updated.
+
+Verified (NODE_ENV=test): the three files plus the 14-file focused set, 17 files and 1338 tests passing. `tsc --noEmit` is clean.
