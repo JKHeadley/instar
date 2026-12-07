@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
@@ -17,6 +18,7 @@ import { normalizeCreationParentRef, type AppCreationContext } from '../core/App
 //   *Recall Over Our Own Material Is by Meaning, Not by Word-Match*
 //   *Live-User-Channel Proof Before Done*
 
+import { CONVERSATION_PEER_DEADLINE_MS, withConversationPeerDeadline } from './conversationPeerDeadline.js';
 import { parseMarker } from '../messaging/AgentTelegramComms.js';
 import { projectTitlesByTopic } from './conversationFallbackTitle.js';
 import { signedInPinSource } from './ownerPinSource.js';
@@ -736,6 +738,8 @@ import { isExactStopMessage, resolveTelegramStopCommand, type MessageSentinel } 
 import type { AdaptiveTrust } from '../core/AdaptiveTrust.js';
 import { APPROVABLE_CONFIG_PATCH_KEYS, configPatchRaises, isKnownTrustLevel, orgCapRefusal, raiseRefusal, slackRoleRaises, TrustRaiseRefusedError } from '../core/TrustRaiseGuard.js';
 import { askSentence } from '../core/trustJourney/admission.js';
+import { deriveEffect } from '../data/effect-kinds.js';
+import { approvalPresentation, traceApprovalRefusal } from '../core/trustJourney/approvalPresentation.js';
 import type { AutonomyProfileManager } from '../core/AutonomyProfileManager.js';
 import type { TrustElevationTracker } from '../core/TrustElevationTracker.js';
 import type { AutonomousEvolution } from '../core/AutonomousEvolution.js';
@@ -958,6 +962,7 @@ import { SUBSCRIPTION_FRAMEWORKS } from '../core/subscriptionEnums.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
 import { codexCliVersionCached, refreshCodexCliVersion } from '../core/codexCapabilities.js';
+import { createGithubOwnerApproval } from '../core/GithubOwnerApproval.js';
 import { operatorOnlyPathsInPatch } from '../config/bearerConfigWrite.js';
 import { DISPATCH_ORIGIN_KEYS } from '../config/bearerConfigWrite.js';
 import { cleanTitle as cleanDispatchTitle } from '../core/DispatchManager.js';
@@ -21077,6 +21082,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // The watcher is null on installs with no analyzable instar repo + safe-merge,
   // or when disabled in config → routes 503. The GuardLatchStore may exist even
   // when the watcher does not (single-machine rollback still needs to persist).
+  // Approve a code-owner PR on the owner's Face ID tap (docs/specs/github-approval-from-the-app.md). Built here so
+  // GET /green-pr-automerge can say whether it is available on this machine; the phone routes use it below.
+  const githubOwnerApproval = createGithubOwnerApproval({
+    stateDir: ctx.config.stateDir,
+    projectDir: ctx.config.projectDir,
+    config: () => ctx.config as unknown as { github?: { ownerApproval?: { enabled?: unknown; profileId?: unknown; playwrightCoreDir?: unknown } } },
+    merger: () => ctx.greenPrAutoMerger ?? null,
+  });
+
   router.get('/green-pr-automerge', (_req, res) => {
     if (!ctx.greenPrAutoMerger) {
       res.status(503).json({ error: 'green-pr auto-merge not configured (no analyzable instar repo + safe-merge, or disabled)' });
@@ -21126,6 +21140,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       configuration,
       gate: latch,
       invariantOk: ctx.greenPrAutoMerger.invariantOk,
+      // github-approval-from-the-app: the repository every GitHub link uses, and whether this machine can
+      // record the owner's approval on a Face ID tap (read from files and the vault; no network call).
+      repo: ctx.greenPrAutoMerger.repo,
+      ownerApproval: githubOwnerApproval.availability(),
     });
   });
 
@@ -23352,14 +23370,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const verdict = isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allowlist);
         if (!verdict.ok) { failed.push({ machineId: p.machineId, error: 'peer URL refused' }); return; }
         const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, '/telegram/topics', {
-          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(5000), redirect: 'manual',
+          headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(CONVERSATION_PEER_DEADLINE_MS), redirect: 'manual',
         });
         if (!r.ok) { failed.push({ machineId: p.machineId, error: `HTTP ${r.status}` }); return; }
         const body = await r.json() as { topics?: unknown; serving?: boolean };
         if (body.serving === true && Array.isArray(body.topics)) servingCandidates.push(body.topics);
         else absorb(body.topics);
       } catch (error) {
-        failed.push({ machineId: p.machineId, error: error instanceof Error ? error.message : String(error) });
+        failed.push({ machineId: p.machineId, error: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir) });
       }
     }));
     // A rename is observed by the Telegram lease holder first. Its verified
@@ -24758,19 +24776,20 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         type: 'topic-history-pull' as const, topic: topicId, limit, shape: 'pool' as const,
         ...(beforeMs === null ? {} : { before: beforeMs }), ...(beforeMessageId === null ? {} : { beforeMessageId }),
       };
-      const outcome = await signedThenBearer<{ messages: unknown; truncated?: unknown; oldest?: unknown; rowTruncated?: unknown }>({
+      const outcome = await withConversationPeerDeadline((signal, remainingMs) => signedThenBearer<{ messages: unknown; truncated?: unknown; oldest?: unknown; rowTruncated?: unknown }>({
         machineId: p.machineId, kind: 'historyPool', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'historyPool'),
-        signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, command, TOPIC_HISTORY_POOL_TIMEOUT_MS) : null,
+        signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, command, remainingMs()) : null,
         accept: (result) => {
           const b = result as Record<string, unknown> | null;
           if (!b || b.ok !== true) return String(b?.reason ?? 'refused');
           return { messages: b.messages, truncated: b.truncated, oldest: b.oldest, rowTruncated: b.rowTruncated };
         },
         bearer: async () => {
+          signal.throwIfAborted();
           const allowlist = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
           if (!p.url || !isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allowlist).ok) throw new BearerReadRefused('peer URL refused');
           const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/telegram/topics/${topicId}/messages?limit=${limit}${beforeMs === null ? '' : `&before=${beforeMs}`}${beforeMessageId === null ? '' : `&beforeMessageId=${beforeMessageId}`}${withOrigin ? '&includeOrigin=1' : ''}`, {
-            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(5000), redirect: 'manual',
+            headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal, redirect: 'manual',
           });
           if (!r.ok) throw new BearerReadRefused(`HTTP ${r.status}`);
           const payload = await r.text();
@@ -24779,7 +24798,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           if (beforeMessageId !== null && body.historyCursorVersion !== 2) throw new BearerReadRefused('history-cursor-upgrade-needed');
           return { messages: body.messages };
         },
-      });
+      })).catch((error: unknown) => ({
+        via: null, unreachable: true,
+        error: error instanceof Error && error.name === 'TimeoutError' ? 'deadline' : operatorError(error, ctx.config.stateDir),
+      }) as const);
       if (outcome.via === null) {
         failed.push({ machineId: p.machineId, error: outcome.error });
         const a = asleepEntry(p.machineId, outcome.error, outcome.unreachable).machine;
@@ -39922,7 +39944,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // commitment), and reads fast-path out in the hook before reaching here.
       const standingRequested = typeof req.body.tool_name === 'string'
         && STANDING_SEND_TOOL_NAMES.has(req.body.tool_name) && isStandingRequest(req.body.tool_input);
-      if (sessionName && (mutability !== 'read' || standingRequested) && ctx.telegram && ctx.commitmentTracker) {
+      const effectOperation = typeof req.body.tool_name === 'string' ? deriveEffect(req.body.tool_name, req.body.tool_input)?.operation ?? mutability : mutability;
+      if (sessionName && (effectOperation !== 'read' || standingRequested) && ctx.telegram && ctx.commitmentTracker) {
         const topicId = ctx.telegram.getTopicForSession?.(String(sessionName));
         if (topicId != null) {
           const tId = typeof topicId === 'number' ? topicId : Number(topicId);
@@ -39977,7 +40000,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return res.json({ action: 'block', reason: `Standing send refused: ${why}` });
       }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
-        const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {});
+        const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {}, { raisedBy: typeof sessionName === 'string' ? sessionName : undefined });
         const now = new Date().toISOString();
         if (adm.verdict === 'not-gated' || adm.verdict === 'proceed' || adm.verdict === 'proceed-once') {
           return res.json({ action: 'proceed', reason: adm.verdict === 'not-gated' ? `not gated (${adm.why})` : adm.verdict === 'proceed-once' ? 'approved once by the person' : `the person set this kind to ${adm.level}`, trust: adm, llmEvaluated: false, evaluatedAt: now });
@@ -40002,12 +40025,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             } catch { /* @silent-fallback-ok: the holder did not answer in time; this call waits (fails closed) below */ }
           }
         }
+        if (adm.verdict === 'ask' && adm.why === 'holder-unreachable') {
+          // Distributed forwarding remains unchanged; new hooks refuse unsupported old ask metadata.
+          return res.json({ action: 'ask', reason: askSentence(adm.why, 'other'), trust: adm, llmEvaluated: false, evaluatedAt: now });
+        }
         if (adm.verdict === 'ask') {
-          const st = ask && (ask.status === 'sent' || ask.status === 'awaiting-acceptance' || ask.status === 'undelivered') ? ask.status : 'other';
-          return res.json({ action: 'ask', reason: askSentence(adm.why, st, ask && 'message' in ask ? ask.message : undefined), trust: adm, ...(ask && 'requestId' in ask ? { requestId: ask.requestId } : {}), llmEvaluated: false, evaluatedAt: now });
+          const local = approvalPresentation(ask);
+          // Only a refusal is traced (spec §3: "before local approval refusal returns"); a real wait is not a refusal.
+          const recorded = local.action !== 'block' || traceApprovalRefusal(ctx.config.stateDir, { status: local.approval.status, reason: ask?.status ?? 'request-unconfirmed', machine: hostname(), disposition: req.get(TRUST_ADMISSION_FORWARDED_HEADER) ? 'holder-local-forwarded' : 'local' });
+          return res.json({ ...local, ...(!recorded ? { action: 'block', reason: 'This action remains refused. The local approval refusal trace could not be saved, and no owner wait is claimed.' } : {}), trust: adm, llmEvaluated: false, evaluatedAt: now });
         }
         if (adm.verdict === 'refused') {
-          return res.json({ action: 'block', reason: 'The person set this kind of action to "Don\'t do this", so it is refused. Only the person can change that setting.', trust: adm, llmEvaluated: false, evaluatedAt: now });
+          const traceSaved = traceApprovalRefusal(ctx.config.stateDir, { status: 'person-refused', reason: 'person-policy', machine: hostname(), disposition: 'local' });
+          return res.json({ action: 'block', reason: 'The person set this kind of action to "Don\'t do this", so it is refused. Only the person can change that setting.' + (traceSaved ? '' : ' The local refusal trace could not be saved.'), trust: adm, llmEvaluated: false, evaluatedAt: now });
         }
         // legacy: today's gate decision, unchanged.
       }
@@ -45286,6 +45316,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       // Start a fresh account sign-in (account-sign-in-face-id): start-cell's own core after its PIN check.
       // Add a Claude or Codex account and start its sign-in here (account-add-face-id).
       addAccount: (input) => runAddAccountSignIn(input),
+      // Approve a code-owner PR on GitHub (github-approval-from-the-app): the write gate proved the owner's phone and Face ID.
+      githubApproval: {
+        precheck: (pr, headSha) => githubOwnerApproval.precheck(pr, headSha),
+        start: (input) => githubOwnerApproval.start(input),
+        runView: (pr, attemptId) => githubOwnerApproval.runView(pr, attemptId),
+      },
       // The owner's project taps (docs/specs/work-door-project-rows.md §3.3–3.5): the write gate proved the owner's phone and Face ID.
       ...(ctx.chiefOfStaffLoop ? { projects: projectTapPort(ctx.chiefOfStaffLoop, (req, key) => _projectsRoute.rowFor(req, key)) } : {}),
       // A tap on a work card (work-board-asks §4): the write gate proved the owner's phone and Face ID.

@@ -7,6 +7,7 @@
  * project session's own outgoing messages read from the durable store. Anything unreadable, rotated without every file
  * read, truncated, or past the latest worktree reading's watermark is incomplete coverage, never "nothing happened".
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import { creditFor, type ReadingView, type PrLink, type CreditState } from './PurposePrCredit.js';
 import { newWorkSince, baselineSets, readingCoversWindow, entryComplete } from './PurposeWorktreeReader.js';
 import type { ProjectEvidence } from './PurposeReviewService.js';
@@ -160,7 +161,7 @@ export function gatherEvidence(entries: ReadonlyArray<MomentumUnionEntry>, src: 
   let sessionReach: import('./PurposeVerdict.js').SessionReach | undefined;
   try { sessionReach = src.sessionReach?.(conversationKey); } catch (e) {
     // A reach probe that throws is "not known", never "unreachable": the verdict then rests on the evidence alone.
-    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.sessionReach', primary: 'Learn whether the project session can be reached', fallback: 'Treat the reach as not known', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'An unreachable session in a quiet window reads as quiet, not unreachable.' }, conversationKey);
+    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.sessionReach', primary: 'Learn whether the project session can be reached', fallback: 'Treat the reach as not known', reason: safeFailureClass(e), impact: 'An unreachable session in a quiet window reads as quiet, not unreachable.' }, conversationKey);
     sessionReach = { state: 'unknown', reason: 'probe-failed' };
   }
   const inputChars = [...shipped, ...inProgress].reduce((s, i) => s + i.excerpt.length + 80, 0) + earlier.join('').length;

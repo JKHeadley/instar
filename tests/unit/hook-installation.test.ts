@@ -236,10 +236,17 @@ describe('Hook installation for external operation safety', () => {
       expect(r.seen[0].tool_input).toEqual({ to: 'a@b.c' });
     });
 
-    it('an ask refuses the call (exit 2) and says it waits for the person', async () => {
-      const r = await runHook({ toolName: 'mcp__mail__send_email', response: { action: 'ask', reason: 'Waiting for the person\'s approval: card sent.' } });
+    it('an ask with a delivered card refuses the call (exit 2) and says it waits for the person', async () => {
+      const r = await runHook({ toolName: 'mcp__mail__send_email', response: { action: 'ask', approval: { version: 1, status: 'sent', surface: 'direct-chat' }, reason: 'Waiting for the person\'s approval: card sent.' } });
       expect(r.status).toBe(2);
       expect(r.stderr).toContain('WAITING FOR APPROVAL');
+    });
+
+    it('an ask without delivery proof still refuses the call (exit 2) and says the request is unconfirmed', async () => {
+      const r = await runHook({ toolName: 'mcp__mail__send_email', response: { action: 'ask', reason: 'Waiting for the person\'s approval: card sent.' } });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('APPROVAL REQUEST UNCONFIRMED');
+      expect(r.stderr).not.toContain('WAITING FOR APPROVAL');
     });
 
     it('unreachable server: today\'s fail-open before the import; after it, a governed call is refused and a legacy kind passes', async () => {

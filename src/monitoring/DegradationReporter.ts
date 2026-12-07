@@ -58,6 +58,8 @@ export interface DegradationEvent {
   alerted: boolean;
   /** Internal observability only: never deliver to a user-facing alert path. */
   internalOnly?: boolean;
+  /** Set when the reporter was told the condition is over (resolveFeature); such an event no longer marks health degraded. */
+  resolvedAt?: string;
 }
 
 /**
@@ -759,6 +761,7 @@ export class DegradationReporter {
     const cutoff = now - windowMs;
     return this.events.filter((e) => {
       if (this.isIgnored(e.feature)) return false; // undoing an Ignore brings a still-recent event back
+      if (e.resolvedAt) return false; // the reporter confirmed recovery (resolveFeature)
       const t = Date.parse(e.timestamp);
       return Number.isNaN(t) || t >= cutoff;
     });
@@ -834,7 +837,28 @@ export class DegradationReporter {
    * Check if any degradations have occurred.
    */
   hasDegradations(): boolean {
-    return this.events.some((e) => !this.isIgnored(e.feature));
+    return this.events.some((e) => !this.isIgnored(e.feature) && !e.resolvedAt);
+  }
+
+  /**
+   * The condition behind a feature's open events is over (e.g. Slack connected
+   * after a boot timeout, CMT-2842). Marks every unresolved event for `feature`
+   * whose reason starts with `reasonPrefix` (all of them when omitted) as
+   * resolved, so /health stops counting it, and persists the mark. History is
+   * kept: the events stay in getEvents() with their resolvedAt. Returns the count.
+   */
+  resolveFeature(feature: string, reasonPrefix?: string): number {
+    const now = new Date().toISOString();
+    let resolved = 0;
+    for (const event of this.events) {
+      if (event.feature !== feature || event.resolvedAt) continue;
+      if (reasonPrefix !== undefined && !event.reason.startsWith(reasonPrefix)) continue;
+      event.resolvedAt = now;
+      this.persistToDisk(event);
+      resolved++;
+    }
+    if (resolved > 0) console.log(`[DEGRADATION-RESOLVED] ${feature}: ${resolved} event(s) resolved`);
+    return resolved;
   }
 
   // ── Internal ──────────────────────────────────────────────

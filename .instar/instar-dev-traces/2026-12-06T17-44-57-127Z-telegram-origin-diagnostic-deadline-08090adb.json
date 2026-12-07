@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "telegram-origin-diagnostic-deadline",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-06T17:44:57.127Z",
+  "artifactPath": "upgrades/side-effects/telegram-origin-diagnostic-deadline.md",
+  "artifactSha256": "08090adb0eed4384366c4261e2b66f5f85431ea41e03bde457bf412964d52732",
+  "coveredFiles": [
+    "docs/specs/telegram-origin-diagnostic-deadline.eli16.md",
+    "src/commands/server.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/messaging/telegram-origin/TelegramOriginBoot.ts",
+    "src/messaging/telegram-origin/TelegramOriginService.ts",
+    "src/monitoring/LlmQueue.ts",
+    "tests/unit/LlmQueue.test.ts",
+    "tests/unit/telegram-origin/origin-service.test.ts",
+    "upgrades/next/telegram-origin-diagnostic-deadline.md",
+    "upgrades/side-effects/telegram-origin-diagnostic-deadline.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow correction: the Telegram origin diagnostic's existing 30-second deadline now carries a cancellation signal through LlmQueue to the provider and Lifeline; expired queued work is removed and running providers are notified. No delivery-authority change, no state schema change, model stays advisory.",
+  "eli16Path": "docs/specs/telegram-origin-diagnostic-deadline.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/telegram-origin-diagnostic-deadline.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

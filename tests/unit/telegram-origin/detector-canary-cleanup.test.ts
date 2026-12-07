@@ -32,16 +32,35 @@ async function fixture(body: string, options: { timeoutMs?: number; cleanupTimeo
   cleanups.push(() => canary.close());
   return canary;
 }
+// Rule: every case that expects 'pass' builds its worker with provenCleanupWorker. The worker then
+// sends its own timing proof (checkedAt, fixtureRemoved, completedAt), so the canary times cleanup on
+// the worker's clock and a stalled parent thread cannot turn an on-time cleanup into a failure
+// (four identical main failures at the first case's final expect, 26 Nov to 3 Dec). Cases that
+// test the parent-side deadline keep the bare acknowledgement on purpose.
+function provenCleanupWorker(ackDelayMs = 0) {
+  return `const {performance}=await import('node:perf_hooks');
+    const {rm}=await import('node:fs/promises');
+    const {workerData}=await import('node:worker_threads');
+    parentPort.postMessage({type:'checks',passed:true,checks,checkedAt:performance.now()});
+    setTimeout(async()=>{await rm(workerData.directory,{recursive:true,force:true});parentPort.postMessage({type:'cleanup',verified:true,fixtureRemoved:true,completedAt:performance.now()})},${ackDelayMs});`;
+}
+// On failure, print the whole received state and every degradation report, so a recurrence names
+// the failing branch (Vitest truncates the received object in its own message).
+function described(canary: OriginDetectorCanary) {
+  return JSON.stringify({ health: canary.getHealth(), reports: report.mock.calls });
+}
 
 it('retains running ownership while timely contract checks wait for slower verified cleanup', async () => {
-  const canary = await fixture(`parentPort.postMessage({type:'checks',passed:true,checks});
-    setTimeout(()=>parentPort.postMessage({type:'cleanup',verified:true}),1200);`,
-  { timeoutMs: 1000, cleanupTimeoutMs: 2000 });
+  // 5000 ms, not 2000: the worker's own 1200 ms timer and its rm both count against the deadline on
+  // the worker's clock and stretch on a saturated machine, and the parent deadline timer still runs
+  // until the proof is observed. This case tests running ownership, not the deadline; the deadline
+  // cases below keep their tight bounds.
+  const canary = await fixture(provenCleanupWorker(1200), { timeoutMs: 1000, cleanupTimeoutMs: 5000 });
   const first = canary.run();
   await vi.waitFor(() => expect(canary.getHealth()).toMatchObject({ state: 'running', reason: 'canary-cleanup-running', checks: [] }));
   expect(canary.run()).toBe(first);
   await first;
-  expect(canary.getHealth()).toMatchObject({ state: 'pass', attempts: 1, checks });
+  expect(canary.getHealth(), described(canary)).toMatchObject({ state: 'pass', attempts: 1, checks });
 });
 
 it.each([
@@ -96,12 +115,7 @@ it('rejects a late cleanup acknowledgement even when its deadline callback is de
 });
 
 it('accepts cleanup completed before its deadline when parent receipt is event-loop delayed', async () => {
-  const canary = await fixture(`
-    const {performance}=await import('node:perf_hooks');
-    const {rm}=await import('node:fs/promises');
-    const {workerData}=await import('node:worker_threads');
-    parentPort.postMessage({type:'checks',passed:true,checks,checkedAt:performance.now()});
-    setTimeout(async()=>{await rm(workerData.directory,{recursive:true,force:true});parentPort.postMessage({type:'cleanup',verified:true,fixtureRemoved:true,completedAt:performance.now()})},50);`,
+  const canary = await fixture(provenCleanupWorker(50),
   // The worker finishes ~50 ms in; the deadline leaves it ~950 ms of room. With a 100 ms deadline the
   // worker's own timer plus rm overran it on a busy machine (two verify runs, 2026-11-17) and the
   // cleanup was honestly late, which is not what this case tests.
@@ -112,8 +126,8 @@ it('accepts cleanup completed before its deadline when parent receipt is event-l
   const stalledUntil = performance.now() + 1200;
   while (performance.now() < stalledUntil) { /* Deliberately stall only the parent thread. */ }
   await run;
-  expect(canary.getHealth().state, JSON.stringify(report.mock.calls)).toBe('pass');
-  expect(canary.getHealth().attempts).toBe(1);
+  expect(canary.getHealth().state, described(canary)).toBe('pass');
+  expect(canary.getHealth().attempts, described(canary)).toBe(1);
 });
 
 it('does not schedule automatic probes after a cleanup failure latches', async () => {
@@ -151,7 +165,10 @@ it.each([false, true])('requires actual fixture removal completion (late=%s)', a
     await realRemove(target, options);
     if (options.operation === 'origin-detector-canary-private-fixture-cleanup') { entered.release(); await release.promise; }
   });
-  const canary = await fixture(`parentPort.postMessage({type:'checks',passed:true,checks});parentPort.postMessage({type:'cleanup',verified:true});`, { cleanupTimeoutMs: late ? 100 : 2000 });
+  // The on-time case expects 'pass', so it uses the worker's proof. The late case keeps the bare
+  // acknowledgement: it tests the parent deadline timer, which a worker proof would clear.
+  const canary = await fixture(late ? `parentPort.postMessage({type:'checks',passed:true,checks});parentPort.postMessage({type:'cleanup',verified:true});`
+    : provenCleanupWorker(), { cleanupTimeoutMs: late ? 100 : 2000 });
   const first = canary.run();
   try {
     await entered.promise;
@@ -159,7 +176,7 @@ it.each([false, true])('requires actual fixture removal completion (late=%s)', a
     if (late) await vi.waitFor(() => expect(canary.getHealth().reason).toBe('canary-cleanup-unverified'));
     else expect(canary.getHealth()).toMatchObject({ state: 'running', reason: 'canary-cleanup-running', checks: [] });
     release.release(); await first;
-    expect(canary.getHealth()).toMatchObject({ state: late ? 'fail' : 'pass', attempts: 1 });
+    expect(canary.getHealth(), described(canary)).toMatchObject({ state: late ? 'fail' : 'pass', attempts: 1 });
     if (late) expectFault('cleanup:deadline-timer:removing-fixture');
   } finally { release.release(); }
 });

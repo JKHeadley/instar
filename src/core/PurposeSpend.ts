@@ -15,6 +15,7 @@
  *
  * The total cap is a hard ceiling; a component never spends another component's share.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import crypto from 'node:crypto';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 import type { MomentumUnionRead } from './ProjectMomentumUnion.js';
@@ -128,7 +129,7 @@ export class PurposeSpendLedger {
       const body: PurposeSpendBlock = { day, blockId: crypto.randomUUID(), holder: this.d.holder, component, reservedCents: PURPOSE_BLOCK_CENTS, usedCents: null, settled: false };
       let outcome = 'error';
       try { outcome = this.d.emit(purposeSpendKey(day, body.blockId), body).outcome; } catch (err) {
-        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.spend.reserve', primary: 'Write a purpose-review spend reservation', fallback: 'Refuse the call', reason: `reservation write threw: ${err instanceof Error ? err.message : String(err)}`, impact: 'This purpose-review model call is not made; its project reads as couldn\'t check.' });
+        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.spend.reserve', primary: 'Write a purpose-review spend reservation', fallback: 'Refuse the call', reason: `reservation write threw: ${safeFailureClass(err)}`, impact: 'This purpose-review model call is not made; its project reads as couldn\'t check.' });
         outcome = 'error';
       }
       if (outcome !== 'emitted') {
@@ -176,7 +177,7 @@ export class PurposeSpendLedger {
       const body: PurposeSpendBlock = { ...b, usedCents: used, settled: true };
       let outcome = 'error';
       try { outcome = this.d.emit(purposeSpendKey(b.day, b.blockId), body).outcome; } catch (err) {
-        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.spend.settle', primary: 'Write a settled purpose-review spend block', fallback: 'Keep the block counted in full', reason: `settlement write threw: ${err instanceof Error ? err.message : String(err)}`, impact: 'Unused reservation stays counted as spent, so the daily cap is reached sooner (the safe side).' });
+        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.spend.settle', primary: 'Write a settled purpose-review spend block', fallback: 'Keep the block counted in full', reason: `settlement write threw: ${safeFailureClass(err)}`, impact: 'Unused reservation stays counted as spent, so the daily cap is reached sooner (the safe side).' });
         outcome = 'error';
       }
       if (outcome === 'emitted' && this.day === b.day) this.spent.set(component, Math.max(0, (this.spent.get(component) ?? 0) - (b.reservedCents - used)));

@@ -364,7 +364,14 @@ export interface Commitment {
   dueSoonNudgeFor?: string;
   /** Soft deadline — past it, cadence doubles (no terminal transition). */
   softDeadlineAt?: string;
-  /** Hard deadline — past it, commitment transitions to `expired`. */
+  /**
+   * Hard deadline. Nothing expires a commitment when it passes: the original
+   * beacon design said it would, and that was never built. What reads it: the
+   * beacon's deadline-pressure line while the deadline is near; the age and
+   * operator-wait expiry sweeps, which hold off a row whose hard deadline is
+   * still in the future; and the mobile ops card's due time and overdue flag. `record()` often sets it itself from a duration ("back
+   * in an hour" → 3× the interval, capped at 24 h), so it is not a promised time.
+   */
   hardDeadlineAt?: string;
   /** Last heartbeat emission (ISO). */
   lastHeartbeatAt?: string;

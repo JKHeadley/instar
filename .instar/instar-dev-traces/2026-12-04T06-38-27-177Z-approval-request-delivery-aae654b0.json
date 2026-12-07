@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "approval-request-delivery",
+  "sessionId": "c03ec9b5-bee1-4c69-b965-890acff33b70",
+  "timestamp": "2026-12-04T06:38:27.177Z",
+  "artifactPath": "upgrades/side-effects/approval-request-delivery.md",
+  "artifactSha256": "842573eedf309b3b8796c90e1d34330c0c8e608a92765496c9418fed9208ab16",
+  "specPath": "docs/specs/approval-request-delivery.md",
+  "coveredFiles": [
+    "docs/specs/approval-request-delivery.eli16.md",
+    "docs/specs/approval-request-delivery.md",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/trustJourney/AccountPathService.ts",
+    "src/core/trustJourney/TrustJourneyRuntime.ts",
+    "src/core/trustJourney/TrustJourneyStore.ts",
+    "src/core/trustJourney/approvalPresentation.ts",
+    "src/data/awareness/approval-request-delivery.md",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/routes.ts",
+    "tests/e2e/approval-request-delivery-lifecycle.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/approval-request-delivery.test.ts",
+    "tests/unit/trust-journey-device-approval.test.ts",
+    "upgrades/next/approval-request-delivery.md",
+    "upgrades/side-effects/approval-request-delivery.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Approval-delivery repair rebuilt on main: changes what the operations gate tells an asking session, how open approval requests are counted, and adds a replicated trust record type. Tier 2 as the original.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop is added; the acceptance flush stays bounded by the three-request allowance and setup-state device requests gain their own bound of three."
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "laptop-helper-owner-readback",
+  "sessionId": "64a439ee-0fbe-47d4-b361-a6991a35d4e0",
+  "timestamp": "2026-11-29T15:39:26.480Z",
+  "artifactPath": "upgrades/side-effects/laptop-helper-owner-readback.md",
+  "artifactSha256": "4c752c867c1f2a789cb3a11d8cba134797a8d41d5e223e0e46fb41f13910cdf5",
+  "coveredFiles": [
+    "src/localVerify/helper/HelperService.ts",
+    "src/localVerify/helper/helperRoutes.ts",
+    "src/scaffold/templates.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible opt-in query on an existing route, with no new dispatch authority, policy, or persistent state.",
+  "eli16Path": "upgrades/eli16/laptop-helper-owner-readback.md",
+  "sideEffectsPath": "upgrades/side-effects/laptop-helper-owner-readback.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

@@ -2250,14 +2250,15 @@
     },
     {
       "category": "local-verify-journal",
-      "description": "local-verify completion journal: one line per verify record (repo, pr, head, base, lanes, outcome, flags, verifierVersion, policyHash), written ONLY by LocalVerifyService's completion path; the in-memory record index is rebuilt from it at boot. Plus the per-PR first-seen-closed times used for the 14-day retention. Machine-local: another machine's lease acquisition starts with an empty index and re-verifies (spec local-verify-merge-authority \u00a72 step 6).",
+      "description": "local-verify completion journal: one line per verify record (repo, pr, head, base, lanes, outcome, flags, verifierVersion, policyHash), written ONLY by LocalVerifyService's completion path; the in-memory record index is rebuilt from it at boot. Plus the per-PR first-seen-closed times used for the 14-day retention. Plus the signed-import proof file: one line per verified peer import that reached the journal unchanged (written only by LocalVerifyService after the signature and import checks), compacted at every boot to the attempts in the kept journal, at most 2000 lines and read only under 4 MB. Machine-local: another machine's lease acquisition starts with an empty index and re-verifies (spec local-verify-merge-authority \u00a72 step 6).",
       "scope": "machine-local",
       "freshness": "live",
       "conflictShape": "append-only",
       "transport": "none",
       "paths": [
         "state/local-verify/journal.jsonl",
-        "state/local-verify/closed-seen.json"
+        "state/local-verify/closed-seen.json",
+        "state/local-verify/signed-import-proofs.jsonl"
       ],
       "grandfathered": false,
       "retention": {

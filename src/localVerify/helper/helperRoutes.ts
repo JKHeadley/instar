@@ -7,7 +7,8 @@
  *   GET  /local-verify/helper-status         the SIGNED status: state, prepared trees, containment, the queue, the running
  *                                            slice's signed progress, finished slices' signed answers
  *                                            (?run=<runAttemptId>&since=<seq>), the learned list, and per lane the
- *                                            files this helper has been compared on (?compared=<lane> for the list)
+ *                                            files this helper has been compared on (?compared=<lane> for the list).
+ *                                            Use ?freshOwner=1 for a read-only capacity sample on the helper.
  *   POST /local-verify/helper-pause          { paused } the owner's pause toggle (dashboard / phone)
  *
  * All answer 404 while the helper role is disabled (absent or malformed setting). Requests through
@@ -70,11 +71,13 @@ export function registerHelperRoutes(router: Router, deps: HelperRouteDeps): voi
     catch (e) { res.status(500).json({ error: 'helper-error', detail: String(e instanceof Error ? e.message : e).slice(0, 200) }); }
   });
 
-  router.get('/local-verify/helper-status', (req: Request, res: Response) => {
+  router.get('/local-verify/helper-status', async (req: Request, res: Response) => {
     const svc = gate(res);
     if (!svc) return;
     if (routeRefusal(facts(req), { allowLoopback: true })) { res.status(403).json({ error: 'tunnel' }); return; }
-    res.json(svc.status(parseStatusQuery(req.query as Record<string, unknown>)));
+    const query = parseStatusQuery(req.query as Record<string, unknown>);
+    try { res.json(req.query.freshOwner === '1' ? await svc.statusWithFreshOwner(query) : svc.status(query)); }
+    catch { res.status(500).json({ error: 'helper-status-unavailable' }); }
   });
 
   router.post('/local-verify/helper-pause', async (req: Request, res: Response) => {

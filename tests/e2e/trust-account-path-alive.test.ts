@@ -99,7 +99,12 @@ describe('Trust account path E2E (feature is alive)', () => {
             'mcp__threadline__threadline_send', 'mcp__threadline__threadline_delete']) {
             const response = await evaluate(name);
             expect(response.status).toBe(200);
-            expect(response.body).toMatchObject({ action: 'ask', trust: { verdict: 'ask', why: 'no-grant' } });
+            // Governed write, no grant: the trust verdict is an ask. This fixture has no Telegram, no Slack and no accepted
+            // device, so no card can reach the owner and the server refuses plainly instead of claiming a wait
+            // (approval-request-delivery). The write is never admitted either way.
+            expect(response.body).toMatchObject({ action: 'block', approval: { version: 1, surface: 'none' }, trust: { verdict: 'ask', why: 'no-grant' } });
+            expect(['unconfirmed', 'not-opened']).toContain(response.body.approval.status);
+            expect(String(response.body.reason)).not.toMatch(/waiting for|card was delivered/i);
           }
         } finally { await server.stop(); }
       }

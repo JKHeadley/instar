@@ -121,7 +121,7 @@
  },
  {
   "id": "R25",
-  "title": "a stopgap crash between direct delivery and its log write",
+  "title": "a legacy pending direct wake is retained during an outage and flushed after recovery",
   "slug": "a-stopgap-crash-between-direct-delivery-and-its-log-write"
  },
  {
@@ -231,7 +231,7 @@
  },
  {
   "id": "R47",
-  "title": "a list-only outage longer than 30 minutes while Momentum is healthy, with exactly one accepted wake across both paths",
+  "title": "an enrollment outage while Momentum is healthy, followed by recovery, with exactly one accepted wake",
   "slug": "a-list-only-outage-longer-than-30-minutes-while-momentum-is-"
  },
  {
@@ -251,7 +251,7 @@
  },
  {
   "id": "R51",
-  "title": "the enrolled list unreadable, and the flag turned off",
+  "title": "unreadable enrollment defers, and disabled Momentum allows a confirmed owner-local wake",
   "slug": "the-enrolled-list-unreadable-and-the-flag-turned-off"
  }
 ]

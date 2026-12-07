@@ -43,6 +43,8 @@ export interface TmuxOperations {
   isSessionGeneration?(tmuxSession: string, sessionId: string): boolean;
   hasActiveHumanInput(tmuxSession: string): boolean;
   sendKeys(tmuxSession: string, text: string, onSubmitted?: () => void): boolean;
+  /** True when the last accepted sendKeys for this session queued the text instead of typing it. Read once. */
+  consumeQueuedNotTyped?(tmuxSession: string): boolean;
   getOutputLineCount(tmuxSession: string): number;
   /**
    * Called once after a confirmed send (Project Momentum S11 §5: the message joins the session's current turn for the
@@ -165,10 +167,14 @@ export class MessageDelivery implements IMessageDelivery {
         shouldRetry: false, outcomeUnknown: true,
       };
     }
+    let queuedNotTyped = false;
+    try { queuedNotTyped = this.tmux.consumeQueuedNotTyped?.(sessionId) === true; }
+    catch { /* @silent-fallback-ok: the label only; custody is already decided */ }
     return {
       success: true,
       phase: 'delivered',
       shouldRetry: false,
+      ...(queuedNotTyped ? { queuedNotTyped: true } : {}),
     };
   }
 

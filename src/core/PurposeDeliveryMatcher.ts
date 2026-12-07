@@ -9,6 +9,7 @@
  * not, because the WHOLE normalized message is hashed. A later assistant turn after the matched message is a reply
  * (`responded`). Terminal text never counts either way.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
@@ -86,7 +87,7 @@ function readTail(file: string): Array<Record<string, unknown>> | null {
     }
     return out;
   } catch (err) {
-    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.deliveryMatch', primary: 'Read the destination session transcript to match a delivered brief', fallback: 'Leave the delivery row unchanged (unreadable this pass)', reason: `transcript read failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'The brief stays handed-off rather than delivered until a later pass can read the transcript.' }, file);
+    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.deliveryMatch', primary: 'Read the destination session transcript to match a delivered brief', fallback: 'Leave the delivery row unchanged (unreadable this pass)', reason: `transcript read failed: ${safeFailureClass(err)}`, impact: 'The brief stays handed-off rather than delivered until a later pass can read the transcript.' }, file);
     return null;
   } finally { if (fd !== null) { try { fs.closeSync(fd); } catch { /* @silent-fallback-ok: closing a read-only descriptor */ } } }
 }

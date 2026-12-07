@@ -408,6 +408,8 @@ import { formatLocalTimestamp } from '../utils/localTime.js';
 import type { NotificationTier, BatcherQuietHours } from '../messaging/NotificationBatcher.js';
 import { resolveTelegramStartupTopology, wireTelegramSendSide } from '../messaging/telegramSendSideComposition.js';
 import { MessageStore } from '../messaging/MessageStore.js';
+import { attributeEarlierSessionCloseout, earlierSessionCloseoutNotice, recordCloseoutNoticesSent, replayEarlierSessionCloseouts } from '../messaging/earlierSessionCloseout.js';
+import { wireCodexNeverStartedRestart } from '../core/codexNeverStartedPolicy.js';
 import { MessageFormatter } from '../messaging/MessageFormatter.js';
 import { MessageDelivery } from '../messaging/MessageDelivery.js';
 import type { TmuxOperations } from '../messaging/MessageDelivery.js';
@@ -8400,7 +8402,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           const { checkToneLocally } = await import('../messaging/local-tone-check.js');
           return (await checkToneLocally(messagingToneGate ?? null, text, { channel: 'telegram' })).passed;
         },
-        diagnoseUnknown: async (originId, reason) => {
+        diagnoseUnknown: async (originId, reason, diagnosticSignal) => {
           if (!sharedIntelligence) throw new Error('origin diagnostic intelligence unavailable');
           const prompt = `Diagnose an uncertain Telegram delivery. Never authorize retries or invent receipts. Origin=${originId}; reason=${reason}. Return a brief read-only diagnostic.`;
           const diagnosis = await sharedLlmQueue.enqueue('background', signal => sharedIntelligence!.evaluate(
@@ -8411,7 +8413,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   promptIdentitySha256: buildStructuredSha256Identity(prompt), promptChars: prompt.length,
                   originIdentitySha256: buildStructuredSha256Identity(originId),
                   reasonIdentitySha256: buildStructuredSha256Identity(reason),
-                }) } }), 1);
+                }) } }), 1, diagnosticSignal);
+          diagnosticSignal.throwIfAborted();
           console.info('[telegram-origin] delivery diagnosis', { originId, reason, diagnosis });
           return diagnosis;
         },
@@ -12864,9 +12867,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           await slackRouteAndDispatch(message, slackDispatchOrHold);
         });
 
+        // start() returns without Slack connected when the boot dial outlasts its
+        // budget on a poor link; the adapter keeps retrying in the background and
+        // everything below is wired now, so the late connect is fully live (CMT-2842).
         await slackAdapter.start();
         _slackAdapter = slackAdapter;
-        console.log(pc.green(`  Slack connected (workspace: ${(slackConfig.config as Record<string, unknown>).workspaceName || 'unknown'})`));
+        console.log(slackAdapter.bootConnectPending
+          ? pc.yellow(`  Slack starting (workspace: ${(slackConfig.config as Record<string, unknown>).workspaceName || 'unknown'}): not connected yet, retrying in the background`)
+          : pc.green(`  Slack connected (workspace: ${(slackConfig.config as Record<string, unknown>).workspaceName || 'unknown'})`));
 
         // Ensure Slack system channels exist
         ensureSlackAttentionChannel(slackAdapter, state).catch(err => {
@@ -14265,6 +14273,14 @@ export async function startServer(options: StartOptions): Promise<void> {
         console.warn('[codex-rate-limit-exit] alert setup failed:', err);
       }
     });
+    // A Codex session that never started a conversation (its first message was
+    // typed but never submitted) refuses every later message, and agent-message
+    // delivery does not respawn on that refusal. Restart it once, keeping its
+    // conversation context, through the same refresh path POST /sessions/refresh
+    // uses. SessionManager decides when (codexNeverStartedPolicy: once per six hours,
+    // three times at most until the session starts, then it reports instead).
+    /* @self-action-controller: codex-never-started-restart */
+    wireCodexNeverStartedRestart(sessionManager, () => _sessionRefresh);
     // The clearing signal: one successful start re-admits the machine.
     sessionManager.on('sessionStartSucceeded', () => {
       try { startFailureTracker.recordStartSuccess(); } catch { /* never disturb a launch */ }
@@ -22340,6 +22356,62 @@ export async function startServer(options: StartOptions): Promise<void> {
     const messageStore = new MessageStore(path.join(config.stateDir, 'messages'));
     messageStoreForResume = messageStore;
     await messageStore.initialize();
+    // CMT-2795: a queued message closed (never typed) because it was queued for an earlier session
+    // is reported to its sender. An agent message whose envelope was queued for that session is
+    // marked failed with the reason; any other close goes to the inbound-loss router (originating
+    // topic, attention topic, loud log: Inbound Delivery Is Sacred), grouped per conversation, and
+    // recorded as sent. Boot replays the close log (idempotent) so a stop never loses either, and
+    // a close whose cause the log cannot prove is reported, never described as an earlier-session
+    // close.
+    {
+      const rowState = (conversationId: string, deliveryId: string) => sessionManager.inboundDeliveryTransportState(conversationId, deliveryId);
+      const pending: Array<{ sessionKey: string; deliveryId: string }> = [];
+      let flush: NodeJS.Timeout | null = null;
+      const sendNotices = (items: Array<{ sessionKey: string; deliveryId: string }>): void => {
+        if (items.length === 0) return;
+        notifyInboundLoss(items, 'SUMMARY', earlierSessionCloseoutNotice);
+        try { recordCloseoutNoticesSent(config.stateDir, items.map((it) => it.deliveryId)); }
+        catch (err) {
+          console.error(`[codex-lifecycle] Recording sent close notices failed (they may repeat after a restart): ${err instanceof Error ? err.message : String(err)}`);
+          DegradationReporter.getInstance().report({
+            feature: 'codex-lifecycle.earlierSessionCloseout',
+            primary: 'Record which closed-message notices were sent',
+            fallback: 'Notices were sent but not recorded; they may be sent once more after a restart',
+            reason: `sent-notice record write failed: ${err instanceof Error ? err.message : String(err)}`,
+            impact: 'A person may get the same "never typed" notice twice.',
+          });
+        }
+      };
+      const queueNotice = (closed: import('../messaging/earlierSessionCloseout.js').EarlierSessionCloseout): void => {
+        pending.push({ sessionKey: closed.conversationId, deliveryId: closed.deliveryId });
+        if (flush) return;
+        flush = setTimeout(() => { flush = null; sendNotices(pending.splice(0)); }, 2_000);
+        flush.unref?.();
+      };
+      sessionManager.on('codexEarlierSessionRowClosed', (closed: import('../messaging/earlierSessionCloseout.js').EarlierSessionCloseout) => {
+        void attributeEarlierSessionCloseout(messageStore, closed)
+          .then((outcome) => { if (outcome === 'not-ours') queueNotice(closed); })
+          .catch((err) => {
+            console.error(`[codex-lifecycle] Recording the earlier-session close of ${closed.messageId ?? closed.deliveryId} failed: ${err instanceof Error ? err.message : String(err)}`);
+            queueNotice(closed);
+          });
+      });
+      void replayEarlierSessionCloseouts(config.stateDir, messageStore, rowState)
+        .then(({ recorded, notices, unattributed }) => {
+          if (recorded > 0) console.log(`[codex-lifecycle] Marked ${recorded} closed queued message(s) failed from the close log`);
+          sendNotices(notices);
+          if (unattributed.length > 0) {
+            DegradationReporter.getInstance().report({
+              feature: 'codex-lifecycle.earlierSessionCloseout',
+              primary: 'Tell the sender of each queued message closed for an earlier session',
+              fallback: 'Reported here instead: the close log cannot prove why these rows ended',
+              reason: `${unattributed.length} closed queued row(s) have a close intent but no confirmation`,
+              impact: `Their senders were not told (rows: ${unattributed.map((r) => r.deliveryId).slice(0, 10).join(', ')}); see .instar/logs/stale-prepared-closeout.jsonl.`,
+            });
+          }
+        })
+        .catch((err) => console.error(`[codex-lifecycle] Replaying the earlier-session close log failed: ${err instanceof Error ? err.message : String(err)}`));
+    }
     const threadResumeMap = new ThreadResumeMap(config.stateDir, config.stateDir, undefined, undefined, {
       // A thread bound to a claude-code session checks Claude transcripts only;
       // an unknown session name tries every layout (the bounded lookups).
@@ -37609,7 +37681,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // ── Trust journey, stage 0 part B: the account path (docs/specs/trust-journey.md decision 5) ──
     // Always on: authority replication and proof checks are never behind a flag (spec 6a).
     try {
-      const { createTrustJourneyRuntime, journalSink } = await import('../core/trustJourney/TrustJourneyRuntime.js');
+      const { initializeTrustJourneyRuntime, journalSink } = await import('../core/trustJourney/TrustJourneyRuntime.js');
       const tjStore = await import('../core/trustJourney/TrustJourneyStore.js');
       const { slackOwnerUserId: tjSlackOwner } = await import('../server/mobileSlackRoutes.js');
       const tjSink = coherenceJournal && replicatedRecordEmitter && replicatedPeerStreamReader
@@ -37645,7 +37717,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
           })
         : undefined;
-      _trustJourneyRuntime = createTrustJourneyRuntime({
+      const initializedTrust = await initializeTrustJourneyRuntime({
         outcomeSink: tjOutcomeSink,
         stateDir: config.stateDir,
         configPath: path.join(config.stateDir, 'config.json'),
@@ -37656,7 +37728,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         autonomyManager,
         trustRecovery: trustRecovery ?? null,
         telegram: telegram ? {
-          sendOwnerDirect: (text: string, replyTo?: number) => telegram!.sendOwnerDirect(text, replyTo),
+          sendOwnerDirect: (text: string, replyTo?: number) => telegram!.sendOwnerApproval(text, replyTo),
           getOwnerUserId: () => telegram!.getOwnerUserId(),
         } : null,
         slack: slackAdapter ? {
@@ -37721,13 +37793,14 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
           };
         })(),
-        notifyOwner: telegram ? async (text: string) => { await telegram!.sendOwnerDirect(text); } : undefined,
+        notifyOwner: telegram ? async (text: string) => { await telegram!.sendOwnerApproval(text); } : undefined,
         log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+      }, (tjr) => {
+        if (telegram) telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
+        if (slackAdapter) slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
       });
-      if (telegram) { const tjr = _trustJourneyRuntime; telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r); }
-      if (slackAdapter) { const tjr = _trustJourneyRuntime; slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r); }
-      const narrowed = await _trustJourneyRuntime.checkAtLoad();
-      const legacy = await _trustJourneyRuntime.importLegacyAndWriteFallback();
+      _trustJourneyRuntime = initializedTrust.runtime;
+      const { narrowed, legacy } = initializedTrust;
       console.log(pc.dim(`  [trust-journey] legacy import: ${legacy.imported} kind(s) recorded; hook fallback file ${legacy.fileWritten ? 'written' : `NOT written${legacy.skipped ? ` (${legacy.skipped})` : ''}`}`));
       console.log(pc.dim(`  [trust-journey] account path ready (${_trustJourneyRuntime.store.sinkDescription}); proof check at load restored ${narrowed.length} setting(s)`));
     } catch (err) {

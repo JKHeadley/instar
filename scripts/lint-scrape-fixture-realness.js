@@ -107,6 +107,15 @@ export const SCRAPE_PARSERS = [
     testFile: 'tests/unit/tailscaleStatusParser.test.ts',
     testName: 'parses the REAL captured tailscale status --json byte-for-byte',
   },
+  // CMT-2795 (codex-never-started-ledger-honesty.md D4): the submit check reads live tmux
+  // panes. Codex draws sent messages in its history with the same '›' as its input line, and
+  // agent messages open with a shared '━━━' banner, so a delivered message read as unsubmitted.
+  {
+    parserSymbol: 'isMarkerStuckAtPrompt',
+    fixtureSlug: 'codex-pane-sent-banner',
+    testFile: 'tests/unit/injection-marker-live-line-cmt2795.test.ts',
+    testName: 'reads the REAL captured Codex pane: a sent message in history is not waiting',
+  },
   // ── Scope-Accretion Completion Discipline (autonomous-scope-accretion-completion.md §5 R29) ──
   {
     parserSymbol: 'parseReceivePathMessage',

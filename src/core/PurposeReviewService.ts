@@ -14,6 +14,7 @@
  * Every edge (model, spend, finality, renderer, delivery, evidence) is injected, so the replay drives the real pass.
  * Signal only: nothing here closes, merges, pauses, rebinds or reprioritizes a project (§5 What a verdict never does).
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 import {
   PURPOSE_AGENT_KEY, canonicalJson, sha256Hex, effectiveMode, tiedEpochs,
@@ -190,7 +191,7 @@ export class PurposeReviewService {
     for (const x of this.d.extensions?.() ?? []) {
       if (!x[name]) continue;
       try { await run(x); } catch (e) {
-        momentumDegradationReporter.report({ feature: `ProjectMomentum.purposeReview.${x.name}`, primary: `Run the ${x.name} step of the purpose review pass (${name})`, fallback: 'Skip this step for this pass; the next pass retries', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: `The ${x.name} step is late by one pass.` }, `${x.name}:${name}`);
+        momentumDegradationReporter.report({ feature: `ProjectMomentum.purposeReview.${x.name}`, primary: `Run the ${x.name} step of the purpose review pass (${name})`, fallback: 'Skip this step for this pass; the next pass retries', reason: safeFailureClass(e), impact: `The ${x.name} step is late by one pass.` }, `${x.name}:${name}`);
       }
     }
   }
@@ -236,7 +237,7 @@ export class PurposeReviewService {
       this.lastOutcome = { at: this.now(), outcome: out };
       return out;
     } catch (e) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.tick', primary: 'Run the due purpose-review slot on the lease holder', fallback: 'Leave the slot claimed or unrun; the next tick resumes it', reason: `purpose review pass threw: ${String((e as Error)?.message ?? e).slice(0, 200)}`, impact: 'This slot is late; the coverage route shows it overdue and the Chief of Staff gets one note if it stays overdue.' });
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.tick', primary: 'Run the due purpose-review slot on the lease holder', fallback: 'Leave the slot claimed or unrun; the next tick resumes it', reason: `purpose review pass threw: ${safeFailureClass(e)}`, impact: 'This slot is late; the coverage route shows it overdue and the Chief of Staff gets one note if it stays overdue.' });
       this.lastOutcome = { at: this.now(), outcome: 'error' };
       return 'error';
     } finally { this.running = false; }
@@ -325,7 +326,7 @@ export class PurposeReviewService {
         facts = await this.d.purpose(row.key);
         ev = await this.d.evidence(row.key, { start: plan.windowStart, end: plan.windowEnd });
       } catch (e) {
-        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.evidence', primary: 'Read the project purpose record and window evidence', fallback: 'Record the project as couldn\'t check (evidence reader failed)', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'This project gets no verdict this slot; it is listed as couldn\'t check on the manifest.' }, row.key);
+        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.evidence', primary: 'Read the project purpose record and window evidence', fallback: 'Record the project as couldn\'t check (evidence reader failed)', reason: safeFailureClass(e), impact: 'This project gets no verdict this slot; it is listed as couldn\'t check on the manifest.' }, row.key);
         manifest.push({ conversationKey: row.key, omission: 'couldnt-check', reason: 'evidence-reader-failed' });
         this.writeVerdict(plan, epoch, row.key, { verdict: 'couldnt-check', couldntCheck: 'evidence-reader-failed', held: ['couldnt-check'], supportOnly: false, items: [] }, null, {}, { kind: 'restricted', sources: [] });
         continue;

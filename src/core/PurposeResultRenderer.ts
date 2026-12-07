@@ -11,6 +11,7 @@
  * sits), the 512 KB cutoff (trimming supporting evidence, never the verdict), one file per conversation, and no file for
  * a couldn't-check project.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { canonicalJson, type RatingValue, type VerdictValue } from './PurposeReviewRecords.js';
@@ -296,7 +297,7 @@ export function publishFolder(reviewDir: string, folderDate: string, rendered: R
     fs.renameSync(staging, final);
     return { outcome: 'published', folder: name };
   } catch (e) {
-    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.publish', primary: 'Publish the daily purpose review folder in one step', fallback: 'Publish nothing for now (the folder is rendered again from the records)', reason: `publish failed: ${(e as Error).message}`, impact: 'Momentum keeps reading the previous review until this one publishes.' }, name);
-    return { outcome: 'failed', folder: name, reason: String((e as Error).message).slice(0, 200) };
+    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purpose.publish', primary: 'Publish the daily purpose review folder in one step', fallback: 'Publish nothing for now (the folder is rendered again from the records)', reason: `publish failed: ${safeFailureClass(e)}`, impact: 'Momentum keeps reading the previous review until this one publishes.' }, name);
+    return { outcome: 'failed', folder: name, reason: safeFailureClass(e) };
   }
 }
