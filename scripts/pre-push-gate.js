@@ -11,6 +11,7 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateGuideContent } from './upgrade-guide-validator.mjs';
@@ -35,6 +36,40 @@ const REQUIRED_SECTIONS = [
 
 let errors = [];
 let warnings = [];
+
+/**
+ * The one repository whose main this gate verifies live: the public instar repository on GitHub.
+ * A push whose effective destination is anything else (a fork, a local test remote) keeps today's
+ * behaviour and makes no claim about GitHub's main.
+ */
+const CANONICAL_TARGET = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)JKHeadley\/instar(?:\.git)?\/?$/i;
+const CANONICAL_READ_URL = 'https://github.com/JKHeadley/instar.git';
+
+/**
+ * GitHub's main, read with `git ls-remote https://github.com/JKHeadley/instar.git refs/heads/main`
+ * from outside any repository and with no global, system or command-line git config, so no
+ * url.*.insteadOf (or any other setting) can redirect the read. Returns { sha } only for exactly
+ * one well-formed `<sha>\trefs/heads/main` line; otherwise { problem }. There is no override.
+ */
+function readCanonicalMain(gitArgs) {
+  let out;
+  try { out = gitArgs(['ls-remote', CANONICAL_READ_URL, 'refs/heads/main'], { timeout: 15_000, isolated: true }); }
+  catch (err) { return { problem: err && err.code === 'ETIMEDOUT' ? 'GitHub did not answer within 15 seconds' : 'GitHub could not be reached' }; }
+  const lines = out.split('\n').filter(Boolean);
+  if (lines.length === 0) return { problem: 'GitHub reported no main branch' };
+  const match = lines.length === 1 && /^([0-9a-f]{40})\trefs\/heads\/main$/.exec(lines[0]);
+  return match ? { sha: match[1] } : { problem: "GitHub's answer for main could not be read" };
+}
+
+/** An environment for a git call that reads only its own arguments: no repository, no config files. */
+function isolatedGitEnv() {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  for (const key of Object.keys(env)) {
+    if (/^GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|CONFIG|CONFIG_PARAMETERS|CONFIG_COUNT|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|ASKPASS)$/.test(key)) delete env[key];
+  }
+  delete env.SSH_ASKPASS;
+  return env;
+}
 
 // ── Paperwork mode (scripts/lib/paperwork-mode.mjs) ───────────────────
 // One switch, OFF by default: with INSTAR_PAPERWORK_MODE=warn (or
@@ -178,7 +213,10 @@ try {
   const { execFileSync, execSync } = await import('node:child_process');
   // An update that merges main must examine only the branch's changes. Using
   // its own @{u} would include the main commits just brought into the branch.
-  const gitArgs = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe' }).trim();
+  const gitArgs = (args, { timeout, isolated } = {}) => execFileSync('git', args, {
+    cwd: isolated ? os.tmpdir() : ROOT, encoding: 'utf-8', stdio: 'pipe', ...(timeout ? { timeout } : {}),
+    ...(isolated ? { env: isolatedGitEnv() } : {}),
+  }).trim();
   const refSha = ref => {
     try { return gitArgs(['show-ref', '--verify', '--hash', ref]); }
     catch { return null; }
@@ -202,6 +240,56 @@ try {
         gitArgs(['merge-base', '--is-ancestor', mainBase, sha]);
         mainBase = sha;
       } catch { /* An older or divergent alias cannot supersede the preferred ref. */ }
+    }
+  }
+  // A tracking ref that lags GitHub's main charges a branch refreshed onto the newer main for
+  // main's own files: the diff from the stale ref includes every commit main gained since.
+  // (CMT-2855: #3826 was refused for #4373's Slack files.) When this push's effective destination
+  // is the canonical repository, the base is GitHub's main itself, read live and unredirectable.
+  // Only local records proven to track that repository are compared with it; anything short of an
+  // exact, present, newer-or-equal main refuses with a retry or fetch instruction.
+  // Git hands the hook the push's effective URL as $2 (after insteadOf, pushInsteadOf and pushurl);
+  // the hook passes it through unchanged and the gate classifies it as given. Run by hand, git's own
+  // push URL for the preferred alias stands in. Destination URLs are never printed: they may hold a
+  // credential.
+  const gitUrl = args => { try { return gitArgs(args); } catch { return ''; } };
+  const destination = process.argv.length > 3
+    ? process.argv[3]
+    : (preferred ? gitUrl(['remote', 'get-url', '--push', preferred.remote]) : '');
+  if (CANONICAL_TARGET.test(destination)) {
+    // Local records that track the canonical repository: git's own fetch URL for the alias is canonical.
+    const proven = mainAliases.filter(({ remote }) => CANONICAL_TARGET.test(gitUrl(['remote', 'get-url', remote])));
+    let localBase = proven[0]?.sha ?? null;
+    for (const { sha } of proven.slice(1)) {
+      try { gitArgs(['merge-base', '--is-ancestor', localBase, sha]); localBase = sha; }
+      catch { /* An older or divergent record cannot supersede the first. */ }
+    }
+    const fetchHint = `git fetch ${proven[0] ? proven[0].remote : CANONICAL_READ_URL} main`;
+    const live = readCanonicalMain(gitArgs);
+    mainBase = null;
+    if (live.problem) {
+      errors.push(`Could not confirm GitHub's main for this push (${live.problem}), so the checks below have no trusted base.\n` +
+        `      Push again in a moment; if it keeps failing, fetch main first:  ${fetchHint}`);
+    } else {
+      let present = false;
+      try { gitArgs(['cat-file', '-e', `${live.sha}^{commit}`]); present = true; }
+      catch { /* GitHub's main is not in this copy yet. */ }
+      let contains = !localBase || live.sha === localBase;
+      if (present && !contains) {
+        try { gitArgs(['merge-base', '--is-ancestor', localBase, live.sha]); contains = true; }
+        catch { /* GitHub's main is older than, or has diverged from, this copy's record. */ }
+      }
+      if (!present) {
+        errors.push(`This copy does not have GitHub's main yet (GitHub main ${live.sha.slice(0, 10)}` +
+          `${localBase ? `, local record ${localBase.slice(0, 10)}` : ''}), so the checks below could charge this push for main's own changes.\n` +
+          `      Fetch main and push again:  ${fetchHint}`);
+      } else if (!contains) {
+        errors.push(`GitHub's main ${live.sha.slice(0, 10)} does not contain this copy's record of main ${localBase.slice(0, 10)} ` +
+          `(it is older or has diverged), so there is no trusted base for the checks below.\n` +
+          `      Fetch main, check which is right, and push again:  ${fetchHint}`);
+      } else {
+        mainBase = live.sha;
+      }
     }
   }
   if (!mainBase) {
@@ -654,6 +742,15 @@ if (errors.length > 0 || warnings.length > 0) {
   console.log(`  ${'─'.repeat(40)}`);
 }
 
+// Warnings print before a refusal too: one may explain it (CMT-2855: an unreadable GitHub main).
+if (warnings.length > 0) {
+  console.log('');
+  for (const w of warnings) {
+    console.log(`  ⚠️  ${w}`);
+  }
+  console.log('');
+}
+
 if (errors.length > 0) {
   console.log('');
   for (const e of errors) {
@@ -661,14 +758,6 @@ if (errors.length > 0) {
   }
   console.log('\n  Fix these before pushing. This saves ~4 minutes vs. discovering them in the test suite.\n');
   process.exit(1);
-}
-
-if (warnings.length > 0) {
-  console.log('');
-  for (const w of warnings) {
-    console.log(`  ⚠️  ${w}`);
-  }
-  console.log('');
 }
 
 // Class-closure evidence for the maturation ladder. A record, never a gate: the
