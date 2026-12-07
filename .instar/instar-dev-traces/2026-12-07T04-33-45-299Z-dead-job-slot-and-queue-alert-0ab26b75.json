@@ -1,0 +1,50 @@
+{
+  "version": 3,
+  "slug": "dead-job-slot-and-queue-alert",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T04:33:45.299Z",
+  "artifactPath": "upgrades/side-effects/dead-job-slot-and-queue-alert.md",
+  "artifactSha256": "a2dfd36e039b96f60441d9b57df223da01103ce148da5a507fd80f450b41b570",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/unit/JobScheduler-reaper.test.ts",
+    "tests/unit/dead-job-pane-cleanup.test.ts",
+    "tests/unit/dead-pane-process-gone.test.ts",
+    "tests/unit/job-capacity-episode.test.ts",
+    "upgrades/eli16/dead-job-slot-and-queue-alert.md",
+    "upgrades/next/dead-job-slot-and-queue-alert.md",
+    "upgrades/side-effects/dead-job-slot-and-queue-alert.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Scheduler and session-slot maintenance with no new authority. The December 6 repair adds degradation reports to two catch paths and keeps every outcome; an independent second pass concurred on the exact repair.",
+  "eli16Path": "upgrades/eli16/dead-job-slot-and-queue-alert.md",
+  "sideEffectsPath": "upgrades/side-effects/dead-job-slot-and-queue-alert.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "One historical stall record per queue episode, one check in flight, and completed dead sessions leave the active set; the December 6 repair only adds degradation reports to two catch paths."
+    }
+  }
+}
