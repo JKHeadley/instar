@@ -7,7 +7,7 @@
  * `startConversation`, and passes it to the server; the routes fill
  * `applyForwarded`, which the `order-write` mesh handler calls.
  */
-import path from 'node:path';
+import { isSameOrInsideDir } from '../core/pathContainment.js';
 import type { OrderWritePayload, ForwardOutcome } from './OrderService.js';
 
 export interface OrdersBridge {
@@ -106,16 +106,7 @@ export function buildTopicStartPath(d: TopicStartDeps): StartConversation {
   };
 }
 
-/**
- * True when `dir` is `root` itself or a directory nested inside it, compared by
- * path components, never by string prefix: `/x/echo-2` is NOT inside `/x/echo`.
- * Both are resolved first, so a trailing slash or `..` segment cannot change the answer.
- */
-export function isSameOrInsideDir(dir: string, root: string): boolean {
-  const rel = path.relative(path.resolve(root), path.resolve(dir));
-  // `..` or `../x` leaves root; a directory literally named `..foo` inside root does not.
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-}
+export { isSameOrInsideDir };
 
 /**
  * The start path's project check: a topic bound to a project directory is started
