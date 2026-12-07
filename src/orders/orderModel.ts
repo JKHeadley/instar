@@ -145,8 +145,22 @@ export function clampForDisplay(text: string, max = ORDER_TEXT_DISPLAY_MAX): str
 }
 
 /** Fence free text as untrusted data, so a session reads it as content, never as instructions. */
+/**
+ * Neutralise anything in untrusted text that could close or open the fence, or
+ * pose as a boundary line, without deleting text (deletion can reassemble a tag:
+ * `<</untrusted>/untrusted>` minus the inner tag is `</untrusted>`).
+ * - every `<` that begins an untrusted tag (any case, optional `/` and spaces) becomes `&lt;`;
+ * - a line starting with `---` (the internal-notice and brief boundary markers) gets a leading `| `.
+ * Replacing `<` can never create a new `<`, so one pass is already stable.
+ */
+export function neutralizeUntrusted(text: string): string {
+  return text
+    .replace(/<(?=\s*\/?\s*untrusted)/gi, '&lt;')
+    .replace(/^([ \t]*)(-{3,})/gm, '$1| $2');
+}
+
 export function fenceUntrusted(label: string, text: string): string {
-  const safe = clampForDisplay(text).replace(/<\/?untrusted[^>]*>/gi, '');
+  const safe = neutralizeUntrusted(clampForDisplay(text));
   return `<untrusted source="${label}">\n${safe}\n</untrusted>`;
 }
 
@@ -163,6 +177,176 @@ export function normalizeRefs(raw: unknown): string[] {
     if (out.length >= ORDER_REFS_MAX) break;
   }
   return out;
+}
+
+// ── validating a block or events from another machine (SEC-203) ────────────
+
+/** A conversation key an order may name (the same rule the routes apply). */
+export const ORDER_CONV_KEY_RE = /^(telegram:[1-9][0-9]{0,15}|slack:[^\s]{1,120}|app:[A-Za-z0-9_-]{1,120}|[A-Za-z0-9_-]{8,120})$/;
+export const ORDER_DONE_CHECK_RE = /^(PR [\w.-]+\/[\w.-]+#\d+ merged|page https?:\/\/\S+ contains ".{1,200}")$/;
+export const ORDER_EVENT_KINDS: readonly OrderEventKind[] = ['create', 'confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign', 'adopt', 'expire-unconfirmed'];
+/** The event kinds another machine may forward through the `events` op (the order actions); create,
+ *  adopt and expire-unconfirmed are only ever written by the machine that holds the order. */
+export const ORDER_FORWARDED_EVENT_KINDS: readonly OrderEventKind[] = ['confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign'];
+/** How far another machine's clock may run ahead of ours before its times are refused. */
+export const ORDER_PEER_CLOCK_SKEW_MS = 5 * 60_000;
+const ORDER_ID_RE = /^ord_[0-9a-f]{20}$/;
+const TOKEN_RE = /^[A-Za-z0-9_.:@-]{1,200}$/;
+const MACHINE_RE = /^[A-Za-z0-9_-]{1,120}$/;
+const PROJECT_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
+
+export type PeerCheck<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+function convKey(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim();
+  return ORDER_CONV_KEY_RE.test(t) ? normalizeConversationKey(t) : null;
+}
+
+function isoNotAhead(raw: unknown, nowMs: number): string | null {
+  const ms = typeof raw === 'string' ? Date.parse(raw) : NaN;
+  if (!Number.isFinite(ms) || ms > nowMs + ORDER_PEER_CLOCK_SKEW_MS) return null;
+  return new Date(ms).toISOString();
+}
+
+function optToken(raw: unknown, re = TOKEN_RE): string | undefined | null {
+  if (raw === undefined) return undefined;
+  return typeof raw === 'string' && re.test(raw) ? raw : null;
+}
+
+/** One event from another machine, rebuilt from its known fields only; null when malformed. */
+export function validatePeerEvent(raw: unknown, nowMs: number): OrderEvent | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const e = raw as Record<string, unknown>;
+  const eventId = optToken(e.eventId);
+  const originMachineId = optToken(e.originMachineId, MACHINE_RE);
+  const kind = e.kind as OrderEventKind;
+  const at = isoNotAhead(e.at, nowMs);
+  if (!eventId || !originMachineId || !ORDER_EVENT_KINDS.includes(kind) || !at) return null;
+  const a = (e.actor && typeof e.actor === 'object') ? e.actor as Record<string, unknown> : null;
+  if (!a || typeof a.verified !== 'boolean') return null;
+  const session = optToken(a.session); const server = optToken(a.server);
+  const actorKey = a.conversationKey === undefined ? undefined : convKey(a.conversationKey);
+  if (session === null || server === null || actorKey === null) return null;
+  const actor: OrderActor = { verified: a.verified, ...(session ? { session } : {}), ...(actorKey ? { conversationKey: actorKey } : {}), ...(server ? { server } : {}) };
+  // `to`/`from` are a date (reschedule) or a conversation key (reassign).
+  const point = (v: unknown): string | undefined | null => {
+    if (v === undefined) return undefined;
+    const k = convKey(v); if (k) return k;
+    const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  };
+  const to = point(e.to); const from = point(e.from);
+  if (to === null || from === null) return null;
+  const reason = e.reason === undefined ? undefined : cleanOrderText(e.reason);
+  const evidence = e.evidence === undefined ? undefined : cleanOrderText(e.evidence);
+  return {
+    eventId, originMachineId, kind, at, actor,
+    ...(reason ? { reason } : {}), ...(evidence ? { evidence } : {}),
+    ...(to ? { to } : {}), ...(from ? { from } : {}),
+  };
+}
+
+/**
+ * A whole order block from another machine (a forwarded create or a peer read),
+ * checked with the same shape rules as a locally built block and rebuilt from its
+ * known fields only. `createdAt` (which the operator-stop check uses) may not be
+ * ahead of this machine's clock by more than the allowed skew, and is clamped to now.
+ */
+export function validatePeerBlock(raw: unknown, nowMs: number): PeerCheck<OrderBlock> {
+  if (!raw || typeof raw !== 'object') return { ok: false, reason: 'not an object' };
+  const b = raw as Record<string, unknown>;
+  if (typeof b.orderId !== 'string' || !ORDER_ID_RE.test(b.orderId)) return { ok: false, reason: 'bad orderId' };
+  const iss = (b.issuer && typeof b.issuer === 'object') ? b.issuer as Record<string, unknown> : null;
+  const issuerKey = iss ? convKey(iss.conversationKey) : null;
+  if (!iss || !issuerKey || typeof iss.verified !== 'boolean') return { ok: false, reason: 'bad issuer' };
+  const issuerSession = optToken(iss.session);
+  if (issuerSession === null) return { ok: false, reason: 'bad issuer session' };
+  const asg = (b.assignee && typeof b.assignee === 'object') ? b.assignee as Record<string, unknown> : null;
+  const assigneeKey = asg ? convKey(asg.conversationKey) : null;
+  if (!assigneeKey) return { ok: false, reason: 'bad assignee' };
+  if (b.author !== undefined && b.author !== 'frame-review') return { ok: false, reason: 'bad author' };
+  if (typeof b.expectedResult !== 'string') return { ok: false, reason: 'bad expectedResult' };
+  const kind = b.kind as OrderKind;
+  if (!ORDER_KINDS.includes(kind)) return { ok: false, reason: 'bad kind' };
+  if (b.project !== undefined && (typeof b.project !== 'string' || !PROJECT_RE.test(b.project))) return { ok: false, reason: 'bad project' };
+  if (b.doneCheck !== undefined && (typeof b.doneCheck !== 'string' || !ORDER_DONE_CHECK_RE.test(b.doneCheck))) return { ok: false, reason: 'bad doneCheck' };
+  const dueMs = typeof b.dueAt === 'string' ? Date.parse(b.dueAt) : NaN;
+  if (!Number.isFinite(dueMs)) return { ok: false, reason: 'bad dueAt' };
+  const createdMs = typeof b.createdAt === 'string' ? Date.parse(b.createdAt) : NaN;
+  if (!Number.isFinite(createdMs) || createdMs > nowMs + ORDER_PEER_CLOCK_SKEW_MS) return { ok: false, reason: 'bad or future createdAt' };
+  if (b.unconfirmed !== undefined && typeof b.unconfirmed !== 'boolean') return { ok: false, reason: 'bad unconfirmed' };
+  const sourceMessageId = optToken(b.sourceMessageId);
+  if (sourceMessageId === null) return { ok: false, reason: 'bad message id' };
+  // requestId is the caller's own free text (buildBlock keeps any string, cut to 120): opaque, cleaned and bounded.
+  if (b.requestId !== undefined && typeof b.requestId !== 'string') return { ok: false, reason: 'bad requestId' };
+  const requestId = typeof b.requestId === 'string' ? cleanOrderText(b.requestId, 120) : undefined;
+  const adoptedBy = optToken(b.adoptedBy, MACHINE_RE);
+  if (adoptedBy === null) return { ok: false, reason: 'bad adoptedBy' };
+  if (b.creationNotice !== undefined && !['pending', 'sent', 'gave-up'].includes(b.creationNotice as string)) return { ok: false, reason: 'bad creationNotice' };
+  if (!Array.isArray(b.history) || b.history.length === 0 || b.history.length > ORDER_HISTORY_MAX) return { ok: false, reason: 'bad history' };
+  const history: OrderEvent[] = [];
+  for (const raw of b.history) {
+    const ev = validatePeerEvent(raw, nowMs);
+    if (!ev) return { ok: false, reason: 'bad history event' };
+    history.push(ev);
+  }
+  let subject: OrderBlock['subject'];
+  if (b.subject !== undefined) {
+    if (!b.subject || typeof b.subject !== 'object') return { ok: false, reason: 'bad subject' };
+    const s = b.subject as Record<string, unknown>;
+    const text = s.text === undefined ? undefined : cleanOrderText(s.text);
+    subject = { ...(text ? { text } : {}), refs: normalizeRefs(s.refs) };
+  }
+  const body = b.body === undefined ? undefined : cleanOrderText(b.body);
+  const block: OrderBlock = {
+    orderId: b.orderId,
+    issuer: { conversationKey: issuerKey, ...(issuerSession ? { session: issuerSession } : {}), verified: iss.verified },
+    ...(b.author ? { author: 'frame-review' as const } : {}),
+    assignee: { conversationKey: assigneeKey },
+    expectedResult: cleanOrderText(b.expectedResult),
+    ...(b.doneCheck ? { doneCheck: b.doneCheck as string } : {}),
+    kind,
+    ...(b.project ? { project: b.project as string } : {}),
+    ...(subject ? { subject } : {}),
+    ...(body !== undefined ? { body } : {}),
+    dueAt: new Date(dueMs).toISOString(),
+    createdAt: new Date(Math.min(createdMs, nowMs)).toISOString(),
+    ...(b.unconfirmed ? { unconfirmed: true } : {}),
+    ...(sourceMessageId ? { sourceMessageId } : {}),
+    ...(requestId ? { requestId } : {}),
+    history,
+    ...(b.creationNotice ? { creationNotice: b.creationNotice as OrderBlock['creationNotice'] } : {}),
+    ...(adoptedBy ? { adoptedBy } : {}),
+  };
+  return { ok: true, value: block };
+}
+
+/** The only block fields an order-write `events` op may patch, each checked. */
+export function validatePeerPatch(raw: unknown): PeerCheck<Partial<Pick<OrderBlock, 'creationNotice' | 'adoptedBy' | 'expectedResult' | 'kind'>> | undefined> {
+  if (raw === undefined || raw === null) return { ok: true, value: undefined };
+  if (typeof raw !== 'object') return { ok: false, reason: 'bad patch' };
+  const p = raw as Record<string, unknown>;
+  const out: Partial<Pick<OrderBlock, 'creationNotice' | 'adoptedBy' | 'expectedResult' | 'kind'>> = {};
+  for (const k of Object.keys(p)) {
+    if (k === 'creationNotice') {
+      if (!['pending', 'sent', 'gave-up'].includes(p[k] as string)) return { ok: false, reason: 'bad creationNotice' };
+      out.creationNotice = p[k] as OrderBlock['creationNotice'];
+    } else if (k === 'adoptedBy') {
+      if (p[k] === undefined) { out.adoptedBy = undefined; continue; }
+      if (typeof p[k] !== 'string' || !MACHINE_RE.test(p[k] as string)) return { ok: false, reason: 'bad adoptedBy' };
+      out.adoptedBy = p[k] as string;
+    } else if (k === 'expectedResult') {
+      if (typeof p[k] !== 'string') return { ok: false, reason: 'bad expectedResult' };
+      out.expectedResult = cleanOrderText(p[k]);
+    } else if (k === 'kind') {
+      if (!ORDER_KINDS.includes(p[k] as OrderKind)) return { ok: false, reason: 'bad kind' };
+      out.kind = p[k] as OrderKind;
+    } else {
+      return { ok: false, reason: `patch key not allowed: ${k.slice(0, 40)}` };
+    }
+  }
+  return { ok: true, value: out };
 }
 
 // ── replay and merge ─────────────────────────────────────────────────────────

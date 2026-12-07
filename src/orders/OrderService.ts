@@ -15,6 +15,7 @@
 import {
   deriveOrderId, newEventId, normalizeConversationKey, cleanOrderText, normalizeRefs, replayOrder, isClosed,
   mergeOrderCopies, buildIssuerDigest, renderIssuerDigest,
+  validatePeerBlock, validatePeerEvent, validatePeerPatch, ORDER_CONV_KEY_RE, ORDER_DONE_CHECK_RE, ORDER_FORWARDED_EVENT_KINDS,
   ORDER_KINDS, type OrderBlock, type OrderEvent, type OrderEventKind, type OrderActor, type OrderKind, type OrderView,
 } from './orderModel.js';
 import { OrderStore, OrderError, type LocalOrder } from './OrderStore.js';
@@ -78,8 +79,8 @@ export interface CreateOrderInput {
   requestId?: unknown;
 }
 
-const CONV_KEY_RE = /^(telegram:[1-9][0-9]{0,15}|slack:[^\s]{1,120}|app:[A-Za-z0-9_-]{1,120}|[A-Za-z0-9_-]{8,120})$/;
-const DONE_CHECK_RE = /^(PR [\w.-]+\/[\w.-]+#\d+ merged|page https?:\/\/\S+ contains ".{1,200}")$/;
+const CONV_KEY_RE = ORDER_CONV_KEY_RE;
+const DONE_CHECK_RE = ORDER_DONE_CHECK_RE;
 
 export class OrderService {
   constructor(private readonly d: OrderServiceDeps) {}
@@ -168,8 +169,21 @@ export class OrderService {
       if (p.hop !== 1) return { kind: 'refused', code: 'order-write-bad-hop', message: 'hop must be 1', status: 400 };
       if (p.op === 'create') {
         if (!p.block || p.block.orderId !== p.orderId) return { kind: 'refused', code: 'order-write-bad-block', message: 'block missing', status: 400 };
-        // The issuer's verified flag is the origin's word only when the envelope proved that origin.
-        const block: OrderBlock = { ...p.block, issuer: { ...p.block.issuer, verified: p.block.issuer.verified && p.verifiedSender === p.origin } };
+        // SEC-203: another machine's block gets the same shape checks as a locally built one.
+        const checked = validatePeerBlock(p.block, this.nowMs());
+        if (!checked.ok) return { kind: 'refused', code: 'order-write-bad-block', message: `block refused: ${checked.reason}`, status: 400 };
+        // A forwarded create is a new order: exactly its one create event, never a ready-made history.
+        if (checked.value.history.length !== 1 || checked.value.history[0].kind !== 'create') {
+          return { kind: 'refused', code: 'order-write-bad-block', message: 'block refused: a forwarded create carries only its create event', status: 400 };
+        }
+        // The issuer's and the create event's verified flags are the origin's word only when the envelope proved that origin.
+        const proven = p.verifiedSender === p.origin;
+        const created = checked.value.history[0];
+        const block: OrderBlock = {
+          ...checked.value,
+          issuer: { ...checked.value.issuer, verified: checked.value.issuer.verified && proven },
+          history: [proven ? created : { ...created, actor: { ...created.actor, verified: false } }],
+        };
         const local = this.d.store.create(block, { userRequest: p.userRequest ?? `Order ${p.orderId}` });
         this.d.triggerPass?.();
         return { kind: 'applied', block: local.block };
@@ -177,11 +191,24 @@ export class OrderService {
       if (p.op === 'events') {
         // An event's verified actor is the origin's word only when the envelope proved that origin.
         const proven = p.verifiedSender === p.origin;
-        const events = (p.events ?? []).map((e) => (e.actor?.verified && !proven ? { ...e, actor: { ...e.actor, verified: false } } : e));
-        const r = await this.d.store.appendEvents(p.orderId, events, p.patch);
+        // SEC-203: each event and the patch are checked and rebuilt before they are stored.
+        const checkedEvents: OrderEvent[] = [];
+        for (const raw of p.events ?? []) {
+          const ev = validatePeerEvent(raw, this.nowMs());
+          if (!ev || !ORDER_FORWARDED_EVENT_KINDS.includes(ev.kind)) return { kind: 'refused', code: 'order-write-bad-event', message: 'event refused', status: 400 };
+          checkedEvents.push(ev);
+        }
+        const patch = validatePeerPatch(p.patch);
+        if (!patch.ok) return { kind: 'refused', code: 'order-write-bad-patch', message: `patch refused: ${patch.reason}`, status: 400 };
+        const events = checkedEvents.map((e) => (e.actor.verified && !proven ? { ...e, actor: { ...e.actor, verified: false } } : e));
+        const r = await this.d.store.appendEvents(p.orderId, events, patch.value);
         return { kind: 'applied', block: r.block };
       }
       if (p.op === 'adopt-mark') {
+        const machineRe = /^[A-Za-z0-9_-]{1,120}$/;
+        if (typeof p.origin !== 'string' || !machineRe.test(p.origin) || (p.adoptedBy !== undefined && (typeof p.adoptedBy !== 'string' || !machineRe.test(p.adoptedBy)))) {
+          return { kind: 'refused', code: 'order-write-bad-adopt', message: 'adoptedBy refused', status: 400 };
+        }
         const found = this.d.store.findLocal(p.orderId);
         if (!found) return { kind: 'applied', block: { orderId: p.orderId } as OrderBlock };
         const r = await this.d.store.appendEvents(p.orderId, [{

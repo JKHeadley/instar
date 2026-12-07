@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-07T21:35:36.150Z",
+  "slug": "orders-hardening-sec202-sec203",
+  "headCommit": "d68d1ae15a7114e456869747b1a021e04768bb74",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 240,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/orders/OrderService.ts",
+      "src/orders/orderModel.ts",
+      "src/orders/orderWiring.ts"
+    ],
+    "addedLines": 229,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: small, reversible input-validation hardening in Orders (untrusted text fence and records from the agent's other machines); no state, config or migration.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T21-34-54-401Z-orders-hardening-sec202-sec203-5e1981cb.json",
+      "hash": "00a2f13b5000c4562b8a4c41f3867df0b1f92b4a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/orders-hardening-sec202-sec203.md",
+      "hash": "6bf19faf8e100befcc653e9d8bae5f252285b457",
+      "stagedHash": "6bf19faf8e100befcc653e9d8bae5f252285b457"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 757
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 326
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 197
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 110
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 107
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 684
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 109
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 248
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 88
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 41
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2037
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/orders/OrderService.ts",
+        "added": 33,
+        "deleted": 6,
+        "baseBlob": "a928b05d96d09494e804fc34bdfa48cc9dc614de",
+        "stagedBlob": "f01bb60b6f336cb281d8267b6e8b2adc1dc35eb5"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 185,
+        "deleted": 1,
+        "baseBlob": "8e9343185f123399ba5e3447a51699bea72b917d",
+        "stagedBlob": "1c583e1891700320a00d88d11464554c92954a1d"
+      },
+      {
+        "path": "src/orders/orderWiring.ts",
+        "added": 11,
+        "deleted": 4,
+        "baseBlob": "ee768e17aeccbfe5aaece82ab00d3f1d7e2ebd93",
+        "stagedBlob": "66f7a62266b139c928bf61e8c1b641fbcf4790b9"
+      }
+    ]
+  }
+}
