@@ -1549,6 +1549,8 @@ let _appRelayReady: (() => { ready: true } | { ready: false; reason: string }) |
 let _workBoardRuntime: import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null = null;
 /** Trust journey account path (docs/specs/trust-journey.md stage 0 part B); built before the AgentServer. */
 let _trustJourneyRuntime: import('../core/trustJourney/TrustJourneyRuntime.js').TrustAccountPathRuntime | null = null;
+/** CMT-2662: the phone push for a trust-journey owner notice, bound once the server's pairing service exists. */
+let _trustNoticePush: import('../core/trustJourney/ownerNotices.js').TrustNoticePush | null = null;
 /** Project apps (docs/specs/project-apps.md): the live runtime, null where the feature is off. */
 let _projectAppsRuntime: import('../server/ProjectAppsRuntime.js').ProjectAppsRuntime | null = null;
 /** Project apps part 2 (docs/specs/project-apps-sandbox.md): the real custom-app source and the sealed frame; null where custom apps are off. */
@@ -37873,7 +37875,20 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
           };
         })(),
-        notifyOwner: telegram ? async (text: string) => { await telegram!.sendOwnerApproval(text); } : undefined,
+        // CMT-2662: the owner's private Telegram chat exactly as before, and the paired Instar app too (an
+        // attention row the app reads plus one push), so an app-only owner hears these notices.
+        notifyOwner: await (async () => {
+          const notices = await import('../core/trustJourney/ownerNotices.js');
+          _trustNoticePush = notices.createTrustNoticePush();
+          const push = _trustNoticePush;
+          return notices.buildTrustOwnerNotify({
+            telegram: telegram ?? null,
+            appEnabled: (await import('../server/mobilePairingRoutes.js')).isMobilePairingEnabled(config),
+            stateDir: config.stateDir,
+            push: (id) => push.push(id),
+            log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+          });
+        })(),
         log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
       }, (tjr) => {
         if (telegram) telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
@@ -39147,6 +39162,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     sessionManager.startMonitoring();
     bootReadiness().mark('sessions');
     wireTeamChecks(server);
+    _trustNoticePush?.bind(server.mobilePairing); // CMT-2662: a notice raised during boot (the load check) gets its push now
     await server.start();
     // messages-reach-renamed-sessions §D: the mesh block above has set up peer addresses;
     // start the relay queue, give any envelope still `relaying` its pass, and finish or

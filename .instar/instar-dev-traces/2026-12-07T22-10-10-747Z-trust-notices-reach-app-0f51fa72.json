@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "trust-notices-reach-app",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T22:10:10.747Z",
+  "artifactPath": "upgrades/side-effects/trust-notices-reach-app.md",
+  "artifactSha256": "21c880498134f4f40d00e2b16e633e0a17968edf0f8205a00da6b16c12ae4c62",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/trustJourney/ownerNotices.ts",
+    "tests/e2e/trust-owner-notice-app-alive.test.ts",
+    "tests/unit/trust-journey-owner-notices.test.ts",
+    "upgrades/next/trust-notices-reach-app.md",
+    "upgrades/side-effects/trust-notices-reach-app.md",
+    "upgrades/trust-notices-reach-app.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small delivery correction: trust-journey owner notices also reach the paired app; two src files, the Telegram path is unchanged, no new switch or route",
+  "eli16Path": "upgrades/trust-notices-reach-app.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/trust-notices-reach-app.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
