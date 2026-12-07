@@ -24,6 +24,7 @@ import { permissionPresenceMessage } from '../../src/server/mobilePermissionsRou
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import { allowTestIdentities } from '../helpers/allow-test-identities.js';
+import { markApproverForTest } from '../../src/server/mobileApprover.js';
 
 const HOST = 'echo-gh-approval-e2e.example.dev';
 const PIN = '424242';
@@ -89,6 +90,9 @@ async function pairPhone(server: AgentServer, app: any) {
     return method === 'POST' ? s.send(raw!.toString()) : s;
   };
   expect((await signed('/mobile/device/confirm', { code })).body.status).toBe('active');
+  // piece 3a: the presence-key route stores a key only for a device that may approve. A disposable approver mark,
+  // the same test-only path the other phone e2e tests use; the route's own checks still run below.
+  expect(markApproverForTest(server.mobilePairing!, deviceId, presence.publicKey)).toBe('set');
   expect((await signed('/mobile/device/presence-key', { publicKey: presence.publicKey, proof: presence.sign(presenceEnrollMessage(deviceId, HOST, presence.publicKey)) })).status).toBe(200);
   return { signed, deviceId, presence, bearer };
 }
