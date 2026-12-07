@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "unix-socket-short-path",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T22:48:43.214Z",
+  "artifactPath": "upgrades/side-effects/unix-socket-short-path.md",
+  "artifactSha256": "d500fa7aa89e867460fe543a63abdaa158b2cd7a23c6c6d3af1114886b12976d",
+  "coveredFiles": [
+    "docs/specs/unix-socket-short-path.eli16.md",
+    "src/commands/listener.ts",
+    "src/commands/server.ts",
+    "src/core/unixSocketPath.ts",
+    "src/messaging/telegram-origin/OriginNoticeIpc.ts",
+    "src/messaging/telegram-origin/TelegramOriginBoot.ts",
+    "src/server/routes.ts",
+    "src/threadline/WakeSocketServer.ts",
+    "src/threadline/listener-daemon.ts",
+    "tests/e2e/telegram-origin-detector-canary.test.ts",
+    "tests/unit/listener-daemon.test.ts",
+    "tests/unit/unixSocketPath.test.ts",
+    "tests/unit/wake-socket-error-handling.test.ts",
+    "tests/unit/wake-socket-server-stale-recovery.test.ts",
+    "upgrades/next/unix-socket-short-path.md",
+    "upgrades/side-effects/unix-socket-short-path.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One pure path helper plus a folder safety check; paths that fit are unchanged and a revert fully undoes it",
+  "eli16Path": "docs/specs/unix-socket-short-path.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/unix-socket-short-path.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

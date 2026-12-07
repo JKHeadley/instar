@@ -28,6 +28,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { claudeCredentialService, expandHome } from './OAuthRefresher.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { agySlotFolderOf } from '../providers/adapters/antigravity-cli/config.js';
 
 /**
  * Deletion-safety guard (BLOCKING fix, 2026-06-17 second-pass review): the cooperative wipe does a
@@ -87,7 +89,7 @@ export interface CooperativeWipeDeps {
    * ONLY when the slot is gone; false (or throw) otherwise. Injected for tests; production uses
    * SafeFsExecutor + `security`.
    */
-  deleteSlot?: (args: { configHome: string; framework: string }) => boolean;
+  deleteSlot?: (args: { configHome: string; framework: string; narrow?: boolean }) => boolean;
   log?: (msg: string) => void;
 }
 
@@ -109,12 +111,32 @@ function defaultFrameworkLogout(args: { framework: string; configHome: string })
   }
 }
 
+/**
+ * The directory a revoke deletes for an account. Normally its config home. An
+ * Antigravity account lives in a slot folder holding TWO homes, `<slot>/toolless`
+ * (reviews) and `<slot>/tools` (sessions and jobs), each with its own login; older
+ * pool rows recorded the toolless home, so deleting only the recorded path left the
+ * work home's login behind. For Antigravity the whole slot folder goes, when the
+ * path is recognisably one (agySlotFolderOf); anything else is deleted as recorded.
+ * The token is only ever deleted with its folder, never opened (terms clause 6).
+ */
+export function slotDeletionTarget(configHome: string, framework: string): string {
+  const home = expandHome(configHome);
+  if (framework !== ANTIGRAVITY_CLI_FRAMEWORK) return home;
+  const slot = agySlotFolderOf(home);
+  // Widen only to a folder whose OWN name is a slot name: agySlotFolderOf(slot) === slot.
+  // A recorded `~/projects/tools` must never widen to `~/projects`.
+  return slot && agySlotFolderOf(slot) === slot ? slot : home;
+}
+
 /** Production slot deletion: remove the config-home dir (SafeFsExecutor) + the keychain entry. */
-function defaultDeleteSlot(args: { configHome: string; framework: string }): boolean {
-  const home = expandHome(args.configHome);
+function defaultDeleteSlot(args: { configHome: string; framework: string; narrow?: boolean }): boolean {
+  // narrow: another pool row lives in the same slot, so only the recorded home goes.
+  const home = args.narrow ? expandHome(args.configHome) : slotDeletionTarget(args.configHome, args.framework);
   // DELETION-SAFETY GUARD: never recursively delete a shared/default/root path (see
   // isProtectedConfigHome). Refusing returns false → durable pending, never a false `removed`.
-  if (isProtectedConfigHome(args.configHome)) {
+  // Checked on BOTH the recorded path and the widened slot target.
+  if (isProtectedConfigHome(args.configHome) || isProtectedConfigHome(home)) {
     return false;
   }
   let dirGone = false;
@@ -175,9 +197,29 @@ export function buildCooperativeWipe(deps: CooperativeWipeDeps): (req: Revocatio
       loggedOut = false;
     }
 
+    // A slot another pool row also lives in is never widened: deleting it would take
+    // that row's login too. Only the recorded home goes, as before the slot widening.
+    let narrow = false;
+    try {
+      const target = slotDeletionTarget(configHome, framework);
+      if (target !== expandHome(configHome)) {
+        // Any other row, of any framework, whose home is the slot or sits inside it.
+        const inside = (p: string) => { const r = path.resolve(p); return r === target || r.startsWith(target + path.sep); };
+        const sibling = deps.pool.list().find((a) => a.id !== req.accountId && typeof a.configHome === 'string' && a.configHome !== ''
+          && (inside(expandHome(a.configHome)) || slotDeletionTarget(a.configHome, a.framework) === target));
+        if (sibling) {
+          narrow = true;
+          deps.log?.(`[account-follow-me] cooperativeWipe ${req.accountId}: slot also holds account ${sibling.id}; deleting only the recorded home`);
+        }
+      }
+    } catch {
+      // @silent-fallback-ok: fail-safe — an unreadable pool list never widens the delete.
+      narrow = true;
+    }
+
     let slotDeleted = false;
     try {
-      slotDeleted = deleteSlot({ configHome, framework });
+      slotDeleted = deleteSlot({ configHome, framework, ...(narrow ? { narrow } : {}) });
     } catch {
       // @silent-fallback-ok: fail-closed — surfaces as slotDeleted:false → executor keeps pending.
       slotDeleted = false;

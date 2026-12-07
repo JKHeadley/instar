@@ -29,6 +29,7 @@ const PENDING_BASELINE = [
   // (INSTAR-Bench v2 wave-2 authoring: 19 task batteries + 5 argued exemptions).
   'AttributionJudge', 'OrgPolicyJudge', 'AlignmentReviewer', 'CartographerSweep', 'ContextualEvaluator', 'DiscoveryEvaluator',
   'JobReflector', 'LLMConflictResolver', 'PipeSessionSpawner',
+  'intent-alignment', // User Intent Alignment judges (docs/specs/user-intent-alignment.md): bench task to author
   'PreCompactionFlush', 'RelationshipManager',
   // spec-approval-constitution-check (Echo Bugs topic 10000002750, 2026-11-15): the B24 Work Board card judge.
   // Low volume (agent card writes only); its verdict is graded by its route and contract tests until a
@@ -63,6 +64,20 @@ const PENDING_BASELINE = [
   'skillLearning.drafter', 'skillLearning.reviewer',
   // conversation-graph-suggestions (2026-11-11): advice-only grouping proposals; graded by the owner's Accept/Reject taps until a bench task lands.
   'ConversationGraphSuggestions',
+  // project-momentum-registry-additions §4.2 (S3, 2026-11-28): signal-only change check over the project's own topic; it can only
+  // ask the judge to look sooner. Graded by its decision-quality seam (DP_MOMENTUM_WAIT_CHECK) against the later wait-judgment
+  // and the §10 replay on a throwaway agent, until a bench battery lands in the research tree. Off by default.
+  'momentum-wait-check',
+  // project-momentum §5 (S4, 2026-11-28): the judge's wait/acceptance/done rulings; graded by DP_MOMENTUM_WAIT_JUDGMENT /
+  // DP_MOMENTUM_DONE_JUDGMENT against later outcomes and the §10 replay until a bench battery lands. Off by default.
+  'momentum-judge',
+  // project-momentum §2 (S8, 2026-11-28): the daily priority suggestions; graded by the owner's own verdict on each suggestion
+  // (priority-suggestion-verdict records) until a bench battery lands. A suggestion never sets a priority. Off by default.
+  'momentum-priority',
+  // Project Momentum S11 (2026-12-04): four purpose-review calls are queued for real bench tasks in the
+  // separate bench harness. Until those tasks exist, the owner-correction, paired-prototype and fixed-floor
+  // evidence can inform later review; no benchmark battery or per-point outcome grade is claimed here.
+  'purpose-records', 'purpose-daily', 'purpose-window', 'purpose-self-review',
   'ConversationSilenceJudge', // never-silent-conversation §3.7: its benchmark IS the held-out pane corpus that gates its actions (tracked CMT-1781); actions ship off until then
 ].sort();
 

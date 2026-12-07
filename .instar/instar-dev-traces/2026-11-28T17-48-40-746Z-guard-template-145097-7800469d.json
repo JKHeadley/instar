@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "guard-template-145097",
+  "sessionId": "e894d554-8cae-4606-bba0-244d656f2be7",
+  "timestamp": "2026-11-28T17:48:40.746Z",
+  "artifactPath": "upgrades/side-effects/guard-template-145097.md",
+  "artifactSha256": "c0e580c78a6839cb3aa9b955328541156bb4f89613825c74ca8f0a812698660b",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/dangerous-command-guard-gh-pr-merge-gate.test.ts",
+    "upgrades/next/merge-guard-standalone-command.md",
+    "upgrades/side-effects/guard-template-145097.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change removes an invalid standalone command from each template. It keeps the safety branch intact and has a regression for both writers.",
+  "eli16Path": "upgrades/side-effects/guard-template-145097.md",
+  "sideEffectsPath": "upgrades/side-effects/guard-template-145097.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

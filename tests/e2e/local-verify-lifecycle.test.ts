@@ -15,7 +15,8 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PEER_LIMITS } from '../../src/localVerify/peer.js';
 
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { _resetHostTestRunnerSemaphoreForTest, getHostTestRunnerSemaphore, resolveCap, writeTuningFile } from '../../src/core/hostTestRunnerSemaphore.js';
@@ -410,6 +411,8 @@ describe('local-verify lifecycle (production wiring)', () => {
     expect(builtPeer.reason).toBeNull();
     const coordinator = builtCoord.service!;
     const peer = builtPeer.service!;
+    let coordinatorTime = Date.now();
+    vi.spyOn(coordinator as unknown as { now(): number }, 'now').mockImplementation(() => coordinatorTime);
     const HEAD = 'd'.repeat(40);
     const coordSeams = (coordinator as unknown as { seams: LocalVerifyServiceSeams }).seams;
     const peerSeams = (peer as unknown as { seams: LocalVerifyServiceSeams }).seams;
@@ -418,6 +421,7 @@ describe('local-verify lifecycle (production wiring)', () => {
     coordSeams.isPrOpen = async () => true;
     coordSeams.commitInfo = undefined; // no release-collapse lookup: the observed head is the head to verify
     peerSeams.foreignSuiteHolders = () => [];
+    coordSeams.readMainForDispatch = async () => HEAD; // current protected head in this fixture
     peerSeams.baseHead = async () => HEAD; // the peer's own read of main
     // A run child that ends at once with the given outcome, built from the input the service wrote.
     const child = (machineId: string, outcome: 'success' | 'failure', starts: string[]) => (a: { args: string[] }) => {
@@ -470,17 +474,31 @@ describe('local-verify lifecycle (production wiring)', () => {
     });
     await coordinator.boot();
     await peer.boot();
-    const settle = async (until: () => boolean) => { for (let i = 0; i < 200 && !until(); i++) { await coordinator.tick(); await new Promise((r) => setTimeout(r, 10)); } };
+    const settle = async (until: () => boolean) => {
+      for (let i = 0; i < 200 && !until(); i++) {
+        await coordinator.tick();
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(until()).toBe(true);
+    };
 
     // Switch off (the default): main waits for the coordinator's own slot; the peer is asked nothing.
     coordinator.noteMainHead(HEAD);
-    await settle(() => false === true || peerStarts.length > 0 || coordinator.snapshot().queue.length > 0);
+    await settle(() => peerStarts.length > 0 || coordinator.snapshot().queue.length > 0);
     await new Promise((r) => setTimeout(r, 100));
     expect(peerStarts).toEqual([]);
     expect(coordinator.mainHealth()).toMatchObject({ state: 'healthy', pendingMainHead: HEAD });
 
     // Switch on: the same entry goes to the peer, which confirms the head by its own read and runs it.
     values['monitoring.localVerify.mainOnPeers'] = true;
+    // A fast first poll may see a running child. Allow the next scheduled
+    // poll once the peer has published its signed result.
+    await settle(() => peerStarts.length > 0);
+    const reserved = coordinator.snapshot().peers.reserved[0];
+    if (reserved) {
+      await settle(() => peer.peerResult(reserved.attemptId).state === 'done');
+    }
+    coordinatorTime += PEER_LIMITS.pollMs;
     await settle(() => coordinator.mainHealth().state !== 'healthy');
     expect(peerStarts).toEqual([`main:${HEAD}`]);
     // The peer's red result: main is suspect (merging pauses), with the failing file kept; not red.

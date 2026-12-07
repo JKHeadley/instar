@@ -39,12 +39,37 @@ import { verifyProposalDerivedRunbooks } from '../skills/instar-dev/scripts/veri
 import { classifyTier, decideRequirementSet } from './lib/classify-tier.mjs';
 import { recognizeConvergence } from './lib/convergence-recognition.mjs';
 import { isOperatorSurfaceFile, artifactAddressesOperatorSurfaceQuality, isAuthorizationSurfaceFile, artifactAddressesAgentProposesApproves, operatorSurfaceRequiresRawInput } from './lib/operator-surface.mjs';
+import { isUserFacingSurfaceFile, artifactAnswersDelight, defaultFileExists, defaultFileIdentity, secondPassReviewedScreenshots } from './lib/delight-the-user.mjs';
 import { selfActionDeclarationVerdict } from './lib/self-action-detect.mjs';
 import { isKnownInlineCodeEnumReference } from './lib/markdown-code-identifier.mjs';
 import { validateAuditReport, parseFrontmatter, responseChangedFromBase } from './write-audit-convergence.mjs';
 import { scanForSecrets } from './audit-secret-patterns.mjs';
 import { checkOpenPrOverlap } from './lib/open-pr-overlap.mjs';
 import { traceIsComplete, traceMissingCoverage, artifactSha256, MIN_ARTIFACT_CHARS as SHARED_MIN_ARTIFACT_CHARS } from './lib/instar-dev-trace.mjs';
+import { buildJudgmentBlockSafe, gitIo, headCommitOf } from './lib/judgment-context.mjs';
+import { isInstarDevInScope } from './lib/instar-dev-scope.mjs';
+import { resolvePaperworkMode, paperworkModeBanner, owePaperwork } from './lib/paperwork-mode.mjs';
+
+// Paperwork mode (scripts/lib/paperwork-mode.mjs). OFF by default. With
+// INSTAR_PAPERWORK_MODE=warn (or ~/.instar/paperwork-mode containing "warn")
+// the /instar-dev trace gate (trace freshness / coverage / artifact exists /
+// sha / length, and the Tier-1 ELI16 + side-effects artifact) and the Tier-2
+// spec stamps (spec present, converged, approved, related-work stamp, report
+// backing, ELI16 overview, parent-principle) WARN and append an owed record
+// instead of refusing. Every other refusal in this file is unchanged.
+const PAPERWORK_WARN = resolvePaperworkMode() === 'warn';
+if (PAPERWORK_WARN) console.error(paperworkModeBanner());
+const paperworkOwed = [];
+
+/**
+ * A failed paperwork check. Refuse mode: exactly blockCommit (exits). Warn
+ * mode: print + record, then RETURN so the caller can skip what depended on it.
+ */
+function paperworkBlock(check, files, reason) {
+  if (!PAPERWORK_WARN) blockCommit(files, reason);
+  owePaperwork({ hook: 'pre-commit', check, message: reason, cwd: ROOT, log: (line) => console.error(line) });
+  if (!paperworkOwed.includes(check)) paperworkOwed.push(check);
+}
 
 // Report-Backed Converging Audit (docs/specs/CONVERGING-AUDIT-DEFAULT.md, Part B).
 // The precommit reads NO config file and runs pre-compile, so it cannot import
@@ -75,15 +100,53 @@ const DECISIONS_DIR = path.join(ROOT, '.instar', 'instar-dev-decisions');
 // try/catch, and the handler registration is never even reached when
 // blockCommit exits first (top-level statements run in source order).
 let pendingAuditEntry = null;
+// Set by writeDecisionAudit when its first write or stage fails, so a commit
+// that would otherwise PASS is refused rather than landing with no record
+// (docs/specs/judgment-call-rating.md → "Change 2"). Checked before the early
+// return for a missing entry.
+let decisionRecordFailure = null;
 process.on('exit', (code) => {
-  if (!pendingAuditEntry) return;
+  if (!pendingAuditEntry) {
+    if (code === 0 && decisionRecordFailure) {
+      refuseUnsavedRecord(decisionRecordFailure.entryPath, decisionRecordFailure.message);
+    }
+    return;
+  }
+  const { entryPath, entryData } = pendingAuditEntry;
+  entryData.verdict = code === 0 ? 'pass' : 'blocked';
+  let written = false;
   try {
-    const { entryPath, entryData } = pendingAuditEntry;
-    entryData.verdict = code === 0 ? 'pass' : 'blocked';
     fs.writeFileSync(entryPath, JSON.stringify(entryData, null, 2) + '\n');
+    written = true;
     execSync(`git add ${JSON.stringify(path.relative(ROOT, entryPath))}`, { cwd: ROOT });
-  } catch { /* best-effort — 'pending' is still more truthful than no verdict */ }
+  } catch (err) {
+    // A blocked commit is already refused; its record stays best-effort.
+    if (code !== 0) return;
+    if (written) {
+      // Only the stage failed: never leave a 'pass' record for a refused commit
+      // where a later `git add -A` could pick it up.
+      try {
+        entryData.verdict = 'blocked';
+        fs.writeFileSync(entryPath, JSON.stringify(entryData, null, 2) + '\n');
+      } catch { /* best-effort: the commit is refused either way */ }
+    }
+    refuseUnsavedRecord(entryPath, err instanceof Error ? err.message : String(err));
+  }
 });
+
+// The only refusal docs/specs/judgment-call-rating.md adds: a commit that
+// passed every check but whose decision record could not be saved. A Node
+// 'exit' listener's exitCode replaces the code, and .husky/pre-commit passes
+// it to git.
+function refuseUnsavedRecord(entryPath, message) {
+  console.error('');
+  console.error('[instar-dev-precommit] BLOCKED: this commit passed the gate, but its decision record could not be saved.');
+  console.error(`  Record: ${entryPath ? path.relative(ROOT, entryPath) : '.instar/instar-dev-decisions/ (not created)'}`);
+  console.error(`  Error: ${String(message).slice(0, 300)}`);
+  console.error('  Fix the write (disk space, permissions, the git index lock) and commit again; nothing was committed.');
+  console.error('');
+  process.exitCode = 1;
+}
 const WINDOW_MS = 60 * 60 * 1000; // 60 minutes
 // One definition, shared with the local verifier's independent-review check.
 const MIN_ARTIFACT_CHARS = SHARED_MIN_ARTIFACT_CHARS;
@@ -268,20 +331,17 @@ for (const f of auditReports) {
 
 // ─── Step 2: classify staged files ───────────────────────────────────────
 
-function inScope(file) {
-  // Files that require review: anything that ships behavior.
-  if (file.startsWith('src/')) return true;
-  if (file.startsWith('scripts/')) return true;
-  if (file.startsWith('.husky/')) return true;
-  if (file.startsWith('skills/') && file.endsWith('SKILL.md')) return true;
-  if (file.startsWith('skills/') && (file.endsWith('.sh') || file.endsWith('.mjs') || file.endsWith('.js'))) return true;
-  return false;
-}
+// One definition of the in-scope rule, shared with the judgment-call grader
+// (scripts/lib/instar-dev-scope.mjs).
+const inScope = isInstarDevInScope;
 
 const inScopeFiles = [...new Set([...staged, ...scopeOnlyPaths])].filter(inScope);
 
 if (inScopeFiles.length === 0) {
-  // Pure docs / release notes / config — pass through.
+  // Pure docs / release notes / config — pass through. Say so explicitly: owners'
+  // own commit scripts otherwise guess that a decision record must exist, and
+  // stop after a passing commit (two lost turns on 4 Dec 2026, #4244 and #4230).
+  console.error('[instar-dev-precommit] decision record: none (out of scope: no staged file the instar-dev gate reviews)');
   process.exit(0);
 }
 
@@ -384,25 +444,27 @@ let addedDiffText = '';
 
 // ─── Step 4: find a fresh trace ──────────────────────────────────────────
 
+let traceEntries = [];
 if (!fs.existsSync(TRACES_DIR)) {
-  blockCommit(inScopeFiles, 'No trace directory found. Run the /instar-dev skill to produce a trace before committing.');
-}
+  paperworkBlock('instar-dev-trace', inScopeFiles, 'No trace directory found. Run the /instar-dev skill to produce a trace before committing.');
+} else {
+  traceEntries = fs
+    .readdirSync(TRACES_DIR)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => ({
+      file: path.join(TRACES_DIR, f),
+      mtime: fs.statSync(path.join(TRACES_DIR, f)).mtimeMs,
+    }))
+    .filter((e) => Date.now() - e.mtime < WINDOW_MS)
+    .sort((a, b) => b.mtime - a.mtime);
 
-const traceEntries = fs
-  .readdirSync(TRACES_DIR)
-  .filter((f) => f.endsWith('.json'))
-  .map((f) => ({
-    file: path.join(TRACES_DIR, f),
-    mtime: fs.statSync(path.join(TRACES_DIR, f)).mtimeMs,
-  }))
-  .filter((e) => Date.now() - e.mtime < WINDOW_MS)
-  .sort((a, b) => b.mtime - a.mtime);
-
-if (traceEntries.length === 0) {
-  blockCommit(
-    inScopeFiles,
-    'No fresh trace found (< 60 min old) in .instar/instar-dev-traces/. Run the /instar-dev skill to produce one.',
-  );
+  if (traceEntries.length === 0) {
+    paperworkBlock(
+      'instar-dev-trace',
+      inScopeFiles,
+      'No fresh trace found (< 60 min old) in .instar/instar-dev-traces/. Run the /instar-dev skill to produce one.',
+    );
+  }
 }
 
 // ─── Step 4.5: read the agent's DECLARED tier + branch ───────────────────
@@ -420,12 +482,16 @@ let declaredTier = null;
 let tierReasoning = '';
 let freshestTrace = null;
 let freshestTraceEntry = null;
+// The exact bytes parsed, so the judgment block fingerprints what was judged.
+let freshestTraceBuffer = null;
 for (const entry of traceEntries) {
   try {
-    const candidate = JSON.parse(fs.readFileSync(entry.file, 'utf8'));
+    const buffer = fs.readFileSync(entry.file);
+    const candidate = JSON.parse(buffer.toString('utf8'));
     if (traceIsComplete(candidate) && traceMissingCoverage(candidate, inScopeFiles).length === 0) {
       freshestTrace = candidate;
       freshestTraceEntry = entry;
+      freshestTraceBuffer = buffer;
       break;
     }
   } catch {
@@ -433,8 +499,9 @@ for (const entry of traceEntries) {
     // eligible to provide identity/tier metadata for this staged change.
   }
 }
-if (!freshestTrace || !freshestTraceEntry) {
-  blockCommit(
+if ((!freshestTrace || !freshestTraceEntry) && !paperworkOwed.includes('instar-dev-trace')) {
+  paperworkBlock(
+    'instar-dev-trace',
     inScopeFiles,
     'No fresh complete trace covers this staged change, deleted and renamed-away paths included. Run the /instar-dev skill for the files being committed.',
   );
@@ -573,367 +640,7 @@ if (belowFloor) {
   console.error('');
 }
 
-// ─── Step 4.6: Tier-1 lite path ──────────────────────────────────────────
-// When the agent declared Tier 1, the requirement set is intentionally lighter:
-// a staged ELI16 (the "request" ELI16) + a staged side-effects artifact
-// (sha-matched if the trace records a sha) — and NO converged/approved spec.
-// (The tests/lint requirement from the spec lives in the pre-PUSH gate, not
-// here: this pre-COMMIT hook checks ARTIFACTS only.)
-if (decision.requirementSet === 'tier1-lite') {
-  enforceTier1(freshestTrace, freshestTraceEntry.file);
-  // enforceTier1 either passes through (process.exit(0)) or blockCommit()s.
-}
-
-// ── Otherwise: Tier-2 / Tier-3 / no-tier → the EXISTING full validation ──
-// Everything below (Steps 5–8) is unchanged. A Tier-3 project step is just a
-// Tier-2 spec; nothing new is enforced for "Tier 3" at the gate.
-
-// ─── Step 5: validate most recent trace against staged files ─────────────
-
-let validTrace = null;
-const attempts = [];
-
-for (const entry of traceEntries) {
-  let trace;
-  try {
-    trace = JSON.parse(fs.readFileSync(entry.file, 'utf8'));
-  } catch (err) {
-    attempts.push(`${path.basename(entry.file)}: malformed JSON`);
-    continue;
-  }
-
-  if (!traceIsComplete(trace)) {
-    attempts.push(`${path.basename(entry.file)}: trace phase is "${trace.phase}", expected "complete"`);
-    continue;
-  }
-
-  const missing = traceMissingCoverage(trace, inScopeFiles);
-  if (missing.length > 0) {
-    attempts.push(
-      `${path.basename(entry.file)}: trace's coveredFiles does not include: ${missing.join(', ')}`,
-    );
-    continue;
-  }
-
-  const artifactPath = path.resolve(ROOT, trace.artifactPath);
-  if (!fs.existsSync(artifactPath)) {
-    attempts.push(`${path.basename(entry.file)}: artifact ${trace.artifactPath} does not exist`);
-    continue;
-  }
-
-  const artifactContent = fs.readFileSync(artifactPath, 'utf8');
-  if (artifactContent.trim().length < MIN_ARTIFACT_CHARS) {
-    attempts.push(
-      `${path.basename(entry.file)}: artifact is too short (${artifactContent.trim().length} chars, need ${MIN_ARTIFACT_CHARS})`,
-    );
-    continue;
-  }
-
-  const sha = artifactSha256(artifactContent);
-  if (trace.artifactSha256 && trace.artifactSha256 !== sha) {
-    // Self-service fix: tell the author the EXACT sha to write, plus the
-    // freeze-recipe. Without this, an agent (especially codex, which often
-    // regenerates artifacts) chases the hash forever — regenerate → a volatile
-    // field (e.g. a `Date:` line) changes → new sha → repeat. Printing the
-    // computed sha turns a ~2h grind into a copy-paste fix.
-    attempts.push(
-      `${path.basename(entry.file)}: artifact ${trace.artifactPath} sha mismatch — ` +
-        `trace records ${String(trace.artifactSha256).slice(0, 12)}… but the staged bytes hash to ${sha.slice(0, 12)}…. ` +
-        `If the current artifact is correct, set "artifactSha256": "${sha}" in the trace, ` +
-        `re-stage BOTH the artifact and the trace, and commit fresh (do NOT amend). ` +
-        `Common cause: a volatile field (e.g. a Date line) was regenerated — freeze the bytes, hash once, do not regenerate the artifact again.`,
-    );
-    continue;
-  }
-
-  // Also verify the artifact is staged — it must ship alongside the code.
-  if (!staged.includes(trace.artifactPath)) {
-    attempts.push(
-      `${path.basename(entry.file)}: artifact ${trace.artifactPath} is not staged for commit — it must ship alongside the change`,
-    );
-    continue;
-  }
-
-  validTrace = { entry, trace };
-  break;
-}
-
-if (!validTrace) {
-  blockCommit(
-    inScopeFiles,
-    [
-      'No valid trace matched the staged changes. Attempts:',
-      ...attempts.map((a) => `  • ${a}`),
-      '',
-      'Run the /instar-dev skill, produce the side-effects artifact, stage the artifact, and write a fresh trace before committing.',
-    ].join('\n'),
-  );
-}
-
-// ─── Step 6: spec-tag verification ───────────────────────────────────────
-// Every in-scope change must reference a spec that has (a) been through
-// /spec-converge to convergence, and (b) been explicitly approved by the
-// user. The trace's `specPath` field points at the spec file. We parse its
-// YAML frontmatter and verify both tags are present.
-
-const spec = validTrace.trace.specPath;
-if (!spec) {
-  blockCommit(
-    inScopeFiles,
-    [
-      'Trace does not reference a spec (trace.specPath is missing).',
-      '',
-      'Every in-scope change must be driven by a spec that has passed /spec-converge',
-      'and been approved (approved: true + approved-by). Write the trace with --spec <path>.',
-    ].join('\n'),
-  );
-}
-
-const specPath = path.resolve(ROOT, spec);
-if (!fs.existsSync(specPath)) {
-  blockCommit(
-    inScopeFiles,
-    `Spec file ${spec} (referenced by trace) does not exist.`,
-  );
-}
-
-const specContent = fs.readFileSync(specPath, 'utf8');
-const specFmMatch = specContent.match(/^---\n([\s\S]*?)\n---\n/);
-if (!specFmMatch) {
-  blockCommit(
-    inScopeFiles,
-    `Spec ${spec} has no YAML frontmatter. It cannot carry the required review-convergence and approved tags.`,
-  );
-}
-const specFm = specFmMatch[1];
-
-// Convergence / approval / report recognition is factored into a pure,
-// dependency-free module (scripts/lib/convergence-recognition.mjs) that a unit
-// test cross-checks against the TS validator's `isConvergenceTagPresent` —
-// keeping the two gates in agreement (CONVERGING-AUDIT-DEFAULT.md, Part C). The
-// report-existence input depends on the spec's slug + the env flag, computed
-// just below; the recognizer does no I/O of its own.
-
-// Slug → report path, matching StageTransitionValidator's derivation exactly.
-const specSlugMatch = specFm.match(/^\s*slug\s*:\s*["']?([a-z0-9][a-z0-9-]{0,63})["']?\s*$/m);
-const specSlug = specSlugMatch ? specSlugMatch[1] : '';
-const convergenceReportRel = specSlug
-  ? path.join('docs/specs/reports', `${specSlug}-convergence.md`)
-  : '';
-// Only probe the filesystem when the report requirement is actually on. With
-// the flag unset, reportExists stays false but is never consulted (the
-// recognizer's reportBacked is vacuously true), so this branch is byte-inert.
-const convergenceReportExists =
-  REQUIRE_CONVERGENCE_REPORT && convergenceReportRel
-    ? fs.existsSync(path.resolve(ROOT, convergenceReportRel))
-    : false;
-
-const recognition = recognizeConvergence(specFm, {
-  requireReport: REQUIRE_CONVERGENCE_REPORT,
-  reportExists: convergenceReportExists,
-});
-
-if (!recognition.converged) {
-  blockCommit(
-    inScopeFiles,
-    [
-      `Spec ${spec} is not tagged review-convergence.`,
-      'Run /spec-converge on this spec before committing the change.',
-    ].join('\n'),
-  );
-}
-
-if (!recognition.approved) {
-  blockCommit(
-    inScopeFiles,
-    [
-      `Spec ${spec} has review-convergence but no approved: true tag.`,
-      'The approver reads the convergence report and applies approved: true with an',
-      'approved-by line naming who approved and why (the agent for its own spec; the',
-      'operator only for a constitution or protected-list amendment, or what their',
-      'recorded instructions reserve) before /instar-dev can ship this change.',
-    ].join('\n'),
-  );
-}
-
-// ── Report-backing (Part B — dark, env-gated) ──
-// When INSTAR_DEV_REQUIRE_CONVERGENCE_REPORT=1, a converged + approved spec must
-// ALSO have its converging-audit report on disk (proving the audit RAN, not just
-// that a tag was added). This brings the precommit UP to the formal validator's
-// strictness (which requires the report unconditionally). With the env unset,
-// recognition.reportBacked is always true and this branch never blocks.
-if (!recognition.reportBacked) {
-  blockCommit(
-    inScopeFiles,
-    [
-      `Spec ${spec} is tagged review-convergence + approved, but its converging-audit`,
-      `report is missing: ${convergenceReportRel || '(spec has no valid slug to locate a report)'}`,
-      '',
-      'INSTAR_DEV_REQUIRE_CONVERGENCE_REPORT is on (specReview.requireConvergenceReport:',
-      'true) — a convergence tag without its report can fake convergence. The report is',
-      'the audit\'s proof-of-work; run /spec-converge to produce it (Phase 5 writes',
-      `docs/specs/reports/<slug>-convergence.md), then commit. To turn this requirement`,
-      'off, set specReview.requireConvergenceReport: false in your instar config.',
-    ].join('\n'),
-  );
-}
-
-// ── Part D: surface cross-model-review depth (observe-only, never blocks) ──
-// The converging audit records how much external (cross-model) review actually
-// ran. Surfacing it here makes the audit's depth visible to the operator/agent
-// reading the gate output, without ever gating on it (Signal vs. Authority).
-const crossModelMatch = specFm.match(/^\s*cross-model-review\s*:\s*["']?([^"'\n]+)/m);
-const crossModelReview = crossModelMatch ? crossModelMatch[1].trim() : 'not-recorded';
-
-// ─── Step 7: ELI16 overview verification ─────────────────────────────────
-// Every approved spec must ship with a plain-English ELI16 overview. The
-// overview is the entry point for any reader who has to make a real decision
-// against the spec — the dense technical spec is for reviewers, not deciders.
-
-const eli16Result = checkEli16Overview(specPath, specFm);
-if (!eli16Result.ok) {
-  if (eli16Result.reason === 'missing') {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Spec ${spec} has no ELI16 overview.`,
-        'Every approved spec must ship with a plain-English overview at:',
-        `  • Sibling path: ${path.relative(ROOT, eli16Result.siblingPath)}`,
-        '  • OR declared via spec frontmatter: eli16-overview: <relative-path>',
-        '',
-        'An ELI16 overview is a ~16-year-old-reading-level companion to the',
-        "technical spec — it leads with what the change actually is in plain",
-        "English, what already exists, what's new, and what the reader needs",
-        'to decide. The technical spec is the appendix, not the entry point.',
-        '',
-        'See skills/instar-dev/templates/eli16-overview.md for a template.',
-      ].join('\n'),
-    );
-  } else if (eli16Result.reason === 'declared-not-found') {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Spec ${spec} declares an ELI16 overview at ${path.relative(ROOT, eli16Result.declaredPath)} (frontmatter eli16-overview),`,
-        'but that file does not exist. Create it before committing.',
-      ].join('\n'),
-    );
-  } else if (eli16Result.reason === 'too-short') {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Spec ${spec}'s ELI16 overview at ${path.relative(ROOT, eli16Result.declaredPath)} is too short`,
-        `(${eli16Result.charCount} chars, need ${eli16Result.minChars}).`,
-        '',
-        "A stub isn't an overview — write a real one.",
-        'See skills/instar-dev/templates/eli16-overview.md for the expected shape.',
-      ].join('\n'),
-    );
-  }
-}
-
-// If the spec itself is staged, the ELI16 overview must ship with it.
-const eli16Rel = path.relative(ROOT, eli16Result.eli16Path).replace(/\\/g, '/');
-if (staged.includes(spec) && !staged.includes(eli16Rel)) {
-  blockCommit(
-    inScopeFiles,
-    [
-      `Spec ${spec} is staged but its ELI16 overview ${eli16Rel} is not.`,
-      'The overview must ship alongside the spec it accompanies.',
-    ].join('\n'),
-  );
-}
-
-// ─── Step 7.6: Constitutional Traceability (No Unconstitutional Work) ──────
-// Every spec must trace to a real constitutional standard with an indisputable
-// fit. This commit-time gate enforces the STRUCTURAL half (always-on, server-free):
-// the spec's parent-principle frontmatter must be PRESENT and RESOLVE to a real
-// article heading in docs/STANDARDS-REGISTRY.md. The QUALITATIVE "indisputable fit"
-// judgment (fit/weak/none) is the review-time reviewer's job — POST
-// /spec/conformance-check now returns report.fit — so a weak/none fit is caught and
-// resolved before approval, not at commit (where a 150s LLM call would hang every
-// commit). A non-resolving parent is the signal to amend the constitution (propose a
-// new standard) or recognize the work as unconstitutional. Fail-OPEN if the registry
-// is unreadable — never block work because the constitution can't be read.
-{
-  const parentMatch = specFm.match(/^\s*parent-principle\s*:\s*(.+)$/m);
-  const parent = parentMatch ? parentMatch[1].trim().replace(/^["']|["']$/g, '') : '';
-  if (!parent) {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Spec ${spec} names no parent-principle (Constitutional Traceability).`,
-        'Every spec MUST name the constitutional standard it serves, with an indisputable fit.',
-        'Add a frontmatter line, e.g.:',
-        '  parent-principle: "<exact article name from docs/STANDARDS-REGISTRY.md>"',
-        '',
-        'If no current standard covers this work, that is the signal to either amend the',
-        'constitution (propose a new standard, get it ratified) or recognize the work as',
-        'unconstitutional — do not ship it unanchored.',
-      ].join('\n'),
-    );
-  }
-  let registryNames = [];
-  try {
-    const reg = fs.readFileSync(path.join(ROOT, 'docs', 'STANDARDS-REGISTRY.md'), 'utf8');
-    registryNames = (reg.match(/^###\s+(.+)$/gm) || []).map((h) => h.replace(/^###\s+/, '').trim());
-  } catch {
-    // Registry unreadable → cannot resolve; fail-open (skip the resolution check).
-    registryNames = [];
-  }
-  if (parent && registryNames.length) {
-    const pl = parent.toLowerCase();
-    const resolves = registryNames.some((n) => {
-      const nl = n.toLowerCase();
-      return pl.includes(nl) || nl.includes(pl);
-    });
-    if (!resolves) {
-      blockCommit(
-        inScopeFiles,
-        [
-          `Spec ${spec}'s parent-principle does not resolve to a real constitutional standard.`,
-          `  parent-principle: ${parent}`,
-          '',
-          'It must name (or contain) an exact article heading from docs/STANDARDS-REGISTRY.md.',
-          'A hand-wave parent fails the same as none — name the standard this work is plainly an',
-          'instance of, or amend the constitution to cover it (then the work is constitutional).',
-        ].join('\n'),
-      );
-    }
-  }
-}
-
-// ─── Step 7.5: orphan deferrals must be tracked ───────────────────────────
-// Why: on 2026-05-20 PR #284 shipped four of five fixes for a version-skew
-// failure class and explicitly deferred the fifth ("lifeline auto-restart on
-// server upgrade — out of scope today"). Two days later that exact deferral
-// produced the same outage. Per user feedback 2026-05-22: "WE NEED TO CHANGE
-// THIS. Our development work should focus on COMPLETE features/fixes with NO
-// deferrals." This check makes the rule structural: any spec that contains
-// "deferred / out of scope today / follow-up / preemptive fix / NOT in this
-// PR" language must explicitly track each instance (HTML comment marker
-// `<!-- tracked: <id> -->` within 200 chars, or a frontmatter
-// `deferrals-tracked` field). Override via INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1
-// (logged for visibility).
-//
-// Detector patterns intentionally remain conservative over the complete
-// document: headings, callouts, indented text, and standalone inline-code words
-// can all carry real scope decisions. The one structural exclusion is a
-// reference list for the shipped MigrationPerEntryAction CLOSED ENUM. A lone
-// `deferred-in-flight` remains visible; the exemption requires another known
-// enum member on the same line. This validates structured input rather than
-// inferring meaning from Markdown or identifier shape.
-// Patterns: { regex, requireUnnegated } — when requireUnnegated is true,
-// we skip the match if the immediately-preceding chars contain "no ", "non-",
-// "non ", "non", or "un" (so "no deferrals" / "non-deferred" / "undeferred"
-// don't false-alarm).
-//
-// Reviewer feedback 2026-05-22: the prior implementation honored a
-// `deferrals-tracked:` frontmatter wave-through that short-circuited the
-// entire body scan. That was a loophole — a future author could write
-// `deferrals-tracked: see below` and ship orphan deferrals with no
-// validation. Closed: every body hit must have its own inline tracker
-// marker within 200 chars. The §"Deferrals tracked" section in the spec is
-// still useful as a human-readable catalog, but no longer a bypass.
+// ─── Untracked later-work marker detector (Step 7 below enforces it) ───
 const DEFERRAL_PATTERNS = [
   { regex: /\bdeferred?\b/gi, requireUnnegated: true },
   { regex: /\bdeferrals?\b/gi, requireUnnegated: true },
@@ -981,58 +688,498 @@ function findOrphanDeferrals(content) {
   return orphans;
 }
 
-const orphans = findOrphanDeferrals(specContent);
-if (orphans.length > 0) {
-  const override = process.env.INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS === '1';
-  if (override) {
-    // Log the override for visibility — every use is audited.
-    try {
-      const logPath = path.join(TRACES_DIR, 'orphan-deferral-overrides.jsonl');
-      fs.mkdirSync(path.dirname(logPath), { recursive: true });
-      fs.appendFileSync(
-        logPath,
-        JSON.stringify({
-          at: new Date().toISOString(),
-          spec,
-          orphans,
-          stagedFiles: inScopeFiles,
-        }) + '\n',
-      );
-      console.warn(
-        `[instar-dev-precommit] WARN: INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1 — ` +
-        `${orphans.length} orphan deferral(s) in ${spec} bypassed and logged to ${path.relative(ROOT, logPath)}`,
-      );
-    } catch { /* logging is best-effort */ }
-  } else {
-    blockCommit(
+// ─── Step 4.6: Tier-1 lite path ──────────────────────────────────────────
+// When the agent declared Tier 1, the requirement set is intentionally lighter:
+// a staged ELI16 (the "request" ELI16) + a staged side-effects artifact
+// (sha-matched if the trace records a sha) — and NO converged/approved spec.
+// (The tests/lint requirement from the spec lives in the pre-PUSH gate, not
+// here: this pre-COMMIT hook checks ARTIFACTS only.)
+if (!freshestTrace || !freshestTraceEntry) {
+  // Reached only in paperwork warn mode (refuse mode exited above): the trace
+  // itself is owed, so the checks that read it have no subject. Run what does
+  // not need a trace, then pass.
+  finishWithoutTrace();
+}
+if (decision.requirementSet === 'tier1-lite') {
+  enforceTier1(freshestTrace, freshestTraceEntry.file);
+  // enforceTier1 either passes through (process.exit(0)) or blockCommit()s.
+}
+
+// ── Otherwise: Tier-2 / Tier-3 / no-tier → the EXISTING full validation ──
+// Everything below (Steps 5–8) is unchanged. A Tier-3 project step is just a
+// Tier-2 spec; nothing new is enforced for "Tier 3" at the gate.
+
+// ─── Step 5: validate most recent trace against staged files ─────────────
+
+let validTrace = null;
+const attempts = [];
+
+for (const entry of traceEntries) {
+  let trace;
+  try {
+    trace = JSON.parse(fs.readFileSync(entry.file, 'utf8'));
+  } catch (err) {
+    attempts.push(`${path.basename(entry.file)}: malformed JSON`);
+    continue;
+  }
+
+  if (!traceIsComplete(trace)) {
+    attempts.push(`${path.basename(entry.file)}: trace phase is "${trace.phase}", expected "complete"`);
+    continue;
+  }
+
+  const missing = traceMissingCoverage(trace, inScopeFiles);
+  if (missing.length > 0) {
+    attempts.push(
+      `${path.basename(entry.file)}: trace's coveredFiles does not include: ${missing.join(', ')}`,
+    );
+    continue;
+  }
+
+  const artifactPath = path.resolve(ROOT, trace.artifactPath);
+  if (!fs.existsSync(artifactPath)) {
+    attempts.push(`${path.basename(entry.file)}: artifact ${trace.artifactPath} does not exist`);
+    continue;
+  }
+
+  // Bytes kept so the judgment block fingerprints exactly what was checked.
+  const artifactBuffer = fs.readFileSync(artifactPath);
+  const artifactContent = artifactBuffer.toString('utf8');
+  if (artifactContent.trim().length < MIN_ARTIFACT_CHARS) {
+    attempts.push(
+      `${path.basename(entry.file)}: artifact is too short (${artifactContent.trim().length} chars, need ${MIN_ARTIFACT_CHARS})`,
+    );
+    continue;
+  }
+
+  const sha = artifactSha256(artifactContent);
+  if (trace.artifactSha256 && trace.artifactSha256 !== sha) {
+    // Self-service fix: tell the author the EXACT sha to write, plus the
+    // freeze-recipe. Without this, an agent (especially codex, which often
+    // regenerates artifacts) chases the hash forever — regenerate → a volatile
+    // field (e.g. a `Date:` line) changes → new sha → repeat. Printing the
+    // computed sha turns a ~2h grind into a copy-paste fix.
+    attempts.push(
+      `${path.basename(entry.file)}: artifact ${trace.artifactPath} sha mismatch — ` +
+        `trace records ${String(trace.artifactSha256).slice(0, 12)}… but the staged bytes hash to ${sha.slice(0, 12)}…. ` +
+        `If the current artifact is correct, set "artifactSha256": "${sha}" in the trace, ` +
+        `re-stage BOTH the artifact and the trace, and commit fresh (do NOT amend). ` +
+        `Common cause: a volatile field (e.g. a Date line) was regenerated — freeze the bytes, hash once, do not regenerate the artifact again.`,
+    );
+    continue;
+  }
+
+  // Also verify the artifact is staged — it must ship alongside the code.
+  if (!staged.includes(trace.artifactPath)) {
+    attempts.push(
+      `${path.basename(entry.file)}: artifact ${trace.artifactPath} is not staged for commit — it must ship alongside the change`,
+    );
+    continue;
+  }
+
+  validTrace = { entry, trace, artifactBuffer };
+  break;
+}
+
+if (!validTrace) {
+  paperworkBlock(
+    'instar-dev-trace',
+    inScopeFiles,
+    [
+      'No valid trace matched the staged changes. Attempts:',
+      ...attempts.map((a) => `  • ${a}`),
+      '',
+      'Run the /instar-dev skill, produce the side-effects artifact, stage the artifact, and write a fresh trace before committing.',
+    ].join('\n'),
+  );
+  // Warn mode only (refuse mode exited): continue on the complete, covering
+  // trace selected in Step 4.5; only its artifact is owed.
+  validTrace = { entry: freshestTraceEntry, trace: freshestTrace, artifactBuffer: null };
+}
+
+// ─── Step 6: spec-tag verification ───────────────────────────────────────
+// Every in-scope change must reference a spec that has (a) been through
+// /spec-converge to convergence, and (b) been explicitly approved by the
+// user. The trace's `specPath` field points at the spec file. We parse its
+// YAML frontmatter and verify both tags are present.
+
+attachJudgment({ path: path.relative(ROOT, validTrace.entry.file), file: validTrace.entry.file }, validTrace.entry.file === freshestTraceEntry.file ? validTrace.artifactBuffer : null);
+
+const spec = validTrace.trace.specPath;
+// Tier-2 spec paperwork (spec present, converged, approved, related-work
+// stamp, report backing, ELI16 overview, parent-principle). In refuse mode
+// every paperworkBlock below exits exactly like blockCommit did; in paperwork
+// warn mode the first failure is recorded and the rest of this block, which
+// reads the spec it could not validate, is skipped.
+let specContent;
+let specFm = '';
+let convergenceReportRel = '';
+let crossModelReview = 'not-recorded';
+let eli16Result = null;
+let eli16Rel = '';
+specPaperwork: { // (body left un-indented to keep this diff reviewable)
+if (!spec) {
+  paperworkBlock('tier2-spec-stamp',
+    inScopeFiles,
+    [
+      'Trace does not reference a spec (trace.specPath is missing).',
+      '',
+      'Every in-scope change must be driven by a spec that has passed /spec-converge',
+      'and been approved (approved: true + approved-by). Write the trace with --spec <path>.',
+    ].join('\n'),
+  );
+  break specPaperwork;
+}
+
+const specPath = path.resolve(ROOT, spec);
+const specRelative = path.relative(ROOT, specPath);
+if (!specRelative || specRelative === '..' || specRelative.startsWith(`..${path.sep}`)) {
+  paperworkBlock('tier2-spec-stamp', inScopeFiles, 'The trace must reference a spec inside this repository.');
+  break specPaperwork;
+}
+try {
+  specContent = execFileSync('git', ['show', `:${specRelative.split(path.sep).join('/')}`], {
+    cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  }).replace(/\r\n/g, '\n');
+} catch {
+  paperworkBlock('tier2-spec-stamp', inScopeFiles, 'The trace spec must be present and resolved in the Git index.');
+  break specPaperwork;
+}
+const specFmMatch = specContent.match(/^---\n([\s\S]*?)\n---\n/);
+if (!specFmMatch) {
+  paperworkBlock('tier2-spec-stamp',
+    inScopeFiles,
+    `Spec ${spec} has no YAML frontmatter. It cannot carry the required review-convergence and approved tags.`,
+  );
+  break specPaperwork;
+}
+specFm = specFmMatch[1];
+
+// Convergence / approval / report recognition is factored into a pure,
+// dependency-free module (scripts/lib/convergence-recognition.mjs) that a unit
+// test cross-checks against the TS validator's `isConvergenceTagPresent` —
+// keeping the two gates in agreement (CONVERGING-AUDIT-DEFAULT.md, Part C). The
+// report-existence input depends on the spec's slug + the env flag, computed
+// just below; the recognizer does no I/O of its own.
+
+// Slug → report path, matching StageTransitionValidator's derivation exactly.
+const specSlugMatch = specFm.match(/^\s*slug\s*:\s*["']?([a-z0-9][a-z0-9-]{0,63})["']?\s*$/m);
+const specSlug = specSlugMatch ? specSlugMatch[1] : '';
+convergenceReportRel = specSlug
+  ? path.join('docs/specs/reports', `${specSlug}-convergence.md`)
+  : '';
+// Only probe the filesystem when the report requirement is actually on. With
+// the flag unset, reportExists stays false but is never consulted (the
+// recognizer's reportBacked is vacuously true), so this branch is byte-inert.
+const convergenceReportExists =
+  REQUIRE_CONVERGENCE_REPORT && convergenceReportRel
+    ? fs.existsSync(path.resolve(ROOT, convergenceReportRel))
+    : false;
+
+const recognition = recognizeConvergence(specFm, {
+  requireReport: REQUIRE_CONVERGENCE_REPORT,
+  reportExists: convergenceReportExists,
+});
+
+if (!recognition.converged) {
+  paperworkBlock('tier2-spec-stamp',
+    inScopeFiles,
+    [
+      `Spec ${spec} is not tagged review-convergence.`,
+      'Run /spec-converge on this spec before committing the change.',
+    ].join('\n'),
+  );
+  break specPaperwork;
+}
+
+if (!recognition.approved) {
+  paperworkBlock('tier2-spec-stamp',
+    inScopeFiles,
+    [
+      `Spec ${spec} has review-convergence but no approved: true tag.`,
+      'The approver reads the convergence report and applies approved: true with an',
+      'approved-by line naming who approved and why (the agent for its own spec; the',
+      'operator only for a constitution or protected-list amendment, or what their',
+      'recorded instructions reserve) before /instar-dev can ship this change.',
+    ].join('\n'),
+  );
+  break specPaperwork;
+}
+
+const { readRelatedWorkDigest, reviewDigest, validateRelatedWork } =
+  await import('../skills/spec-converge/scripts/related-work-preflight.mjs');
+const overlapError = validateRelatedWork(specContent);
+if (overlapError || readRelatedWorkDigest(specFm) !== reviewDigest(specContent)) {
+  paperworkBlock('tier2-spec-stamp', inScopeFiles, overlapError || 'The staged spec has changed or lacks a related-work review stamp. Run spec convergence again.');
+  break specPaperwork;
+}
+
+// ── Report-backing (Part B — dark, env-gated) ──
+// When INSTAR_DEV_REQUIRE_CONVERGENCE_REPORT=1, a converged + approved spec must
+// ALSO have its converging-audit report on disk (proving the audit RAN, not just
+// that a tag was added). This brings the precommit UP to the formal validator's
+// strictness (which requires the report unconditionally). With the env unset,
+// recognition.reportBacked is always true and this branch never blocks.
+if (!recognition.reportBacked) {
+  paperworkBlock('tier2-spec-stamp',
+    inScopeFiles,
+    [
+      `Spec ${spec} is tagged review-convergence + approved, but its converging-audit`,
+      `report is missing: ${convergenceReportRel || '(spec has no valid slug to locate a report)'}`,
+      '',
+      'INSTAR_DEV_REQUIRE_CONVERGENCE_REPORT is on (specReview.requireConvergenceReport:',
+      'true) — a convergence tag without its report can fake convergence. The report is',
+      'the audit\'s proof-of-work; run /spec-converge to produce it (Phase 5 writes',
+      `docs/specs/reports/<slug>-convergence.md), then commit. To turn this requirement`,
+      'off, set specReview.requireConvergenceReport: false in your instar config.',
+    ].join('\n'),
+  );
+  break specPaperwork;
+}
+
+// ── Part D: surface cross-model-review depth (observe-only, never blocks) ──
+// The converging audit records how much external (cross-model) review actually
+// ran. Surfacing it here makes the audit's depth visible to the operator/agent
+// reading the gate output, without ever gating on it (Signal vs. Authority).
+const crossModelMatch = specFm.match(/^\s*cross-model-review\s*:\s*["']?([^"'\n]+)/m);
+crossModelReview = crossModelMatch ? crossModelMatch[1].trim() : 'not-recorded';
+
+// ─── Step 7: ELI16 overview verification ─────────────────────────────────
+// Every approved spec must ship with a plain-English ELI16 overview. The
+// overview is the entry point for any reader who has to make a real decision
+// against the spec — the dense technical spec is for reviewers, not deciders.
+
+eli16Result = checkEli16Overview(specPath, specFm);
+if (!eli16Result.ok) {
+  if (eli16Result.reason === 'missing') {
+    paperworkBlock('tier2-spec-stamp',
       inScopeFiles,
       [
-        `Spec ${spec} contains ${orphans.length} orphan deferral mention(s) — each must be tracked.`,
+        `Spec ${spec} has no ELI16 overview.`,
+        'Every approved spec must ship with a plain-English overview at:',
+        `  • Sibling path: ${path.relative(ROOT, eli16Result.siblingPath)}`,
+        '  • OR declared via spec frontmatter: eli16-overview: <relative-path>',
         '',
-        ...orphans.map(o => `  • line ${o.lineNo}: "${o.match}"`),
+        'An ELI16 overview is a ~16-year-old-reading-level companion to the',
+        "technical spec — it leads with what the change actually is in plain",
+        "English, what already exists, what's new, and what the reader needs",
+        'to decide. The technical spec is the appendix, not the entry point.',
         '',
-        'Why this rule exists:',
-        '  On 2026-05-20 a PR shipped 4 of 5 fixes for a failure class and',
-        '  explicitly deferred the 5th. Two days later that exact deferral',
-        '  produced the same outage. Deferrals are how regressions happen.',
-        '',
-        'How to resolve each one:',
-        '  (a) Move the work into this PR (preferred — eliminates the deferral).',
-        '  (b) Add a tracked marker within 200 chars of the mention:',
-        '      `<!-- tracked: <id> -->` where <id> is an issue, topic, or',
-        '      commitment-action ID that owns the follow-up.',
-        '  (c) Rephrase the sentence so it no longer promises a deferral',
-        '      (e.g. quote the historical phrase verbatim with surrounding',
-        '      context that makes the non-prescriptive intent obvious).',
-        '',
-        'Emergency override (logged + audited):',
-        '  INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1 git commit ...',
-        '  Use only when the deferral language is in a non-prescriptive context',
-        '  (e.g. quoting an old spec). Every use lands in',
-        '  .instar/instar-dev-traces/orphan-deferral-overrides.jsonl for review.',
+        'See skills/instar-dev/templates/eli16-overview.md for a template.',
       ].join('\n'),
     );
+    break specPaperwork;
+  } else if (eli16Result.reason === 'declared-not-found') {
+    paperworkBlock('tier2-spec-stamp',
+      inScopeFiles,
+      [
+        `Spec ${spec} declares an ELI16 overview at ${path.relative(ROOT, eli16Result.declaredPath)} (frontmatter eli16-overview),`,
+        'but that file does not exist. Create it before committing.',
+      ].join('\n'),
+    );
+    break specPaperwork;
+  } else if (eli16Result.reason === 'too-short') {
+    paperworkBlock('tier2-spec-stamp',
+      inScopeFiles,
+      [
+        `Spec ${spec}'s ELI16 overview at ${path.relative(ROOT, eli16Result.declaredPath)} is too short`,
+        `(${eli16Result.charCount} chars, need ${eli16Result.minChars}).`,
+        '',
+        "A stub isn't an overview — write a real one.",
+        'See skills/instar-dev/templates/eli16-overview.md for the expected shape.',
+      ].join('\n'),
+    );
+    break specPaperwork;
   }
+}
+
+// If the spec itself is staged, the ELI16 overview must ship with it.
+eli16Rel = path.relative(ROOT, eli16Result.eli16Path).replace(/\\/g, '/');
+if (staged.includes(spec) && !staged.includes(eli16Rel)) {
+  paperworkBlock('tier2-spec-stamp',
+    inScopeFiles,
+    [
+      `Spec ${spec} is staged but its ELI16 overview ${eli16Rel} is not.`,
+      'The overview must ship alongside the spec it accompanies.',
+    ].join('\n'),
+  );
+  break specPaperwork;
+}
+
+// ─── Step 7.6: Constitutional Traceability (No Unconstitutional Work) ──────
+// Every spec must trace to a real constitutional standard with an indisputable
+// fit. This commit-time gate enforces the STRUCTURAL half (always-on, server-free):
+// the spec's parent-principle frontmatter must be PRESENT and RESOLVE to a real
+// article heading in docs/STANDARDS-REGISTRY.md. The QUALITATIVE "indisputable fit"
+// judgment (fit/weak/none) is the review-time reviewer's job — POST
+// /spec/conformance-check now returns report.fit — so a weak/none fit is caught and
+// resolved before approval, not at commit (where a 150s LLM call would hang every
+// commit). A non-resolving parent is the signal to amend the constitution (propose a
+// new standard) or recognize the work as unconstitutional. Fail-OPEN if the registry
+// is unreadable — never block work because the constitution can't be read.
+{
+  const parentMatch = specFm.match(/^\s*parent-principle\s*:\s*(.+)$/m);
+  const parent = parentMatch ? parentMatch[1].trim().replace(/^["']|["']$/g, '') : '';
+  if (!parent) {
+    paperworkBlock('tier2-spec-stamp',
+      inScopeFiles,
+      [
+        `Spec ${spec} names no parent-principle (Constitutional Traceability).`,
+        'Every spec MUST name the constitutional standard it serves, with an indisputable fit.',
+        'Add a frontmatter line, e.g.:',
+        '  parent-principle: "<exact article name from docs/STANDARDS-REGISTRY.md>"',
+        '',
+        'If no current standard covers this work, that is the signal to either amend the',
+        'constitution (propose a new standard, get it ratified) or recognize the work as',
+        'unconstitutional — do not ship it unanchored.',
+      ].join('\n'),
+    );
+    break specPaperwork;
+  }
+  let registryNames = [];
+  try {
+    const reg = fs.readFileSync(path.join(ROOT, 'docs', 'STANDARDS-REGISTRY.md'), 'utf8');
+    registryNames = (reg.match(/^###\s+(.+)$/gm) || []).map((h) => h.replace(/^###\s+/, '').trim());
+  } catch {
+    // Registry unreadable → cannot resolve; fail-open (skip the resolution check).
+    registryNames = [];
+  }
+  if (parent && registryNames.length) {
+    const pl = parent.toLowerCase();
+    const resolves = registryNames.some((n) => {
+      const nl = n.toLowerCase();
+      return pl.includes(nl) || nl.includes(pl);
+    });
+    if (!resolves) {
+      paperworkBlock('tier2-spec-stamp',
+        inScopeFiles,
+        [
+          `Spec ${spec}'s parent-principle does not resolve to a real constitutional standard.`,
+          `  parent-principle: ${parent}`,
+          '',
+          'It must name (or contain) an exact article heading from docs/STANDARDS-REGISTRY.md.',
+          'A hand-wave parent fails the same as none — name the standard this work is plainly an',
+          'instance of, or amend the constitution to cover it (then the work is constitutional).',
+        ].join('\n'),
+      );
+      break specPaperwork;
+    }
+  }
+}
+} // end specPaperwork
+
+// ─── Step 7.5: orphan deferrals must be tracked ───────────────────────────
+// Why: on 2026-05-20 PR #284 shipped four of five fixes for a version-skew
+// failure class and explicitly deferred the fifth ("lifeline auto-restart on
+// server upgrade — out of scope today"). Two days later that exact deferral
+// produced the same outage. Per user feedback 2026-05-22: "WE NEED TO CHANGE
+// THIS. Our development work should focus on COMPLETE features/fixes with NO
+// deferrals." This check makes the rule structural: any spec that contains
+// "deferred / out of scope today / follow-up / preemptive fix / NOT in this
+// PR" language must explicitly track each instance (HTML comment marker
+// `<!-- tracked: <id> -->` within 200 chars, or a frontmatter
+// `deferrals-tracked` field). Override via INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1
+// (logged for visibility).
+//
+// Detector patterns intentionally remain conservative over the complete
+// document: headings, callouts, indented text, and standalone inline-code words
+// can all carry real scope decisions. The one structural exclusion is a
+// reference list for the shipped MigrationPerEntryAction CLOSED ENUM. A lone
+// `deferred-in-flight` remains visible; the exemption requires another known
+// enum member on the same line. This validates structured input rather than
+// inferring meaning from Markdown or identifier shape.
+// Patterns: { regex, requireUnnegated } — when requireUnnegated is true,
+// we skip the match if the immediately-preceding chars contain "no ", "non-",
+// "non ", "non", or "un" (so "no deferrals" / "non-deferred" / "undeferred"
+// don't false-alarm).
+//
+// Reviewer feedback 2026-05-22: the prior implementation honored a
+// `deferrals-tracked:` frontmatter wave-through that short-circuited the
+// entire body scan. That was a loophole — a future author could write
+// `deferrals-tracked: see below` and ship orphan deferrals with no
+// validation. Closed: every body hit must have its own inline tracker
+// marker within 200 chars. The §"Deferrals tracked" section in the spec is
+// still useful as a human-readable catalog, but no longer a bypass.
+// (The detector constants and findOrphanDeferrals live above Step 4.6, so the
+// no-trace warn path can run this check before it exits.)
+
+// The spec the trace names when it was read; in paperwork warn mode, when it
+// was owed (no trace spec, or not readable), every readable staged spec
+// instead: this check keeps refusing in warn mode (spec: "What stays refusing").
+if (specContent !== undefined) enforceNoOrphanDeferrals(spec, specContent);
+else for (const s of stagedSpecTexts()) enforceNoOrphanDeferrals(s.spec, s.content);
+
+function enforceNoOrphanDeferrals(spec, content) {
+  const orphans = findOrphanDeferrals(content);
+  if (orphans.length > 0) {
+    const override = process.env.INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS === '1';
+    if (override) {
+      // Log the override for visibility — every use is audited.
+      try {
+        const logPath = path.join(TRACES_DIR, 'orphan-deferral-overrides.jsonl');
+        fs.mkdirSync(path.dirname(logPath), { recursive: true });
+        fs.appendFileSync(
+          logPath,
+          JSON.stringify({
+            at: new Date().toISOString(),
+            spec,
+            orphans,
+            stagedFiles: inScopeFiles,
+          }) + '\n',
+        );
+        console.warn(
+          `[instar-dev-precommit] WARN: INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1 — ` +
+          `${orphans.length} orphan deferral(s) in ${spec} bypassed and logged to ${path.relative(ROOT, logPath)}`,
+        );
+      } catch { /* logging is best-effort */ }
+    } else {
+      blockCommit(
+        inScopeFiles,
+        [
+          `Spec ${spec} contains ${orphans.length} orphan deferral mention(s) — each must be tracked.`,
+          '',
+          ...orphans.map(o => `  • line ${o.lineNo}: "${o.match}"`),
+          '',
+          'Why this rule exists:',
+          '  On 2026-05-20 a PR shipped 4 of 5 fixes for a failure class and',
+          '  explicitly deferred the 5th. Two days later that exact deferral',
+          '  produced the same outage. Deferrals are how regressions happen.',
+          '',
+          'How to resolve each one:',
+          '  (a) Move the work into this PR (preferred — eliminates the deferral).',
+          '  (b) Add a tracked marker within 200 chars of the mention:',
+          '      `<!-- tracked: <id> -->` where <id> is an issue, topic, or',
+          '      commitment-action ID that owns the follow-up.',
+          '  (c) Rephrase the sentence so it no longer promises a deferral',
+          '      (e.g. quote the historical phrase verbatim with surrounding',
+          '      context that makes the non-prescriptive intent obvious).',
+          '',
+          'Emergency override (logged + audited):',
+          '  INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1 git commit ...',
+          '  Use only when the deferral language is in a non-prescriptive context',
+          '  (e.g. quoting an old spec). Every use lands in',
+          '  .instar/instar-dev-traces/orphan-deferral-overrides.jsonl for review.',
+        ].join('\n'),
+      );
+    }
+  }
+}
+
+/** Readable staged specs (docs/specs/*.md, not the ELI16 overviews), read from the index. */
+function stagedSpecTexts() {
+  const out = [];
+  for (const f of staged) {
+    if (!/^docs\/specs\/[^/]+\.md$/.test(f) || f.endsWith('.eli16.md')) continue;
+    try {
+      out.push({
+        spec: f,
+        content: execFileSync('git', ['show', `:${f}`], {
+          cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+        }).replace(/\r\n/g, '\n'),
+      });
+    } catch { /* deleted or unreadable in the index: nothing to scan */ }
+  }
+  return out;
 }
 
 // ─── Step 8: proposal-derived runbook gate (S-3) ─────────────────────────
@@ -1068,9 +1215,18 @@ if (!promotionGateResult.ok) {
 
 assertFrameworkGenerality(inScopeFiles, validTrace.trace);
 assertOperatorSurfaceQuality(staged, validTrace.trace);
+assertDelightTheUser([...staged, ...scopeOnlyPaths], validTrace.trace);
 assertSelfActionDeclared(addedDiffText, inScopeFiles, validTrace.trace);
 enforceDuplicateBuildBackstop(validTrace.trace);
 
+if (paperworkOwed.length > 0) {
+  console.error(
+    `[instar-dev-precommit] OK (paperwork warn mode) — engineering checks passed; paperwork owed: ${paperworkOwed.join(', ')} ` +
+      '(recorded in ~/.instar/paperwork-owed.jsonl).',
+  );
+  removeDupBuildMarkerOnCommitSuccess();
+  process.exit(0);
+}
 console.error(
   `[instar-dev-precommit] OK — trace ${path.basename(validTrace.entry.file)} covers ${inScopeFiles.length} in-scope file(s), artifact ${validTrace.trace.artifactPath} verified, spec ${spec} is converged + approved` +
     `${REQUIRE_CONVERGENCE_REPORT ? ` + report-backed (${convergenceReportRel})` : ''}` +
@@ -1125,10 +1281,10 @@ function assertFrameworkGenerality(inScopeFiles, trace) {
 // de-emphasize destructive actions, and work at phone width? A "reachable but
 // bad" surface passes Mobile-Complete and still fails the operator (the
 // 2026-06-12 "abysmal" Mandates-grant-form lesson) — this makes the quality
-// question unskippable. Operator-surface files are NOT in the gate's inScope set
-// (they live under dashboard/), so we scan the full STAGED set, not inScopeFiles.
-// Scoped tight so a non-surface commit pays nothing. Companion to
-// assertFrameworkGenerality.
+// question unskippable. Screen files are in the gate's inScope set (since the
+// Delight the User change); we still scan the full STAGED set so a surface path
+// the scope list misses is never skipped here. Scoped tight so a non-surface
+// commit pays nothing. Companion to assertFrameworkGenerality.
 function assertOperatorSurfaceQuality(stagedFiles, trace) {
   const touched = (stagedFiles || []).filter(isOperatorSurfaceFile);
   if (touched.length === 0) return;
@@ -1138,8 +1294,13 @@ function assertOperatorSurfaceQuality(stagedFiles, trace) {
   if (!fs.existsSync(artifactAbs)) return;
   const content = fs.readFileSync(artifactAbs, 'utf8');
   // The artifact must engage the operator-surface-quality question (the §6b
-  // section seeded by skills/instar-dev/templates/side-effects-artifact.md).
-  if (!artifactAddressesOperatorSurfaceQuality(content)) {
+  // section seeded by skills/instar-dev/templates/side-effects-artifact.md),
+  // in the author's own words when it uses the template's §6b heading.
+  let osqTemplate = '';
+  try {
+    osqTemplate = fs.readFileSync(path.join(ROOT, 'skills', 'instar-dev', 'templates', 'side-effects-artifact.md'), 'utf8');
+  } catch { /* no template in this tree: the phrase test alone applies */ }
+  if (!artifactAddressesOperatorSurfaceQuality(content, { templateText: osqTemplate })) {
     blockCommit(
       touched,
       [
@@ -1218,6 +1379,66 @@ function assertOperatorSurfaceQuality(stagedFiles, trace) {
       );
     }
   }
+}
+
+// Delight the User review gate (docs/STANDARDS-REGISTRY.md → "Delight the User",
+// a tree node under "Operator-Surface Quality"; spec
+// docs/specs/delight-the-user-standard.md). Operator-Surface Quality is the
+// floor (reachable, plain, phone width). A screen can clear it and still be
+// unpleasant — the 2026-11-18 Work Board card did. So a change touching any
+// user-facing surface must answer, in the side-effects artifact, whether the
+// screen delights (clear hierarchy, one obvious next action, calm spacing and
+// type, no internal ids or raw formatting, polish matched across Mac, iPhone,
+// Android and dashboard) AND name the before/after screenshots it was reviewed
+// against (files that exist at commit time), or attest "no visible change"
+// with a reason. ATTESTATION, not a taste verdict: whether the screen actually
+// delights is held by the change's independent review and by the person
+// (docs/signal-vs-authority.md). Scans the full STAGED set.
+function assertDelightTheUser(stagedFiles, trace) {
+  const touched = (stagedFiles || []).filter(isUserFacingSurfaceFile);
+  if (touched.length === 0) return;
+  const artifactRel = trace.sideEffectsPath || trace.artifactPath;
+  if (!artifactRel) return; // a missing artifact is already blocked upstream
+  const artifactAbs = path.resolve(ROOT, artifactRel);
+  if (!fs.existsSync(artifactAbs)) return;
+  const content = fs.readFileSync(artifactAbs, 'utf8');
+  let templateText = '';
+  try {
+    templateText = fs.readFileSync(path.join(ROOT, 'skills', 'instar-dev', 'templates', 'side-effects-artifact.md'), 'utf8');
+  } catch { /* no template in this tree: copied guidance simply counts as prose */ }
+  const verdict = artifactAnswersDelight(content, { root: ROOT, fileExists: defaultFileExists, fileIdentity: defaultFileIdentity, templateText });
+  if (verdict.ok && !verdict.screenshots.noVisibleChange) {
+    // "Every screen change is reviewed against before/after screenshots":
+    // a Tier-1 screen commit has no other reviewer, so the second pass is
+    // required here and bound to the pictures by name.
+    const review = secondPassReviewedScreenshots(content, trace, verdict.screenshots.pairs);
+    if (!review.ok) verdict.reasons.push(...review.reasons);
+  }
+  if (verdict.reasons.length === 0) return;
+  blockCommit(
+    touched,
+    [
+      'Delight the User review gate:',
+      `  ${touched.join(', ')} change a screen a person sees, but the side-effects`,
+      '  artifact does not answer the delight question with its screenshots:',
+      ...verdict.reasons.map((r) => `    • ${r}`),
+      '',
+      '  Add the "## 6c. Delight the user" section and answer in writing: does the',
+      '  screen read at a glance (clear visual hierarchy, one obvious next action,',
+      '  calm spacing and type, no internal ids or raw formatting, polish matched',
+      '  across Mac, iPhone, Android and dashboard)? Then name the screenshots:',
+      '    - Before: <path to the screen before this change>   (or "none — new screen: <why>")',
+      '    - After: <path to the screen after this change>',
+      '  (one Before/After pair per screen the change touches; a removed screen keeps',
+      '  its Before and writes "After: none — screen removed: <why>"). A second reader',
+      '  then reviews the pictures: write-trace --second-pass true --reviewer-concurred',
+      '  true, and the artifact\'s "Second-pass review" section names each picture.',
+      '  or, when nothing a person sees changes:',
+      '    - Screenshots: no visible change — <what changed and why nothing moves>',
+      '  (Standard: docs/STANDARDS-REGISTRY.md → "Delight the User". Template:',
+      '  skills/instar-dev/templates/side-effects-artifact.md §6c.)',
+    ].join('\n'),
+  );
 }
 
 // Self-Action Convergence gate (docs/specs/self-action-convergence.md → E3).
@@ -1397,6 +1618,40 @@ function enforceDuplicateBuildBackstop(trace) {
   }
 }
 
+// Paperwork warn mode, trace owed: no trace means the trace-reading checks
+// have no subject (the owed 'instar-dev-trace' record covers them). What needs
+// no trace still runs and still refuses: the proposal-derived runbook gate,
+// and the trace-declaration gates called with an empty trace (self-action
+// convergence refuses a self-action change; the duplicate-build backstop
+// refuses when its guard is live). Never reached in refuse mode.
+function finishWithoutTrace() {
+  const runbooks = verifyProposalDerivedRunbooks({ repoRoot: ROOT, files: staged });
+  if (!runbooks.ok) {
+    blockCommit(
+      inScopeFiles,
+      [
+        'Proposal-derived runbook gate refused this commit:',
+        `  ${runbooks.reason}`,
+        '',
+        'See SELF-HEALING-REMEDIATOR-V2-SPEC.md §A11, §A22, §A32 for the rationale.',
+      ].join('\n'),
+    );
+  }
+  for (const s of stagedSpecTexts()) enforceNoOrphanDeferrals(s.spec, s.content);
+  const noTrace = {};
+  assertFrameworkGenerality(inScopeFiles, noTrace);
+  assertOperatorSurfaceQuality(staged, noTrace);
+  assertDelightTheUser([...staged, ...scopeOnlyPaths], noTrace);
+  assertSelfActionDeclared(addedDiffText, inScopeFiles, noTrace);
+  enforceDuplicateBuildBackstop(noTrace);
+  console.error(
+    `[instar-dev-precommit] OK (paperwork warn mode) — no trace; paperwork owed: ${paperworkOwed.join(', ')} ` +
+      '(recorded in ~/.instar/paperwork-owed.jsonl).',
+  );
+  removeDupBuildMarkerOnCommitSuccess();
+  process.exit(0);
+}
+
 function blockCommit(files, reason) {
   console.error('');
   console.error('╔════════════════════════════════════════════════════════════════════╗');
@@ -1428,6 +1683,8 @@ function blockCommit(files, reason) {
 // blocked by the gate, the staged line simply rides the retry commit — both
 // lines describe real gate evaluations.
 function writeDecisionAudit({ slug, suggestedTier, declaredTier, riskFloor, riskFloorReasons, belowFloor, files, loc, scopeFiles, addedLines, deletedLines, causalAutopsy = null, classClosure = null }) {
+  let attemptedPath = null;
+  let written = false;
   try {
     fs.mkdirSync(DECISIONS_DIR, { recursive: true });
     const ts = new Date().toISOString();
@@ -1444,6 +1701,9 @@ function writeDecisionAudit({ slug, suggestedTier, declaredTier, riskFloor, risk
     const entryData = {
       ts,
       slug,
+      // HEAD when the gate ran: outside `judgment`, so it is present even when
+      // the block fails (docs/specs/judgment-call-rating.md).
+      headCommit: headCommitOf(gitIo(ROOT)),
       suggestedTier,
       declaredTier,
       // riskFloor (the number) keeps the entry self-contained for later review
@@ -1484,13 +1744,67 @@ function writeDecisionAudit({ slug, suggestedTier, declaredTier, riskFloor, risk
       // entries in one day. The verdict makes every entry self-describing.
       verdict: 'pending',
     };
+    attemptedPath = entryPath;
     fs.writeFileSync(entryPath, JSON.stringify(entryData, null, 2) + '\n');
+    written = true;
     execSync(`git add ${JSON.stringify(path.relative(ROOT, entryPath))}`, { cwd: ROOT });
     pendingAuditEntry = { entryPath, entryData };
     return entryPath;
-  } catch {
-    // best-effort — never block on audit I/O
+  } catch (err) {
+    // Never crash the gate here. A blocked commit's record stays best-effort;
+    // a commit that would PASS is refused by the exit handler (Change 2).
+    if (written && attemptedPath) {
+      try {
+        const data = JSON.parse(fs.readFileSync(attemptedPath, 'utf8'));
+        data.verdict = 'blocked';
+        fs.writeFileSync(attemptedPath, JSON.stringify(data, null, 2) + '\n');
+      } catch { /* best-effort */ }
+    }
+    decisionRecordFailure = { entryPath: attemptedPath, message: err instanceof Error ? err.message : String(err) };
     return null;
+  }
+}
+
+/** Per-file added/deleted lines for the record's in-scope files (renames split). */
+function stagedPerFileLines() {
+  try {
+    const out = execFileSync('git', ['diff', '--cached', '--numstat', '--no-renames', '-z', '--', ...inScopeFiles], { cwd: ROOT, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+    const rows = [];
+    for (const rec of out.split('\0')) {
+      const m = /^(-|\d+)\t(-|\d+)\t(.+)$/.exec(rec.replace(/^\n/, ''));
+      if (!m) continue;
+      rows.push({ path: m[3], added: m[1] === '-' ? null : Number(m[1]), deleted: m[2] === '-' ? null : Number(m[2]) });
+    }
+    return rows;
+  } catch {
+    return inScopeFiles.map((f) => ({ path: f, added: null, deleted: null }));
+  }
+}
+
+/**
+ * Patch the pending record with the judgment block, built from the same
+ * trace the record's other fields came from (freshestTrace). Called once on
+ * the Tier 1 path (in enforceTier1, before its exit) and once on the Tier 2+
+ * path (after Step 5). Never throws: a failure becomes `judgment.error`.
+ */
+function attachJudgment(validated, artifactBuffer = null) {
+  if (!pendingAuditEntry || !freshestTrace || !freshestTraceEntry) return;
+  try {
+    // Read inside the try: a trace that vanished after Step 5 is an error in
+    // the block, never a refusal.
+    if (validated && validated.file) validated = { path: validated.path, buffer: fs.readFileSync(validated.file) };
+    pendingAuditEntry.entryData.judgment = buildJudgmentBlockSafe({
+      trace: freshestTrace,
+      tracePath: path.relative(ROOT, freshestTraceEntry.file),
+      traceBuffer: freshestTraceBuffer,
+      validated,
+      tier: validated ? (declaredTier ?? 2) : 1,
+      lines: stagedPerFileLines(),
+      artifactBuffer,
+      io: gitIo(ROOT),
+    });
+  } catch (err) {
+    pendingAuditEntry.entryData.judgment = { version: 1, error: (err instanceof Error ? err.message : String(err)).slice(0, 500) };
   }
 }
 
@@ -1510,10 +1824,16 @@ function writeDecisionAudit({ slug, suggestedTier, declaredTier, riskFloor, risk
 function enforceTier1(trace, traceFile) {
   const traceName = path.basename(traceFile);
 
+  // Every refusal below is trace/artifact paperwork ('instar-dev-trace'): in
+  // refuse mode paperworkBlock exits exactly as blockCommit did, in the same
+  // order; in paperwork warn mode it records the owed item and the nested
+  // branches skip what depended on the missing piece.
   // ── ELI16 (request overview) ──
   const eli16Rel = trace.eli16Path;
+  let eli16Content = '';
   if (!eli16Rel) {
-    blockCommit(
+    paperworkBlock(
+      'instar-dev-trace',
       inScopeFiles,
       [
         `Tier-1 trace ${traceName} does not declare an ELI16 overview (trace.eli16Path is missing).`,
@@ -1522,41 +1842,45 @@ function enforceTier1(trace, traceFile) {
         'change. Write it, stage it, and set "eli16Path": "<relative-path>" in the trace.',
       ].join('\n'),
     );
-  }
-  const eli16Abs = path.resolve(ROOT, eli16Rel);
-  if (!fs.existsSync(eli16Abs)) {
-    blockCommit(
+  } else if (!fs.existsSync(path.resolve(ROOT, eli16Rel))) {
+    paperworkBlock(
+      'instar-dev-trace',
       inScopeFiles,
       `Tier-1 ELI16 overview ${eli16Rel} (trace.eli16Path) does not exist.`,
     );
-  }
-  if (!staged.includes(eli16Rel)) {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Tier-1 ELI16 overview ${eli16Rel} is not staged for commit.`,
-        'It must ship alongside the change.',
-      ].join('\n'),
-    );
-  }
-  const eli16Content = fs.readFileSync(eli16Abs, 'utf8');
-  if (eli16Content.trim().length < MIN_ELI16_CHARS) {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Tier-1 ELI16 overview ${eli16Rel} is too short`,
-        `(${eli16Content.trim().length} chars, need ${MIN_ELI16_CHARS}).`,
-        '',
-        "A stub isn't an overview — write a real one.",
-        'See skills/instar-dev/templates/eli16-overview.md for the expected shape.',
-      ].join('\n'),
-    );
+  } else {
+    if (!staged.includes(eli16Rel)) {
+      paperworkBlock(
+        'instar-dev-trace',
+        inScopeFiles,
+        [
+          `Tier-1 ELI16 overview ${eli16Rel} is not staged for commit.`,
+          'It must ship alongside the change.',
+        ].join('\n'),
+      );
+    }
+    eli16Content = fs.readFileSync(path.resolve(ROOT, eli16Rel), 'utf8');
+    if (eli16Content.trim().length < MIN_ELI16_CHARS) {
+      paperworkBlock(
+        'instar-dev-trace',
+        inScopeFiles,
+        [
+          `Tier-1 ELI16 overview ${eli16Rel} is too short`,
+          `(${eli16Content.trim().length} chars, need ${MIN_ELI16_CHARS}).`,
+          '',
+          "A stub isn't an overview — write a real one.",
+          'See skills/instar-dev/templates/eli16-overview.md for the expected shape.',
+        ].join('\n'),
+      );
+    }
   }
 
   // ── Side-effects artifact ──
   const sideEffectsRel = trace.sideEffectsPath;
+  let sideEffectsBuffer = null;
   if (!sideEffectsRel) {
-    blockCommit(
+    paperworkBlock(
+      'instar-dev-trace',
       inScopeFiles,
       [
         `Tier-1 trace ${traceName} does not declare a side-effects artifact (trace.sideEffectsPath is missing).`,
@@ -1565,57 +1889,70 @@ function enforceTier1(trace, traceFile) {
         'stage it, and set "sideEffectsPath": "<relative-path>" in the trace.',
       ].join('\n'),
     );
-  }
-  const sideEffectsAbs = path.resolve(ROOT, sideEffectsRel);
-  if (!fs.existsSync(sideEffectsAbs)) {
-    blockCommit(
+  } else if (!fs.existsSync(path.resolve(ROOT, sideEffectsRel))) {
+    paperworkBlock(
+      'instar-dev-trace',
       inScopeFiles,
       `Tier-1 side-effects artifact ${sideEffectsRel} (trace.sideEffectsPath) does not exist.`,
     );
-  }
-  if (!staged.includes(sideEffectsRel)) {
-    blockCommit(
-      inScopeFiles,
-      [
-        `Tier-1 side-effects artifact ${sideEffectsRel} is not staged for commit.`,
-        'It must ship alongside the change.',
-      ].join('\n'),
-    );
-  }
-  const sideEffectsContent = fs.readFileSync(sideEffectsAbs, 'utf8');
-  if (sideEffectsContent.trim().length < MIN_ARTIFACT_CHARS) {
-    blockCommit(
-      inScopeFiles,
-      `Tier-1 side-effects artifact ${sideEffectsRel} is too short ` +
-        `(${sideEffectsContent.trim().length} chars, need ${MIN_ARTIFACT_CHARS}).`,
-    );
-  }
-  // sha-match exactly as the existing artifact logic, when a sha is recorded.
-  if (trace.artifactSha256) {
-    const sha = artifactSha256(sideEffectsContent);
-    if (trace.artifactSha256 !== sha) {
-      blockCommit(
+  } else {
+    if (!staged.includes(sideEffectsRel)) {
+      paperworkBlock(
+        'instar-dev-trace',
         inScopeFiles,
         [
-          `Tier-1 side-effects artifact ${sideEffectsRel} sha mismatch —`,
-          `trace records ${String(trace.artifactSha256).slice(0, 12)}… but the staged bytes hash to ${sha.slice(0, 12)}….`,
-          `If the current artifact is correct, set "artifactSha256": "${sha}" in the trace,`,
-          're-stage BOTH the artifact and the trace, and commit fresh (do NOT amend).',
+          `Tier-1 side-effects artifact ${sideEffectsRel} is not staged for commit.`,
+          'It must ship alongside the change.',
         ].join('\n'),
       );
+    }
+    sideEffectsBuffer = fs.readFileSync(path.resolve(ROOT, sideEffectsRel));
+    const sideEffectsContent = sideEffectsBuffer.toString('utf8');
+    if (sideEffectsContent.trim().length < MIN_ARTIFACT_CHARS) {
+      paperworkBlock(
+        'instar-dev-trace',
+        inScopeFiles,
+        `Tier-1 side-effects artifact ${sideEffectsRel} is too short ` +
+          `(${sideEffectsContent.trim().length} chars, need ${MIN_ARTIFACT_CHARS}).`,
+      );
+    }
+    // sha-match exactly as the existing artifact logic, when a sha is recorded.
+    if (trace.artifactSha256) {
+      const sha = artifactSha256(sideEffectsContent);
+      if (trace.artifactSha256 !== sha) {
+        paperworkBlock(
+          'instar-dev-trace',
+          inScopeFiles,
+          [
+            `Tier-1 side-effects artifact ${sideEffectsRel} sha mismatch —`,
+            `trace records ${String(trace.artifactSha256).slice(0, 12)}… but the staged bytes hash to ${sha.slice(0, 12)}….`,
+            `If the current artifact is correct, set "artifactSha256": "${sha}" in the trace,`,
+            're-stage BOTH the artifact and the trace, and commit fresh (do NOT amend).',
+          ].join('\n'),
+        );
+      }
     }
   }
 
   assertFrameworkGenerality(inScopeFiles, trace);
   assertOperatorSurfaceQuality(staged, trace);
+  assertDelightTheUser([...staged, ...scopeOnlyPaths], trace);
   assertSelfActionDeclared(addedDiffText, inScopeFiles, trace);
   enforceDuplicateBuildBackstop(trace);
 
-  console.error(
-    `[instar-dev-precommit] OK (Tier 1) — trace ${traceName} covers ${inScopeFiles.length} in-scope file(s), ` +
-      `ELI16 ${eli16Rel} (${eli16Content.trim().length} chars) + side-effects ${sideEffectsRel} staged & verified. ` +
-      `No converged spec required for Tier 1.`,
-  );
+  if (paperworkOwed.length > 0) {
+    console.error(
+      `[instar-dev-precommit] OK (Tier 1, paperwork warn mode) — engineering checks passed; paperwork owed: ${paperworkOwed.join(', ')} ` +
+        '(recorded in ~/.instar/paperwork-owed.jsonl).',
+    );
+  } else {
+    console.error(
+      `[instar-dev-precommit] OK (Tier 1) — trace ${traceName} covers ${inScopeFiles.length} in-scope file(s), ` +
+        `ELI16 ${eli16Rel} (${eli16Content.trim().length} chars) + side-effects ${sideEffectsRel} staged & verified. ` +
+        `No converged spec required for Tier 1.`,
+    );
+  }
+  attachJudgment(null, sideEffectsBuffer);
   removeDupBuildMarkerOnCommitSuccess();
   process.exit(0);
 }

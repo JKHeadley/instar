@@ -22,6 +22,7 @@ import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
 import { tierAtLeast, type Tier } from '../../src/permissions/TeamAccess.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { markApproverForTest } from '../../src/server/mobileApprover.js';
 
 const HOST = 'echo.example.dev';
 const UUID = '11111111-1111-4111-8111-111111111111';
@@ -129,7 +130,7 @@ async function post(e: Env, p: Phone, url: string, body: unknown): Promise<numbe
 async function teamOn(e: Env, owner: Phone) {
   e.svc.keyLedger!.recordActivation(e.svc.devices.get(owner.id)!, 'telegram-dm', new Date(Date.now() - 60_000).toISOString());
   owner.presence = makeDevice();
-  e.svc.devices.setPresenceKey(owner.id, owner.presence.publicKey);
+  markApproverForTest(e.svc, owner.id, owner.presence.publicKey);
   e.live.setup = true;
   const status = await post(e, owner, '/mobile/team/invites', { events: [
     { type: 'team-on' }, { type: 'owner-pin', personKey: 'owner-1' },
@@ -170,6 +171,9 @@ const NAMED: Array<[RegExp, string]> = [
   [/work-board\\\/cards/, '/mobile/work-board/cards/wc_0123456789abcdef/tap'],
   [/work-board\\\/cards/, '/mobile/work-board/cards/wc_0123456789abcdef'],
   [/trust\\\/requests\\\/tr-/, '/mobile/trust/requests/tr-0123456789ab-abc123/approve'],
+  // Approve a code-owner pull request with Face ID (github-approval-from-the-app): owner phones only.
+  [/github\\\/approvals.*approve/, '/mobile/github/approvals/3478/approve'],
+  [/github\\\/approvals/, '/mobile/github/approvals/3478'],
   [/suggestions.*accept/, '/mobile/conversation-graph/suggestions/sg-0123456789abcdef0123/accept'],
   [/suggestions.*reject/, '/mobile/conversation-graph/suggestions/sg-0123456789abcdef0123/reject'],
   [/projects\\\/drafts/, '/mobile/work/projects/drafts/gpd-0123456789abcdef0123/confirm'],

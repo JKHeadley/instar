@@ -24,6 +24,7 @@
  * to heuristics, at zero subprocess cost.
  */
 
+import { NoEligibleLoginError, AccountUsageLimitedError } from './internalCallLogin.js';
 import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import {
   LlmCircuitBreaker,
@@ -119,6 +120,14 @@ export interface UsageInvocationRecord {
 let _usageInvocationSink: ((rec: UsageInvocationRecord) => void) | null = null;
 export function setUsageInvocationSink(sink: ((rec: UsageInvocationRecord) => void) | null): void {
   _usageInvocationSink = sink;
+}
+/**
+ * Record one usage-ledger row from outside the funnel (Antigravity round-9 D97: each
+ * call the internal Gemini door SHED is a row with outcome 'error'). Same sink, same
+ * swallow-on-throw contract.
+ */
+export function recordUsageInvocation(rec: UsageInvocationRecord): void {
+  emitUsageInvocation(rec);
 }
 function emitUsageInvocation(rec: UsageInvocationRecord): void {
   const sink = _usageInvocationSink;
@@ -358,6 +367,19 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const parsed = classifyRateLimit(message);
+      // A fold call that never started (no eligible login) or whose pool account alone is out of
+      // usage says nothing about the provider: no round-trip ran for a refusal, so it is a 'shed'
+      // row, not an error of the feature, and the slot goes back without closing a half-open
+      // breaker or tripping a closed one (spec internal-call-pool-login §2.2).
+      if (err instanceof NoEligibleLoginError || err instanceof AccountUsageLimitedError) {
+        this.recordMetric(feature, err instanceof NoEligibleLoginError ? 'shed' : 'error', Date.now() - startedAt, waited, options?.rateLimitWaitMs, {
+          tokensIn: usage?.inputTokens, tokensOut: usage?.outputTokens, tokensCached: usage?.cachedTokens,
+          model: resolved?.model, framework: resolved?.framework, verdictId: correlationId,
+          errorClass: classifyLlmError(err),
+        }, options?.attribution);
+        this.breaker.release();
+        throw err;
+      }
       // Error rows carry already-burned cost (token-audit-completeness): a
       // provider that parsed usage before failing (timeout-killed codex sweep,
       // post-success extraction failure) invoked onUsage before rejecting, so

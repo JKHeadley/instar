@@ -131,3 +131,62 @@ describe('ServerSupervisor — agent hard-sleep', () => {
     expect(exists('slept-marker.json')).toBe(false);
   });
 });
+
+describe('ServerSupervisor live-server miss limit', () => {
+  function supervisor(liveServerMissLimit?: number, marker = false) {
+    const instance = new ServerSupervisor({
+      projectDir: os.tmpdir(), projectName: 'miss-limit-test', port: 0,
+      liveServerMissLimit, loadRatioProvider: () => 0,
+      inflightDeferEnabled: marker,
+      inflightMarkerProvider: () => ({ inFlight: true, ageMs: 1, stale: false }),
+    });
+    const internal = instance as any;
+    const alive = vi.spyOn(internal, 'isServerSessionAlive').mockReturnValue(true);
+    const restart = vi.spyOn(internal, 'handleUnhealthy').mockImplementation(() => {});
+    const miss = () => {
+      internal.consecutiveFailures += 1;
+      if (internal.consecutiveFailures >= 2) internal.evaluateUnhealthyServer();
+    };
+    return { internal, alive, restart, miss };
+  }
+
+  it.each([false, true])('waits for 18 misses with wake transition %s', (wake) => {
+    const { internal, restart, miss } = supervisor(18);
+    if (wake) internal.wakeTransitionUntil = Date.now() + 60_000;
+    for (let i = 0; i < 17; i += 1) miss();
+    expect(restart).not.toHaveBeenCalled();
+    miss();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the marker deferral through 29 misses and restarts at 30', () => {
+    const { restart, miss } = supervisor(18, true);
+    for (let i = 0; i < 29; i += 1) miss();
+    expect(restart).not.toHaveBeenCalled();
+    miss();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it('takes the dead-session recovery path without waiting for misses', () => {
+    const { internal, alive, restart } = supervisor(18, true);
+    alive.mockReturnValue(false);
+    internal.evaluateUnhealthyServer();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, 18.5, 30])('keeps legacy ordinary and wake limits for %s', (limit) => {
+    const { restart, miss } = supervisor(limit);
+    for (let i = 0; i < 5; i += 1) miss();
+    expect(restart).not.toHaveBeenCalled();
+    miss();
+    expect(restart).toHaveBeenCalledOnce();
+
+    const wake = supervisor(limit);
+    wake.internal.wakeTransitionUntil = Date.now() + 60_000;
+    wake.miss();
+    expect(wake.restart).not.toHaveBeenCalled();
+    wake.miss();
+    expect(wake.restart).toHaveBeenCalledOnce();
+    expect(wake.internal.consecutiveFailures).toBe(0);
+  });
+});

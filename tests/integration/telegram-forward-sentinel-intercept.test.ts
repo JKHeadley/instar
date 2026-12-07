@@ -15,6 +15,7 @@
  *   - emergency-stop with no live session → acknowledges, does not route
  */
 
+import { EmergencyStopOutcomeStore, EmergencyStopClaim, telegramStopKey } from '../../src/messaging/EmergencyStopOutcomeStore.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import { NotificationSelectivityGate, notificationContext } from '../../src/messaging/NotificationSelectivityGate.js';
@@ -29,6 +30,8 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { MessageSentinel } from '../../src/core/MessageSentinel.js';
 import type { IntelligenceProvider } from '../../src/core/types.js';
 
+import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/core/LifelineIngressSecret.js';
+
 const AUTH_TOKEN = 'test-auth-token-deadbeef';
 const TOPIC = 11838;
 const SESSION = 'test-session-abc';
@@ -40,6 +43,7 @@ interface Spies {
   paused: string[];
   routed: string[];
   sent: string[];
+  logged: string[];
 }
 
 function buildContext(
@@ -81,7 +85,10 @@ function buildContext(
     scheduler: null,
     telegram: {
       onTopicMessage: (m: { content: string }) => { spies.routed.push(m.content); },
-      logInboundMessage: () => {},
+      logInboundMessage: ({ text }: { text: string }) => { spies.logged.push(text); },
+      getOwnerUserId: () => undefined,
+      getVerifiedOwner: () => 1,
+      matchesStopSource: (sourceChatId: number) => sourceChatId === -1001,
       getSessionForTopic: (_t: number) => (opts.withSession ? SESSION : null),
       onSentinelKillSession: (name: string) => { spies.killed.push(name); return opts.killOutcome ?? true; },
       onSentinelPauseSession: (name: string) => { spies.paused.push(name); },
@@ -108,17 +115,19 @@ function buildContext(
 
 function makeApp(ctx: RouteContext): express.Express {
   const app = express();
+  app.locals.ingressSecret = ensureLifelineIngressSecret(ctx.config.stateDir);
   app.use(express.json());
   app.use('/', createRoutes(ctx));
   return app;
 }
 
-function forward(app: express.Express, text: string): Promise<request.Response> {
-  return request(app)
+function forward(app: express.Express, text: string, sender = { id: 1, forwarded: false, verified: true }, timestamp = new Date().toISOString(), sourceChatId = -1001): Promise<request.Response> {
+  const pending = request(app)
     .post('/internal/telegram-forward')
     .set('Authorization', `Bearer ${AUTH_TOKEN}`)
-    .set('Content-Type', 'application/json')
-    .send({ topicId: TOPIC, text, fromUserId: 1, fromUsername: 't', fromFirstName: 'T', messageId: 99 });
+    .set('Content-Type', 'application/json');
+  if (sender.verified) pending.set(LIFELINE_SECRET_HEADER, app.locals.ingressSecret);
+  return pending.send({ topicId: TOPIC, text, forwarded: sender.forwarded, fromUserId: sender.id, fromUsername: 't', fromFirstName: 'T', messageId: 99, sourceChatId, stopProofVersion: 1, timestamp });
 }
 
 describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept', () => {
@@ -126,13 +135,26 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
   let stateDir: string;
   let spies: Spies;
 
+  it('carries exact forum reader evidence only from a verified lifeline', async () => {
+    const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal' }), spies);
+    const onTopicMessage = vi.fn();
+    ctx.telegram!.onTopicMessage = onTopicMessage;
+    const app = makeApp(ctx);
+    const person = { id: 9, forwarded: false, verified: true };
+    await forward(app, 'Group privacy fixture', person);
+    await forward(app, 'Private chat fixture', person, new Date().toISOString(), 9);
+    await forward(app, 'Unverified fixture', { ...person, verified: false });
+    expect(onTopicMessage.mock.calls.map(([message]) => message.metadata.verifiedTelegramForumChatId))
+      .toEqual([-1001, undefined, undefined]);
+  });
+
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fwd-sentinel-test-'));
     stateDir = path.join(tmpDir, '.instar');
     fs.mkdirSync(stateDir, { recursive: true });
     ProcessIntegrity.reset();
     ProcessIntegrity.initialize('1.2.36', null);
-    spies = { killed: [], paused: [], routed: [], sent: [] };
+    spies = { killed: [], paused: [], routed: [], sent: [], logged: [] };
   });
 
   afterEach(() => {
@@ -147,17 +169,19 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
       stateFile,
       `---\nactive: true\npaused: false\nreport_topic: "${TOPIC}"\nstarted_at: "2026-08-23T00:00:00Z"\n---\n\nlive notes\n`,
     );
-    const ctx = buildContext(stateDir, async () => ({ disposition: 'kill', category: 'emergency-stop', reason: 'exact match: stop' }), spies);
+    const ctx = buildContext(stateDir, async () => ({ disposition: 'kill', category: 'emergency-stop', reason: 'model judged an immediate stop' }), spies);
     const res = await forward(makeApp(ctx), 'stop everything');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, sentinel: 'emergency-stop', killed: true });
     expect(spies.killed).toContain(SESSION); // session was killed
+    expect(spies.logged).toEqual(['stop everything']);
     expect(spies.routed).toHaveLength(0);    // message was NOT delivered to the session
     expect(fs.existsSync(stateFile)).toBe(true); // record survives emergency stop
     expect(fs.readFileSync(stateFile, 'utf8')).toMatch(/^active: false$/m);
     // The thing a person reads: a kill that landed is reported as terminated.
     expect(spies.sent).toHaveLength(1);
     expect(spies.sent[0]).toMatch(/^Session terminated\./);
+    expect(spies.sent[0]).toContain('Your message:\nstop everything');
   });
 
   it('keeps the emergency-stop acknowledgment under enforced quiet routing', async () => {
@@ -194,7 +218,7 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     );
     const ctx = buildContext(
       stateDir,
-      async () => ({ disposition: 'kill', category: 'emergency-stop', reason: 'exact match: stop' }),
+      async () => ({ disposition: 'kill', category: 'emergency-stop', reason: 'model judged an immediate stop' }),
       spies,
       { withSession: true, killOutcome: false }, // the kill does not land
     );
@@ -242,6 +266,28 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(spies.sent).not.toContain('Session paused.\n\nSend a message to resume.');
   });
 
+  it('routes an unjudged message normally without killing', async () => {
+    const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal', degraded: true }), spies);
+    const response = await forward(makeApp(ctx), 'Could you end the current work?');
+    expect(response.body).toMatchObject({ ok: true, forwarded: true });
+    expect(spies.logged).toEqual(['Could you end the current work?']);
+    expect(spies.routed).toEqual(['Could you end the current work?']);
+    expect(spies.killed).toEqual([]);
+    expect(spies.sent).toEqual([]);
+  });
+
+  it.each([
+    { id: 1, forwarded: true, verified: true },
+    { id: 2, forwarded: false, verified: true },
+    { id: 1, forwarded: false, verified: false },
+  ])('cannot stop from an authenticated non-owner, a forward, or an unverified ingress', async sender => {
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const response = await forward(makeApp(buildContext(stateDir, judge, spies)), 'stop', sender);
+    expect(response.body.sentinel).toBe(sender.verified ? undefined : 'stop-authority-unavailable');
+    expect(judge).not.toHaveBeenCalled();
+    expect(spies.killed).toEqual([]);
+  });
+
   it('normal message routes to the session (no false-positive interception)', async () => {
     const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal' }), spies);
     const res = await forward(makeApp(ctx), 'how should we stop the war in the spec?');
@@ -253,10 +299,10 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
 
   it('FAIL-OPEN: a throwing sentinel never blocks delivery — message still routes', async () => {
     const ctx = buildContext(stateDir, async () => { throw new Error('sentinel boom'); }, spies);
-    const res = await forward(makeApp(ctx), 'stop everything');
+    const res = await forward(makeApp(ctx), 'Could you end the work now?');
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ ok: true, forwarded: true });
-    expect(spies.routed).toContain('stop everything'); // delivered despite the safety check erroring
+    expect(spies.routed).toContain('Could you end the work now?'); // delivered despite the safety check erroring
     expect(spies.killed).toHaveLength(0);
   });
 
@@ -274,7 +320,266 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(spies.killed).toHaveLength(0); // nothing to kill, so nothing was attempted
     // Third state of the user-facing text: no session to stop (not "terminated",
     // not "still running").
-    expect(spies.sent).toEqual(['No active session to stop.']);
+    expect(spies.sent).toEqual(['No active session to stop.\n\nYour message:\nstop']);
+  });
+
+  it('runs an exact command without the store and claims it once across restart', async () => {
+    fs.mkdirSync(path.join(stateDir, 'emergency-stop-outcomes.sqlite'));
+    const judge = vi.fn(async () => ({ disposition: 'route-through' as const, category: 'normal' as const }));
+    const initial = await forward(makeApp(buildContext(stateDir, judge, spies)), '/stop');
+    expect(initial.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+    const retried = await forward(makeApp(buildContext(stateDir, judge, spies)), '/stop');
+    expect(retried.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+    expect(judge).not.toHaveBeenCalled();
+    expect(spies.killed).toEqual([SESSION]);
+    expect(spies.routed).toEqual([]);
+    expect(spies.sent[0]).toContain('The stop history is temporarily unavailable.');
+    expect(spies.sent).toHaveLength(1);
+  });
+
+  it('recovers an interrupted exact claim without SQLite and never clears replacement work', async () => {
+    fs.mkdirSync(path.join(stateDir, 'emergency-stop-outcomes.sqlite'));
+    const key = telegramStopKey(-1001, TOPIC, 99);
+    new EmergencyStopClaim(stateDir, key).reserve({ key, topicId: TOPIC, messageId: '99',
+      original: '/stop', sessionName: SESSION, sessionId: 'stopped-session', judge: 'fast-path', startedAt: Date.now() });
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const ctx = buildContext(stateDir, judge, spies);
+    ctx.state.getSession = vi.fn(() => ({ status: 'killed' })) as never;
+    const resumeCancel = vi.fn();
+    ctx.resumeQueue = { cancelByTopic: resumeCancel } as never;
+    const first = await forward(makeApp(ctx), '/stop');
+    const second = await forward(makeApp(ctx), '/stop');
+    expect(first.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+    expect(second.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+    expect(spies.killed).toEqual([]);
+    expect(resumeCancel).not.toHaveBeenCalled();
+    expect(spies.sent).toHaveLength(1);
+    expect(spies.sent[0]).toContain('could not verify whether its queued work was cleared');
+  });
+
+  it('keeps a model-confirmed stop terminal on a later SQLite outage', async () => {
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const message = 'Please end the current work now';
+    const initial = await forward(makeApp(buildContext(stateDir, judge, spies)), message);
+    expect(initial.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+
+    const outage = vi.spyOn(EmergencyStopOutcomeStore.prototype, 'get').mockImplementationOnce(() => {
+      throw new Error('cannot read SQLite');
+    });
+    try {
+      const retry = await forward(makeApp(buildContext(stateDir, judge, spies)), message);
+      expect(retry.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+      expect(spies.killed).toEqual([SESSION]);
+      expect(spies.routed).toEqual([]);
+      expect(spies.sent).toHaveLength(1);
+      expect(judge).toHaveBeenCalledTimes(1);
+    } finally {
+      outage.mockRestore();
+    }
+  });
+
+  it('does not route a previously stopped request if its claim is unreadable during a SQLite outage', async () => {
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const message = 'Please end the current work now';
+    await forward(makeApp(buildContext(stateDir, judge, spies)), message);
+    const directory = path.join(stateDir, 'emergency-stop-claims');
+    const [claim] = fs.readdirSync(directory);
+    fs.writeFileSync(path.join(directory, claim), 'invalid json');
+    const outage = vi.spyOn(EmergencyStopOutcomeStore.prototype, 'get').mockImplementationOnce(() => {
+      throw new Error('cannot read SQLite');
+    });
+    try {
+      const ctx = buildContext(stateDir, judge, spies);
+      ctx.sentinel = null;
+      const retry = await forward(makeApp(ctx), message);
+      expect(retry.body).toMatchObject({ sentinel: 'emergency-stop', killed: false });
+      expect(spies.killed).toEqual([SESSION]);
+      expect(spies.routed).toEqual([]);
+      expect(spies.sent.at(-1)).toContain('could not verify');
+      expect(judge).toHaveBeenCalledTimes(1);
+    } finally {
+      outage.mockRestore();
+    }
+  });
+
+  it('uses the exact fallback claim if the store opens but its query fails', async () => {
+    const lookup = vi.spyOn(EmergencyStopOutcomeStore.prototype, 'get').mockImplementationOnce(() => {
+      throw new Error('stop history unavailable');
+    });
+    const judge = vi.fn(async () => ({ disposition: 'route-through' as const, category: 'normal' as const }));
+    try {
+      const ctx = buildContext(stateDir, judge, spies);
+      const result = await forward(makeApp(ctx), '/stop');
+      expect(result.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+      expect(spies.killed).toEqual([SESSION]);
+      expect(spies.routed).toEqual([]);
+      expect(judge).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it.each([[10_000, true], [31_000, false]])('bounds future Telegram clock skew to 30 seconds (%d ms)', async (offset, expected) => {
+    const judge = vi.fn(async () => ({ disposition: 'route-through' as const, category: 'normal' as const }));
+    const ctx = buildContext(stateDir, judge, spies);
+    ctx.telegram!.onSentinelSessionIdentity = () => 'current-session';
+    ctx.state.getSession = vi.fn(() => ({ status: 'running', startedAt: new Date().toISOString() })) as never;
+    const result = await forward(makeApp(ctx), '/stop', undefined, new Date(Date.now() + offset).toISOString());
+    expect(result.body).toMatchObject({ sentinel: 'emergency-stop', killed: expected });
+    expect(judge).not.toHaveBeenCalled();
+  });
+
+  it('refuses an old stop and records its outcome without killing or routing', async () => {
+    const judge = vi.fn(async () => ({ disposition: 'route-through' as const, category: 'normal' as const }));
+    const sentAt = new Date(Date.now() - 121_000).toISOString();
+    const ctx = buildContext(stateDir, judge, spies);
+    const response = await forward(makeApp(ctx), '/stop', undefined, sentAt);
+    expect(response.body).toMatchObject({ sentinel: 'emergency-stop', killed: false });
+    expect(judge).not.toHaveBeenCalled();
+    expect(spies.killed).toEqual([]);
+    expect(spies.routed).toEqual([]);
+    expect(spies.sent[0]).toContain('arrived too late');
+    const store = new EmergencyStopOutcomeStore(stateDir);
+    try { expect(store.get(telegramStopKey(-1001, TOPIC, 99))?.outcome).toBe('stale'); }
+    finally { store.close(); }
+  });
+
+  it('does not kill a replacement that started after Telegram received a still-fresh command', async () => {
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const ctx = buildContext(stateDir, judge, spies);
+    ctx.telegram!.onSentinelSessionIdentity = () => 'replacement-session';
+    ctx.state.getSession = vi.fn(() => ({ status: 'running', startedAt: new Date().toISOString() })) as never;
+    const sentAt = new Date(Date.now() - 5_000).toISOString();
+    const result = await forward(makeApp(ctx), '/stop', undefined, sentAt);
+    expect(result.body).toMatchObject({ sentinel: 'emergency-stop', killed: false });
+    expect(spies.killed).toEqual([]);
+    expect(spies.routed).toEqual([]);
+    expect(spies.sent[0]).toContain('could not verify that this stop request targeted the current session');
+  });
+
+  it.each([true, false])('resolves an interrupted reservation from the recorded session (killed=%s)', async (killed) => {
+    const key = telegramStopKey(-1001, TOPIC, 99);
+    const store = new EmergencyStopOutcomeStore(stateDir);
+    store.reserve({ key, topicId: TOPIC, messageId: '99', original: '/stop', sessionId: 'original-session',
+      sessionName: SESSION, judge: 'fast-path', startedAt: Date.now() });
+    store.close();
+
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const ctx = buildContext(stateDir, judge, spies);
+    ctx.state.getSession = vi.fn(() => ({ status: killed ? 'killed' : 'running' })) as never;
+    const first = await forward(makeApp(ctx), '/stop');
+    const second = await forward(makeApp(ctx), '/stop');
+    expect(first.body).toMatchObject({ sentinel: 'emergency-stop', killed });
+    expect(second.body).toMatchObject({ sentinel: 'emergency-stop', killed });
+    expect(ctx.state.getSession).toHaveBeenCalledWith('original-session');
+    expect(judge).not.toHaveBeenCalled();
+    expect(spies.killed).toEqual([]);
+    expect(spies.sent).toHaveLength(1);
+    expect(spies.sent[0]).toContain(killed ? 'could not verify whether its queued work was cleared' : 'could not verify');
+  });
+
+  it('retries a failed stop reply after restart without stopping a replacement session', async () => {
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const firstContext = buildContext(stateDir, judge, spies);
+    firstContext.telegram!.sendToTopic = async () => { throw new Error('temporary Telegram failure'); };
+    const first = await forward(makeApp(firstContext), '/stop');
+    expect(first.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+    expect(spies.killed).toHaveLength(1);
+
+    const restartedContext = buildContext(stateDir, judge, spies);
+    fs.writeFileSync(path.join(stateDir, 'topic-session-registry.json'),
+      JSON.stringify({ topicToSession: { [TOPIC]: 'replacement-session' } }));
+    const retry = await forward(makeApp(restartedContext), '/stop');
+    expect(retry.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+    expect(spies.killed).toHaveLength(1);
+    expect(judge).not.toHaveBeenCalled();
+    expect(spies.sent).toEqual(['Session terminated.\n\nSend a new message to start a fresh session.\n\nYour message:\n/stop']);
+  });
+
+  it('acts on an exact command addressed to this bot without judging it', async () => {
+    const judge = vi.fn(async () => ({ disposition: 'route-through' as const, category: 'normal' as const }));
+    const ctx = buildContext(stateDir, judge, spies);
+    ctx.telegram!.botIdentity = async () => ({ name: 'Echo', username: 'echo_bot' });
+    const result = await forward(makeApp(ctx), '/stop@echo_bot');
+    expect(result.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+    expect(spies.killed).toEqual([SESSION]);
+    expect(judge).not.toHaveBeenCalled();
+  });
+
+  it('does not let a foreign bot command or private-message collision act on a group session', async () => {
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const ctx = buildContext(stateDir, judge, spies);
+    ctx.telegram!.botIdentity = async () => ({ name: 'Echo', username: 'echo_bot' });
+    const app = makeApp(ctx);
+    for (const [command, chatId] of [['/stop@other_bot', -1001], ['/stop', 1]] as const) {
+      const result = await forward(app, command, undefined, undefined, chatId);
+      expect(result.body).toMatchObject({ forwarded: true });
+    }
+    expect(judge).not.toHaveBeenCalled();
+    expect(spies.killed).toEqual([]);
+    expect(spies.sent).toEqual([]);
+  });
+
+  it('consumes an unverifiable bot address with a plain-command notice and makes redelivery terminal', async () => {
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const initial = buildContext(stateDir, judge, spies);
+    initial.telegram!.botIdentity = async () => null;
+    const first = await forward(makeApp(initial), '/stop@echo_bot');
+    expect(first.body).toMatchObject({ sentinel: 'emergency-stop', killed: false });
+    expect(spies.sent).toEqual(['I could not verify the bot name. Send plain /stop to stop the current session.']);
+
+    const restarted = buildContext(stateDir, judge, spies);
+    restarted.telegram!.botIdentity = async () => ({ name: 'Echo', username: 'echo_bot' });
+    const retry = await forward(makeApp(restarted), '/stop@echo_bot');
+    expect(retry.body).toMatchObject({ sentinel: 'emergency-stop', killed: false });
+    expect(spies.killed).toEqual([]);
+    expect(spies.routed).toEqual([]);
+    expect(spies.sent).toHaveLength(1);
+    expect(judge).not.toHaveBeenCalled();
+  });
+
+  it('recovers a stopped addressed command from disk when SQLite and bot identity are both unavailable', async () => {
+    fs.mkdirSync(path.join(stateDir, 'emergency-stop-outcomes.sqlite'));
+    const judge = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const initial = buildContext(stateDir, judge, spies);
+    initial.telegram!.botIdentity = async () => ({ name: 'Echo', username: 'echo_bot' });
+    const first = await forward(makeApp(initial), '/stop@echo_bot');
+    expect(first.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+
+    const restarted = buildContext(stateDir, judge, spies);
+    restarted.telegram!.botIdentity = async () => null;
+    const retry = await forward(makeApp(restarted), '/stop@echo_bot');
+    expect(retry.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
+    expect(spies.killed).toEqual([SESSION]);
+    expect(spies.routed).toEqual([]);
+    expect(spies.sent).toHaveLength(1);
+    expect(judge).not.toHaveBeenCalled();
+  });
+
+  it('keeps a reserved stop terminal when the result write fails after the kill', async () => {
+    const judge = vi.fn(async () => ({ disposition: 'route-through' as const, category: 'normal' as const }));
+    const resultWrite = vi.spyOn(EmergencyStopOutcomeStore.prototype, 'finish').mockImplementationOnce(() => {
+      throw new Error('result write unavailable');
+    });
+    try {
+      const result = await forward(makeApp(buildContext(stateDir, judge, spies)), '/stop');
+      expect(result.body).toMatchObject({ sentinel: 'emergency-stop', killed: false });
+      expect(spies.killed).toEqual([SESSION]);
+      expect(spies.routed).toEqual([]);
+      expect(spies.sent[0]).toContain('could not verify');
+    } finally {
+      resultWrite.mockRestore();
+    }
+  });
+
+  it('does not rejudge an already routed message after restart when the model becomes available', async () => {
+    const unavailable = async () => ({ disposition: 'route-through' as const, category: 'normal' as const, degraded: true });
+    const riskier = vi.fn(async () => ({ disposition: 'kill' as const, category: 'emergency-stop' as const }));
+    const message = 'The stop banner in the mockup needs work';
+    expect((await forward(makeApp(buildContext(stateDir, unavailable, spies)), message)).body.forwarded).toBe(true);
+    await forward(makeApp(buildContext(stateDir, riskier, spies)), message);
+    expect(riskier).not.toHaveBeenCalled();
+    expect(spies.killed).toEqual([]);
   });
 
   // 2026-11-18, topic 144201: the lifeline re-sent one correction after its 10s
@@ -319,7 +624,7 @@ describe('/internal/telegram-forward — wiring integrity', () => {
     expect(fwdIdx).toBeGreaterThan(-1);
     // The onTopicMessage routing call marks "message handed to session".
     const routeIdx = src.indexOf('ctx.telegram.onTopicMessage(message)', fwdIdx);
-    const decideIdx = src.indexOf('ctx.sentinel.decideInboundDisposition(', fwdIdx);
+    const decideIdx = src.indexOf('ctx.sentinel?.decideInboundDisposition(', fwdIdx);
     expect(decideIdx).toBeGreaterThan(-1);            // sentinel disposition is consulted on this path
     expect(decideIdx).toBeLessThan(routeIdx);         // ...BEFORE the message is routed (operator-channel-sacred)
   });

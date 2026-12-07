@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "internal-call-pool-login",
+  "sessionId": "c1620fde-7c14-440c-a47b-8b1a6c078f26",
+  "timestamp": "2026-12-04T05:14:49.616Z",
+  "artifactPath": "upgrades/side-effects/internal-call-pool-login.md",
+  "artifactSha256": "9fe5789faf13273e54e8b36af0e28183a38094690fff3fd09dafe5ac254ab626",
+  "coveredFiles": [
+    "docs/specs/internal-call-pool-login.eli16.md",
+    "docs/specs/internal-call-pool-login.md",
+    "docs/specs/reports/internal-call-pool-login-convergence.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Wording only: a person's name replaced with a role placeholder in the spec, its ELI16 and its convergence report (Project Alignment privacy note, 3 Dec); related-work stamp refreshed. No code or runtime change; a revert fully undoes it.",
+  "eli16Path": "docs/specs/internal-call-pool-login.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/internal-call-pool-login.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

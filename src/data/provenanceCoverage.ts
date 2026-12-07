@@ -262,6 +262,22 @@ export const DP_CARTOGRAPHER_SUMMARY_AUTHOR = 'cartographer-summary-author';
 /** Uncertain Telegram delivery → read-only diagnosis, never replay authority. */
 export const DP_TELEGRAM_ORIGIN_RECOVERY = 'telegram-origin-recovery';
 
+/** Project Momentum: a referenced exchange in the project's own topic → still-waiting / resolved / couldn't-check (signal only). */
+export const DP_MOMENTUM_WAIT_CHECK = 'momentum-wait-check';
+
+/** Project Momentum: is a project's wait still blocking each node it holds? (blocks / not-blocking / couldn't-check per node). */
+export const DP_MOMENTUM_WAIT_JUDGMENT = 'momentum-wait-judgment';
+
+/** Project Momentum: does a node's check prove its result, and is the node done? (accept/reject; done/not-done). */
+export const DP_MOMENTUM_DONE_JUDGMENT = 'momentum-done-judgment';
+export const DP_MOMENTUM_PRIORITY_SUGGESTION = 'momentum-priority-suggestion';
+
+/** Project Momentum S11: does each project's work serve its owner's verified purpose? (the verdict predicates and item classes, signal only). */
+export const DP_MOMENTUM_PURPOSE_REVIEW = 'momentum-purpose-review';
+export const DP_MOMENTUM_PURPOSE_RECORDS = 'momentum-purpose-records';
+export const DP_MOMENTUM_PURPOSE_WINDOW = 'momentum-purpose-window';
+export const DP_MOMENTUM_PURPOSE_SELF_REVIEW = 'momentum-purpose-self-review';
+
 /** Project spec + referenced committed files → drift signal. */
 export const DP_PROJECT_DRIFT_CHECK = 'project-drift-check';
 
@@ -570,6 +586,86 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
   //    tool-authored text → content-bearing. ─────────────────────────────────
 
   // — Sentinels —
+  {
+    decisionPoint: DP_MOMENTUM_WAIT_JUDGMENT,
+    component: 'momentum-judge/wait',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Wait verdicts are scored later against independently labeled blocking evidence and against what happened when each wait ended (spec §5.4); the outcome lands after the call.',
+    reason: 'Per-node dispositions over server-read evidence and fenced project text; provenance stores the prompt identity and size, never the text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_DONE_JUDGMENT,
+    component: 'momentum-judge/done',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Done verdicts are compared with the fixed default (not done until the check passes and done-verified confirms) and with a later independent review (spec §5.4).',
+    reason: 'Check acceptance and done rulings over a server-recorded check result; a done never rests on the model alone (floor in the parser); provenance stores identity only.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_PRIORITY_SUGGESTION,
+    component: 'momentum-priority',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Suggestions are graded by the owner\'s own verdict on each one (priority-suggestion-verdict records, spec §2); a suggestion never sets a priority.',
+    reason: 'One daily call over server-derived evidence and fenced project titles; strict JSON or couldn\'t-check; provenance stores the prompt identity and size, never the text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_PURPOSE_REVIEW,
+    component: 'purpose-daily',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Verdicts are graded through purpose-outcome records against owner corrections and the paired run with the prototype (docs/specs/project-momentum-s11-purpose-review.md §10, Maturation plan).',
+    reason: 'Calls one at a time over fenced evidence and verified owner spans; strict JSON, a fixed precedence and floors decide the value; provenance stores the prompt identity and size, never the text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_PURPOSE_RECORDS,
+    component: 'purpose-records',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Measurement only: later owner corrections can assess record extraction, while prototype verdict comparison is downstream evidence; no per-point grade is wired yet.',
+    reason: 'Builds purpose records from verified owner spans and fenced evidence; the runtime records prompt identity and size without storing the source text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_PURPOSE_WINDOW,
+    component: 'purpose-window',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Measurement only: later owner correction and paired prototype verdicts can assess the window call; no per-point outcome grade is wired yet.',
+    reason: 'Judges a bounded project window using verified owner purpose and fenced evidence; provenance stores prompt identity and size, never source text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_PURPOSE_SELF_REVIEW,
+    component: 'purpose-self-review',
+    status: 'wired',
+    volumeClass: 'budget:400',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'Measurement only: an independent lead and later owner correction can assess self-review; neither the lead nor a per-point outcome grade reaches the model call.',
+    reason: 'Checks the standing project against its verified purpose using fenced evidence; provenance stores prompt identity and size, never source text.',
+  },
+  {
+    decisionPoint: DP_MOMENTUM_WAIT_CHECK,
+    component: 'momentum-wait-check',
+    status: 'wired',
+    volumeClass: 'budget:720',
+    contentClass: 'content-bearing',
+    gradingPosture: 'measurement-only',
+    gradingReason: 'The answer only asks the judge to look sooner; its correctness is settled by the later wait-judgment and by what happened when the wait ended (spec §5.4), not at this call.',
+    reason: 'Closed three-way answer over the project\'s own topic messages; provenance stores the prompt identity and size, never the message text.',
+  },
   {
     decisionPoint: DP_INPUT_GUARD,
     component: 'InputGuard',
@@ -1230,6 +1326,14 @@ export const PROVENANCE_COVERAGE: ReadonlyArray<ProvenanceCoverageEntry> = [
     contentClass: 'content-bearing',
     reason:
       'Recurring-correction distillation into a durable preference; enrollment queued in the ACT-1193 uniform-provenance retrofit backlog.',
+  },
+  {
+    decisionPoint: 'intent-alignment-judge',
+    component: 'intent-alignment',
+    status: 'pending:backlog:decision-quality-enrolment',
+    contentClass: 'content-bearing',
+    reason:
+      'User Intent Alignment judges (intake, promise capture, request state, ranking, merge) over the owner\'s messages, the agent\'s replies and server reads; every answer passes code floors before it is recorded; enrollment queued in the ACT-1193 uniform-provenance retrofit backlog.',
   },
   {
     decisionPoint: 'skill-learning-draft',

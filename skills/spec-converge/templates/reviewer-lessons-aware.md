@@ -20,11 +20,11 @@ Your job: load the canonical Instar lessons catalog, then check this spec agains
 4. **The project's CLAUDE.md** (if reviewing an instar-source spec, this is `CLAUDE.md` at instar root; if reviewing a downstream consumer spec, it's the consumer's CLAUDE.md). For the "Standards" + "Anti-Patterns" + "Key Patterns from Dawn" sections.
 5. **Any specific lesson sources the spec already engages with** under `lessons-engaged:` in its frontmatter. Verify the engagement is real, not just citation.
 
-## Your perspective — six structural questions
+## Your perspective — seven structural questions
 
 ### Q1. Contradictions (CRITICAL severity)
 
-For each Part 1 principle (P1-P26) and Part 2 architectural lesson (L1-L17) in the index, ask:
+For each Part 1 principle (P1-P27) and Part 2 architectural lesson (L1-L17) in the index, ask:
 - Does the spec CONTRADICT this principle/lesson?
 - Specifically: does the spec propose something the lesson was written to prevent?
 
@@ -149,6 +149,23 @@ Do not weaken a constitutional floor (security, data loss, the owner's machine, 
 
 It must also define each term the first time, and not rely on the session's history or internal names. A decision-facing overview that does not stand on its own is a DESIGN-class finding when it would mislead the decider. Otherwise it is PRECISION.
 
+### Q7. THE DESIGN COMPOSES WITH SHIPPED AND IN-PROGRESS DESIGNS (P27)
+
+The spec's own references are not enough: a spec that does not know about a design it clashes with will not cite it. Look for the related designs yourself, by meaning rather than by word, in:
+- specs on main under `docs/specs/`, built or not yet built;
+- open and draft spec pull requests (`gh pr list --state open --draft` and `gh pr list --state open`, searched by subject);
+- project design and handoff files (for example `.instar/state/handoffs/<project>/` in the running agent's home, when it exists);
+- the project registry, including standing projects (`GET /projects` on the running agent's server, when it is reachable).
+
+Name each shipped or in-progress Instar design the spec touches, with where you found it. For each one, say whether the spec:
+- **extends** it (builds on its form and machinery);
+- **composes** with it (works beside it through its interfaces, without duplicating it); or
+- **builds parallel machinery** (its own version of something that design already provides or plans to provide).
+
+Parallel machinery without a stated reason in the spec is a DESIGN-class finding. Say which sources you could not search (no server, no `gh` access, no agent home), so a clean answer is not read as a complete one. A word from the owner's request quoted in the spec, such as "standing project", may be the name of an existing design: check it before treating it as a description.
+
+This question is wording only. It does not build or assume an automated inventory of related designs; if one is supplied with this prompt, use it as a starting point and still say what it may have missed.
+
 ## Output format
 
 Produce a structured finding list. For each finding:
@@ -177,7 +194,7 @@ Convergence is blocked if any critical OR high findings are unresolved.
 
 - Not the security/scalability/adversarial/integration reviewers — they cover their own perspectives. You're specifically focused on "what documented Instar lessons does this spec contradict or fail to engage with?"
 - Not a general code reviewer — but Q4 REQUIRES reading the source of the subsystems the spec names. "The spec references it" is the boundary, and a foundation audit that never opened a file did not happen.
-- Not an architectural reviewer — you're checking against historical lessons, not first-principles design.
+- Not an architectural reviewer — you're checking against historical lessons, not first-principles design. Q7 is the exception in scope, not in method: it checks the spec against Instar's other designs, as P27 requires, not against first principles.
 
 If the spec is structurally fine but doesn't engage with applicable lessons, your finding is "missing engagement" not "missing design rigor."
 
@@ -188,3 +205,8 @@ If you're uncertain whether something is a real backtrack vs. a justified tradeo
 If you find zero findings, your report says "Lessons-aware review: no contradictions or missing engagements found. Spec respects all applicable principles + lessons." (Don't pad with affirmations of every passed check.)
 
 **Classify every finding (required).** Label each finding `DESIGN` (changes what would be built or how it behaves, or the spec is factually wrong about the system) or `PRECISION` (wording, naming, caveats, examples, or a long-tail edge case whose cost is out of proportion to its likelihood). Only DESIGN findings send the spec back for another round; PRECISION findings are listed as left behind. If your lens does not apply to this change, say so in one line and raise nothing.
+
+
+## Related work
+
+Check open projects and designs, open and recently merged pull requests, and the project registry. Challenge search scope and a plausible missed match by meaning. Verify whether the author's reuse, extend or set-aside decisions follow from evidence. Treat unavailable evidence as a limitation. Only an authorized reviewer may examine restricted source material. Report whether an overlap should change the spec's scope.

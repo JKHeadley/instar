@@ -17,10 +17,10 @@ import {
   createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
 } from './browser-device.js';
 import {
-  parseConversationRef, refString, refFromQuery, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
+  UNNAMED_TELEGRAM_CONVERSATION, parseConversationRef, refString, refFromQuery, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
   bubbles, mergeBubbles, applyEvents, deliveryLabel, mediaRefFor, declaredKindFor, checkFiles, humanSize,
   UNFINISHED_KEY, pollUnion, createScheduler, ANNOUNCE_EVERY_MS, readMarkFor, telegramReadOnlyNote,
-  setupRefusal, approvalWords, privateChatWords, blobTypeFor, listPinned, orderWithTree,
+  setupRefusal, approvalWords, privateChatWords, blobTypeFor, attachmentView, readAttachmentBrowsePage, listPinned, orderWithTree,
   pinsFrom, pinBarText, nextPinIndex, pinIdOf, pinsPathOf, pinOutcomeWords,
   listPinnedRows, listPinRefOf, splitPinned, listPinOutcomeWords, messageTime, messagePieces,
   LIST_VIEW_KEY, listViewFrom, HIERARCHY_MAX_PAGES, hierarchyIndex, groupRows, groupCountWords,
@@ -48,6 +48,9 @@ import { detectCredentialShape, CREDENTIAL_QUESTION } from './credential-shape.j
 const TOKEN_KEY = 'instar_token';
 const POLL_LOCK = 'instar-chat-poll';
 const CHANNEL = 'instar-chat';
+const LIST_PAGE_SIZE = 50;
+const LIST_WINDOW_LIMIT = 200;
+const FOLLOWER_LIST_REFRESH_MS = 60000;
 const OWN_KEY = 'instar_chat_own:';
 const OFF_TEXT = 'Conversations in the dashboard are switched off on this agent.';
 // The hierarchy is read again at most this often (the list itself refreshes every 30 s).
@@ -96,6 +99,13 @@ class ChatsPage {
     this.pendingSnapshot = null;
     this.rows = [];
     this.meta = { nextCursor: null, failed: [] };
+    this.listRequest = null;
+    this.listHasLoaded = false;
+    this.listError = null;
+    this.listRevision = 0;
+    this.listDepth = LIST_PAGE_SIZE;
+    this.followerListRefreshAt = -Infinity;
+    this.listFeatureOff = false;
     this.view = null;           // the open conversation
     this.tabId = (globalThis.crypto && globalThis.crypto.randomUUID) ? globalThis.crypto.randomUUID() : String(Math.random());
     this.focusedAt = document.hasFocus && document.hasFocus() ? now() : 0;
@@ -128,6 +138,7 @@ class ChatsPage {
   }
   dispose() {
     this.live = false;
+    if (this.view?.attachmentSheet) closeSheet();
     this.outboxUnsubscribe?.();
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
@@ -365,13 +376,17 @@ class ChatsPage {
   }
 
   // ── a refused signed call (§4.6) ──
-  async handle401() {
-    const d = await this.device.checkAfter401();
-    if (!this.live) return 'gone';
+  async handle401(signal) {
+    const owner = this.pageEl;
+    const current = () => this.live && !signal?.aborted && this.pageEl === owner;
+    const d = await this.device.checkAfter401({ signal });
+    if (!current() || d.show === 'cancelled') return 'gone';
+    if (this.view?.attachmentSheet) closeSheet();
     if (d.deleted) { this.clearUnfinished(); this.teardownApp(); this.paintSetup(DELETED_REASON[d.show] || DELETED_REASON.removed); return 'gone'; }
     if (d.show === 'elsewhere') {
-      this.teardownApp();
       const old = d.machineId ? await readRecord(d.machineId).catch(() => null) : null;
+      if (!current()) return 'gone';
+      this.teardownApp();
       const replace = old && old.status === 'active' && old.keyPair ? { record: old } : null;
       const nick = this.status && this.status.nickname ? this.status.nickname : 'this machine';
       this.paintSetup(`This browser was set up on ${d.nickname || 'another machine'}; this address is now served by ${nick}.`, { replace });
@@ -392,9 +407,11 @@ class ChatsPage {
   /** A signed JSON call with the 401 rule and the 5-retry backoff for a transient refusal. */
   async call(method, path, opts = {}) {
     for (;;) {
+      if (!this.live || method === 'GET' && opts.signal?.aborted) return { ok: false, gone: true };
       const r = await this.device.call(method, path, opts);
+      if (method === 'GET' && opts.signal?.aborted) return { ...r, gone: true };
       if (r.status !== 401) { if (r.ok) this.retries401 = 0; return r; }
-      const what = await this.handle401();
+      const what = await this.handle401(method === 'GET' ? opts.signal : undefined);
       if (what !== 'retry') return { ...r, gone: true };
       await new Promise((res) => this.later(res, 500 * 2 ** this.retries401));
       if (!this.live) return { ...r, gone: true };
@@ -407,9 +424,12 @@ class ChatsPage {
     const record = this.device.record;
     this.ownIds = loadOwn(record && record.deviceId);
     const skew = this.device.clock.skewMinutes();
-    this.listEl = el('div', { class: 'chat-rows', role: 'list' });
+    this.listEl = el('div', { class: 'chat-rows', role: 'list', tabindex: '-1' });
     this.moreBtn = el('button', { class: 'btn-quiet chat-more', type: 'button', text: 'Show more', hidden: true });
     this.moreBtn.addEventListener('click', () => this.loadList(true));
+    this.listStatusEl = el('p', { class: 'card-line chat-muted chat-list-status', role: 'status', hidden: true });
+    this.listRetryEl = el('button', { class: 'btn-quiet chat-list-retry', type: 'button', text: 'Try again', hidden: true });
+    this.listRetryEl.addEventListener('click', () => { if (this.listError) void this.loadList(this.listError.more); });
     this.failedEl = el('p', { class: 'card-line chat-muted', hidden: true });
     this.listPinNoteEl = el('p', { class: 'unlock-error chat-list-pin-note', role: 'alert', hidden: true });
     // Grouped | All: shown only once the hierarchy has answered; the choice is remembered in this browser.
@@ -418,7 +438,8 @@ class ChatsPage {
     this.viewToggleEl = el('div', { class: 'chat-view-toggle', role: 'group', 'aria-label': 'Show conversations', hidden: true }, this.viewChips.grouped, this.viewChips.all);
     this.pendingEl = el('section', { class: 'chat-pending', 'aria-label': 'Saved messages', hidden: true });
     const newBtn = el('button', { class: 'btn-primary chat-new', type: 'button', text: 'New conversation' });
-    newBtn.addEventListener('click', () => this.newConversation());
+    this.newBtn = newBtn;
+    newBtn.addEventListener('click', () => { if (!this.listFeatureOff) this.newConversation(); });
     const forget = el('button', { class: 'btn-quiet chat-forget', type: 'button', text: 'Forget this browser' });
     forget.addEventListener('click', () => this.forgetBrowser());
     this.viewEl = el('div', { class: 'chat-view' }, el('p', { class: 'chat-pick', text: 'Pick a conversation.' }));
@@ -428,7 +449,7 @@ class ChatsPage {
         el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Work · Conversations' }), el('h1', { class: 'page-title', text: 'Conversations' })),
         skew ? el('p', { class: 'card-line chat-note', text: `Your computer's clock is ${Math.abs(skew)} minutes off.` }) : null,
         el('div', { class: 'chat-list-actions' }, newBtn, forget),
-        this.pendingEl, this.viewToggleEl, this.listPinNoteEl, this.listEl, this.moreBtn, this.failedEl),
+        this.pendingEl, this.viewToggleEl, this.listPinNoteEl, this.listStatusEl, this.listRetryEl, this.listEl, this.moreBtn, this.failedEl),
       this.viewEl);
     setKids(this.main, this.pageEl);
     this.startPolling();
@@ -437,31 +458,124 @@ class ChatsPage {
     void this.ensureOutbox().catch((error) => { this.outboxError = error; this.paintPendingSends(); });
   }
   teardownApp() {
+    this.listRequest?.controller?.abort();
     this.releaseLeadership();
     if (this.view) this.closeView();
     this.pageEl = null;
+    this.listRequest = null;
+    this.listError = null;
+    this.listHasLoaded = false;
+    this.listFeatureOff = false;
   }
   ctxQuery() { const h = location.hash; const i = h.indexOf('?'); return i < 0 ? '' : h.slice(i + 1); }
 
-  async loadList(more) {
-    const cursor = more && this.meta.nextCursor ? `&cursor=${encodeURIComponent(this.meta.nextCursor)}` : '';
-    this.spent();
-    const r = await this.call('GET', `/mobile/conversations?scope=pool&limit=50${cursor}`);
-    if (!this.live || r.gone) return;
-    if (r.ok) this.applyList(r.data, more);
-    else if (!more && !this.rows.length) setKids(this.listEl, el('p', { class: 'card-line chat-muted', text: r.status === 503 ? OFF_TEXT : 'Couldn\'t load the conversations right now.' }));
+  listReadable(data) {
+    return Array.isArray(data?.conversations) && listRows(data).length === data.conversations.length
+      && (data.nextCursor == null || typeof data.nextCursor === 'string' && data.nextCursor.length > 0);
   }
-  applyList(data, more) {
+  listLimit() {
+    return this.listDepth > LIST_WINDOW_LIMIT ? LIST_PAGE_SIZE : this.listDepth;
+  }
+  listPath(more = false, limit = more ? LIST_PAGE_SIZE : this.listLimit()) {
+    return `/mobile/conversations?scope=pool&limit=${limit}${more ? `&cursor=${encodeURIComponent(this.meta.nextCursor)}` : ''}`;
+  }
+  paintListReadState() {
+    if (!this.listStatusEl) return;
+    const request = this.listRequest;
+    const error = this.listError;
+    const hasRows = this.rows.length > 0 || (this.listPins?.length || 0) > 0;
+    let text = '';
+    if (error) text = error.partial ? 'The list could only be checked in part. Your last loaded list is still shown.' : error.off ? OFF_TEXT + (hasRows ? ' The last loaded list is still shown.' : '') : error.unreadable ? 'The conversation list could not be read. Try again.'
+      : error.more ? 'More conversations could not be loaded. Try again.'
+        : hasRows ? 'The list could not be refreshed. Your conversations are still shown.' : 'Conversations could not be loaded. Try again.';
+    else if (request) text = this.listFeatureOff ? 'Checking whether conversations are available…' : request.waiting ? 'Taking longer than usual to load conversations. The agent may be busy.'
+      : request.more ? 'Loading more conversations…' : this.listHasLoaded ? 'Refreshing conversations…' : 'Loading conversations…';
+    this.listStatusEl.textContent = text;
+    this.listStatusEl.hidden = !text;
+    this.listRetryEl.hidden = !error && !request?.retry;
+    this.listRetryEl.textContent = request?.retry ? 'Trying again…' : 'Try again';
+    this.listRetryEl.disabled = Boolean(request);
+    this.moreBtn.disabled = Boolean(request) || this.listFeatureOff;
+    this.newBtn.disabled = this.listFeatureOff;
+    if (error && !hasRows) setKids(this.listEl);
+    this.moreBtn.hidden = this.listFeatureOff || !this.meta.nextCursor;
+    this.listEl.setAttribute('aria-busy', String(Boolean(request)));
+  }
+  loadList(more, background = false) {
+    if (!this.live || !this.listEl?.isConnected) return Promise.resolve({ gone: true });
+    if (more && !this.meta.nextCursor) return Promise.resolve({ gone: true });
+    const owner = this.listEl;
+    const limit = more ? LIST_PAGE_SIZE : this.listLimit();
+    const path = this.listPath(more, limit);
+    // Initial open, retry and scheduled refresh share one signed read. Different pages wait their turn.
+    if (this.listRequest) return this.listRequest.path === path ? this.listRequest.promise
+      : this.listRequest.promise.then(() => this.listEl === owner && owner.isConnected ? this.loadList(more, background) : { gone: true });
+    const request = { path, more, owner: this.listEl, revision: this.listRevision, waiting: false, retry: Boolean(this.listError), retryFocused: document.activeElement === this.listRetryEl, promise: null };
+    this.listRequest = request;
+    this.listError = null;
+    this.paintListReadState();
+    const slow = this.later(() => {
+      if (this.listRequest === request && request.owner.isConnected) { request.waiting = true; this.paintListReadState(); }
+    }, 10000);
+    const controller = this.abortable();
+    request.controller = controller;
+    let deadline;
+    const timeout = new Promise(resolve => {
+      deadline = this.later(() => { controller.abort(); resolve({ ok: false, status: 0, timedOut: true }); }, 20000);
+    });
+    request.promise = (async () => {
+      let result;
+      try {
+        if (!background) this.spent();
+        try { result = await Promise.race([this.call('GET', path, { signal: controller.signal }), timeout]); } catch { result = { ok: false, status: 0 }; }
+        if (!this.live || result.gone || this.listEl !== request.owner || !request.owner.isConnected) return { ...result, gone: true };
+        if (this.listRevision !== request.revision) { result = { ...result, stale: true }; return result; }
+        if (result.ok && !this.listReadable(result.data)) result = { ...result, ok: false, status: 0, unreadable: true };
+        if (result.ok) {
+          result = { ...result, listLimit: limit };
+          this.applyList(result.data, more, limit);
+        } else if (this.listRevision === request.revision) {
+          this.listError = { more, unreadable: result.unreadable, off: result.status === 503 && result.data?.error === 'native-conversations-off' };
+          if (this.listError.off) { this.listFeatureOff = true; this.paintList(); }
+        }
+        return result;
+      } finally {
+        clearTimeout(slow); this.timers.delete(slow);
+        clearTimeout(deadline); this.timers.delete(deadline); this.aborts.delete(controller);
+        if (this.listRequest === request) {
+          this.listRequest = null;
+          if (this.live && request.owner.isConnected) {
+            const restoreFocus = request.retryFocused && (document.activeElement === this.listRetryEl || document.activeElement === document.body);
+            this.paintListReadState();
+            if (restoreFocus && result?.ok && !result.stale && !this.listError) (this.listEl.querySelector('.chat-row') || this.listEl).focus();
+          }
+        }
+      }
+    })();
+    return request.promise;
+  }
+  applyList(data, more, limit = LIST_PAGE_SIZE) {
+    if (!this.listReadable(data)) { this.listError = { more, unreadable: true }; this.paintListReadState(); return; }
+    const meta = listMeta(data);
+    if (limit > LIST_PAGE_SIZE && (data.listCoverageComplete !== true || meta.failed.length)) {
+      this.listError = { more, partial: true };
+      this.meta = { ...this.meta, failed: meta.failed };
+      this.paintList();
+      this.paintListReadState();
+      return;
+    }
+    this.listHasLoaded = true; this.listError = null; this.listFeatureOff = false; this.listRevision++;
     const rows = listRows(data);
     if (!more) this.pinnedKey = (listPinned(data) || {}).key || null; // the first page carries the Chief of Staff pin (§1.4); a later page keeps it
     // Conversations this person pinned (conversation-list-pins): the first page carries them; null ⇒ the feature is off here.
     if (!more) this.listPins = listPinnedRows(data);
-    if (more) { this.pagedMore = true; this.rows = mergeListPages(this.rows, rows); }
-    // A refresh of the first page replaces it; pages the operator opened with "Show more" are kept below.
-    else this.rows = this.pagedMore ? mergeListPages(rows, this.rows) : rows;
-    const meta = listMeta(data);
-    this.meta = more || !this.pagedMore ? meta : { ...meta, nextCursor: this.meta.nextCursor };
+    if (more) this.listDepth += LIST_PAGE_SIZE;
+    // For depths beyond the server's limit, keep the older rows and their cursor.
+    const firstPageOnly = !more && limit < this.listDepth;
+    this.rows = more ? mergeListPages(this.rows, rows) : firstPageOnly ? mergeListPages(rows, this.rows) : rows;
+    this.meta = firstPageOnly ? { ...meta, nextCursor: this.meta.nextCursor } : meta;
     this.paintList();
+    this.paintListReadState();
     if (!more) void this.loadHierarchy();
   }
 
@@ -515,10 +629,15 @@ class ChatsPage {
   }
   paintList() {
     if (!this.listEl) return;
+    const active = document.activeElement;
+    const focusedHref = this.listEl.contains(active) && active.matches?.('.chat-row') ? active.getAttribute('href') : null;
     const open = this.view ? refString(this.view.ref) : '';
     if (this.view && this.view.titleEl) {
       const row = this.rows.find((r) => r.key === open);
-      if (row) { this.view.titleEl.textContent = row.title; this.view.titleEl = null; }
+      if (row) {
+        this.view.titleEl.textContent = row.title;
+        if (row.title !== UNNAMED_TELEGRAM_CONVERSATION) this.view.titleEl = null;
+      }
     }
     // Grouped | All: the toggle shows only when the hierarchy answered; without it the list is the full flat list.
     const grouped = Boolean(this.hierarchy) && this.listView === 'grouped';
@@ -526,12 +645,16 @@ class ChatsPage {
       this.viewToggleEl.hidden = !this.hierarchy;
       for (const [view, chip] of Object.entries(this.viewChips)) chip.setAttribute('aria-pressed', String(view === (grouped ? 'grouped' : 'all')));
     }
-    if (!this.rows.length) { setKids(this.listEl, el('p', { class: 'card-line chat-muted', text: 'No conversations yet.' })); }
+    if (!this.rows.length && !(this.listPins?.length)) {
+      const text = !this.listHasLoaded || this.listFeatureOff ? '' : this.meta.nextCursor ? 'No conversations on this page. More pages are available.'
+        : this.meta.failed.length ? 'No conversations found on the machines that answered.' : 'No conversations yet. Use New conversation to start one.';
+      setKids(this.listEl, text ? el('p', { class: 'card-line chat-muted', text }) : null);
+    }
     else {
       const pinsOn = Array.isArray(this.listPins);
       const { pinned, rest } = splitPinned(this.rows, pinsOn ? this.listPins : []);
       const rowEl = (r, isPinned) => {
-        const link = el('a', { class: `row chat-row${r.key === open ? ' open' : ''}${r.key === this.pinnedKey ? ' chat-pinned' : ''} chat-depth-${isPinned ? 0 : Math.min(r.depth || 0, 3)}`, href: hashFor(r.ref), role: 'listitem' },
+        const link = el('a', { class: `row chat-row${r.key === open ? ' open' : ''}${r.key === this.pinnedKey ? ' chat-pinned' : ''} chat-depth-${isPinned ? 0 : Math.min(r.depth || 0, 3)}`, href: hashFor(r.ref), role: 'listitem', ...(this.listFeatureOff ? { 'aria-disabled': 'true', tabindex: '-1' } : {}), onclick: event => { if (this.listFeatureOff) event.preventDefault(); } },
           el('span', { class: 'chat-row-main' },
             el('span', { class: 'chat-row-top' }, el('span', { class: 'chat-row-title', text: r.title }), el('span', { class: `chat-kind chat-kind-${r.kind}`, text: r.kindLabel })),
             el('span', { class: 'chat-row-preview', text: r.preview || ' ' })),
@@ -540,7 +663,7 @@ class ChatsPage {
             // The conversation on screen is being read (and reported read, which clears the count on the phone too): no badge for it.
             r.unread > 0 && r.key !== open ? el('span', { class: 'chat-unread', text: String(r.unread), 'aria-label': `${r.unread} unread` }) : null));
         if (!pinsOn || !listPinRefOf(r)) return link;
-        const btn = el('button', { class: `btn-quiet chat-list-pin${isPinned ? ' chat-list-unpin' : ''}`, type: 'button', text: isPinned ? 'Unpin' : 'Pin', 'aria-label': `${isPinned ? 'Unpin' : 'Pin'} ${r.title}` });
+        const btn = el('button', { class: `btn-quiet chat-list-pin${isPinned ? ' chat-list-unpin' : ''}`, type: 'button', disabled: this.listFeatureOff, text: isPinned ? 'Unpin' : 'Pin', 'aria-label': `${isPinned ? 'Unpin' : 'Pin'} ${r.title}` });
         btn.addEventListener('click', () => this.setListPin(r, !isPinned, btn));
         return el('div', { class: 'chat-row-wrap' }, link, btn);
       };
@@ -593,10 +716,15 @@ class ChatsPage {
       } else for (const r of orderWithTree(rest, this.pinnedKey)) kids.push(rowEl(r, false));
       setKids(this.listEl, kids);
     }
-    this.moreBtn.hidden = !this.meta.nextCursor;
+    this.moreBtn.hidden = this.listFeatureOff || !this.meta.nextCursor;
     const failed = this.meta.failed || [];
     this.failedEl.hidden = failed.length === 0;
-    this.failedEl.textContent = failed.length ? `Not shown: conversations on ${failed.map((f) => f.machineId).join(', ')} (that machine did not answer).` : '';
+    const machines = failed.map((f) => f.machineId).join(', ');
+    this.failedEl.textContent = !machines ? '' : this.listError?.partial ? `Could not refresh conversations on ${machines}.` : `Not shown: conversations on ${machines} (that machine did not answer).`;
+    if (focusedHref) {
+      const target = [...this.listEl.querySelectorAll('.chat-row')].find(row => row.getAttribute('href') === focusedHref && row.getAttribute('aria-disabled') !== 'true');
+      (target || this.listEl).focus({ preventScroll: true });
+    }
   }
 
   /** Pin or unpin a whole conversation for this person (conversation-list-pins), then refresh the first page. */
@@ -677,6 +805,7 @@ class ChatsPage {
     this.view = null;
     if (!v) return;
     v.live = false;
+    if (v.attachmentSheet) closeSheet();
     if (v.historyWaitTimer) { clearTimeout(v.historyWaitTimer); this.timers.delete(v.historyWaitTimer); }
     if (v.abort) { try { v.abort.abort(); } catch { /* done */ } }
     this.revokeBlobs();
@@ -688,8 +817,8 @@ class ChatsPage {
     const v = { ref, sourceTarget, sourceGeneration: 0, historyReady: false, earlierLoadSeq: 0, live: true, list: [], nextBefore: null, oldestTs: null, media: new Map(), mediaQueue: [], mediaInFlight: 0, slackKey: null, abort: this.abortable(), sending: 0, pins: [], pinIndex: 0 };
     this.view = v;
     const title = el('h2', { class: 'chat-title', text: row ? row.title : 'Conversation' });
-    // Opened from a link before the list arrived: the real title is filled in when the list paints.
-    v.titleEl = row ? null : title;
+    // Fill in a verified name when a later list read resolves this conversation.
+    v.titleEl = !row || row.title === UNNAMED_TELEGRAM_CONVERSATION ? title : null;
     const back = el('a', { class: 'btn-quiet chat-back', href: '#/work/chats', 'aria-label': 'Back to conversations', text: '‹' });
     const menu = el('div', { class: 'chat-menu' });
     if (ref.kind === 'app') {
@@ -697,6 +826,11 @@ class ChatsPage {
       rename.addEventListener('click', () => this.rename(v, title));
       const del = el('button', { class: 'btn-quiet chat-delete', type: 'button', text: 'Delete' });
       del.addEventListener('click', () => this.remove(v));
+      if (this.status?.attachmentBrowse === true) {
+        const attachments = el('button', { class: 'btn-quiet', type: 'button', text: 'Attachments' });
+        attachments.addEventListener('click', () => this.openAttachmentSheet(v));
+        menu.append(attachments);
+      }
       menu.append(rename, del);
     }
     v.msgs = el('div', { class: 'chat-messages', role: 'log', 'aria-live': 'polite' });
@@ -773,7 +907,7 @@ class ChatsPage {
     if (kind === 'app') return `/mobile/chat/app/${encodeURIComponent(id)}/messages?limit=50${pool ? '&scope=pool' : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
     // Hashes describe rows we actually hold, not a time boundary that could skip late messages.
     const since = knownRows !== undefined && !before ? `&knownRows=${encodeURIComponent(knownRows)}` : '';
-    if (kind === 'telegram') return `/telegram/topics/${encodeURIComponent(id)}/messages?limit=50${pool ? '&scope=pool' : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}${since}`;
+    if (kind === 'telegram') return `/telegram/topics/${encodeURIComponent(id)}/messages?limit=50&includeOrigin=1${pool ? '&scope=pool' : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}${since}`;
     return `/mobile/chat/slack/${encodeURIComponent(id)}/messages?limit=50&machine=${encodeURIComponent(this.slackMachine(v.ref) || '')}${before ? `&before=${encodeURIComponent(before)}` : ''}${since}`;
   }
   /** Keep full quick pages for every tab; a leader change never inherits hashes without rows. */
@@ -920,7 +1054,7 @@ class ChatsPage {
     for (const [id, n] of v.nodes) if (!want.has(id)) { n.remove(); v.nodes.delete(id); }
     let prev = null;
     for (const b of v.list) {
-      const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.attachments.length, b.who, this.isPinned(v, b)]);
+      const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.originLine, b.attachments.length, b.who, this.isPinned(v, b)]);
       let n = v.nodes.get(b.id);
       if (!n || n.dataset.sig !== sig) {
         const fresh = this.bubbleNode(v, b);
@@ -957,6 +1091,7 @@ class ChatsPage {
       b.who ? el('div', { class: 'chat-who', text: b.who }) : null,
       b.text ? messageTextNode(b.text) : null,
       b.attachments.length ? el('div', { class: 'chat-files' }, b.attachments.map((a) => this.attachmentNode(v, a))) : null,
+      b.originLine ? el('div', { class: 'chat-origin-line', text: b.originLine }) : null,
       el('div', { class: 'chat-meta' }, meta));
   }
 
@@ -1506,6 +1641,183 @@ class ChatsPage {
     return true;
   }
 
+  openAttachmentSheet(v) {
+    const path = `/mobile/chat/app/${encodeURIComponent(v.ref.id)}/attachments`;
+    const record = this.device.record;
+    const authorization = bearer();
+    let current = true;
+    let request = null;
+    let open = null;
+    let openButton = null;
+    let playback = null;
+    let kind = null;
+    let incomplete = false;
+    let incoming = null;
+    const controls = el('div', { class: 'chat-attachment-types', role: 'group', 'aria-label': 'Attachment type' });
+    const status = el('p', { role: 'status' });
+    const results = el('div', { class: 'chat-attachment-results' });
+    const preview = el('div', { class: 'chat-attachment-preview' });
+    const alive = () => current && v.live && this.view === v && this.device.record === record && bearer() === authorization;
+    const clearOpen = () => {
+      open?.abort();
+      open = null;
+      if (openButton) openButton.disabled = false;
+      openButton = null;
+      setKids(preview);
+      if (playback) URL.revokeObjectURL(playback);
+      playback = null;
+    };
+    const clear = () => {
+      request?.abort();
+      request = null;
+      clearOpen();
+      setKids(results);
+    };
+    const retry = (label, action) => el('button', { class: 'btn-quiet', type: 'button', text: label, onclick: action });
+
+    const openFile = async (page, file, button) => {
+      clearOpen();
+      const attempt = new AbortController();
+      open = attempt;
+      openButton = button;
+      const query = new URLSearchParams({ replicaBinding: page.replicaBinding, openToken: file.openToken });
+      button.disabled = true;
+      try {
+        const response = await this.device.signedFetch('GET', `${path}/${file.attachmentId}/content?${query}`, { signal: attempt.signal });
+        if (!alive() || open !== attempt) return;
+        if (response.status === 401 || response.status === 403) { closeSheet(); return; }
+        if (response.status === 409) {
+          clear();
+          status.textContent = 'The connected computer changed.';
+          setKids(results, retry('Refresh', () => load(null, true)));
+          return;
+        }
+        if (!response.ok) {
+          const failure = await response.json().catch(() => null);
+          if (!alive() || open !== attempt) return;
+          if (failure?.error === 'unknown-conversation' || failure?.error === 'attachment-browse-off' || failure?.error === 'media-off') {
+            closeSheet();
+            return;
+          }
+          const unavailable = failure?.error === 'attachment-unavailable';
+          button.textContent = unavailable ? 'File unavailable' : 'Retry';
+          button.setAttribute('aria-label', unavailable ? `File unavailable: ${file.filename}` : `Retry opening ${file.filename}`);
+          button.disabled = unavailable;
+          openButton = null;
+          return;
+        }
+        if (Number(response.headers.get('content-length')) !== file.size) throw new Error('Unexpected attachment length');
+        const bytes = await response.arrayBuffer();
+        if (!alive() || open !== attempt) return;
+        if (bytes.byteLength !== file.size) throw new Error('Incomplete attachment');
+        const media = attachmentView(file);
+        playback = URL.createObjectURL(new Blob([bytes], { type: media.blobType }));
+        const holder = el('span');
+        setKids(preview, holder);
+        this.showMedia(media, preview, holder, playback, { autoSave: false });
+        button.disabled = false;
+        openButton = null;
+      } catch {
+        if (alive() && open === attempt) {
+          button.textContent = 'Retry';
+          button.setAttribute('aria-label', `Retry opening ${file.filename}`);
+          button.disabled = false;
+        }
+      }
+    };
+
+    const load = async (cursor, reset = false) => {
+      clear();
+      if (reset) incomplete = false;
+      incoming = cursor;
+      const attempt = new AbortController();
+      request = attempt;
+      const requestedKind = kind;
+      status.textContent = 'Loading attachments…';
+      let page;
+      for (let read = 0; read < 3; read++) {
+        if (document.visibilityState !== 'visible') { pauseWalk(); return; }
+        const query = new URLSearchParams({ kind: requestedKind });
+        if (incoming) query.set('cursor', incoming);
+        let response;
+        try {
+          this.spent();
+          response = await this.device.call('GET', `${path}?${query}`, { signal: attempt.signal });
+        } catch {
+          response = null;
+        }
+        if (!alive() || request !== attempt) return;
+        if (response?.status === 401 || response?.status === 403 || ['unknown-conversation', 'media-off', 'attachment-browse-off'].includes(response?.data?.error)) {
+          closeSheet();
+          return;
+        }
+        page = response?.ok ? readAttachmentBrowsePage(response.data, requestedKind) : null;
+        if (!page) {
+          request = null;
+          status.textContent = response?.status === 429 ? 'Attachments are busy. Try again shortly.' : 'Attachments are unavailable right now.';
+          const retryCursor = incoming;
+          setKids(results, retry('Retry', () => load(retryCursor)));
+          return;
+        }
+        if (v.attachmentSheet.context !== page.attachmentContext) {
+          v.attachmentSheet.context = page.attachmentContext;
+          v.attachmentSheet.contextAt = now();
+        }
+        incomplete ||= page.coverage === 'incomplete';
+        incoming = page.nextCursor;
+        if (page.rows.length || !incoming) break;
+      }
+      request = null;
+      const entries = page.rows.flatMap(row => row.attachments.map(file => {
+        const button = retry('Open', () => openFile(page, file, button));
+        button.setAttribute('aria-label', `Open ${file.filename}`);
+        const box = el('div', { class: 'chat-file chat-attachment-entry' },
+          el('span', { class: 'chat-file-name', text: file.filename }),
+          el('time', { datetime: row.at, text: messageTime(row.at) }), button);
+        return box;
+      }));
+      status.textContent = incomplete ? 'Some records could not be checked.'
+        : entries.length ? '' : page.nextCursor ? 'No matching attachments found on this page.' : 'No matching attachments found during this browse.';
+      setKids(results, entries, page.nextCursor
+        ? retry('Older', () => load(page.nextCursor))
+        : retry('Refresh', () => load(null, true)));
+    };
+
+    const pauseWalk = () => {
+      if (!request) return;
+      request.abort();
+      request = null;
+      const retryCursor = incoming;
+      status.textContent = 'Attachment browsing paused.';
+      setKids(results, retry('Continue', () => load(retryCursor)));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') pauseWalk();
+    };
+
+    const kinds = [['photo', 'Photos'], ['video', 'Videos'], ['voice', 'Voice'], ['file', 'Files']];
+    const kindButtons = kinds.map(([value, label]) => retry(label, () => {
+      kind = value;
+      for (const [index, button] of kindButtons.entries()) button.setAttribute('aria-pressed', String(kinds[index][0] === kind));
+      void load(null, true);
+    }));
+    for (const button of kindButtons) button.setAttribute('aria-pressed', 'false');
+    controls.append(...kindButtons);
+    const onStorage = event => {
+      if ((event.key === TOKEN_KEY || event.key === null) && bearer() !== authorization) closeSheet();
+    };
+    sheet({ title: 'Attachments', onClose: () => {
+      current = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('storage', onStorage);
+      clear();
+      v.attachmentSheet = false;
+    } }, controls, status, results, preview);
+    v.attachmentSheet = { record, authorization, openedAt: now() };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('storage', onStorage);
+  }
+
   // ── media display (§4.8) ──
   attachmentNode(v, a) {
     const label = `${a.filename}${a.size ? ` · ${humanSize(a.size)}` : ''}`;
@@ -1565,14 +1877,14 @@ class ChatsPage {
     v.media.set(a.sha256, url);
     this.showMedia(a, box, btn, url);
   }
-  showMedia(a, box, btn, url) {
+  showMedia(a, box, btn, url, { autoSave = true } = {}) {
     let node;
     if (a.display === 'image') node = el('img', { class: 'chat-img', src: url, alt: a.filename });
     else if (a.display === 'video') node = el('video', { class: 'chat-video', src: url, controls: true });
     else if (a.display === 'audio') node = el('audio', { class: 'chat-audio', src: url, controls: true });
     else node = el('a', { class: 'btn-quiet chat-download', href: url, download: a.filename, text: `Save ${a.filename}` });
     btn.replaceWith(node);
-    if (a.display === 'file') node.click();
+    if (a.display === 'file' && autoSave) node.click();
   }
 
   // ── one poller per browser (§4.8) ──
@@ -1614,7 +1926,19 @@ class ChatsPage {
     else if (m.type === 'withdraw' && m.tab) { this.announcements.delete(m.tab); if (this.leader) this.replan(); }
     else if (m.type === 'who') this.announce();
     else if (m.type === 'spent' && this.leader) this.scheduler.spend(Number(m.at) || now());
+    else if (m.type === 'attachment-access-unverified' || m.type === 'attachment-context-observed') this.clearUnverifiedAttachmentSheet(m);
     else if (m.type === 'result') this.applyResult(m);
+  }
+
+  clearUnverifiedAttachmentSheet(message) {
+    const v = this.view;
+    const sheet = v?.attachmentSheet;
+    if (sheet && this.device.record === sheet.record && bearer() === sheet.authorization
+      && message.ref === refString(v.ref) && message.machineId === sheet.record?.machineId
+      && message.deviceId === sheet.record?.deviceId && message.keyHash === sheet.record?.keyHash
+      && Number.isFinite(message.startedAt) && message.startedAt >= sheet.openedAt
+      && (message.type === 'attachment-access-unverified'
+        || (sheet.context && message.startedAt >= sheet.contextAt && message.context !== sheet.context))) closeSheet();
   }
 
   seekLeadership() {
@@ -1657,6 +1981,7 @@ class ChatsPage {
     if (!this.view) return;
     const mine = refString(this.view.ref);
     this.view.paused.hidden = !this.union.length || this.union.includes(mine);
+    if (this.view.attachmentSheet && !this.view.paused.hidden) closeSheet();
   }
 
   loop() {
@@ -1668,7 +1993,7 @@ class ChatsPage {
   }
 
   taskPath(task) {
-    if (task.mode === 'list') return '/mobile/conversations?scope=pool&limit=50';
+    if (task.mode === 'list') return this.listPath();
     const ref = parseConversationRef(task.ref);
     if (task.mode === 'events') { const c = this.cursors.get(task.ref); return `/mobile/chat/app/${encodeURIComponent(ref.id)}/events?limit=100${c ? `&cursor=${encodeURIComponent(c)}` : ''}`; }
     const v = { ref };
@@ -1679,19 +2004,41 @@ class ChatsPage {
   }
 
   async runTask(task) {
+    const listOwner = task.mode === 'list' ? this.listEl : null;
     const t0 = now();
-    this.scheduler.start(task, t0);
+    const sharedListRead = task.mode === 'list' && this.listRequest?.path === this.taskPath(task);
+    this.scheduler.start(task, t0, { spend: !sharedListRead });
     // Snapshot the exact baseline sent: another tab's result may arrive while this read waits.
     const previous = task.mode === 'newest' ? this.quickPages.get(task.ref) || null : null;
+    const attachmentView = this.view;
+    const attachmentSheet = attachmentView?.attachmentSheet;
+    const attachmentReader = this.device.record;
     let r;
     try {
       const path = this.taskPath(task);
       const v = this.view;
-      r = v?.live && task.ref === refString(v.ref) ? await this.readHistory(v, path) : await this.call('GET', path);
+      r = task.mode === 'list' ? await this.loadList(false, true)
+        : v?.live && task.ref === refString(v.ref) ? await this.readHistory(v, path) : await this.call('GET', path);
     } catch { r = { ok: false, status: 0 }; }
-    if (!this.live) return;
+    if (!this.live || task.mode === 'list' && this.listEl !== listOwner) return;
     this.scheduler.finish(task, now(), { status: r.status, retryAfterMs: r.retryAfterMs });
+    const contextUnverified = !r.ok || task.mode === 'fallback';
+    if (attachmentSheet && this.view === attachmentView && attachmentView.attachmentSheet === attachmentSheet
+      && task.ref === refString(attachmentView.ref)
+      && (this.device.record !== attachmentSheet.record || bearer() !== attachmentSheet.authorization
+        || (contextUnverified && t0 >= attachmentSheet.openedAt)
+        || (task.mode === 'events' && attachmentSheet.context && t0 >= attachmentSheet.contextAt
+          && r.data?.attachmentContext !== attachmentSheet.context))) closeSheet();
+    // A peer observation can clear a mismatched sheet. It never authorizes one.
+    if ((contextUnverified || task.mode === 'events') && task.ref && parseConversationRef(task.ref)?.kind === 'app' && attachmentReader?.keyHash) {
+      this.post({
+        type: contextUnverified ? 'attachment-access-unverified' : 'attachment-context-observed',
+        ref: task.ref, startedAt: t0, context: contextUnverified ? undefined : r.data?.attachmentContext,
+        machineId: attachmentReader.machineId, deviceId: attachmentReader.deviceId, keyHash: attachmentReader.keyHash,
+      });
+    }
     if (r.gone) return;
+    if (r.stale) { this.post({ type: 'result', backoff: this.scheduler.snapshot(), union: this.union }); this.loop(); return; }
     if (task.mode === 'events' && r.status === 404) {
       (this.fallbacks || (this.fallbacks = new Set())).add(task.ref);
       this.scheduler.fallBack(task.ref, now());
@@ -1702,6 +2049,11 @@ class ChatsPage {
     }
     if (r.ok) {
       const msg = { type: 'result', mode: task.mode, ref: task.ref, data: r.data, backoff: this.scheduler.snapshot(), union: this.union };
+      if (task.mode === 'list' && r.listLimit > LIST_PAGE_SIZE) {
+        // Tabs opened before this update treat every "list" result as a first page.
+        msg.mode = 'list-window';
+        msg.listLimit = r.listLimit;
+      }
       if (task.mode === 'newest') {
         const page = rebuildQuickPage(previous, r.data);
         this.rememberQuickPage(task.ref, page.cache);
@@ -1716,7 +2068,7 @@ class ChatsPage {
         if (Array.isArray(r.data.events) && r.data.events.length >= 100) this.scheduler.bump(task.ref, now());
       }
       this.post(msg);
-      this.applyResult(msg);
+      if (task.mode !== 'list') this.applyResult(msg);
     } else this.post({ type: 'result', backoff: this.scheduler.snapshot(), union: this.union });
     this.loop();
   }
@@ -1727,7 +2079,16 @@ class ChatsPage {
     if (m.cursor && m.ref) this.cursors.set(m.ref, m.cursor);
     if (m.resetQuickPage && m.ref) this.rememberQuickPage(m.ref, null);
     if (!m.mode || !m.data) return;
-    if (m.mode === 'list') { this.applyList(m.data, false); return; }
+    if (m.mode === 'list' || m.mode === 'list-window') {
+      if (!this.listEl?.isConnected || this.listRequest?.more) return;
+      const limit = m.mode === 'list' ? LIST_PAGE_SIZE : m.listLimit;
+      if (limit === this.listLimit()) this.applyList(m.data, false, limit);
+      else if (!this.listRequest && document.visibilityState === 'visible' && now() - this.followerListRefreshAt >= FOLLOWER_LIST_REFRESH_MS) {
+        this.followerListRefreshAt = now();
+        void this.loadList(false);
+      }
+      return;
+    }
     // Broadcasts carry full reconstructed pages. Even an unfocused tab/new leader learns rows
     // and hashes together, never an unseen hash that would suppress a missing message.
     if (m.mode === 'newest' && m.ref && m.quickFullPage) {
@@ -1749,9 +2110,17 @@ class ChatsPage {
   async pollNow(v) {
     if (!v || !v.live || v.historyPending) return;
     const ref = refString(v.ref);
-    if (this.leader && this.scheduler.tasks().some((t) => t.ref === ref && t.mode !== 'pool')) { this.scheduler.bump(ref, now()); this.loop(); return; }
+    if (!v.attachmentSheet && this.leader && this.scheduler.tasks().some((t) => t.ref === ref && t.mode !== 'pool')) { this.scheduler.bump(ref, now()); this.loop(); return; }
     this.spent();
-    const r = await this.readHistory(v, this.historyPath(v, { pool: v.ref.kind !== 'slack' }));
+    const attachmentSheet = v.attachmentSheet;
+    const context = attachmentSheet?.context;
+    // An open attachment sheet needs a read that starts now, so it never shares an in-flight
+    // history read begun before the sheet opened or its context changed (readHistory dedupes by path).
+    const historyPath = this.historyPath(v, { pool: !attachmentSheet && v.ref.kind !== 'slack' });
+    const r = attachmentSheet ? await this.call('GET', historyPath) : await this.readHistory(v, historyPath);
+    if (attachmentSheet && v.attachmentSheet === attachmentSheet && this.view === v
+      && (!r.ok || this.device.record !== attachmentSheet.record || bearer() !== attachmentSheet.authorization
+        || (context && context === attachmentSheet.context && r.data?.attachmentContext !== context))) closeSheet();
     if (r.ok && v.live) this.applyHistory(v, r.data);
   }
 }

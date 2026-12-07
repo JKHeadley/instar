@@ -1,0 +1,25 @@
+{
+  "ts": "2026-12-07T04:34:00.727Z",
+  "slug": "dead-job-slot-and-queue-alert",
+  "headCommit": "cf2d54d7a589a6318c513efd37b8bf9ae5cb5bab",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 351,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SessionManager.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 265,
+    "deletedLines": 86
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked"
+}

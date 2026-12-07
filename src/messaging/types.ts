@@ -167,6 +167,11 @@ export interface DeliveryState {
   /** §C: a sender notice is waiting in its 60s group / has been sent. */
   noticePending?: boolean;
   noticeSentAt?: string;
+  /**
+   * The sender's copy: the receiving machine acknowledged this message with a signed relay ack.
+   * Delivery from there is the receiver's; at expiry this copy is archived as relayed, not dead-lettered.
+   */
+  relayedTo?: { machine: string; via: string; at: string };
 }
 
 /** Per-recipient broadcast tracking */
@@ -206,6 +211,9 @@ export const VALID_TRANSITIONS: ReadonlyArray<[DeliveryPhase, DeliveryPhase]> = 
   ['queued', 'delivered'],
   ['delivered', 'queued'],      // Exception: post-injection crash watchdog
   ['delivered', 'read'],
+  // CMT-2795: a message the target's delivery queue accepted but never typed, closed
+  // because it was queued for a session that has since been replaced.
+  ['delivered', 'failed'],
   ['received', 'expired'],
   ['queued', 'expired'],
   ['expired', 'dead-lettered'],
@@ -562,6 +570,14 @@ export interface IMessageStore {
 
   /** Move a message to the dead-letter queue */
   deadLetter(messageId: string, reason: string): Promise<void>;
+  /** Move a message whose life ended normally (delivered, or relayed with a signed ack) to the archive. */
+  archiveEnded?(messageId: string, reason: string): Promise<void>;
+  /** Whether a message id was archived by archiveEnded. */
+  isArchived?(messageId: string): Promise<boolean>;
+  /** Read an archived message, or null. */
+  getArchived?(messageId: string): Promise<MessageEnvelope | null>;
+  /** Move an archived copy to dead-letter as failed (a late failure notice). */
+  deadLetterArchived?(messageId: string, reason: string): Promise<boolean>;
 
   /** Query dead-lettered messages with optional filters */
   queryDeadLetters(filter?: MessageFilter): Promise<MessageEnvelope[]>;
@@ -597,6 +613,8 @@ export interface IMessageStore {
 export interface DeliveryResult {
   /** Physical injection may have occurred; never automatically retry this result. */
   outcomeUnknown?: boolean;
+  /** Accepted into the target's delivery queue but not typed yet; the queue types it in order (CMT-2795). */
+  queuedNotTyped?: boolean;
   /** Whether the delivery attempt succeeded */
   success: boolean;
   /** The phase the message is now in */

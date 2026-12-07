@@ -1,0 +1,77 @@
+{
+  "ts": "2026-12-04T08:41:56.660Z",
+  "slug": "message-destination-input",
+  "headCommit": "967c0f10ec9358711edc2a861c1ea23e2fb219dc",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 32,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageFormatter.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This extends an existing required-field check to direct callers and adds guidance to an existing terminal result. It creates no new route, transport, credential decision or persisted format. The current-main restack preserves the upstream trace.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T08-18-09-195Z-message-destination-input-4236db01.json",
+      "hash": "a2a50033a4eb3be630d2003cf784d2944bc12e85",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/message-destination-input.md",
+      "hash": "46419e23a6438a946fff3023f7682504d8d46d1f",
+      "stagedHash": "46419e23a6438a946fff3023f7682504d8d46d1f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageFormatter.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "ddf02ea9d39bb30279db785d30048f9b7f72ec43",
+        "stagedBlob": "283b759901c4671df8ac0c01efabab708f5b7f01"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "464b13f334a3f578e7be2adffeec516397df5e56",
+        "stagedBlob": "12ec8de956d50cbaf69164cf5b54080ec7e595b2"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 9,
+        "baseBlob": "54e131dea15dfc28a099e0b9da80c0a62cf54932",
+        "stagedBlob": "eee3c9e59abe785575723d8795332ee289eb6b77"
+      }
+    ]
+  }
+}

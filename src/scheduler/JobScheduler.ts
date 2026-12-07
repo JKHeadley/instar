@@ -191,7 +191,7 @@ export const OTHER_PEOPLES_WORDS = [
   '[/OTHER PEOPLE\'S WORDS]',
 ].join('\n');
 
-const TESTING_THROUGHPUT_SCRIPT_SLUG = 'testing-throughput-report-script';
+const SCRIPT_ONLY_REPORT_SLUGS = new Set(['testing-throughput-report-script', 'guardian-activity-report-script']);
 
 export class JobScheduler {
   private config: JobSchedulerConfig;
@@ -248,7 +248,7 @@ export class JobScheduler {
   private projectedRuns: Map<string, { runId: string; slugTag: string; slug: string; trigger: string }> = new Map();
   private tokenLedger: JobSessionLedger | null = null;
   private configReader: (() => Record<string, unknown> | null) | null = null;
-  private configCache: { mtimeMs: number; value: Record<string, unknown> } | null = null;
+  private configCache: { source: string; value: Record<string, unknown> } | null = null;
   /** One degradation report per (slug, untrusted reason) per process. */
   private untrustedReported: Set<string> = new Set();
   /** Slugs already reported to logs/job-runner-migration.jsonl this process. */
@@ -304,6 +304,9 @@ export class JobScheduler {
   private capacityPoll: ReturnType<typeof setInterval> | null = null;
   private capacityAlertInFlight = false;
   private queueAdmissionInFlight = false;
+  private queueMaintenanceInFlight = false;
+  private queueProgressAt: number | null = null;
+  private queueStallReported = false;
   private activeSessionSpawns = new Set<string>();
   private readonly gatedStarts = new Set<string>();
 
@@ -866,7 +869,10 @@ export class JobScheduler {
     this.refreshJobs();
     this.promotionCatchUpPending = readRecentPromotion(this.stateDir, Date.now(), this.promotionLeaseProvider?.()) !== null;
     this.running = true;
-    this.silenceCheckTimer = setInterval(() => this.checkSilentJobs(), 5 * 60_000);
+    this.silenceCheckTimer = setInterval(() => {
+      this.checkSilentJobs();
+      void this.checkQueueProgress();
+    }, 5 * 60_000);
     this.silenceCheckTimer.unref?.();
     const persistedWait = this.state.get<JobCapacityEpisode>('job-capacity-episode');
     if (persistedWait?.version === 1) {
@@ -1032,12 +1038,12 @@ export class JobScheduler {
     // job's body runs as an agentmd session exactly as before the change,
     // through the normal quota / capacity / claim path below.
     const isScriptRunner = this.isScriptRunnerJob(job);
-    if (job.origin === 'instar' && slug === TESTING_THROUGHPUT_SCRIPT_SLUG && !isScriptRunner) {
+    if (job.origin === 'instar' && SCRIPT_ONLY_REPORT_SLUGS.has(slug) && !isScriptRunner) {
       this.skipLedger.recordSkip(slug, 'disabled');
       return 'skipped';
     }
     if (isScriptRunner && !this.scriptRunnersActiveFor(job.slug)) {
-      if (slug === TESTING_THROUGHPUT_SCRIPT_SLUG) {
+      if (SCRIPT_ONLY_REPORT_SLUGS.has(slug)) {
         this.skipLedger.recordSkip(slug, 'disabled');
         return 'skipped';
       }
@@ -1302,7 +1308,7 @@ export class JobScheduler {
     // The gate above can wait for seconds. A safety hold recorded during that
     // wait must take effect on this fire, before the script claim or launch.
     if (runsAsScript && !this.scriptRunnersActiveFor(slug)) {
-      if (slug === TESTING_THROUGHPUT_SCRIPT_SLUG) {
+      if (SCRIPT_ONLY_REPORT_SLUGS.has(slug)) {
         this.skipLedger.recordSkip(slug, 'disabled');
         return 'skipped';
       }
@@ -1561,12 +1567,28 @@ export class JobScheduler {
     // machine claim; the old refused attempt released its claim as "waited".
     this.queueAdmissionInFlight = true;
     void this.triggerJob(job.slug, `queued:${next.reason}`).then(result => {
+      if (result === 'triggered') {
+        this.queueProgressAt = Date.now();
+        this.queueStallReported = false;
+      }
       if (result === 'skipped' && next.capacityWait) {
         const episode = this.state.get<JobCapacityEpisode>('job-capacity-episode');
         if (episode?.jobs.includes(job.slug)) this.enqueue(job.slug, next.reason, true);
       }
     }).catch(err => {
-      console.error(`[scheduler] Queued trigger failed for "${job.slug}": ${err instanceof Error ? err.message : String(err)}`);
+      const reason = err instanceof Error ? err.message : String(err);
+      console.error(`[scheduler] Queued trigger failed for "${job.slug}": ${reason}`);
+      DegradationReporter.getInstance().report({
+        feature: 'JobScheduler.processQueue',
+        primary: `Start queued job "${job.slug}" through the normal admission path`,
+        fallback: next.capacityWait
+          ? `Put "${job.slug}" back in the capacity queue for a later attempt`
+          : `Drop this queued run of "${job.slug}"; its next scheduled run still fires`,
+        reason: `Queued trigger threw: ${reason}`,
+        impact: next.capacityWait
+          ? `Job "${job.slug}" starts later than planned`
+          : `This run of job "${job.slug}" did not happen`,
+      });
       if (next.capacityWait) this.enqueue(job.slug, next.reason, true);
     }).finally(() => { this.queueAdmissionInFlight = false; });
   }
@@ -1583,6 +1605,8 @@ export class JobScheduler {
    */
   clearQueue(): void {
     this.queue.length = 0;
+    this.queueProgressAt = null;
+    this.queueStallReported = false;
     this.state.set('job-capacity-episode', null);
     if (this.capacityPoll) clearInterval(this.capacityPoll);
     this.capacityPoll = null;
@@ -1592,6 +1616,10 @@ export class JobScheduler {
    * Resume — triggers start executing again.
    */
   resume(): void {
+    if (this.paused && this.queue.length > 0) {
+      this.queueProgressAt = Date.now();
+      this.queueStallReported = false;
+    }
     this.paused = false;
     if (this.failureAlertDeliveryActive) this.activateFailureAlertDelivery();
     this.processQueue();
@@ -1851,6 +1879,10 @@ export class JobScheduler {
       return;
     }
 
+    if (this.queue.length === 0 && !this.queueAdmissionInFlight) {
+      this.queueProgressAt = Date.now();
+      this.queueStallReported = false;
+    }
     this.queue.push({ slug, reason, queuedAt: new Date().toISOString(), capacityWait });
 
     // Sort by priority — critical first
@@ -2200,6 +2232,13 @@ export class JobScheduler {
     return h.readUInt32BE(0) % (JobScheduler.MAX_SCRIPT_START_OFFSET_MS + 1);
   }
 
+  private disableProjectMcpForJob(job: JobDefinition): true | undefined {
+    if (job.mcpAccess === 'none') return true;
+    if (job.mcpAccess === 'project' || job.origin !== 'user' || job.slug !== 'coding-tools-current') return undefined;
+    const jobs = this.readAgentConfig()?.jobs as { codingToolsCurrentWithoutProjectMcp?: unknown } | undefined;
+    return jobs?.codingToolsCurrentWithoutProjectMcp === true ? true : undefined;
+  }
+
   private readAgentConfig(): Record<string, unknown> | null {
     if (this.configReader) {
       try {
@@ -2210,10 +2249,10 @@ export class JobScheduler {
     }
     const p = path.join(this.stateDir, 'config.json');
     try {
-      const mtime = fs.statSync(p).mtimeMs;
-      if (this.configCache && this.configCache.mtimeMs === mtime) return this.configCache.value;
-      const value = JSON.parse(fs.readFileSync(p, 'utf-8')) as Record<string, unknown>;
-      this.configCache = { mtimeMs: mtime, value };
+      const source = fs.readFileSync(p, 'utf-8');
+      if (this.configCache?.source === source) return this.configCache.value;
+      const value = JSON.parse(source) as Record<string, unknown>;
+      this.configCache = { source, value };
       return value;
     } catch {
       // @silent-fallback-ok — no/unreadable config → defaults (the dev gate
@@ -2925,7 +2964,7 @@ export class JobScheduler {
       trigger: string;
     },
   ): { sessionName: string } | { refused: string } {
-    if (job.origin === 'instar' && job.slug === TESTING_THROUGHPUT_SCRIPT_SLUG) {
+    if (job.origin === 'instar' && SCRIPT_ONLY_REPORT_SLUGS.has(job.slug)) {
       return { refused: 'script-only-job' };
     }
     const projected = this.projectAsAgentmd(job);
@@ -3161,12 +3200,16 @@ export class JobScheduler {
       // only; the flag builder no-ops for codex). Bash/curl-only jobs skip the
       // MCP boot cost + the auth-required-remote-MCP headless hang hazard
       // (docs/specs/LOOP-SESSION-NO-MCP-SPEC.md). Absent/'project' → unchanged.
-      disableProjectMcp: job.mcpAccess === 'none' ? true : undefined,
+      disableProjectMcp: this.disableProjectMcpForJob(job),
       ...(toolDecision.confinedTools ? { confinedTools: toolDecision.confinedTools } : {}),
       ...(toolDecision.requireConfinement ? { requireToolConfinement: true } : {}),
       // Per-job thinking mode (job-launch-intent-record §3): the launching builder translates
       // or drops it, and the session's `launch` record says which.
       ...(job.thinkingMode !== undefined ? { thinkingMode: job.thinkingMode } : {}),
+      // Per-job advisor model (job-advisor-model): Claude Code only; the launch record says which.
+      ...(job.advisorModel !== undefined ? { advisorModel: job.advisorModel } : {}),
+      // Per-job Code Mode (job-code-mode): asks for the interactive job lane; the record says which.
+      ...(job.codeMode !== undefined ? { codeMode: job.codeMode } : {}),
     });
     spawnPromise.then((session) => {
       gateSpawnAccepted = true;
@@ -4336,6 +4379,39 @@ export class JobScheduler {
     this.operatorLinkOrigin = resolve;
   }
 
+  /* @self-action-controller: job-queue-stall */
+  private async checkQueueProgress(): Promise<void> {
+    if (!this.running || this.paused || this.state.readOnly || this.queue.length === 0 || this.queueMaintenanceInFlight) return;
+    this.queueMaintenanceInFlight = true;
+    try {
+      await this.sessionManager.reconcileDeadJobSlots().catch(error => {
+        console.error('[scheduler] Dead job slot reconciliation failed:', error);
+      });
+      if (!this.running || this.paused || this.state.readOnly || this.queue.length === 0) return;
+      const longestTimeout = this.jobs.reduce((longest, job) => {
+        if (!job.enabled || !this.isJobScopedToThisMachine(job)) return longest;
+        return Math.max(longest, Math.max(1, job.expectedDurationMinutes ?? DEFAULT_EXPECTED_MINUTES) * 2 * 60_000);
+      }, 0);
+      const since = this.queueProgressAt;
+      if (since !== null && longestTimeout > 0 && !this.queueStallReported && Date.now() - since > longestTimeout) {
+        const summary = 'Scheduled jobs have been waiting longer than the longest scheduler job timeout without a queued job starting.';
+        this.queueStallReported = true;
+        const stalledMs = Date.now() - since;
+        console.warn(`[scheduler] ${summary} Queued: ${this.queue.length}. Waiting: ${Math.round(stalledMs / 60_000)} minutes.`);
+        this.state.appendEvent({
+          type: 'job_queue_stalled',
+          summary,
+          timestamp: new Date().toISOString(),
+          metadata: { queued: this.queue.length, stalledMs, longestTimeoutMs: longestTimeout },
+        });
+      }
+    } catch (error) {
+      console.error('[scheduler] Queue progress check failed:', error);
+    } finally {
+      this.queueMaintenanceInFlight = false;
+    }
+  }
+
   /** Check every enabled job, including machine-pinned jobs with no local cron task. */
   private checkSilentJobs(): void {
     if (!this.running || this.state.readOnly || this.paused) return;
@@ -5000,7 +5076,7 @@ export class JobScheduler {
 
   /**
    * EVO-008 §2: the live value of `jobs.toolAllowlistEnforcement.enabled`, read at every
-   * spawn (mtime-cached). Omitted ⇒ the development-agent gate (live on dev, dark on the
+   * spawn (parsed config cached by content). Omitted ⇒ the development-agent gate (live on dev, dark on the
    * fleet). A missing or unparseable config reads `'unreadable'` (fail-open toward running
    * the job as today, recorded distinctly from a deliberate `false`).
    */

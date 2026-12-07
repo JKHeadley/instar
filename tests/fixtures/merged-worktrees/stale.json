@@ -1,0 +1,29 @@
+{
+  "host": "fixture-host",
+  "worktrees": [
+    {
+      "path": "/fixture/stale",
+      "head": "0123456789abcdef0123456789abcdef01234567",
+      "generation": "gen-1",
+      "evidence": {
+        "head": "0123456789abcdef0123456789abcdef01234567",
+        "generation": "gen-1",
+        "observedAt": 1796540400000,
+        "validUntil": 1796543940000,
+        "trustedMergedPr": true,
+        "mergedAt": 1796371200000,
+        "verifiedIdleMs": 90000000,
+        "archiveNeeded": true,
+        "guards": {
+          "registered": true,
+          "clean": true,
+          "unlocked": true,
+          "ownerClear": true,
+          "noLiveUse": true,
+          "noDependencies": true,
+          "noNestedCheckout": true
+        }
+      }
+    }
+  ]
+}

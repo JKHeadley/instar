@@ -42,6 +42,13 @@ export interface AppDispatchInput {
   /** Memory privacy: the phone's person, `null` for the owner's own phone. */
   memoryPersonId?: string | null;
   /**
+   * Wave 3 (D47 parity): the SERVER confirmed this message came from the owner's own paired
+   * device (the authenticated device's person is the owner). Only then does an Antigravity
+   * session take the owner session lane and its reserve. Absent/false (a team member, an MSP
+   * user, an unknown or unbound device, a system brief) ⇒ the job lane.
+   */
+  ownerConfirmed?: boolean;
+  /**
    * Work Board §6: a brief the infrastructure wrote, not a person. The tag says so
    * (`system:<source>` in place of `from <owner>`), a spawn it makes is admitted as `automatic`
    * (never the slot kept for a person), and a stuck session is left alone, not replaced.
@@ -52,18 +59,27 @@ export interface AppDispatchInput {
 
 export type AppDispatchOutcome = 'delivered' | 'refused';
 /** The structured result (Work Board §6): how the message reached a session, or why it did not. */
-export type AppDispatchResult = { outcome: 'injected' } | { outcome: 'spawned' } | { outcome: 'refused'; reason: string };
-/** Existing callers read `injected` and `spawned` as delivered. */
+export type AppDispatchResult = { outcome: 'injected' } | { outcome: 'spawned' } | { outcome: 'held'; reason: string } | { outcome: 'refused'; reason: string };
+/**
+ * Existing callers read `injected` and `spawned` as delivered. `held` (wave 3) is delivered too:
+ * every Antigravity account is walled and SessionManager took the message into custody (held
+ * durably, one wait notice sent, replayed when the wall lifts), so it must not be retried.
+ */
 export function dispatchResultToOutcome(r: AppDispatchResult): AppDispatchOutcome { return r.outcome === 'refused' ? 'refused' : 'delivered'; }
+
+/** SessionManager's AgyCapacityWaitError (checked by shape, so this module needs no adapter import). */
+export function heldThroughAgyWall(err: unknown): boolean {
+  return !!err && typeof err === 'object' && (err as { agyAccountsWalled?: unknown }).agyAccountsWalled === true;
+}
 export type AppInboundDispatch = ((input: AppDispatchInput) => Promise<AppDispatchOutcome>) & { detailed?: (input: AppDispatchInput) => Promise<AppDispatchResult> };
 
 /** The SessionManager slice the dispatch needs. */
 export interface AppDispatchSessions {
   listRunningSessions(): Array<{ id: string; tmuxSession: string }>;
   waitForClaudeReady?(tmuxSession: string, timeoutMs?: number): Promise<boolean>;
-  injectMessage(tmuxSession: string, text: string, opts?: { conversationId?: string }): boolean;
+  injectMessage(tmuxSession: string, text: string, opts?: { conversationId?: string; onSubmitted?: () => void }): boolean;
   killSession?(sessionId: string): boolean;
-  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator' }): Promise<string>;
+  spawnInteractiveSession(initialMessage?: string, name?: string, options?: { memoryPlaceKey?: string; bootstrapConversationIds?: number[]; framework?: string; defaultModel?: string; thinkingMode?: string; effort?: string; triggeredBy?: string; admissionKind?: 'automatic' | 'operator'; agyOwnerInbound?: boolean }): Promise<string>;
 }
 
 export interface AppDispatchAdmission {
@@ -80,6 +96,11 @@ export interface AppProfile {
 }
 
 export interface AppInboundDispatchDeps {
+  /**
+   * Project Momentum S11 §5: a message was injected into a live session (it joins that session's current turn for the
+   * `purposeReplyOf` reply link). Metadata only; a throw is ignored and never changes the delivery.
+   */
+  onInjected?: (tmuxSession: string, input: AppDispatchInput) => void;
   /** Is this stored message held from any current reader of the conversation? */
   heldFromAReader?: (conversationKey: string, message: BrowsedMessage) => boolean;
   sessions: AppDispatchSessions;
@@ -264,7 +285,7 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
       if (alive) {
         const ready = deps.sessions.waitForClaudeReady ? await deps.sessions.waitForClaudeReady(existing, deps.readyTimeoutMs ?? 15_000) : true;
         if (ready) {
-          const ok = deps.sessions.injectMessage(existing, bootstrap, { conversationId: String(input.alias) });
+          const ok = deps.sessions.injectMessage(existing, bootstrap, { conversationId: String(input.alias), onSubmitted: () => noteInjected(deps, existing, input) });
           if (ok) { log(`[app→session] injected into ${existing}`); return { outcome: 'injected' }; }
         }
         // A system brief never replaces a session a person may be using; it is retried by its own controller.
@@ -293,13 +314,29 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
       const started = liveSession(deps, input.alias);
       if (started) {
         const ready = deps.sessions.waitForClaudeReady ? await deps.sessions.waitForClaudeReady(started, deps.readyTimeoutMs ?? 15_000) : true;
-        if (ready && deps.sessions.injectMessage(started, bootstrap, { conversationId: String(input.alias) })) {
+        if (ready && deps.sessions.injectMessage(started, bootstrap, { conversationId: String(input.alias), onSubmitted: () => noteInjected(deps, started, input) })) {
           log(`[app→session] injected into ${started} (started while this message waited)`);
           return { outcome: 'injected' };
         }
       }
       const engine = engineOptions(deps, input.conversationKey);
-      const name = await deps.sessions.spawnInteractiveSession(bootstrap, undefined, { bootstrapConversationIds: [input.alias], memoryPlaceKey: `app:${input.conversationKey}`, ...engine, ...(system ? { admissionKind: 'automatic' as const, triggeredBy: `system:${system}` } : {}) });
+      let name: string;
+      try {
+        name = await deps.sessions.spawnInteractiveSession(bootstrap, undefined, {
+          bootstrapConversationIds: [input.alias], memoryPlaceKey: `app:${input.conversationKey}`, ...engine,
+          ...(system ? { admissionKind: 'automatic' as const, triggeredBy: `system:${system}` } : {}),
+          // Wave 3: the owner's own device, confirmed by the server ⇒ the owner session lane (D47).
+          ...(!system && input.ownerConfirmed === true && !input.memoryPersonId ? { agyOwnerInbound: true } : {}),
+        });
+      } catch (err) {
+        // Wave 3: the conversation's message was held through an Antigravity wall (a system
+        // brief is not held: its own controller retries it, so it still fails as before).
+        if (!system && heldThroughAgyWall(err)) {
+          log(`[app→session] app conversation ${input.alias} held: every Antigravity account is walled; it starts when one resets`);
+          return { outcome: 'held', reason: 'every Antigravity account is at its limit; the message is kept and answered when one resets' };
+        }
+        throw err;
+      }
       if (!name) return { outcome: 'refused', reason: 'no session could be started' };
       deps.channels.register(channelKey, name, input.title);
       reportSpawned(deps, input.conversationKey, name, engine);
@@ -313,6 +350,11 @@ export function createAppInboundDispatch(deps: AppInboundDispatchDeps): AppInbou
 }
 
 /** Tell the orchestrator what landed, except while its own start is under way (it records that one). */
+/** S11 §5: tell the reply-link tracker a message reached a live session. Never throws. */
+function noteInjected(deps: AppInboundDispatchDeps, tmuxSession: string, input: AppDispatchInput): void {
+  try { deps.onInjected?.(tmuxSession, input); } catch { /* @silent-fallback-ok — the reply link is metadata; the message is already injected */ }
+}
+
 function reportSpawned(deps: AppInboundDispatchDeps, conversationKey: string, tmuxSession: string, engine: SpawnEngine): AppProfile {
   const applied = deps.launchedOn?.(tmuxSession) ?? { framework: engine.framework ?? null, model: engine.defaultModel ?? null };
   const key = `app:${conversationKey}`;

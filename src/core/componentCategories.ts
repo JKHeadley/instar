@@ -150,10 +150,18 @@ export const COMPONENT_CATEGORY: Readonly<Record<string, ComponentCategory>> = {
   LLMConflictResolver: 'reflector',      // resolve divergent multi-machine state
   openConversationBrief: 'reflector',    // generate an A2A conversation brief
   'a2a-checkin': 'reflector',            // summarize A2A check-in threads (server:a2a-checkin)
+  'intent-alignment': 'reflector',       // User Intent Alignment judges: intake, promise reading, review (docs/specs/user-intent-alignment.md); labels are intent-alignment/<judge>
   'correction-learning': 'reflector',    // distill recurring corrections → preference (server:correction-learning)
   'correction-class-review': 'reflector', // standards/process class review proposal for each correction
   'completion-claim-verify': 'reflector', // observe-only completion evidence assessment
   'telegram-origin-recovery': 'reflector', // diagnose unknown acceptance; never authorizes retries
+  'momentum-judge': 'sentinel',          // Project Momentum judge: wait real?, check proves result?, node done? (signal records; docs/specs/project-momentum-registry-additions.md §5)
+  'momentum-priority': 'sentinel',       // Project Momentum daily priority suggestions for the owner (signal only; docs/specs/project-momentum-registry-additions.md §2)
+  'momentum-wait-check': 'sentinel',     // Project Momentum: has a referenced exchange changed? (signal only; docs/specs/project-momentum-registry-additions.md §4.2)
+  'purpose-records': 'sentinel', // Project Momentum S11 daily purpose review (signal records; docs/specs/project-momentum-s11-purpose-review.md §12)
+  'purpose-daily': 'sentinel', // Project Momentum S11 daily purpose review (signal records; docs/specs/project-momentum-s11-purpose-review.md §12)
+  'purpose-window': 'sentinel', // Project Momentum S11 daily purpose review (signal records; docs/specs/project-momentum-s11-purpose-review.md §12)
+  'purpose-self-review': 'sentinel', // Project Momentum S11 daily purpose review (signal records; docs/specs/project-momentum-s11-purpose-review.md §12)
   'mentor-stage-b': 'reflector',         // classify mentor signals → forensic findings
   'skillLearning.drafter': 'sentinel',   // skill-learning arbiter + drafter (capable tier; docs/specs/skill-learning-sentinel.md §3.3-3.5)
   'skillLearning.reviewer': 'sentinel',  // skill-learning cross-family v1 reviewer (§3.5 table)

@@ -12,17 +12,17 @@ import path from 'node:path';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { createBoundPolicyPort } from '../../src/core/trustJourney/boundBoardPolicyPort.js';
 import { FeedbackManager } from '../../src/core/FeedbackManager.js';
 import { WorkBoardRuntime, type WorkBoardRuntimeSeams } from '../../src/core/WorkBoardRuntime.js';
 import { workCardRecordStoreSchema, requestCardId, type UnionEntry } from '../../src/core/WorkCardStore.js';
 import type { TelegramRow } from '../../src/core/WorkBoardRequestGate.js';
-import { createTempProject, createMockSessionManager, type TempProject } from '../helpers/setup.js';
+import { createTempProject, createMockSessionManager, waitFor, type TempProject } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
 const AUTH = 'awc-int-token';
 const PIN = '246813';
 const OWNER_TEXT = 'Please fix the venue list before Friday.';
-const tick = () => new Promise((r) => setTimeout(r, 15));
 
 describe('agent work cards over HTTP', () => {
   let project: TempProject; let server: AgentServer; let app: ReturnType<AgentServer['getApp']>; let rt: WorkBoardRuntime; let tracker: CommitmentTracker;
@@ -70,6 +70,7 @@ describe('agent work cards over HTTP', () => {
       scheduler: { jobsFile: '', enabled: false, maxParallelJobs: 1 }, users: [], messaging: [], monitoring: {}, updates: {},
     } as unknown as InstarConfig;
     const trustAccountPath = {
+      boundPolicy: createBoundPolicyPort(() => rt.svc),
       service: {
         withdraw: async (id: string) => { withdrawn.push(id); return id === 'tr-aaaaaaaaaaaa-GONE' ? { ok: false, reason: 'not-found' } : id === 'tr-aaaaaaaaaaaa-POLICY' ? { ok: false, reason: 'board-policy-not-withdrawable' } : { ok: true, status: 'withdrawn', cardTold: true }; },
       },
@@ -89,7 +90,7 @@ describe('agent work cards over HTTP', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     const cardId = requestCardId('m1', r.body.id);
     expect(r.body).toMatchObject({ cardId, cardPending: true, sourceVerified: true, requesterIsOwner: true, requestText: OWNER_TEXT, sourceConversationKey: 'telegram:42' });
-    await tick();
+    await waitFor(() => rt.svc.cardIds().includes(cardId));
     const card = await request(app).get(`/work-board/cards/${cardId}`).set(auth());
     expect(card.status, JSON.stringify(card.body)).toBe(200);
     expect(card.body.card).toMatchObject({ status: 'with-agent', lane: 'with-agent', agentWork: true, pickupHeld: true, approved: true, need: OWNER_TEXT, requester: { isOwner: true } });
@@ -107,7 +108,7 @@ describe('agent work cards over HTTP', () => {
     // the same request recorded again under its externalKey is one commitment and one card
     const again = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'fix the venue list', agentResponse: 'I will tidy it today', topicId: 42, source: 'agent', sourceMessageId: '1001', externalKey: 'req:42:1001', followThroughOptOutReason: 'tracked on the work board' });
     expect(again.body.id).toBe(r.body.id);
-    await tick();
+    await rt.controller.tick();
     expect(rt.svc.cardIds()).toHaveLength(1);
   });
 
@@ -116,8 +117,8 @@ describe('agent work cards over HTTP', () => {
     const r = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'sort the venue list', agentResponse: 'I will sort it', topicId: 42, source: 'agent', sourceMessageId: '2002', followThroughOptOutReason: 'tracked on the work board' });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
     expect(r.body).toMatchObject({ sourceVerified: true, requesterIsOwner: false, requesterPersonKey: 'adriana' });
-    await tick();
     const cardId = requestCardId('m1', r.body.id);
+    await waitFor(() => rt.svc.cardIds().includes(cardId));
     const card = await request(app).get(`/work-board/cards/${cardId}`).set(auth());
     expect(card.body.card.status).toBe('not-started');
     expect(card.body.card.needLine).toBe('Needs your approval before the agent starts');
@@ -193,14 +194,22 @@ describe('agent work cards over HTTP', () => {
     expect((await request(app).delete('/trust/requests/not-an-id').set(auth())).status).toBe(400);
     telegramRows.set('42:3003', { text: 'And archive the old ones', fromUser: true, forwarded: false, telegramUserId: 888 });
     const r = await request(app).post('/commitments').set(auth()).send({ type: 'one-time-action', userRequest: 'archive old venues', agentResponse: 'I will archive them', topicId: 42, source: 'agent', sourceMessageId: '3003', followThroughOptOutReason: 'tracked on the work board' });
-    await tick();
     const cardId = requestCardId('m1', r.body.id);
+    await waitFor(() => rt.svc.cardIds().includes(cardId));
     const c = await request(app).get(`/work-board/cards/${cardId}`).set(auth());
+    // Widening proposes the cards still waiting after the selected card is approved.
+    const waiting = rt.svc.createCard({ kind: 'agent' }, {
+      title: 'Tidy archive labels', need: 'Make labels consistent', outward: false,
+      doneWhen: [{ id: 'd1', text: 'Labels are consistent', certify: 'agent-may-certify' }],
+    });
+    if (!waiting.ok) throw new Error(JSON.stringify(waiting));
     const widen = await request(app).post('/work-board/not-started/approve-and-widen').set(auth()).send({ pin: PIN, cards: [{ id: cardId, materialHash: c.body.card.materialHash, titleHash: c.body.card.titleHash }] });
     expect(widen.status, JSON.stringify(widen.body)).toBe(200);
     expect(widen.body.results[0]).toMatchObject({ approved: true });
     expect(widen.body.request.status).toBe('sent');
-    expect(proposals).toEqual([{ kind: 'board-policy', policy: 'outward-only' }]);
+    const cohort = rt.svc.cardsReleasedUnder('outward-only');
+    expect(cohort).toContain(`${waiting.cardId}:${rt.svc.view(waiting.cardId)!.card.materialHash}`);
+    expect(proposals).toEqual([expect.objectContaining({ kind: 'board-policy-bound', cohort, count: cohort.length })]);
     expect(widen.body.message).toContain('answer it in your chat or on your phone');
   });
 

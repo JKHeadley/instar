@@ -287,3 +287,23 @@ describe('source floor (checkOwnerPauseSource)', () => {
     expect((await checkOwnerPauseSource(deps({}, { ...row, text: '' }), MARKER) as { reason: string }).reason).toBe('message-unreadable');
   });
 });
+
+describe('action gate: a fresh Project Momentum assessment counts as a fresh fold', () => {
+  it('the newer of the Chief of Staff check and the Momentum freshness is the check age; an unreadable or absent freshness changes nothing', async () => {
+    const w = w0(); bind(w);
+    const l = loop(w); await l.tick();
+    w.now = T0 + 10 * H;
+    const base = l.actionGate(CK).newestCheckAgeMs;
+    expect(base).not.toBeNull();
+    const d = (l as unknown as { d: ChiefOfStaffLoopDeps }).d;
+    d.momentumFreshAt = () => w.now - 60_000;
+    expect(l.actionGate(CK).newestCheckAgeMs).toBe(60_000);
+    d.momentumFreshAt = () => { throw new Error('x'); };
+    expect(l.actionGate(CK).newestCheckAgeMs).toBe(base);
+    d.momentumFreshAt = () => null;
+    expect(l.actionGate(CK).newestCheckAgeMs).toBe(base);
+    // An older Momentum assessment never makes the gate look staler.
+    d.momentumFreshAt = () => w.now - 20 * H;
+    expect(l.actionGate(CK).newestCheckAgeMs).toBe(base);
+  });
+});

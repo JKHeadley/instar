@@ -19,6 +19,8 @@ import {
   type LocalVerifyServiceSeams, type PrView, type InFlightIntent, type MergeHandoffResult,
 } from '../../../src/localVerify/LocalVerifyService.js';
 import { LOCAL_VERIFY_LIMITS, computePolicyHash } from '../../../src/localVerify/policy.js';
+import { emptyPeerTrust } from '../../../src/localVerify/peerTrust.js';
+import { SignedImportProofStore, buildSignedImportProof } from '../../../src/localVerify/signedImportProof.js';
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
 import { PreflightReplayStore, replayKey, REPLAY_ADMISSION_MAX } from '../../../src/localVerify/preflightReplay.js';
@@ -133,6 +135,118 @@ function setup(opts: { beforePrView?: () => Promise<void>; views?: Record<number
 }
 
 const ok = (r: LocalVerifyRecord): VerifyRunResult => ({ kind: 'record', record: r, reasons: [], overlaps: [], keptWorktree: null });
+
+describe('protected main equal-tree verification credit', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../../fixtures/local-verify-equal-tree/pr4339-4346.json'), 'utf8')) as {
+    landed: Array<{ pr: number; mergeCommit: string; parents: string[]; tree: string }>;
+    records: LocalVerifyRecord[];
+  };
+  const landed = fixture.landed[0];
+  const independentSince = Date.parse('2026-10-21T11:30:00.000Z');
+  const beforeLanding = (over: Partial<LocalVerifyRecord> = {}) => record({
+    ...fixture.records[1],
+    verifierVersion: '1.0.0',
+    policyHash: computePolicyHash(),
+    nodeVersion: 'v24',
+    attempt: { ...fixture.records[1].attempt!, coordinatorMachineId: 'm1' },
+    ...over,
+  });
+
+  function seed(svc: LocalVerifyService, retained: LocalVerifyRecord, withProof: boolean): void {
+    fs.appendFileSync(svc.journalPath, JSON.stringify({ v: 1, writtenAt: '2026-10-21T12:00:00.000Z', record: retained }) + '\n');
+    if (!withProof) return;
+    // Reproduce the durable shape written by a successfully authenticated peer import.
+    // The signature-validation path itself is covered by peerVerifier.test.ts.
+    const proof = buildSignedImportProof(retained, {
+      requestDigest: 'f'.repeat(64),
+      sig: { machineId: retained.machineId, signerKeyHash: 'a'.repeat(64), sig: 's'.repeat(88) },
+      signedRecord: retained,
+      coordinatorMachineId: 'm1',
+      writtenAt: '2026-10-21T12:00:01.000Z',
+    });
+    if (!proof) throw new Error('invalid signed import test fixture');
+    new SignedImportProofStore(svc.signedImportProofsPath).append(proof);
+  }
+
+  async function observe({
+    retained = beforeLanding(),
+    withProof = true,
+    linked = true,
+    current = landed.mergeCommit,
+  }: {
+    retained?: LocalVerifyRecord;
+    withProof?: boolean;
+    linked?: boolean;
+    current?: string | null;
+  } = {}) {
+    const s = setup({ watermark: { lastGreenHead: landed.parents[0] } });
+    const trustPath = path.join(s.stateDir, 'state/local-verify/peer-trust.json');
+    fs.writeFileSync(trustPath, JSON.stringify({ ...emptyPeerTrust(), notLocallyVerifiedAt: independentSince }));
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    const checkedLineage: Array<[number, string, string]> = [];
+    seams.commitInfo = async (head) => head === landed.mergeCommit ? {
+      subject: `Merge pull request #${landed.pr} from EchoOfDawn/fixture`,
+      parents: landed.parents,
+      tree: landed.tree,
+      files: [],
+    } : null;
+    seams.mergedPr = async (pr, head, sourceHead) => {
+      checkedLineage.push([pr, head, sourceHead]);
+      return linked;
+    };
+    seams.baseHead = async () => current;
+    seed(s.svc, retained, withProof);
+    await s.svc.boot();
+    s.svc.noteMainHead(landed.mergeCommit);
+    await s.svc.settle();
+    await s.flush();
+    return { ...s, checkedLineage };
+  }
+
+  it('credits the exact protected landing while retaining the independent proof clock', async () => {
+    const s = await observe();
+    try {
+      expect(s.checkedLineage).toEqual([[landed.pr, landed.mergeCommit, landed.parents[1]]]);
+      expect(s.svc.mainHealth()).toMatchObject({ lastGreenHead: landed.mergeCommit });
+      expect(s.spawned).toHaveLength(0);
+      const trust = JSON.parse(fs.readFileSync(path.join(s.stateDir, 'state/local-verify/peer-trust.json'), 'utf8'));
+      expect(trust.notLocallyVerifiedAt).toBe(independentSince);
+    } finally {
+      s.svc.shutdown();
+    }
+  });
+
+  it.each([
+    ['a signed record for a different tree', { retained: beforeLanding({ mergeTree: sha('e') }) }],
+    ['the same tree tested before the landed first parent', { retained: beforeLanding({ baseSha: fixture.records[0].baseSha }) }],
+    ['a merge without an authenticated PR association', { linked: false }],
+    ['a correctly bound signed record from an old policy', { retained: beforeLanding({ policyHash: '0'.repeat(64) }) }],
+    ['a correctly bound signed record from another Node version', { retained: beforeLanding({ nodeVersion: 'v22' }) }],
+    ['a legacy attempt without a durable signed proof', { withProof: false }],
+    ['a run without all three gating suites', { retained: beforeLanding({ lanes: fixture.records[1].lanes.slice(0, 2) }) }],
+  ] as const)('schedules a full run for %s', async (_case, variation) => {
+    const s = await observe(variation);
+    try {
+      expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
+      expect(s.spawned).toHaveLength(1);
+      const args = s.spawned[0].args;
+      const input = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1], 'utf8'));
+      expect(input).toMatchObject({ kind: 'main', headSha: landed.mergeCommit });
+    } finally {
+      s.svc.shutdown();
+    }
+  });
+
+  it('defers when the protected-ref reread fails during evaluation', async () => {
+    const s = await observe({ current: null });
+    try {
+      expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
+      expect(s.spawned).toHaveLength(0);
+    } finally {
+      s.svc.shutdown();
+    }
+  });
+});
 
 describe('named flake quarantine', () => {
   it('keeps the first three proved results and quarantines future retries by name', () => {
@@ -1494,6 +1608,27 @@ describe('rule (b): a pending update pauses NEW starts so the queue cannot hold 
     s.advance(UPDATE_PAUSE_MAX_MS + 1);
     await s.svc.tick();
     await s.flush(); // it waited past the pre-start window: the open/base check runs first
+    expect(s.spawned).toHaveLength(2);
+  });
+
+  it('the Line Steward\'s pause closes new starts through the same seam and releases them when cleared', async () => {
+    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    let paused = true;
+    s.svc.setStewardPause(() => paused);
+    await s.svc.request(1);
+    await s.svc.tick();
+    expect(s.spawned).toHaveLength(0); // admission closed: the steward is at its idle point
+    expect(s.svc.restartHolds(4 * 3_600_000)).toEqual([]); // nothing in flight: drained
+    paused = false;
+    await s.svc.tick();
+    await s.flush();
+    expect(s.spawned).toHaveLength(1);
+    // A steward pause that throws never pauses the line by accident.
+    s.svc.setStewardPause(() => { throw new Error('steward gone'); });
+    await s.svc.request(2);
+    await s.finish(0, ok(record()));
+    await s.svc.tick();
+    await s.flush();
     expect(s.spawned).toHaveLength(2);
   });
 

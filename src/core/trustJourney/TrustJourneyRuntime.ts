@@ -7,13 +7,14 @@
 import fs from 'node:fs';
 import { SafeFsExecutor } from '../SafeFsExecutor.js';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import type { AdaptiveTrust } from '../AdaptiveTrust.js';
 import type { AutonomyProfileManager } from '../AutonomyProfileManager.js';
 import type { TrustRecovery } from '../TrustRecovery.js';
 import type { OperationMutability, TrustLevel } from '../ExternalOperationGate.js';
 import type { AutonomyProfileLevel } from '../types.js';
 import {
-  boardPolicyRaises, configPatchRaises, isKnownTrustLevel, isTrustLevelRaise, mergedConfigValue, profileRaises,
+  APPROVABLE_CONFIG_PATCH_KEYS, boardPolicyRaises, configPatchRaises, isKnownTrustLevel, isTrustLevelRaise, mergedConfigValue, profileRaises,
   proofCovers, proposalHashOf, slackRoleRaises, type OperatorProof,
 } from '../TrustRaiseGuard.js';
 import { AccountPathService, proofSubject, type DeviceDirectory, type DirectChatPort, type ProposeResult, type ReceiptOutcome } from './AccountPathService.js';
@@ -22,8 +23,11 @@ import { checkTrustProfileAgainstLog, TrustChangeLogWriter, type Narrowed } from
 import { decideAdmission, type AdmissionDecision } from './admission.js';
 import { TrustOutcomeLog } from './TrustOutcomeLog.js';
 import { planLegacyImport, writeLegacyKindsFile } from './legacyImport.js';
-import { deriveEffect, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
+import { deriveEffect, pairedThreadlineApprovalScope, POOLED_THREADLINE_SEND_SERVICE, requiresOwnerProofForSameLevelGrant, standingGrantRepositories, trustGrantProofSubject, type DerivedEffect } from '../../data/effect-kinds.js';
 import type { AdapterKind, Receipt } from './accountPath.js';
+
+/** bound-board-policy-approval row 2: the card text's hash, bound into the change. */
+const sha256Hex = (s: string): string => createHash('sha256').update(s).digest('hex');
 
 /** The journal-backed sink: every record goes through the replicated emitter and is awaited durable. */
 export function journalSink(deps: {
@@ -60,6 +64,12 @@ export interface TrustJourneyRuntimeDeps {
   slackOwnerUserId: () => string | null;
   slackRole?: (mode: 'register' | 'approve', slackUserId: string, displayName: string, role: string) => Promise<void>;
   boardPolicy?: { current(): string; set(policy: string, proof: OperatorProof): Promise<boolean> };
+  /**
+   * docs/specs/bound-board-policy-approval.md: the Work Board side of the bound approval. `check` is the exact-cohort
+   * and base check (rows 1, 3); `apply` writes the bound record durably and reports whether it is in force (row 4);
+   * `voidConsumption` writes the void record (row 9); `rebuild` builds a fresh change from the live board (row 3 refresh).
+   */
+  boardPolicyBound?: import('./boundBoardPolicyPort.js').BoundPolicyPort;
   /** Is this machine the serving-lease holder (single machine: always true). */
   holdsLease: () => boolean;
   /** This machine's id (legacy grants apply on the machine whose gate config they reproduce). */
@@ -84,12 +94,25 @@ export interface TrustAccountPathRuntime {
   onPeerRecords(records: Array<{ recordKey: string; data: Record<string, unknown> }>): Promise<void>;
   checkAtLoad(): Promise<Narrowed[]>;
   /** Admission for one MCP tool call (decision 13): runs the ask when one is needed. */
-  admit(toolName: string, toolInput: unknown): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
+  admit(toolName: string, toolInput: unknown, context?: { raisedBy?: string }): Promise<{ decision: AdmissionDecision; effect: DerivedEffect | null; ask?: ProposeResult }>;
   /** The one-time legacy import plus the hook's fallback file. */
   importLegacyAndWriteFallback(): Promise<{ imported: number; fileWritten: boolean; skipped?: string }>;
+  /** bound-board-policy-approval: builds the exact-cohort change from the live board (absent where the board is not wired). */
+  boundPolicy?: import('./boundBoardPolicyPort.js').BoundPolicyPort;
+  /** A one-line notice to the owner's direct chat (bound-board-policy-approval row 11). */
+  notifyOwner?(text: string): Promise<void>;
+  /** Identity is checked separately at dispatch; this is the current operation policy revision. */
+  threadlineStandingPolicyRevision?(pooled?: boolean): string | null;
 }
 
 /** An agent-supplied name, shown quoted so it can never read as the card's own words. */
+/** bound-board-policy-approval row 9: the request window ceiling (a code constant; Identity may only shorten it). */
+export const BOUND_TTL_CEILING_MS = 12 * 3_600_000;
+/** Row 3: refreshes inside one window before a stale tap stops producing new cards. */
+export const BOUND_REFRESH_MAX = 3;
+/** Row 9: how often recovery looks at this machine's unfinished bound consumptions. */
+export const BOUND_RECOVERY_TICK_MS = 60_000;
+
 const q = (v: string) => `"${v.replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 120)}"`;
 
 /**
@@ -103,9 +126,17 @@ export function summarizeChange(change: TrustChange, raises: string[] = []): str
     case 'trust-grant': {
       const words: Record<string, string> = { blocked: 'never do it', 'approve-always': 'ask you first every time', 'approve-first': 'ask you first', log: 'do it and keep it in your record', autonomous: 'just do it' };
       const repositories = standingGrantRepositories(change.service, change.operation);
+      const pairedThreadline = pairedThreadlineApprovalScope(change.service, change.operation, change.level);
+      const pooledThreadline = pairedThreadline && change.service === POOLED_THREADLINE_SEND_SERVICE;
       return [
         ...widen,
         `Change: ${change.operation} actions on ${q(change.service)}: ${words[change.level] ?? change.level}`,
+        ...(pooledThreadline ? [
+          'This permits ordinary sends on a machine pool when the separate Threadline send policy also allows them. During failover or a sync delay, a machine may still send using old permission even after you revoke the pairing or narrow the send policy. It can keep doing so until it sees the change or stops serving.',
+        ] : []),
+        ...(pairedThreadline && !pooledThreadline ? [
+          "This lets this agent send ordinary messages without asking each time in existing threads with verified peers, including peers you pair later.",
+        ] : []),
         ...(repositories.length ? [`Standing GitHub pull request permission is limited to ${repositories.join(', ')}.`] : []),
       ];
     }
@@ -113,6 +144,8 @@ export function summarizeChange(change: TrustChange, raises: string[] = []): str
     case 'trust-recovery': return [...widen, `Change: restore the trust level that incident ${q(change.incidentId)} lowered`];
     case 'slack-role': return [...widen, `Change: make Slack account ${q(change.displayName)} (${q(change.slackUserId)}) ${change.role}`];
     case 'board-policy': return [...widen, `Change: work board policy ${q(change.policy)}`];
+    // The card's own words (row 2): the server wrote them, and their hash is in the change.
+    case 'board-policy-bound': return change.cardText.split('\n').filter((l) => l.trim().length > 0);
     case 'config-patch': return [...widen, `Change: replace these settings exactly (whole sections are replaced): ${JSON.stringify(change.patch)}`];
     case 'one-action': return [`Do this once: ${q(change.toolName)} (${change.effectKind}) with exactly: ${change.input}`, 'It approves this one action only; the next one asks again.'];
   }
@@ -132,6 +165,14 @@ export function escapeForCard(json: string): string {
 
 /** Telegram allows 4096 characters; the card must fit whole. */
 export const MAX_CARD_SUMMARY_CHARS = 3000;
+
+/**
+ * The revision a config-patch card is bound to: the patched sections of the settings file AND the
+ * machine (SEC-162). A card applied on another machine, after the lease moved, never matches.
+ */
+export function configRevisionFor(machineId: string | null, file: Record<string, unknown>, patch: Record<string, unknown>): string {
+  return proposalHashOf({ machine: machineId, sections: Object.fromEntries(Object.keys(patch).sort().map((k) => [k, file[k] ?? null])) });
+}
 
 export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAccountPathRuntime {
   const sink = d.sink ?? new LocalFileTrustSink(path.join(d.stateDir, 'state', 'trust-journey.jsonl'));
@@ -154,10 +195,10 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
   };
   const currentProfile = (): AutonomyProfileLevel | undefined => d.autonomyManager?.getProfile();
   /** The expected revision of a config change: a hash of exactly the sections it replaces, as they are now. */
-  const configRevision = (patch: Record<string, unknown>): string => {
-    const file = readFileConfig();
-    return proposalHashOf(Object.fromEntries(Object.keys(patch).sort().map((k) => [k, file[k] ?? null])));
-  };
+  // SEC-162: the revision names this machine too. Settings are per machine, and a card is applied by
+  // whichever machine holds the lease when the owner answers; if the lease moved, the new holder's
+  // revision differs and nothing is written, even when its sections happen to match.
+  const configRevision = (patch: Record<string, unknown>): string => configRevisionFor(d.machineId ?? null, readFileConfig(), patch);
 
   const raisesOf = (c: TrustChange): string[] => {
     switch (c.kind) {
@@ -174,6 +215,13 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       case 'config-patch': return configPatchRaises(readFileConfig(), c.patch, currentProfile());
       case 'slack-role': return slackRoleRaises(c.role);
       case 'board-policy': return d.boardPolicy && c.policy === d.boardPolicy.current() ? [] : boardPolicyRaises(c.policy);
+      case 'board-policy-bound': {
+        // Row 1: a raise only while the board is running, the base is plain strict and the cohort is not empty.
+        if (!d.boardPolicyBound || c.count <= 0 || c.count !== c.cohort.length) return [];
+        if (sha256Hex(c.cardText) !== c.cardTextSha) return [];
+        const k = d.boardPolicyBound.check(c);
+        return k.ok ? [`starting ${c.count} waiting agent-only cards without asking each one`] : [];
+      }
       case 'trust-recovery': return [`recovering trust after incident ${c.incidentId}`];
       case 'one-action': return [`doing ${c.toolName} once`];
     }
@@ -250,7 +298,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         const runtimeBefore: Record<string, unknown> = {};
         const file = readFileConfig();
         for (const [k, v] of Object.entries(c.patch)) {
-          if (k !== 'externalOperations' && k !== 'evolution') return { ok: false, detail: `${k} is not an approvable setting` };
+          if (!APPROVABLE_CONFIG_PATCH_KEYS.has(k)) return { ok: false, detail: `${k} is not an approvable setting` };
           runtimeBefore[k] = d.runtimeConfig[k];
           file[k] = mergedConfigValue(file[k], v);
           d.runtimeConfig[k] = mergedConfigValue(d.runtimeConfig[k], v);
@@ -270,7 +318,18 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       }
       case 'board-policy': {
         if (!d.boardPolicy) return { ok: false, detail: 'the work board is not running' };
+        // bound-board-policy-approval row 3: the plain kind can only narrow. Widening goes through the bound kind.
+        if (c.policy !== 'every-agent-card') return { ok: false, detail: 'this kind of request can no longer widen the policy; a fresh card naming the exact cards is needed' };
         return (await d.boardPolicy.set(c.policy, proof)) ? { ok: true } : { ok: false, detail: 'the policy could not be saved' };
+      }
+      case 'board-policy-bound': {
+        if (!d.boardPolicyBound) return { ok: false, detail: 'the work board is not running' };
+        // Row 3: the same exact check again, immediately before release. A failure here writes nothing.
+        const k = d.boardPolicyBound.check(c);
+        if (!k.ok) return { ok: false, detail: 'cards changed before apply' };
+        const consumption = store.consumption(proof.receiptRef);
+        if (!consumption) return { ok: false, detail: 'the approval record could not be read back' };
+        return d.boardPolicyBound.apply(c, { requestId: consumption.requestId, consumptionId: consumption.consumptionId });
       }
       case 'one-action': {
         // Recorded, not executed: the agent's retry of the identical call is admitted once (spec section 2, One use).
@@ -296,14 +355,48 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     },
     holdsLease: d.holdsLease,
     log: d.log,
+    ...(d.boardPolicyBound ? { boundPolicy: {
+      preflight: (c: TrustChange) => (c.kind === 'board-policy-bound' ? d.boardPolicyBound!.check(c) : { ok: true as const }),
+      requestTtlMs: () => Math.min(Math.max(d.boardPolicyBound!.ttlMs(), 60_000), BOUND_TTL_CEILING_MS),
+      machineId: d.machineId ?? 'self',
+      onStale: (req) => refreshBound(req.requestId, req.expiresAt),
+    } } : {}),
   });
+
+  /**
+   * Row 3: a stale tap is not consumed; the request is superseded and a fresh card is built from the live board.
+   * After three refreshes inside one window the next stale tap is answered without a new card.
+   */
+  const refreshBound = async (requestId: string, expiresAt: string): Promise<string> => {
+    const now = Date.now();
+    const recent = store.allRequests().filter((r) => (r.change as { kind?: string } | undefined)?.kind === 'board-policy-bound'
+      && r.status === 'superseded' && new Date(r.expiresAt).getTime() > now - BOUND_TTL_CEILING_MS);
+    await store.write('request-status', { requestId, status: 'superseded', detail: 'cards changed before the tap; refreshed' });
+    if (recent.length >= BOUND_REFRESH_MAX) return 'The waiting cards keep changing, so nothing was approved and no new card is sent for now. Agent cards keep asking one by one.';
+    const fresh = d.boardPolicyBound?.rebuild() ?? null;
+    if (!fresh) return 'The cards changed since this was shown, so nothing was approved. There are no waiting cards to start now.';
+    const r = await service.propose(fresh);
+    void expiresAt;
+    return r.status === 'sent'
+      ? 'The cards changed since this was shown, so nothing was approved. Here is the current list.'
+      : 'The cards changed since this was shown, so nothing was approved. A fresh card could not be sent yet.';
+  };
 
   const runtime: TrustAccountPathRuntime = {
     store,
     service,
+    ...(d.boardPolicyBound ? { boundPolicy: d.boardPolicyBound } : {}),
+    ...(d.notifyOwner ? { notifyOwner: d.notifyOwner } : {}),
     holdsLease: () => d.holdsLease(),
     bindDevices: (devices) => service.bindDevices(devices),
-    propose: (c) => service.propose(c.kind === 'config-patch' ? { ...c, basedOn: configRevision(c.patch) } : c),
+    propose: async (c) => {
+      // SEC-162: settings are per machine, and an approval is applied on the lease holder (the only
+      // machine that consumes receipts). A settings card asked elsewhere would change the wrong machine.
+      if (c.kind === 'config-patch' && !d.holdsLease()) {
+        return { status: 'other-machine', message: 'This machine does not take approvals, and an approved change would be made on the lead machine instead of this one. Ask for this change on the lead machine.' };
+      }
+      return service.propose(c.kind === 'config-patch' ? { ...c, basedOn: configRevision(c.patch) } : c);
+    },
     async ingest(r) {
       if (!service.claims(r)) return 'not-for-us';
       if (d.holdsLease()) return service.onReceipt(r);
@@ -326,7 +419,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         d.log?.('trust-peer-receipt-ignored', { uniqueKey: r.uniqueKey, adapter: r.adapter, receivedBy: (data as { receivedBy?: unknown }).receivedBy ?? null });
       }
     },
-    async admit(toolName, toolInput) {
+    async admit(toolName, toolInput, context) {
       const effect = deriveEffect(toolName, toolInput);
       const rawInput = JSON.stringify(toolInput ?? {});
       const sentinel = !!toolInput && typeof toolInput === 'object' && ('_truncated' in (toolInput as object) || '_unserializable' in (toolInput as object));
@@ -383,7 +476,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       if (decision.verdict === 'proceed-once' && effect) {
         // One use: the dispatch is recorded before the call is admitted; a second identical call asks again.
         const w = await store.write('dispatch', { approvalId: decision.approvalId, actionIdentity: effect.actionIdentity }, `tj:dispatch:${decision.approvalId}`);
-        if (!w.ok) return { decision: { verdict: 'ask', why: 'no-grant' }, effect };
+        if (!w.ok) return { decision: { verdict: 'ask', why: 'no-grant' }, effect, ask: { status: 'not-recorded', message: 'The one-time dispatch could not be saved. The action remains refused; no new approval request was opened.' } };
       }
       if ((decision.verdict === 'proceed' || decision.verdict === 'proceed-once') && effect) {
         // Section 4: every governed effect the holder admits gets an outcome row, "not yet checked".
@@ -392,7 +485,7 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
       }
       if (decision.verdict === 'ask' && effect) {
         if (uncardable) return { decision, effect, ask: { status: 'too-large', message: 'This call cannot be shown exactly on a card (too large, or not a plain set of fields), so it cannot be approved once; the person can set the kind instead.' } as ProposeResult };
-        const ask = await service.propose({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) });
+        const ask = await service.proposeForAdmission({ kind: 'one-action', actionIdentity: effect.actionIdentity, toolName, effectKind: effect.kind, input: escapeForCard(rawInput) }, 'owner', { raisedBy: context?.raisedBy });
         return { decision, effect, ask };
       }
       return { decision, effect };
@@ -426,6 +519,24 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
         readToolNames: [],
       });
       return { imported, fileWritten };
+    },
+    threadlineStandingPolicyRevision(pooled = false) {
+      if (!d.holdsLease() || !d.adaptiveTrust) return null;
+      const services = pooled ? ['threadline', POOLED_THREADLINE_SEND_SERVICE] : ['threadline'];
+      const revisions: string[] = [];
+      for (const service of services) {
+        const kind = `${service}.modify`;
+        if (store.hasUnreadableHistory(kind)) return null;
+        const entry = d.adaptiveTrust.getTrustLevel(service, 'modify');
+        if (!pairedThreadlineApprovalScope(service, 'modify', entry.level)) return null;
+        const last = store.lastChange(kind);
+        if (!last || last.to !== entry.level || !last.consumptionId) return null;
+        const proof = store.consumption(last.consumptionId);
+        const expected = proposalHashOf(trustGrantProofSubject(service, 'modify', last.to));
+        if (proof?.principal !== 'owner' || proof.proposalHash !== expected) return null;
+        revisions.push(JSON.stringify([entry.level, entry.changedAt, last.changeId]));
+      }
+      return JSON.stringify(revisions);
     },
     async checkAtLoad() {
       if (!d.adaptiveTrust && !d.autonomyManager) return [];
@@ -467,5 +578,71 @@ export function createTrustJourneyRuntime(d: TrustJourneyRuntimeDeps): TrustAcco
     },
   };
   refreshFallback = () => { void runtime.importLegacyAndWriteFallback().catch(() => {}); };
+  // ── bound board-policy approval: upgrade closure and recovery (rows 3 and 9) ──
+  if (d.boardPolicyBound && d.holdsLease()) {
+    // Row 3: the plain kind can only narrow now; an open plain request that would widen is closed at upgrade.
+    for (const r of store.openRequests()) {
+      const ch = r.change as { kind?: string; policy?: string } | undefined;
+      if (ch?.kind === 'board-policy' && ch.policy !== 'every-agent-card') {
+        void store.write('request-status', { requestId: r.requestId, status: 'superseded', detail: 'replaced by a bound request' });
+      }
+    }
+  }
+  let recovering = false;
+  const recoverBound = async (): Promise<void> => {
+    if (!d.boardPolicyBound || recovering) return;
+    recovering = true;
+    try { await recoverBoundOnce(); } finally { recovering = false; }
+  };
+  const recoverBoundOnce = async (): Promise<void> => {
+    if (!d.boardPolicyBound) return;
+    const self = d.machineId ?? 'self';
+    for (const c of store.consumptionsWithoutOutcome()) {
+      if (c.machine !== self || !c.recoverBy) continue;
+      const req = store.request(c.requestId);
+      const ch = req?.change as TrustChange | undefined;
+      if (!req || ch?.kind !== 'board-policy-bound') continue;
+      if (service.isInFlight(c.requestId)) continue;
+      let outcome: { ok: boolean; detail?: string };
+      let cancelled = false;
+      if (d.boardPolicyBound.hasBound(c.consumptionId)) {
+        outcome = d.boardPolicyBound.inForce(c.consumptionId)
+          ? { ok: true, detail: 'recovered: the approval record was already saved' }
+          : { ok: false, detail: 'saved, but superseded by a newer board setting' };
+      }
+      else if (Date.now() < new Date(c.recoverBy).getTime()) {
+        const k = d.boardPolicyBound.check(ch);
+        if (!k.ok) continue; // retried on the next tick until the deadline
+        outcome = await d.boardPolicyBound.apply(ch, { requestId: c.requestId, consumptionId: c.consumptionId });
+        if (!outcome.ok) continue;
+      } else {
+        if (!(await d.boardPolicyBound.voidConsumption(c.consumptionId))) continue;
+        outcome = { ok: false, detail: 'not applied in time; cancelled' };
+        cancelled = true;
+      }
+      const w = await store.write('apply-outcome', { requestId: c.requestId, consumptionId: c.consumptionId, outcome: outcome.ok ? 'applied' : 'not-applied', detail: (outcome.detail ?? '').slice(0, 500) || undefined, minReader: 2 }, `tj:outcome:${c.requestId}`);
+      // Only the cancel branch tells the owner: a saved-but-superseded record may have started cards before the owner's
+      // own strict save took it back, and that save already told him in one line (second-pass review, 2026-12-03).
+      if (w.ok && cancelled) {
+        // Row 9: confirmed counts only; local absence of starts is never reported as fleet-wide.
+        void d.notifyOwner?.('Your approval was not applied in time, so it is cancelled. On this machine, no card started from it. Agent cards ask again; I can send you a fresh card.');
+      }
+    }
+  };
+  if (d.boardPolicyBound) {
+    void recoverBound();
+    const t = setInterval(() => { void recoverBound(); }, BOUND_RECOVERY_TICK_MS);
+    t.unref?.();
+  }
+
   return runtime;
+}
+
+/** Shared production initialization: no lifecycle test may substitute an unwired runtime. */
+export async function initializeTrustJourneyRuntime(deps: TrustJourneyRuntimeDeps, bindIngress: (runtime: TrustAccountPathRuntime) => void) {
+  const runtime = createTrustJourneyRuntime(deps);
+  bindIngress(runtime);
+  const narrowed = await runtime.checkAtLoad();
+  const legacy = await runtime.importLegacyAndWriteFallback();
+  return { runtime, narrowed, legacy };
 }

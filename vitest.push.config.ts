@@ -157,6 +157,8 @@ const FLAKY_TESTS = [
   'tests/unit/semantic-memory-privacy.test.ts',
   'tests/unit/topic-memory-privacy.test.ts',
   'tests/unit/vector-search.test.ts',
+  // Needs the pinned real model, which this config's setup never prepares (as vector-search).
+  'tests/unit/real-embedding-offline.test.ts',
   'tests/unit/memory-exporter.test.ts',
   'tests/unit/gdpr-commands.test.ts',
   'tests/unit/memory-index.test.ts',

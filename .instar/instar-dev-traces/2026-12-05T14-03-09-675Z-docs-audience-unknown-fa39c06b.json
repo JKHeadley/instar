@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "docs-audience-unknown",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T14:03:09.675Z",
+  "artifactPath": "upgrades/side-effects/docs-audience-unknown.md",
+  "artifactSha256": "bb76fe507f6d697a55a932bb85e0308921e3ca6bd10f4b9f04ee50568c79c05c",
+  "coveredFiles": [
+    "src/documents/service.ts",
+    "src/documents/teamAdapter.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/documents-link-boundaries.test.ts",
+    "tests/unit/documents-audience-unknown.test.ts",
+    "upgrades/side-effects/docs-audience-unknown.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Follow-up to the same narrowing-only correction, from source review: unknown-audience creates are refused for every caller, and a switched-off team still counts its surviving sharing history. Both only refuse more; no stored data, config or schema changes; a revert restores the first commit at once.",
+  "eli16Path": "upgrades/docs-audience-unknown.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/docs-audience-unknown.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

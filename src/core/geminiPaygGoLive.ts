@@ -185,7 +185,7 @@ export function renderGeminiPaygPlanLines(s: GeminiPaygSetup, ctx: PlanTextConte
     s.googleSpendLimitKind === 'hard-cap'
       ? `Google's own limit on the dedicated project (${s.googleSpendLimitKind}): a hard cap of ${usd(s.googleSpendLimitUsd)} (Google stops there). Instar's own cap is the authority; Google's is the second wall.`
       : `Google's own limit on the dedicated project (${s.googleSpendLimitKind}): a budget alert at ${usd(s.googleSpendLimitUsd)} only. Google will warn but not stop at ${usd(s.googleSpendLimitUsd)}; Instar's own cap is what stops spending.`,
-    "Justin's personal Google account is not used.",
+    "The pay-per-use key never bills Justin's personal Google account; his AI Pro plan is used separately, through Antigravity.",
     "Conversations cannot run on Gemini in this version.",
     'The door starts armed but waiting for one tiny proof call; ordinary calls run only after the release checks pass.',
     `Monthly invoice check (${GEMINI_PAYG_RECONCILE_JOB}): ${s.reconcileJobEnabled ? 'turned on for this agent' : 'left off'} — the 2nd of each month at 09:00 Pacific, quiet unless the bill and the books disagree.`,

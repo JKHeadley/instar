@@ -25,7 +25,11 @@
 
 export type MachineId = string;
 
+import { meshFenceRefusesFrom } from './meshVerbFenceClass.js';
+
 export type MeshCommand =
+  | import('./topicProfileTokenCheck.js').ProfileTokenCheckCommand
+  | import('../intentAlignment/SourceKeyExchange.js').IntentSourceKeyCommand
   | { type: 'notification-preference'; intent: import('../messaging/NotificationPreferences.js').NotificationPreferenceIntent }
   | import('../messaging/telegram-origin/OriginMesh.js').OriginMeshCommand
   | { type: 'place'; session: string; machine: MachineId }
@@ -339,6 +343,13 @@ export type MeshCommand =
       // 'transcript', for a session recorded on THIS machine, never a path) or for this
       // machine's own session list (mode 'list'). Every transcript answer names the
       // conversations the session served, so the machine answering a person applies the audience.
+      // test-machine-version-self-heal A3: read/observe class; a lead taking over reads the
+      // previous lead's skew rows and out-of-line episodes; the pool views read every machine's.
+      // No bearer fallback exists for this kind.
+      type: 'line-episodes-pull';
+      pick?: 'both' | 'skew' | 'episodes';
+    }
+  | {
       type: 'session-transcript-pull';
       mode: 'transcript' | 'list';
       session?: string;
@@ -497,6 +508,39 @@ export type MeshCommand =
       // plan THERE (§8 "A request from another machine is forwarded there"). Rendering
       // is not authority (the PIN commit on that machine is); read-class.
       type: 'gemini-payg-setup-render';
+    }
+  // ── Project Momentum S11, the daily purpose review (docs/specs/project-momentum-s11-purpose-review.md §8, §12) ──
+  | {
+      // The lease holder → the destination session's machine: take one brief into custody. Router-only. The handler
+      // also pulls the lease and accepts only from the holder its freshly pulled lease names at `epoch`; dedupe is on
+      // `briefId` alone (the envelope nonce only authenticates this call).
+      type: 'purposeBrief';
+      briefId: string;
+      slotId: string;
+      epoch: number;
+      destinationSession: string;
+      conversationKey: string;
+      envelope: string;
+      envelopeHash: string;
+      recordRevision: number;
+      builtFrom: { epoch: number; ownerMachine: string; audienceAccess: string; recordRevision: number };
+    }
+  | {
+      // The receiving machine → the lease holder: does this held brief still stand? Registered-peer class at RBAC (the
+      // asker is not the router); the holder's handler answers only while it holds the lease, and its answer carries
+      // the holder's own signature over the answer and `requestNonce`, which the asker verifies against the holder its
+      // freshly pulled lease names (case 129).
+      type: 'purposeBriefCurrent';
+      briefId: string;
+      requestNonce: string;
+    }
+  | {
+      // The lease holder → each paired peer: does your committed replica hold this spend reservation? Router-only.
+      type: 'purposeSpendHeld';
+      day: string;
+      /** Every 10-cent block of one call's reservation: one acknowledgement covers the whole reservation. */
+      blockIds: string[];
+      holder: string;
     };
 
 export interface MeshEnvelope {
@@ -620,6 +664,9 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'place':
     case 'transfer':
     case 'deliverMessage':
+    // S11 (§8, §12): the brief intake and the spend acknowledgement join the deliverMessage family.
+    case 'purposeBrief':
+    case 'purposeSpendHeld':
       // Router-only (the router forwards inbound messages to the session owner — §L4).
       return isRouter ? { ok: true, reason: 'ok' } : { ok: false, reason: 'not-router' };
     case 'drain':
@@ -690,6 +737,9 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'designation-echo':
     case 'secret-names':
     case 'gemini-payg-setup-render':
+    // S11 §8: the asker is the receiving machine, never the router. The holder's handler answers only while it holds
+    // the lease and signs its answer; the asker verifies that signature against its freshly pulled lease (case 129).
+    case 'purposeBriefCurrent':
       return { ok: true, reason: 'ok' };
     case 'commitment-mutate':
     case 'telegram-origin':
@@ -715,8 +765,12 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'journal-sync':
     case 'working-set-pull':
     case 'app-media-pull':
+    // intent-source-key (user-intent-alignment §2): moves a per-source key sealed to the asker's identity key.
+    case 'intent-source-key':
     case 'topic-profile-pull':
+    case 'topic-profile-token-check':
     case 'session-transcript-pull':
+    case 'line-episodes-pull':
     case 'topic-history-pull':
     case 'topic-row-pull':
     case 'session-live-probe':
@@ -844,7 +898,7 @@ export interface MeshRpcDispatcherDeps {
 
 export type DispatchResult =
   | { ok: true; result: unknown }
-  | { ok: false; reason: VerifyReason | RbacReason | 'no-handler'; status: number };
+  | { ok: false; reason: VerifyReason | RbacReason | 'no-handler' | 'below-minimum-build'; status: number };
 
 /** HTTP status for each rejection reason — auth failures 401/403, freshness 409, unimplemented 501. */
 function statusForReason(reason: string): number {
@@ -897,6 +951,13 @@ export class MeshRpcDispatcher {
       this.d.onReject?.(env, authorized.reason);
       this.d.logger?.(`[mesh-rpc] rejected ${env.command?.type} from ${env.sender}: ${authorized.reason}`);
       return { ok: false, reason: authorized.reason, status: statusForReason(authorized.reason) };
+    }
+    // identity-security piece 2d §2b: an authority verb from a machine below the minimum build is refused.
+    const fenced = meshFenceRefusesFrom(env.sender, env.command);
+    if (fenced) {
+      this.d.onReject?.(env, fenced);
+      this.d.logger?.(`[mesh-rpc] rejected ${env.command?.type} from ${env.sender}: ${fenced}`);
+      return { ok: false, reason: 'below-minimum-build', status: 409 };
     }
     // Accepted — burn the nonce so an immediate replay is caught.
     this.d.recordNonce(env.sender, env.nonce);

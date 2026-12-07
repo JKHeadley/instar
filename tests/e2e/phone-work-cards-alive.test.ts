@@ -10,6 +10,7 @@
  * The bearer reaches the create's write gate and is refused for having no device signature (the route is
  * mounted and wired: an unwired dependency answers 503 work-board-disabled).
  */
+import { markApproverForTest } from '../../src/server/mobileApprover.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -125,7 +126,7 @@ describe('Work cards from the owner phone E2E (feature is alive)', () => {
       const created = pairing.devices.createPending({ deviceName: 'iPhone', label: null, publicKey: dev.publicKey, host: HOST });
       if (!created.ok) throw new Error('pair');
       pairing.devices.applyConfirm(created.device.id, { ok: true });
-      pairing.devices.setPresenceKey(created.device.id, presence.publicKey);
+      expect(markApproverForTest(pairing, created.device.id, presence.publicKey)).toBe('set');
       const owner: Phone = { dev, presence, id: created.device.id };
 
       // The bearer reaches the create's write gate (wired), and is refused for having no device signature.

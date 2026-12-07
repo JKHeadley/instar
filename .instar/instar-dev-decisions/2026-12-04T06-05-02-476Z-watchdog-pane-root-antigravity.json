@@ -1,0 +1,77 @@
+{
+  "ts": "2026-12-04T06:05:02.476Z",
+  "slug": "watchdog-pane-root-antigravity",
+  "headCommit": "79f1649194727df16da7f47e1daf027993c78db3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 61,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/SessionWatchdog.ts",
+      "src/monitoring/frameworkProcessSignals.ts",
+      "src/providers/adapters/antigravity-cli/control/agyPatterns.ts"
+    ],
+    "addedLines": 48,
+    "deletedLines": 13
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The stuck-command watchdog's existing pane-root match is extended to a framework whose process signal opts in (execsAsPaneRoot); only Antigravity opts in. No new signal, kill path or decision rule; Claude Code and Codex unchanged; Grok deliberately left out.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T05-58-37-424Z-watchdog-pane-root-antigravity-a42ebf6b.json",
+      "hash": "6fd388bc4b33e2c3e5f660a40c2e17e738772f50",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/watchdog-pane-root-antigravity.md",
+      "hash": "605c29be175ecc8f36d2caeb9fa84479491b36e1",
+      "stagedHash": "605c29be175ecc8f36d2caeb9fa84479491b36e1"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 33,
+        "deleted": 13,
+        "baseBlob": "2fe6a1a4e5764e8fde26b6e2202a0a66b2243935",
+        "stagedBlob": "8026dfb3c08c2c64ccbf5ebeeb785a94563d5a0a"
+      },
+      {
+        "path": "src/monitoring/frameworkProcessSignals.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "723016e871c9aa495fc0f5abae2d33757c949978",
+        "stagedBlob": "885eb5f9ef2f1cb38e58dea998540efe6befdc9c"
+      },
+      {
+        "path": "src/providers/adapters/antigravity-cli/control/agyPatterns.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "c5f7c325d11983066fd875091f0b0afe12154d53",
+        "stagedBlob": "38787078603906142bf8a8034ace7fc3dd0f3b63"
+      }
+    ]
+  }
+}

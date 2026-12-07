@@ -12,8 +12,13 @@
  * - Socket created with 0600 permissions (owner only)
  * - Peer credentials verified via SO_PEERCRED (Linux) / LOCAL_PEERCRED (macOS)
  * - Socket path resolved via fs.realpathSync() to prevent symlink attacks
+ *
+ * Location: <stateDir>/listener.sock, or /tmp/instar-<uid>/<hash>-listener.sock when that
+ * path would exceed the OS socket-path limit (see src/core/unixSocketPath.ts). The
+ * /listener/metrics socket.path reports whichever one is in use.
  */
 
+import { unixSocketPath, ensureUnixSocketDir } from '../core/unixSocketPath.js';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +43,8 @@ export class WakeSocketServer extends EventEmitter {
 
   constructor(stateDir: string) {
     super();
-    this.socketPath = path.join(stateDir, 'listener.sock');
+    // Same address the listener daemon and the status readers compute (macOS 104-byte limit).
+    this.socketPath = unixSocketPath(stateDir, 'listener.sock');
   }
 
   /**
@@ -54,6 +60,7 @@ export class WakeSocketServer extends EventEmitter {
    * clobbering a genuinely running second instance.
    */
   start(): void {
+    ensureUnixSocketDir(this.socketPath);
     this.attemptListen(0);
   }
 

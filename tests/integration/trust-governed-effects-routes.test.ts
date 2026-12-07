@@ -4,8 +4,8 @@
  * reaches the owner's private chat; the owner's `approve <code>` to that card admits the identical
  * call exactly once; a second call or a changed payload asks again.
  */
-import { proposalHashOf } from '../../src/core/TrustRaiseGuard.js';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { issueOperatorProofForTesting, proposalHashOf } from '../../src/core/TrustRaiseGuard.js';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -18,6 +18,7 @@ import { ensureLifelineIngressSecret, LIFELINE_SECRET_HEADER } from '../../src/c
 import { AdaptiveTrust } from '../../src/core/AdaptiveTrust.js';
 import { ExternalOperationGate, AUTONOMY_PROFILES } from '../../src/core/ExternalOperationGate.js';
 import { createTrustJourneyRuntime, type TrustAccountPathRuntime } from '../../src/core/trustJourney/TrustJourneyRuntime.js';
+import { POOLED_THREADLINE_SEND_SERVICE, trustGrantProofSubject } from '../../src/data/effect-kinds.js';
 import { acceptanceStatement } from '../../src/core/trustJourney/accountPath.js';
 
 const AUTH = 'tj-governed-token';
@@ -25,6 +26,8 @@ const VERSION = '1.3.500';
 const OWNER = 555001;
 let tmp: string; let stateDir: string; let app: express.Express; let runtime: TrustAccountPathRuntime;
 let holdsLease: boolean;
+let trust: AdaptiveTrust;
+let routeContext: RouteContext;
 let sent: Array<{ text: string; replyTo?: number; messageId: number }>; let nextId = 700; let updateId = 1;
 
 beforeEach(async () => {
@@ -35,7 +38,7 @@ beforeEach(async () => {
   sent = [];
   holdsLease = true;
   ProcessIntegrity.reset(); ProcessIntegrity.initialize(VERSION, null);
-  const trust = new AdaptiveTrust({ stateDir });
+  trust = new AdaptiveTrust({ stateDir });
   const gate = new ExternalOperationGate({ stateDir, autonomyDefaults: AUTONOMY_PROFILES.collaborative, services: {}, readOnlyServices: [] });
   let imported = false;
   runtime = createTrustJourneyRuntime({
@@ -52,9 +55,10 @@ beforeEach(async () => {
     telegram: { isPolling: false, onTopicMessage: () => {}, logInboundMessage: () => {}, dispatchAgentMessageHook: async () => false, isAuthorizedSender: () => true, sendToTopic: async () => ({}), getOwnerUserId: () => OWNER, getChatId: () => '-100', getLifelineTopicId: () => 3 },
     adaptiveTrust: trust, operationGate: gate, trustAccountPath: runtime, startTime: new Date(),
   } as unknown as RouteContext;
+  routeContext = ctx;
   app = express(); app.use(express.json()); app.use('/', createRoutes(ctx));
 });
-afterEach(() => { ProcessIntegrity.reset(); SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/integration/trust-governed-effects-routes.test.ts' }); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); ProcessIntegrity.reset(); SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/integration/trust-governed-effects-routes.test.ts' }); });
 
 const evaluate = (tool_name: string, tool_input: Record<string, unknown>) => request(app).post('/operations/evaluate').set('Authorization', `Bearer ${AUTH}`)
   .send({ service: tool_name.split('__')[1], mutability: 'write', reversibility: 'irreversible', description: 'x', itemCount: 1, tool_name, tool_input });
@@ -72,12 +76,66 @@ describe('governed effects over HTTP', () => {
     }
     expect(sent).toEqual([]);
     expect(runtime.store.openRequests()).toEqual([]);
-    for (const suffix of ['github__create_pull_request', 'github_push_files', 'github__comment_on_pr', 'github_merge_pull_request',
-      'github__update_file', 'github_delete_file', 'github_fetch_and_push', 'github_read_then_comment', 'inspect_read', 'launch_get_status', 'github_opaque']) {
+    const governedSuffixes = ['github__create_pull_request', 'github_push_files', 'github__comment_on_pr', 'github_merge_pull_request',
+      'github__update_file', 'github_delete_file', 'github_fetch_and_push', 'github_read_then_comment', 'inspect_read', 'launch_get_status', 'github_opaque'];
+    for (const [index, suffix] of governedSuffixes.entries()) {
       const response = await evaluate(`mcp__codex_apps__${suffix}`, {});
       expect(response.status).toBe(200);
-      expect(response.body).toMatchObject({ action: 'ask', trust: { verdict: 'ask', why: suffix === 'github_merge_pull_request' ? 'always-ask-item' : 'no-grant' } });
+      expect(response.body).toMatchObject({ trust: { verdict: 'ask', why: suffix === 'github_merge_pull_request' ? 'always-ask-item' : 'no-grant' } });
+      // The first MAX_OPEN_REQUESTS (3) are saved and the owner has the acceptance message, so they wait. From the fourth,
+      // the undelivered cap refuses a new request, and the gate says so plainly instead of claiming a wait.
+      expect(response.body.action).toBe(index < 3 ? 'ask' : 'block');
     }
+  });
+
+  it('captures a same-level Threadline owner decision, while ordinary unknown audience still asks', async () => {
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', '0');
+    const change = { kind: 'trust-grant', service: 'threadline', operation: 'modify', level: 'log' };
+    const legacySubject = trustGrantProofSubject('threadline', 'modify', 'log');
+    trust.grantTrust('threadline', 'modify', 'log', 'fixture legacy decision', issueOperatorProofForTesting(legacySubject));
+    await runtime.store.write('change', { key: 'threadline.modify', changeId: 'legacy', from: 'log', to: 'log',
+      direction: 'same', source: 'user-explicit', consumptionId: 'legacy-proof' });
+    await runtime.store.write('consumption', { consumptionId: 'legacy-proof', requestId: 'legacy-request',
+      receiptId: 'legacy-receipt', acceptanceId: 'legacy-acceptance', proposalHash: proposalHashOf(legacySubject), principal: 'owner' });
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', undefined);
+    const subject = trustGrantProofSubject('threadline', 'modify', 'log');
+    expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
+
+    const pending = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change });
+    expect(pending.status).toBe(202);
+    expect(pending.body.status).toBe('awaiting-acceptance');
+    const stmt = acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' });
+    expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
+    const code = runtime.store.request(pending.body.requestId)!.code;
+    const card = sent.find((message) => message.text.includes(`approve ${code}`))!;
+    expect(card.text).toContain('including peers you pair later');
+    expect((await forward(`approve ${code}`, card.messageId)).body.trustAccountPath).toBe('approved');
+    const last = runtime.store.lastChange('threadline.modify');
+    expect(last?.direction).toBe('same');
+    expect(runtime.store.consumption(last!.consumptionId!))
+      .toMatchObject({ principal: 'owner', proposalHash: proposalHashOf(subject) });
+    expect(runtime.threadlineStandingPolicyRevision?.()).not.toBeNull();
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', '0');
+    expect(runtime.threadlineStandingPolicyRevision?.()).toBeNull();
+    vi.stubEnv('INSTAR_THREADLINE_PAIRED_SEND_HOTFIX', undefined);
+    expect(runtime.threadlineStandingPolicyRevision?.()).not.toBeNull();
+    expect(runtime.threadlineStandingPolicyRevision?.(true)).toBeNull();
+
+    const pooledChange = { ...change, service: POOLED_THREADLINE_SEND_SERVICE };
+    const pooled = await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change: pooledChange });
+    expect(pooled.status).toBe(202);
+    const pooledCode = runtime.store.request(pooled.body.requestId)!.code;
+    const pooledCard = sent.find((message) => message.text.includes(`approve ${pooledCode}`))!;
+    expect(pooledCard.text).toContain('even after you revoke the pairing or narrow the send policy');
+    expect(runtime.threadlineStandingPolicyRevision?.(true)).toBeNull();
+    expect((await forward(`approve ${pooledCode}`, pooledCard.messageId)).body.trustAccountPath).toBe('approved');
+    expect(runtime.threadlineStandingPolicyRevision?.(true)).not.toBeNull();
+    trust.grantTrust(POOLED_THREADLINE_SEND_SERVICE, 'modify', 'approve-always', 'turn off pooled sends');
+    expect(runtime.threadlineStandingPolicyRevision?.(true)).toBeNull();
+    expect(runtime.threadlineStandingPolicyRevision?.()).not.toBeNull();
+
+    const ordinary = await evaluate('mcp__threadline__threadline_send', { agentId: 'unknown', message: 'hello' });
+    expect(ordinary.body.trust).toEqual({ verdict: 'ask', why: 'unknown-scope' });
   });
 
   it('requests owner proof at the default log level and applies it to GitHub PR creation only', async () => {
@@ -101,7 +159,11 @@ describe('governed effects over HTTP', () => {
     expect((await evaluate(create, input)).body.trust).toEqual({ verdict: 'proceed', why: 'grant', level: 'log' });
     expect((await evaluate(create, { ...input, repository_full_name: 'owner/repo,other/repo' })).body.trust.why).toBe('unknown-scope');
     for (const action of ['update_pull_request', 'merge_pull_request']) {
-      expect((await evaluate(`mcp__codex_apps__github__${action}`, { repository_full_name: 'JKHeadley/instar', pr_number: 1 })).body.action).toBe('ask');
+      // Still governed by the creation-only grant. The update request is the third delivered card (a real wait); the
+      // merge request finds the three-card allowance full, so the gate refuses plainly instead of claiming a wait.
+      const governed = await evaluate(`mcp__codex_apps__github__${action}`, { repository_full_name: 'JKHeadley/instar', pr_number: 1 });
+      expect(governed.body.trust.verdict).toBe('ask');
+      expect(governed.body.action).toBe(action === 'update_pull_request' ? 'ask' : 'block');
     }
     const other = { ...input, repository_full_name: 'other/repo' };
     expect((await evaluate(create, other)).body.trust.why).toBe('outside-repository');
@@ -139,8 +201,12 @@ describe('governed effects over HTTP', () => {
       repository_full_name: 'JKHeadley/instar', head: 'feature', base: 'main', title: 'Proposed change',
     });
     expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({ action: 'ask', requestId: expect.any(String) });
+    // Nothing can approve it yet, so the session is not told it is waiting (approval-request-delivery): a plain
+    // refusal that still names the one setup step. The request stays saved for the app; no id or code is exposed.
+    expect(response.body).toMatchObject({ action: 'block', approval: { status: 'unconfirmed', surface: 'none' } });
+    expect(response.body.requestId).toBeUndefined();
     expect(response.body.reason).toContain('Open Changes to approve in the Instar iPhone app');
+    expect(runtime.store.openRequests().some((r) => r.adapter === 'device')).toBe(true);
     expect(sent).toEqual([]);
   });
 
@@ -195,6 +261,7 @@ describe('governed effects over HTTP', () => {
   it('the legacy import recorded today\'s kinds and wrote the hook fallback file', () => {
     const file = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'trust-legacy-kinds.json'), 'utf8'));
     expect(file.legacyKinds).toEqual(['legacysvc.delete', 'legacysvc.modify', 'legacysvc.write']);
+    expect(file.readToolNames).toEqual([]);
   });
 
   it('a legacy kind keeps today\'s gate decision', async () => {
@@ -204,6 +271,32 @@ describe('governed effects over HTTP', () => {
     expect(['proceed', 'show-plan']).toContain(r.body.action);
   });
 
+  it('nested fetch_pr is a read despite old caller mutability, while a look-alike mutation stays governed', async () => {
+    expect((await evaluate('mcp__codex_apps__github__fetch_pr', { url: 'https://github.com/public/repo/pull/1' })).body.action).toBe('proceed');
+    expect(runtime.store.openRequests()).toHaveLength(0);
+    const write = await evaluate('mcp__codex_apps__github__fetch_pr_delete', {});
+    expect(write.body.action).toBe('ask'); expect(write.body.approval.status).toBe('awaiting-acceptance'); expect(write.body.requestId).toBeUndefined();
+    // A real wait is not a refusal, so it may write no trace at all; whatever is there never carries the code.
+    const traceFile = path.join(stateDir, 'logs/approval-refusals.jsonl');
+    const rows = fs.existsSync(traceFile) ? fs.readFileSync(traceFile, 'utf8') : ''; expect(rows).not.toContain(runtime.store.openRequests()[0].code);
+  });
+
+  it('status-only revival uses the real effect: stale modify cannot block a read and a read label cannot free a write', async () => {
+    Object.assign(routeContext.telegram!, { getTopicForSession: () => 41 });
+    routeContext.commitmentTracker = { getActive: () => [{ id: 'revived', topicId: 41, revivalMode: 'status-only-until-revalidated' }] } as never;
+    const call = (tool_name: string, mutability: string) => request(app).post('/operations/evaluate').set('Authorization', `Bearer ${AUTH}`).send({ service: 'codex_apps', mutability, reversibility: 'reversible', description: 'revival effect boundary', sessionName: 'revived-session', tool_name, tool_input: { id: 1 } });
+    expect((await call('mcp__codex_apps__github__fetch_pr', 'modify')).body.action).toBe('proceed');
+    const write = await call('mcp__codex_apps__github__create_pr', 'read');
+    expect(write.body.action).toBe('block'); expect(write.body.revivalModeBlocked).toBe(true); expect(runtime.store.openRequests()).toHaveLength(0);
+  });
+
+  it('uncardable calls explain that no request was opened and retain a local refusal trace', async () => {
+    const result = await evaluate('mcp__newsvc__send_note', { text: 'x'.repeat(2600) });
+    expect(result.body.action).toBe('block'); expect(result.body.reason).toContain('cannot be shown exactly'); expect(runtime.store.openRequests()).toHaveLength(0);
+    const trace = JSON.parse(fs.readFileSync(path.join(stateDir, 'logs/approval-refusals.jsonl'), 'utf8'));
+    expect(trace.status).toBe('not-opened'); expect(trace.reason).toBe('too-large');
+  });
+
   it('a read is not gated', async () => {
     expect((await evaluate('mcp__newsvc__list_notes', {})).body.action).toBe('proceed');
   });
@@ -211,7 +304,8 @@ describe('governed effects over HTTP', () => {
   it('a new kind asks; the owner approves that exact call once; a second or changed call asks again', async () => {
     const first = await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'hi' });
     expect(first.body.action).toBe('ask');
-    expect(first.body.reason).toMatch(/Waiting for the person/);
+    expect(first.body.approval).toEqual({ version: 1, status: 'awaiting-acceptance', surface: 'direct-chat' });
+    expect(first.body.reason).toContain('current owner received the acceptance message');
     const stmt = acceptanceStatement({ adapter: 'telegram', accountId: String(OWNER), installationId: 'tj' });
     expect((await forward(stmt)).body.trustAccountPath).toBe('acceptance-recorded');
     const card = sent.find((m) => m.text.includes('Do this once'))!;
@@ -225,6 +319,14 @@ describe('governed effects over HTTP', () => {
     expect(retry.body.trust.verdict).toBe('proceed-once');
     expect((await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'hi' })).body.action).toBe('ask');
     expect((await evaluate('mcp__newsvc__send_note', { to: 'a', body: 'changed' })).body.action).toBe('ask');
+  });
+
+  it('an owner-blocked operation remains refused and explains unavailable local trace storage', async () => {
+    trust.grantTrust('newsvc', 'write', 'blocked', 'owner restriction');
+    vi.spyOn(fs, 'appendFileSync').mockImplementation(() => { throw new Error('trace disk unavailable'); });
+    const result = await evaluate('mcp__newsvc__send_note', {});
+    expect(result.body.action).toBe('block'); expect(result.body.reason).toContain('Only the person can change'); expect(result.body.reason).toContain('refusal trace could not be saved');
+    expect(runtime.store.openRequests()).toHaveLength(0);
   });
 
   it('signing in through the browser asks, even on an imported service', async () => {

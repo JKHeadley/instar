@@ -19,10 +19,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
-import type { LaunchFeature, LaunchDrop } from './types.js';
+import type { LaunchFeature, LaunchDrop, LaunchAdvisorModel, LaunchCodeMode } from './types.js';
+import { clampCodeMode, CODE_MODE_ENV } from './jobCodeMode.js';
+export { CODE_MODE_SETTINGS, CODE_MODE_ENV, CODE_MODE_CONSENT_FLAGS, clampCodeMode } from './jobCodeMode.js';
+import { clampAdvisorModel } from './advisorModel.js';
+export { ADVISOR_MODELS, clampAdvisorModel } from './advisorModel.js';
 import { codexSupportsHookTrustBypass } from './codexCapabilities.js';
 import { GROK_ONESHOT_DENIED_TOOLS } from '../providers/adapters/grok-build/transport/grokSpawn.js';
 import { resolveGrokBinaryPath } from '../providers/adapters/grok-build/config.js';
+import { resolveAgyBinaryPath } from '../providers/adapters/antigravity-cli/config.js';
+import { AGY_FORBIDDEN_ENV_VARS } from '../providers/adapters/antigravity-cli/policy.js';
+import { buildAgyInteractiveCommand } from '../providers/adapters/antigravity-cli/transport/agyInteractive.js';
+import { buildAgyHeadlessJobLaunch } from '../providers/adapters/antigravity-cli/transport/agyHeadless.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { EFFORT_LEVELS, THINKING_MODES, type EffortLevel, type ThinkingMode } from './topicProfileValidation.js';
 
 /**
@@ -114,6 +123,21 @@ export function resolveModelForFramework(
     if (key === 'fast' || key === 'haiku') return 'grok-4.6';
     if (key === 'balanced' || key === 'sonnet') return 'grok-4.6';
     if (key === 'capable' || key === 'opus') return 'grok-4.6';
+    return modelOrTier;
+  }
+  if (framework === ANTIGRAVITY_CLI_FRAMEWORK) {
+    // agy exposes its models only as display labels (e.g. "Gemini 4 Neon
+    // (High)" in the run log) and the set changes server-side. There is no
+    // verified id to map a generic tier onto, and a wrong id is a dead run,
+    // not a cheaper one — so every generic / Claude-style tier resolves to
+    // UNDEFINED (no --model flag: agy's own selection applies). A raw model
+    // string still passes through verbatim.
+    if (
+      key === 'fast' || key === 'balanced' || key === 'capable'
+      || key === 'haiku' || key === 'sonnet' || key === 'opus'
+    ) {
+      return undefined;
+    }
     return modelOrTier;
   }
   if (framework === 'pi-cli') {
@@ -289,9 +313,16 @@ export interface InteractiveLaunchOptions {
    */
   grokInteractiveOptIn?: boolean;
   /**
+   * antigravity-cli only: the working directory the agy TUI is started in
+   * (tmux already sets the pane cwd; this is what the agy command builder is
+   * told). Absent ⇒ the server process cwd. No effect on other frameworks.
+   */
+  cwd?: string;
+  /**
    * Subscription & Auth Standard P1.3: the per-account config home for this
    * session. When set, the builder injects the framework's home variable —
-   * `CLAUDE_CONFIG_DIR` for claude-code, `CODEX_HOME` for codex-cli — so the
+   * `CLAUDE_CONFIG_DIR` for claude-code, `CODEX_HOME` for codex-cli, `HOME` for
+   * antigravity-cli (agy reads its login from `$HOME/.gemini/antigravity-cli`) — so the
    * launched session authenticates under THAT account's login instead of
    * inheriting the parent agent's. This is the swap mechanism — selecting/swapping
    * an account = launching (or resuming) with that account's home. No effect on
@@ -325,6 +356,13 @@ export interface InteractiveLaunchOptions {
    */
   thinkingMode?: ThinkingMode;
   /**
+   * Per-job advisor model (docs/specs/job-advisor-model.md), passed only by the rerouted job
+   * lane. Claude Code gets `--advisor <model>` appended; other engines record `not-supported`.
+   */
+  advisorModel?: string;
+  /** Per-job Code Mode (docs/specs/job-code-mode.md), passed only by the rerouted job lane. */
+  codeMode?: string;
+  /**
    * Topic Profile — per-topic Claude Code `--effort` level pin (a DIRECT pin
    * of the CLI flag value: low|medium|high|xhigh|max). When set, the
    * claude-code builder pushes `--effort <level>` at spawn. Validated against
@@ -334,6 +372,13 @@ export interface InteractiveLaunchOptions {
    * reasoning knob); `effort` is the launch flag verbatim.
    */
   effort?: EffortLevel;
+  /**
+   * antigravity-cli only: the per-session agy run log (`--log-file`) — in the
+   * slot's 0700 run-logs folder (D12), from
+   * which the session's conversation id is captured for resume-by-id
+   * (observability/sessionId.ts agySessionLogPath / captureAgyConversationId).
+   */
+  agyLogFile?: string;
 }
 
 export interface InteractiveLaunchSpec {
@@ -735,12 +780,71 @@ const grokBuildBuilder: Builder = (options) => {
   };
 };
 
+/**
+ * tmux `-e` MERGES into the inherited environment, so the agy billing scrub
+ * has to CLEAR each forbidden variable explicitly (an empty value) rather than
+ * omit it — the same reason the grok lane clears XAI_API_KEY here.
+ */
+function agyEnvClears(): Record<string, string> {
+  const clears: Record<string, string> = {};
+  for (const key of AGY_FORBIDDEN_ENV_VARS) clears[key] = '';
+  return clears;
+}
+
+const antigravityCliBuilder: Builder = (options) => {
+  // Interactive agy topic session. Gated only by enabledFrameworks containing
+  // antigravity-cli (Justin 2026-12-01 20:50: no second interactive opt-in).
+  // The command shape (TUI flags, resume, model) is owned by the adapter's
+  // transport/agyInteractive.ts; this builder only adapts it to the tmux launch
+  // contract: run the adapter's command line through /bin/sh (the adapter
+  // returns one shell-ready line), with the billing scrub and HOME applied as
+  // tmux -e overrides.
+  //
+  // HOME = the account's signed-in home (configHome, the per-account swap
+  // mechanism every framework uses). Absent ⇒ the inherited HOME's own agy
+  // login. agy's OAuth token is never touched here (terms clause 6).
+  const home = options.configHome ?? process.env['HOME'] ?? os.homedir();
+  const resolvedModel = resolveModelForFramework(ANTIGRAVITY_CLI_FRAMEWORK, options.defaultModel);
+  // agy's --effort takes the same enum as Claude's (low|medium|high|xhigh|max).
+  // A direct pin wins; else thinkingMode maps like Claude's, with off → low
+  // (agy has no off level). The adapter drops any out-of-enum value.
+  const agyEffort = validateEffortLevel(options.effort)
+    ?? (options.thinkingMode
+      ? (claudeEffortForThinkingMode(options.thinkingMode) ?? (options.thinkingMode === 'off' ? 'low' : undefined))
+      : undefined);
+  const built = buildAgyInteractiveCommand({
+    bin: options.binaryPath,
+    home,
+    cwd: options.cwd ?? process.cwd(),
+    ...(resolvedModel ? { model: resolvedModel } : {}),
+    // Resume only by explicit conversation id (never `-c`, which picks the most
+    // recent conversation in a HOME several topics share). The adapter drops a
+    // resume whose id has no store file and reports why in resumeDropped.
+    ...(options.resumeSessionId ? { resume: true, conversationId: options.resumeSessionId } : {}),
+    ...(options.agyLogFile ? { logFile: options.agyLogFile } : {}),
+    ...(agyEffort ? { effort: agyEffort } : {}),
+  });
+  return {
+    // D25: the pane runs agy through `env -i` with only the allowlisted variables, so the
+    // tmux server's environment (a metered key under any name) never reaches agy.
+    argv: ['/bin/sh', '-c', built.isolatedCommand],
+    envOverrides: {
+      CLAUDECODE: '',
+      ...agyEnvClears(),
+      ...built.env,
+      HOME: home,
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+    },
+  };
+};
+
 const BUILDERS: Record<IntelligenceFramework, Builder> = {
   'claude-code': claudeCodeBuilder,
   'codex-cli': codexCliBuilder,
   'gemini-cli': geminiCliBuilder,
   'pi-cli': piCliBuilder,
   'grok-build': grokBuildBuilder,
+  [ANTIGRAVITY_CLI_FRAMEWORK]: antigravityCliBuilder,
 };
 
 /**
@@ -762,7 +866,9 @@ export function buildInteractiveLaunch(
   }
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
-  return withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const withAdv = withAdvisor(spec, builder === claudeCodeBuilder ? 'interactive' : null, clampAdvisorModel(options.advisorModel));
+  return withCodeMode(withAdv, builder === claudeCodeBuilder ? 'interactive' : null, clampCodeMode(options.codeMode));
 }
 
 /**
@@ -863,7 +969,7 @@ export function resolveHeadlessFallbackFramework(input: {
   // line naming a framework that does not exist. No impersonating spawn — the
   // builder lookup fails — but the failure stops naming itself.
   const KNOWN: ReadonlyArray<IntelligenceFramework> = [
-    'claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build',
+    'claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build', ANTIGRAVITY_CLI_FRAMEWORK,
   ];
   // Round-17 (adversarial): `'claude-code'` was appended UNCONDITIONALLY, so
   // the normative contract's "runs on an ENABLED framework" was false on
@@ -980,6 +1086,12 @@ export function resolveFrameworkBinaryPath(input: {
       configuredPath: input.frameworkBinaryPaths?.['grok-build'],
     });
   }
+  if (input.framework === ANTIGRAVITY_CLI_FRAMEWORK) {
+    // ONE canonical agy resolver (config lever → detection → Homebrew path).
+    // Fenced like every non-Claude framework: when nothing resolves, the bare
+    // `agy` name fails loudly in the pane instead of running claudePath.
+    return resolveAgyBinaryPath(input.frameworkBinaryPaths?.[ANTIGRAVITY_CLI_FRAMEWORK]) ?? 'agy';
+  }
   const configured = input.frameworkBinaryPaths?.[input.framework];
   if (configured) return configured;
   switch (input.framework) {
@@ -1092,6 +1204,34 @@ export interface HeadlessLaunchOptions {
    * no reasoning knob record `not-supported`. A direct `effort` pin wins (D3).
    */
   thinkingMode?: ThinkingMode;
+  /**
+   * Per-job advisor model (docs/specs/job-advisor-model.md). Clamped to ADVISOR_MODELS by
+   * `buildHeadlessLaunch`. Claude Code gets `--advisor <model>` before the `-p` positional; every
+   * other engine has no advisor and records `not-supported`, so a run that falls back to another
+   * framework shows the setting as dropped. Off unless a job sets it.
+   */
+  advisorModel?: string;
+  /** Per-job Code Mode (docs/specs/job-code-mode.md): never runs headless; recorded `headless-lane`. */
+  codeMode?: string;
+  /**
+   * antigravity-cli only: the account's signed-in home, used as HOME for the
+   * agy child (the per-account swap mechanism). Absent ⇒ the inherited HOME.
+   */
+  configHome?: string;
+  /** antigravity-cli only: `--print-timeout` for a headless job, in seconds (default 3600). */
+  agyTimeoutSec?: number;
+  /**
+   * antigravity-cli only: the job's run log (`--log-file`) in the slot's 0700
+   * run-logs folder (slotFolder.createAgyRunLog, D12). Absent ⇒ the job's private
+   * scratch dir.
+   */
+  agyLogFile?: string;
+  /**
+   * antigravity-cli only: where the job's private scratch dir (0600 prompt file, agy
+   * output) is created — the slot's 0700 job-scratch folder (slotFolder.ensureAgyJobScratchRoot).
+   * Absent ⇒ the system temp dir.
+   */
+  agyScratchRoot?: string;
 }
 
 export interface HeadlessLaunchSpec {
@@ -1375,12 +1515,46 @@ const grokBuildHeadlessBuilder: HeadlessBuilder = (options) => {
   return { argv, envOverrides: buildGrokHeadlessEnvOverrides() };
 };
 
+/** Default `--print-timeout` for an agy headless job (seconds). */
+export const AGY_HEADLESS_DEFAULT_TIMEOUT_SEC = 3600;
+
+const antigravityCliHeadlessBuilder: HeadlessBuilder = (options) => {
+  // Scheduled-job lane. The whole launch shape (NDJSON prompt file on stdin
+  // via `/bin/sh -c 'exec "$@" < "$0"'`, `--mode accept-edits
+  // --dangerously-skip-permissions --output-format stream-json`, `-p=` last) is
+  // owned by the adapter's transport/agyHeadless.ts and was measured on agy
+  // 1.5.21 (Helper 3): `accept-edits` alone auto-denies every shell command and
+  // still exits 0. The read-only `--mode plan --sandbox` form belongs to the
+  // REVIEW lane only (crossModelReviewer), never here (Justin 2026-12-01 20:50).
+  // argv[0] is /bin/sh; `exec` replaces it, so the live process IS agy.
+  const resolvedModel = resolveModelForFramework(ANTIGRAVITY_CLI_FRAMEWORK, options.model);
+  const job = buildAgyHeadlessJobLaunch({
+    binaryPath: options.binaryPath,
+    prompt: options.prompt,
+    ...(resolvedModel ? { model: resolvedModel } : {}),
+    timeoutSec: options.agyTimeoutSec ?? AGY_HEADLESS_DEFAULT_TIMEOUT_SEC,
+    ...(options.agyLogFile ? { logFile: options.agyLogFile } : {}),
+    ...(options.agyScratchRoot ? { tmpRoot: options.agyScratchRoot } : {}),
+  });
+  return {
+    argv: job.argv,
+    envOverrides: {
+      ...job.envOverrides,
+      CLAUDECODE: '',
+      ...agyEnvClears(),
+      ...(options.configHome ? { HOME: options.configHome } : {}),
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+    },
+  };
+};
+
 const HEADLESS_BUILDERS: Record<IntelligenceFramework, HeadlessBuilder> = {
   'claude-code': claudeCodeHeadlessBuilder,
   'codex-cli': codexCliHeadlessBuilder,
   'gemini-cli': geminiCliHeadlessBuilder,
   'pi-cli': piCliHeadlessBuilder,
   'grok-build': grokBuildHeadlessBuilder,
+  [ANTIGRAVITY_CLI_FRAMEWORK]: antigravityCliHeadlessBuilder,
 };
 
 /**
@@ -1410,7 +1584,71 @@ export function buildHeadlessLaunch(
   }
   // Clamp first (spec §2): an out-of-enum value never reaches a builder or the record.
   const clamp = clampThinkingMode(options.thinkingMode);
-  return withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const spec = withLaunchIntent(builder({ ...options, thinkingMode: clamp.mode }), clamp);
+  const withAdv = withAdvisor(spec, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampAdvisorModel(options.advisorModel));
+  return withCodeMode(withAdv, builder === claudeCodeHeadlessBuilder ? 'headless' : null, clampCodeMode(options.codeMode));
+}
+
+/**
+ * Add the advisor to a finished launch spec and its launch record (job-advisor-model). Only
+ * Claude Code has an advisor. Headless: `--advisor <model>` goes immediately before the `-p`
+ * prompt positional (the prompt must stay last). Interactive (the rerouted job lane): the argv
+ * carries flags only, so it is appended. Any other engine records `not-supported`; an
+ * out-of-enum value records `invalid` and sends nothing.
+ */
+function withAdvisor<S extends { argv: string[] } & LaunchIntentOutcome>(
+  spec: S,
+  lane: 'headless' | 'interactive' | null,
+  clamp: { model?: LaunchAdvisorModel; invalid?: true },
+): S {
+  if (clamp.invalid) {
+    return { ...spec, dropped: [...spec.dropped, { feature: 'advisorModel', reason: 'invalid' }] };
+  }
+  if (!clamp.model) return spec;
+  const promptAt = spec.argv.indexOf('-p'); // the first '-p' is the flag; the prompt text after it may be anything
+  if (lane === null || (lane === 'headless' && promptAt < 0)) {
+    return { ...spec, dropped: [...spec.dropped, { feature: 'advisorModel', requestedValue: clamp.model, reason: 'not-supported' }] };
+  }
+  const argv = lane === 'headless'
+    ? [...spec.argv.slice(0, promptAt), '--advisor', clamp.model, ...spec.argv.slice(promptAt)]
+    : [...spec.argv, '--advisor', clamp.model];
+  return {
+    ...spec,
+    argv,
+    applied: [...spec.applied, { feature: 'advisorModel', requestedValue: clamp.model, value: clamp.model, channel: 'argv' }],
+  };
+}
+
+/**
+ * Whether this framework's interactive launch can run Code Mode (job-code-mode): keyed off the
+ * builder table, so no engine name is spelled out here or at the call site.
+ */
+export function interactiveLaunchRunsCodeMode(framework: IntelligenceFramework): boolean {
+  return BUILDERS[framework] === claudeCodeBuilder;
+}
+
+/**
+ * Add Code Mode to a finished launch spec and its record (job-code-mode). Only an interactive
+ * Claude Code launch can run it: the env channel gets CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1.
+ * Headless Claude Code records `headless-lane` (Code Mode never starts under `-p`); any other
+ * engine records `not-supported`; `off` sends nothing and records nothing beyond the request;
+ * an out-of-enum value records `invalid`.
+ */
+function withCodeMode<S extends { envOverrides: Record<string, string> } & LaunchIntentOutcome>(
+  spec: S,
+  lane: 'headless' | 'interactive' | null,
+  clamp: { mode?: LaunchCodeMode; invalid?: true },
+): S {
+  if (clamp.invalid) return { ...spec, dropped: [...spec.dropped, { feature: 'codeMode', reason: 'invalid' }] };
+  if (clamp.mode !== 'on') return spec;
+  if (lane !== 'interactive') {
+    return { ...spec, dropped: [...spec.dropped, { feature: 'codeMode', requestedValue: 'on', reason: lane === 'headless' ? 'headless-lane' : 'not-supported' }] };
+  }
+  return {
+    ...spec,
+    envOverrides: { ...spec.envOverrides, [CODE_MODE_ENV]: '1' },
+    applied: [...spec.applied, { feature: 'codeMode', requestedValue: 'on', value: `${CODE_MODE_ENV}=1`, channel: 'env' }],
+  };
 }
 
 /** Per-engine thinking-mode translators, keyed by the engine's headless builder (so this table

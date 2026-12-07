@@ -1,0 +1,65 @@
+{
+  "ts": "2026-11-28T20:29:46.915Z",
+  "slug": "job-launch-version-fixture-145097",
+  "headCommit": "952f16fd70a713d09ab6f5892e3d5ce4a62f22a9",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 7,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/cliVersionReader.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The default stays at two seconds. A dedicated E2E child opt-in gates a bounded longer probe, verified by a fake-clock unit check.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T20-29-14-950Z-job-launch-version-fixture-145097-85494f66.json",
+      "hash": "52099d2e1e171b89949fa2591b0cb9023c6b54d6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/job-launch-version-fixture-145097.md",
+      "hash": "02515d51c25b9aed96e41263d488a4d1bcd237ab",
+      "stagedHash": "02515d51c25b9aed96e41263d488a4d1bcd237ab"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 339
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/cliVersionReader.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "f4102f0510317767c7338a21f803b13c5b4b44a7",
+        "stagedBlob": "0321ce11505ae7cdafc970dea8f638768c204a40"
+      }
+    ]
+  }
+}

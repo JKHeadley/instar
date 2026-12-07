@@ -13,13 +13,14 @@
  *   - Successful fire bookkeeps: clears autoAdvanceAt + bumps unacked
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
 import { ProjectRoundRunner } from '../../src/core/ProjectRoundRunner.js';
 import { ProjectAutoAdvancePoller } from '../../src/core/ProjectAutoAdvancePoller.js';
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 
@@ -178,8 +179,78 @@ describe('ProjectAutoAdvancePoller', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(r.fired).toEqual(['exec-p1']);
     expect(r.executed).toEqual(['exec-p1']);
-    expect(calls).toEqual([{ projectId: 'exec-p1', roundIndex: 0 }]);
+    expect(calls).toEqual([{ projectId: 'exec-p1', roundIndex: 0, admission: { ownerMachineId: undefined, targetRepoPath: targetRepo } }]);
     expect(r.executorErrors).toEqual([]);
+  });
+
+  it('does not dispatch when bookkeeping loses to an owner change', async () => {
+    await newProject('ownership-move');
+    const project = tracker.get('ownership-move')!;
+    await tracker.update(project.id, {
+      ownerMachineId: machineId,
+      rounds: (project.rounds ?? []).map((round) => ({
+        ...round, autoAdvanceAt: new Date(Date.now() - 60_000).toISOString(),
+      })),
+    });
+    const execute = vi.fn(async () => {});
+    const wired = new ProjectAutoAdvancePoller({ tracker, runner, machineId, executor: execute });
+    const update = tracker.update.bind(tracker);
+    vi.spyOn(tracker, 'update').mockImplementationOnce(async (id, input) => {
+      const current = tracker.get(id)!;
+      await update(id, { ownerMachineId: 'new-owner', ifMatch: current.version });
+      return update(id, input);
+    });
+
+    const result = await wired.tick();
+    expect(result.fired).toEqual([]);
+    expect(result.executed).toEqual([]);
+    expect(execute).not.toHaveBeenCalled();
+    expect(tracker.get(project.id)?.ownerMachineId).toBe('new-owner');
+    expect(tracker.get(project.id)?.rounds?.[0]?.autoAdvanceAt).toBeDefined();
+  });
+
+  it('does not dispatch when bookkeeping resolves with the unchanged record', async () => {
+    await newProject('unchanged-fire');
+    const project = tracker.get('unchanged-fire')!;
+    await tracker.update(project.id, {
+      rounds: (project.rounds ?? []).map((round) => ({
+        ...round, autoAdvanceAt: new Date(Date.now() - 60_000).toISOString(),
+      })),
+    });
+    const unchanged = tracker.get(project.id)!;
+    const execute = vi.fn(async () => {});
+    const wired = new ProjectAutoAdvancePoller({ tracker, runner, machineId, executor: execute });
+    vi.spyOn(tracker, 'update').mockResolvedValueOnce(unchanged);
+
+    const result = await wired.tick();
+    expect(result.fired).toEqual([]);
+    expect(result.executed).toEqual([]);
+    expect(execute).not.toHaveBeenCalled();
+    expect(tracker.get(project.id)).toEqual(unchanged);
+  });
+
+  it('reports an unexpected bookkeeping failure without dispatch', async () => {
+    await newProject('bookkeeping-error');
+    const project = tracker.get('bookkeeping-error')!;
+    await tracker.update(project.id, {
+      rounds: (project.rounds ?? []).map((round) => ({
+        ...round, autoAdvanceAt: new Date(Date.now() - 60_000).toISOString(),
+      })),
+    });
+    const execute = vi.fn(async () => {});
+    const wired = new ProjectAutoAdvancePoller({ tracker, runner, machineId, executor: execute });
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    vi.spyOn(tracker, 'update').mockRejectedValueOnce(new Error('fixture-private-text'));
+
+    try {
+      const result = await wired.tick();
+      expect(result.executed).toEqual([]);
+      expect(execute).not.toHaveBeenCalled();
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'project-round-dispatch' }));
+      expect(JSON.stringify(report.mock.calls)).not.toContain('fixture-private-text');
+    } finally {
+      report.mockRestore();
+    }
   });
 
   it('executor errors are captured in executorErrors', async () => {

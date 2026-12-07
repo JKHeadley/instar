@@ -1,0 +1,100 @@
+{
+  "ts": "2026-11-28T21:34:51.950Z",
+  "slug": "dashboard-mobile-grid-overflow",
+  "headCommit": "4057aaf059bd07b02c6dae7045668c420b51039b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/index.html"
+    ],
+    "addedLines": 1,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reversible CSS grid sizing change in the existing mobile media rule. It changes no API, state or decision surface.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-28T21-32-47-059Z-dashboard-mobile-grid-overflow-b7430e29.json",
+      "hash": "3536b4caf0f887e45e71efee0e35a37591bbe6b4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/dashboard-mobile-grid-overflow.md",
+      "hash": "9fb2068385c6c8bdab32e34e27e629fd7ffc4548",
+      "stagedHash": "9fb2068385c6c8bdab32e34e27e629fd7ffc4548"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 46
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 170
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 62
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 128
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 35
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 127
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 103
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 89
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 54
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 112
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 475
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 259
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/index.html",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "21422a7d8326b2367e72d9d0ea6b1b0c2006e087",
+        "stagedBlob": "db3d3067a24adf7395ffb4dcee869cbb9a5c56c4"
+      }
+    ]
+  }
+}

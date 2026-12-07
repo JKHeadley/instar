@@ -263,7 +263,7 @@ describe('times a Date cannot hold, and saved entries, are refused from disk', (
 
   it('a saved entry is checked field by field: type, range and the branch-name pattern', () => {
     expect(parseSavedEntry(entry)).toEqual(entry);
-    const full = { ...entry, firstRefusedAt: T0 - HOUR, pausedMs: 5000, baseResolvedAt: T0, interruptions: 1, resumeFirst: true, priority: 10, remoteAttempts: 1, preflightBypassRetry: true, preflightRediscoverable: true };
+    const full = { ...entry, firstRefusedAt: T0 - HOUR, pausedMs: 5000, baseResolvedAt: T0, interruptions: 1, resumeFirst: true, priority: 10, remoteAttempts: 1, preflightBypassRetry: true, ruleTestsBypassRetry: true, preflightRediscoverable: true };
     expect(parseSavedEntry(full)).toEqual(full);
     // Unknown fields are not carried into a live queue entry.
     expect(parseSavedEntry({ ...entry, kind: 'main', remote: { machineId: 'x' }, notBefore: 5 })).toEqual(entry);
@@ -272,7 +272,7 @@ describe('times a Date cannot hold, and saved entries, are refused from disk', (
       { attempts: -5.5 }, { attempts: -1 }, { attempts: '1' }, { errorRetries: 1.5 }, { starvedRaised: 'no' },
       { pausedMs: 'abc' }, { pausedMs: -1 }, { pausedMs: 1e300 }, { firstRefusedAt: 'zzz' }, { firstRefusedAt: 1e300 }, { firstQueuedAt: 1e300 }, { firstQueuedAt: '5' },
       { baseResolvedAt: -3 }, { interruptions: 0.5 }, { resumeFirst: 'yes' }, { resumeFirst: false }, { priority: 100 }, { priority: '10' },
-      { remoteAttempts: -2 }, { preflightBypassRetry: 1 }, { preflightRediscoverable: 'true' }, { headSha: 'nope' }, { baseSha: sha('g') },
+      { remoteAttempts: -2 }, { preflightBypassRetry: 1 }, { ruleTestsBypassRetry: 'yes' }, { preflightRediscoverable: 'true' }, { headSha: 'nope' }, { baseSha: sha('g') },
     ];
     for (const over of bad) expect(parseSavedEntry({ ...entry, ...over }), JSON.stringify(over)).toBeNull();
     for (const notAnEntry of [null, [], 'x', 5]) expect(parseSavedEntry(notAnEntry)).toBeNull();

@@ -101,6 +101,8 @@ function isBinaryFile(filePath: string, buffer?: Buffer): boolean {
  * graded-review job replays into bench batteries).
  */
 export const NEVER_SERVED_PREFIXES = [
+  'logs/studio-serving-trace',
+  '.instar/logs/studio-serving-trace',
   // machine-self-assertion FD9: this manifest is the single mechanical list of
   // identity/evidence inputs whose bearer readability or writability would
   // collapse the auto-accept boundary. isNeverEditable delegates to this list.
@@ -153,6 +155,13 @@ export const NEVER_SERVED_PREFIXES = [
   '.instar/state/subscription-relogin',
   'state/claim-verification/',
   '.instar/state/claim-verification/',
+  // Jev circles would-nudge excerpts (CMT-2299): secret-scrubbed windows of
+  // session activity, kept 0600 for grading. The server reads files as its own
+  // user, so the file mode alone does not stop the File Viewer; this config-
+  // immune deny does (read, download, link, list, edit). No extension, so a
+  // rotated or renamed-aside sibling is covered too. Dual-root as above.
+  'logs/jev-circles-excerpts',
+  '.instar/logs/jev-circles-excerpts',
   // The agent's own config: round-13 fenced it as never-EDITABLE because it
   // selects which executable a session spawns. Round-17 (security) found the
   // read half open — the same Bearer token that cannot write this file could

@@ -105,7 +105,7 @@ interface Commitment {
 Existing commitment statuses are extended with `delivered` (added in Round 3 #18). `pending` is the beacon-watched state. New one-way transitions:
 
 - `pending → delivered` when `POST /commitments/:id/deliver` is called with a valid `deliveryMessageId` (beacon-enabled path; see Round 3 #18).
-- `pending → expired` when `hardDeadlineAt` passes with no delivery.
+- `pending → expired` when `hardDeadlineAt` passes with no delivery. *(Not built; see "As built: the hard deadline" below.)*
 - `pending → withdrawn` on explicit close (was `abandoned` in v1; we reuse the existing withdrawn status).
 - `pending → violated` if the Tier-3 Sonnet verdict is "dead session" or "stuck and not progressing past threshold."
 
@@ -159,7 +159,7 @@ New class `src/monitoring/PromiseBeacon.ts`. Runs in the server process alongsid
 
 - **Explicit (always):** `POST /commitments/:id/deliver` with body `{ deliveryMessageId }`. Server verifies the referenced message exists, is `from: 'agent'`, is non-proxy, and posted to `commitment.topicId` (A4 fix). Transition `pending → delivered` (Round 3 #18).
 - **Implicit (opt-in, gated):** Sentinel-style Haiku pass inspects new agent messages on watched topics, proposes delivery close if the message semantically satisfies `promiseText`. **Suggest, don't auto-close** — UI prompt on the dashboard, skill prompt in-session.
-- **Timeout:** `hardDeadlineAt` → `expired` with `⚠️` user notice. `silent: true` commitments still emit on expiry unconditionally (A13 fix).
+- **Timeout:** `hardDeadlineAt` → `expired` with `⚠️` user notice. `silent: true` commitments still emit on expiry unconditionally (A13 fix). *(Not built; see "As built: the hard deadline" below.)*
 
 ### Storage model — hot/cold split (P4, I2 fix)
 
@@ -264,7 +264,7 @@ Worst case, steady state, no agent activity:
    - Integration: real beacon + stubbed `captureSessionOutput` (I11 — no real tmux needed) + real HTTP + stub Telegram adapter + stub MessageRouter log.
    - Adversarial: injection in `promiseText`, stale ledger restore, session-restart mid-flight, PresenceProxy-coincident send.
 
-### Phase 2 — Sentinel integration (follow-up)
+### Phase 2 — Sentinel integration (a later phase)
 - CommitmentSentinel extended to propose beacon enablement (shadow-mode default).
 - Delivery auto-match (suggest only).
 - 7-day shadow-mode precision report gates enabling.
@@ -606,6 +606,22 @@ Out of scope for Phase 1. A commitment is either delivered (complete) or still p
 2. **Rate-limit default `maxDailyLlmSpendCents: 100`.** Fine at ~$0.80/day steady state. Tune after first week of data.
 3. **Sentinel is propose-only.** Confirmed via Round 3 (GPT #6) — no silent auto-enable path remains. Does the user want a global `sentinelAutoEnable` override kept as a possibility, or removed entirely?
 4. **Quiet-hours default.** Recommend 22:00–08:00 local. Adjust.
+
+## As built: the hard deadline (2026-12-05)
+
+The two lines above that expire a commitment at `hardDeadlineAt`, with a warning to the user, were never built, and they are not going to be. Nothing in the code moves a commitment to `expired` when its hard deadline passes.
+
+What the hard deadline does today:
+- **The pressure line.** The beacon writes its deadline-pressure line while the deadline is less than two cadences away (`PromiseBeacon`).
+- **Holding off expiry.** The age-expiry sweep and the operator-wait sweep skip a row whose hard deadline is still in the future (`CommitmentTracker`).
+- **Display.** The mobile ops card uses it in the row's due time and overdue flag (`mobileOpsRoutes`).
+
+**Why it stays that way.** `record()` usually sets the hard deadline by itself, from a duration in the promise text: "back in an hour" becomes three times the interval, capped at 24 hours. So it is not a time anyone promised. Expiring at it would close open work and warn the user about a date nobody gave. A late commitment is handled elsewhere instead:
+- **Overdue follow-through** (`docs/specs/overdue-promise-follow-through.md`) acts on `softDeadlineAt`, the promised time.
+- **Orders** (`docs/specs/orders-come-back.md`) bring back a late order to whoever gave it.
+- **The age and operator-wait sweeps** close abandoned rows.
+
+Reported in commitment CMT-2801.
 
 ## Success criteria
 

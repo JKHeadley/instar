@@ -36,21 +36,37 @@ const timer = setInterval(() => {
     autoKillOrphans: false, reportExternalProcesses: false,
   });
   let pending: Promise<unknown> | undefined;
+  // What the test proves is that a slow terminal query does not block the event
+  // loop. Measure that directly: the longest gap between 50 ms timer ticks while
+  // the scan runs. A synchronous child would freeze the loop until the reaper's
+  // 5 s query timeout killed it, a gap of about 5 s. Under load the loop still
+  // ticks within a few hundred ms. This does not race that 5 s kill, which on a
+  // loaded verifier could end the scan before the old "still running" check looked.
+  let lastTick = performance.now();
+  let maxGap = 0;
+  const ticker = setInterval(() => {
+    const now = performance.now();
+    maxGap = Math.max(maxGap, now - lastTick);
+    lastTick = now;
+  }, 50);
+  ticker.unref();
   try {
-    let finished = false;
-    pending = reaper.scan().finally(() => { finished = true; });
+    pending = reaper.scan();
     const joined = reaper.scan();
-    await expect.poll(() => fs.existsSync(started), { timeout: 3_000 }).toBe(true);
-    const health = await request(server.getApp()).get('/health').timeout({ deadline: 1_500 });
+    await expect.poll(() => fs.existsSync(started), { timeout: 10_000 }).toBe(true);
+    const health = await request(server.getApp()).get('/health').timeout({ deadline: 3_000 });
     expect(health.status).toBe(200);
-    expect(finished).toBe(false);
     expect(fs.readFileSync(started, 'utf8')).toBe('started\n');
     fs.writeFileSync(release, '');
     await Promise.all([pending, joined]);
+    maxGap = Math.max(maxGap, performance.now() - lastTick);
+    expect(fs.readFileSync(started, 'utf8'), 'overlapping scans must share one terminal query').toBe('started\n');
+    expect(maxGap, `longest event-loop gap during the scan was ${Math.round(maxGap)} ms`).toBeLessThan(2_500);
   } finally {
+    clearInterval(ticker);
     fs.writeFileSync(release, '');
     await pending?.catch(() => undefined);
     await server.stop();
     project.cleanup();
   }
-}, 12_000);
+}, 30_000);

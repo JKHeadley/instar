@@ -25,6 +25,7 @@ import { LlmAbortedError } from './LlmQueue.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
 import { looksActivelyWorking } from './sentinelWiring.js';
+import { getActivitySignal } from './frameworkActivitySignals.js';
 import { currentUsageLimitBanner } from './rateLimitDetection.js';
 import { OriginAuthorCall, deterministicAutomationAuthor } from '../messaging/telegram-origin/OriginAutomationAuthor.js';
 import type { OriginAutomationAuthor } from '../messaging/telegram-origin/OriginAutomationAuthor.js';
@@ -475,6 +476,12 @@ export function detectSessionFinished(
   framework?: IntelligenceFramework,
 ): boolean {
   if (!snapshot) return false;
+  // A framework that declares its own positive idle proof (Antigravity: its
+  // ready footer, no live activity) is read by that proof. Claude's prompt
+  // patterns never match its screen, so without this the "agent finished, stop
+  // heartbeats" exit never fired for it (the 2026-05-23 Codex standby flood).
+  const idleProof = framework ? getActivitySignal(framework).isPositivelyIdle : undefined;
+  if (idleProof) return idleProof(snapshot);
   if (framework === 'codex-cli') {
     return !looksActivelyWorking(snapshot, framework);
   }
@@ -2008,10 +2015,12 @@ export class PresenceProxy {
   }
 
   private async handleRestart(topicId: number): Promise<boolean> {
-    // Restart requires confirmation — send a confirmation prompt
+    // No confirmation reply exists for a session restart from this command, so
+    // never ask for one (One Decision Card D-067: a "yes restart" prompt that
+    // nothing handled). Point at the recovery that does work here.
     await this.sendProxyMessage(
       topicId,
-      `${this.prefix} Are you sure you want to restart ${this.config.agentName}'s session? This will end the current task. Reply "yes restart" to confirm.`,
+      `${this.prefix} I can't restart ${this.config.agentName}'s session from this command. Reply "unstick" and I'll try to recover it.`,
       0,
     );
     return true;

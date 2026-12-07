@@ -1,3 +1,4 @@
+import { CONVERSATION_PEER_DEADLINE_MS } from './conversationPeerDeadline.js';
 import {DegradationReporter} from '../monitoring/DegradationReporter.js';
 /**
  * Native app conversations — the device routes (docs/specs/mobile-native-conversations.md,
@@ -33,6 +34,9 @@ import { maskInbound, sessionRemovedKeyNote } from '../messaging/inboundCredenti
 import { credentialScrubEnabledReader } from '../core/outputCredentialScrub.js';
 import { storageErrorResponse } from '../core/storageMachineName.js';
 import { mobileOwnerDeviceAdmission } from './mobileOwnerDeviceAdmission.js';
+import { AppAttachmentOpenToken } from '../core/AppAttachmentOpenToken.js';
+import { registerMobileAttachmentBrowseRoute } from './mobileAttachmentBrowseRoutes.js';
+import { registerMobileAttachmentContentRoute } from './mobileAttachmentContentRoute.js';
 import { DEFAULT_ORIGIN_DISPLAY } from '../messaging/telegram-origin/OriginPresentation.js';
 import type { OriginDisplaySettings } from '../messaging/telegram-origin/types.js';
 import { deviceOriginRow, validateDeviceOriginRow, type DeviceOriginRow } from '../messaging/messageOrigin.js';
@@ -41,13 +45,13 @@ import { deviceKeyOf } from '../core/MobileDeviceKeys.js';
 import { Router, type Request, type Response } from 'express';
 import type { InstarConfig } from '../core/types.js';
 import type { MobilePairingService } from './mobilePairingRoutes.js';
-import { deviceAdmittedAt, deviceAdmittedHost, deviceMayUse, devicePersonOf, isMobileChatEnabled, personOfReaderKey } from './mobilePairingRoutes.js';
+import { deviceAdmittedAt, deviceAdmittedHost, deviceMayUse, devicePersonOf, isMobileChatEnabled, isMobileMediaEnabled, personOfReaderKey } from './mobilePairingRoutes.js';
 import { conversationOwnerFor, validConversationOwner, type ConversationOwner } from '../core/MobilePeople.js';
 import type { AppConversationService } from '../core/AppConversationService.js';
 import { transcriptForDelivery } from '../core/AppConversationService.js';
 import { requestIdAgeOk, requestIdTime, type ChatLookup } from '../core/MobileChatRequests.js';
 import {
-  cleanConversationTitle, derivedEventId, isAppConversationKey, newAppConversationKey, removeAuthorityTokens,
+  canonicalConversationKey, cleanConversationTitle, derivedEventId, isAppConversationKey, newAppConversationKey, removeAuthorityTokens,
 } from '../core/appConversationText.js';
 import { isOwnerPerson } from '../core/MobilePeople.js';
 import { messagePreview, type BrowsedMessage, type DeviceSignedOrigin, type MachineReceipt, type MediaMessageEvent, type MessageEvent } from '../core/AppConversationStore.js';
@@ -72,7 +76,7 @@ import { isMessagePosition, isReaderKey, CATCH_UP_PAGE, accessRefOf, canonicalCo
 import { isConversationListPinsEnabled, MAX_LIST_PINS_PER_READER, type ConversationListPinStore, type PinnedRef } from '../core/ConversationListPins.js';
 import type { ResolvedPerson } from '../core/MobilePeople.js';
 import { mediaOffBody } from './mobileMediaOff.js';
-import { AppCreationHierarchyProjection, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope } from './appCreationHierarchy.js';
+import { AppCreationHierarchyProjection, confirmedProjectFor, type AppHierarchyFields, type CreationHierarchySource, type CreationHierarchyScope } from './appCreationHierarchy.js';
 import { normalizeCreationParentRef, type AppCreationContext } from '../core/AppCreationContext.js';
 import {
   checkSignedFiles, claimMediaUploads, mediaRecordTooLarge, preflightMediaAttachments, publishMediaMessage, signedFileHashParts,
@@ -101,6 +105,7 @@ export interface ConversationListRow {
   readUpTo?: { atMs: number; id: string } | null;
   /** Chief of Staff tree (docs/specs/chief-of-staff-topic.md §1.4): the parent conversation key; owner-role callers only. Older apps ignore it. */
   parentConversationKey?: string | null;
+  projectConversationKey?: string;
   creationSource?: AppHierarchyFields['creationSource'];
   hierarchyState?: AppHierarchyFields['hierarchyState'];
 }
@@ -184,7 +189,7 @@ function sanitizePeerConversation(raw: unknown, machine: string): ConversationLi
 }
 
 /** A peer's browse row, re-validated. Its verdict is never trusted (§4.8): recomputed or `unknown`. */
-function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisplaySettings): Record<string, unknown> | null {
+function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisplaySettings, agentName?: string): Record<string, unknown> | null {
   const m = raw as Record<string, unknown> | null;
   if (!m || typeof m !== 'object') return null;
   if (typeof m.eventId !== 'string' || !m.eventId || m.eventId.length > 80 || typeof m.messageId !== 'string' || m.messageId.length > 80) return null;
@@ -203,7 +208,7 @@ function sanitizePeerMessage(raw: unknown, machine: string, display?: OriginDisp
     ...(typeof m.senderName === 'string' && m.senderName.length > 0 ? { senderName: m.senderName.slice(0, 128) } : {}),
     ...(m.senderRole === 'owner' || m.senderRole === 'msp' || m.senderRole === 'team' ? { senderRole: m.senderRole } : {}),
     // A peer's origin row is re-checked; its display bits are replaced by this machine's (§4).
-    ...(m.role === 'agent' && display ? { origin: validateDeviceOriginRow(m.origin, display) ?? deviceOriginRow(null, display, 'other-machine') } : {}),
+    ...(m.role === 'agent' && display ? { origin: validateDeviceOriginRow(m.origin, display, agentName) ?? deviceOriginRow(null, display, 'other-machine', agentName) } : {}),
   };
 }
 
@@ -214,38 +219,41 @@ function strictIso(v: unknown): string | undefined {
   return Number.isNaN(t) ? undefined : new Date(t).toISOString();
 }
 
-const POOL_TIMEOUT_MS = 5000;
 const MAX_POOL_LIST_BYTES = 512 * 1024;
 const MAX_POOL_BROWSE_BYTES = 2 * 1024 * 1024;
-type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult'> & { config: InstarConfig };
+type PoolReadCtx = Pick<RouteContext, 'resolvePeerUrls' | 'recordRopeResult' | 'listPoolMachines'> & { config: InstarConfig };
 
 /** GET a peer's own (non-pool) read with the agent's Bearer token. A 404 is "nothing there", not a failure. */
 async function fetchPeers<T>(
   ctx: PoolReadCtx, pathFor: string, maxBytes: number, take: (body: Record<string, unknown>, machineId: string) => T,
-): Promise<{ results: T[]; failed: Array<{ machineId: string; reason: string }> }> {
+): Promise<{ results: T[]; failed: Array<{ machineId: string; reason: string }>; answered: Set<string>; allAnswered: boolean }> {
   const results: T[] = [];
   const failed: Array<{ machineId: string; reason: string }> = [];
-  const peers = (ctx.resolvePeerUrls?.() ?? []).slice(0, 16);
+  const answered = new Set<string>();
+  const knownPeers = ctx.resolvePeerUrls?.() ?? [];
+  const peers = knownPeers.slice(0, 16);
   const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
   await Promise.all(peers.map(async (p) => {
     if (!isPeerUrlAllowedForCredentials({ url: p.url, kind: p.kind }, allow).ok) { failed.push({ machineId: p.machineId, reason: 'peer-url-refused' }); return; }
     try {
       const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, pathFor, {
-        headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(POOL_TIMEOUT_MS), redirect: 'manual',
+        headers: { Authorization: `Bearer ${ctx.config.authToken}` }, signal: AbortSignal.timeout(CONVERSATION_PEER_DEADLINE_MS), redirect: 'manual',
       });
       if (r.status === 404) return;
       if (!r.ok) { failed.push({ machineId: p.machineId, reason: r.status === 503 ? 'off' : `http-${r.status}` }); return; }
       const text = await r.text();
       if (Buffer.byteLength(text) > maxBytes) { failed.push({ machineId: p.machineId, reason: 'too-large' }); return; }
       results.push(take(JSON.parse(text) as Record<string, unknown>, p.machineId));
+      answered.add(p.machineId);
     } catch (err) { // @silent-fallback-ok — a dark peer is a visible pool.failed row naming the machine
       failed.push({ machineId: p.machineId, reason: err instanceof Error && err.name === 'TimeoutError' ? 'deadline' : 'unreachable' });
     }
   }));
-  return { results, failed };
+  return { results, failed, answered, allAnswered: knownPeers.every((p) => answered.has(p.machineId)) };
 }
 
 export interface MobileConversationRouteDeps {
+  historyAcquisition?: import('./historyAcquisitionRoutes.js').HistoryAcquisitionChat;
   config: InstarConfig;
   /** SEC-164 §4.5: posts the fixed removed-key notice into the conversation. Absent ⇒ no notice. */
   credentialNotice?: ((input: { conversationKey: string; messageId: string }) => void) | null;
@@ -321,9 +329,9 @@ export function attachmentRows(attachments: ReadonlyArray<AppAttachment>, svc: A
  * (`false`) only for an event this machine wrote; another machine's event may have lost its record
  * to an older peer, so it reads `null` (`other-machine`).
  */
-export function agentOriginRow(m: Pick<BrowsedMessage, 'agentOrigin' | 'machineId'>, ctx: { display: OriginDisplaySettings; selfMachineId: string }): DeviceOriginRow {
-  if (m.agentOrigin) return deviceOriginRow(m.agentOrigin, ctx.display);
-  return deviceOriginRow(null, ctx.display, m.machineId === ctx.selfMachineId ? 'not-recorded' : 'other-machine');
+export function agentOriginRow(m: Pick<BrowsedMessage, 'agentOrigin' | 'machineId'>, ctx: { display: OriginDisplaySettings; selfMachineId: string; agentName?: string }): DeviceOriginRow {
+  if (m.agentOrigin) return deviceOriginRow(m.agentOrigin, ctx.display, 'not-recorded', ctx.agentName);
+  return deviceOriginRow(null, ctx.display, m.machineId === ctx.selfMachineId ? 'not-recorded' : 'other-machine', ctx.agentName);
 }
 
 /** The signing browser's device id, so a page can say "signed (this browser)" for its own key (§4.8). */
@@ -333,7 +341,7 @@ function originDeviceOf(m: { origin?: unknown }): { originDeviceId?: string } {
 }
 
 export function historyRow(m: BrowsedMessage, verify: (m: BrowsedMessage) => OriginVerdict, svc?: AppConversationService,
-  originCtx?: { display: OriginDisplaySettings; selfMachineId: string }): Record<string, unknown> {
+  originCtx?: { display: OriginDisplaySettings; selfMachineId: string; agentName?: string }): Record<string, unknown> {
   const verdict = verify(m);
   // How the signing phone was approved (§4.6 display: "approved on dashboard"), only with a good verdict.
   const approvedVia = svc ? svc.originApprovedVia(m, verdict) : null;
@@ -745,11 +753,17 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const rowKey = (r: ConversationListRow): string => (r.platform === 'app' ? `app:${String(r.id)}` : `${r.platform}:${String(r.id)}`);
     const scope = ownerMetadata(req) ? creationScope(req) : null;
     const withTree = (rows: ConversationListRow[]): ConversationListRow[] => rows.map((r) => {
-      if (r.platform === 'app') {
-        const { parentConversationKey: _parent, creationSource: _source, hierarchyState: _state, ...ordinary } = r;
-        return scope && creationProjection ? { ...ordinary, ...creationProjection.fields(String(r.id), scope) } : ordinary;
+      const { projectConversationKey: _project, ...base } = r;
+      let row: ConversationListRow = base;
+      if (base.platform === 'app') {
+        const { parentConversationKey: _parent, creationSource: _source, hierarchyState: _state, ...ordinary } = base;
+        row = scope && creationProjection ? { ...ordinary, ...creationProjection.fields(String(base.id), scope) } : ordinary;
+      } else if (cosView?.parents.has(rowKey(base))) {
+        row = { ...base, parentConversationKey: cosView.parents.get(rowKey(base)) ?? null };
       }
-      return cosView?.parents.has(rowKey(r)) ? { ...r, parentConversationKey: cosView.parents.get(rowKey(r)) ?? null } : r;
+      const project = scope && confirmedProjectFor(rowKey(row), scope,
+        row.platform === 'app' ? row.parentConversationKey : undefined);
+      return project ? { ...row, projectConversationKey: project } : row;
     });
     const pinnedOut = (rows: ConversationListRow[]): Record<string, unknown> => {
       if (!cosView || !cosView.pinnedKey || cursor !== null) return {};
@@ -800,7 +814,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     if (req.query.scope !== 'pool' || person?.role === 'team') {
       const m = mergeConversationPages([local], limit);
       const rows = withTree(withFields(visible(m.rows), false));
-      res.json({ ownerProjectionVersion: 1, conversations: rows, nextCursor: m.nextCursor, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
+      res.json({ ownerProjectionVersion: 1, conversations: rows, nextCursor: m.nextCursor, listCoverageComplete: !local.partial, ...pinnedOut(rows), ...listPinsOut(rows, []), ...ownerNote, ...totals(rows, beyondLocal(m.rows, m.nextCursor !== null)) });
       return;
     }
     // Pool read (§4.8): every answering machine's own page after the same cursor, merged on the
@@ -814,14 +828,14 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         if (body.ownerProjectionVersion === 1) {
           if (body.unreadBeyondPage === true) peerBeyond = true;
         } else if (body.unreadBeyondPage === true) unreadProjectionIncomplete = true;
-        return {
-          rows: (Array.isArray(body.conversations) ? body.conversations.slice(0, limit) : [])
-            .map((r) => sanitizePeerConversation(r, machineId))
-            .filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor))),
-          more: typeof body.nextCursor === 'string' && body.nextCursor.length > 0,
-        };
+        const raw = Array.isArray(body.conversations) ? body.conversations : null;
+        const sanitized = (raw ?? []).slice(0, limit).map((r) => sanitizePeerConversation(r, machineId));
+        const rows = sanitized.filter((r): r is ConversationListRow => r !== null && isAfterListCursor(r, parseListCursor(cursor)));
+        const more = typeof body.nextCursor === 'string' && body.nextCursor.length > 0;
+        return { rows, more, complete: body.ownerProjectionVersion === 1 && body.listCoverageComplete === true && raw !== null
+          && raw.length === rows.length && (body.nextCursor === null || more) };
       })
-      : { results: [], failed: [] };
+      : { results: [], failed: [], answered: new Set<string>(), allAnswered: true };
     // A peer's Slack rows are never listed: a Slack conversation id is local to the machine that
     // minted it, and the Slack routes on this machine look ids up here, so a peer row could name a
     // different conversation that shares the number (and would otherwise collapse onto this
@@ -840,7 +854,10 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
       beyond = visible(all.slice(limit)).some((r) => r.hasUnread === true || (r.machine === self || r.platform === 'app' ? !!unread.rowFields(reader, r)?.hasUnread : false));
     }
     const treeRows = withTree(rows);
-    res.json({ ownerProjectionVersion: 1, conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, ...ownerNote, pool: { failed: peers.failed }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
+    // The URL resolver can omit registered computers that have no usable endpoint.
+    const registeredComputersCovered = deps.pool?.listPoolMachines?.().every((p) => p.machineId === self || peers.answered.has(p.machineId)) ?? true;
+    const listCoverageComplete = !local.partial && peers.allAnswered && registeredComputersCovered && peers.results.every((p) => p.complete);
+    res.json({ ownerProjectionVersion: 1, conversations: treeRows, ...pinnedOut(rows), ...listPinsOut(treeRows, peerPages.flatMap((p) => p.rows)), nextCursor: m.nextCursor, listCoverageComplete, ...ownerNote, pool: { failed: peers.failed }, ...(unreadProjectionIncomplete ? { unreadProjectionIncomplete: true } : {}), ...totals(rows, beyond) });
     } catch (error) {
       if (error instanceof Error && error.message === 'work-card-visibility-unavailable') {
         res.status(503).json({ error: 'work-card-visibility-unavailable', detail: 'Work card visibility is not ready. Try this read again.' });
@@ -1116,10 +1133,14 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     };
 
     const memoryPersonId = sender && sender.role !== 'owner' ? sender.userId : null;
+    // Wave 3 (D47 parity): the authenticated device's person is the owner ⇒ an Antigravity
+    // session for this message may take the owner session lane. An unbound or unknown device
+    // (no resolved person), a team member or an MSP user is not confirmed.
+    const ownerConfirmed = !!sender && isOwnerPerson(sender);
     // A team member's stop ends their own conversation only, here or on the machine that owns it.
     const stopScope = sender?.role === 'team' ? 'conversation' : undefined;
     const router = s.poolRouter();
-    const forwardOf = (urgent?: AppUrgent) => buildAppForward({ event: msg, seed, ownerName: sender?.name ?? null, memoryPersonId, ...(urgent ? { urgent } : {}), ...(stopScope ? { stopScope } : {}) });
+    const forwardOf = (urgent?: AppUrgent) => buildAppForward({ event: msg, seed, ownerName: sender?.name ?? null, memoryPersonId, ...(ownerConfirmed ? { ownerConfirmed: true as const } : {}), ...(urgent ? { urgent } : {}), ...(stopScope ? { stopScope } : {}) });
     const envelope = { via: 'mobile-device' as const, deviceId, eventId };
     const recordKey = `app:${key}`;
     /** A stop or pause goes to the conversation's current owner (app-conversations-in-the-pool §2.4). True: it ran here. */
@@ -1183,6 +1204,18 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         }
       } catch { /* @silent-fallback-ok — FAIL-OPEN: a classifier error routes the message normally, as on the Telegram path */ }
     }
+    if (deps.historyAcquisition && msg.kind === 'message') {
+      let answer: 'ignored'|'refused'|'handled';
+      try { answer = await deps.historyAcquisition.handle(req, key, messageId, msg.text); }
+      catch { answer = 'refused'; } // Sensitive commands never fall through to ordinary agent dispatch.
+      if (answer !== 'ignored') {
+        const state = answer === 'handled' ? 'intercepted' : 'refused';
+        s.appendDelivery(key, messageId, state, seed);
+        finish(answer === 'handled' ? 200 : 403, {ok:answer === 'handled', outcome:state, conversationKey:key, eventId, messageId,
+          deliveryState:state, ...(answer === 'refused' ? {error:'private-owner-chat-required'} : {}), ...extras});
+        return;
+      }
+    }
     // Routed (§2.4): a record naming another machine forwards the stored, signed event; a record mid-move
     // or a closed lease gate holds it; anything else is delivered here. Nothing in this path places.
     if (router) {
@@ -1224,7 +1257,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     let originVerdict: OriginVerdict = 'unknown';
     try {
       const credTeam = credRemovedKinds.length > 0 && (sender?.role === 'owner' || sender?.role === 'team' || !sender);
-      const r = await dispatchStoredAppMessage(s, { key, alias, title: conv.title ?? 'Untitled', event: msg, ownerName: sender?.name ?? s.ownerName(), memoryPersonId,
+      const r = await dispatchStoredAppMessage(s, { key, alias, title: conv.title ?? 'Untitled', event: msg, ownerName: sender?.name ?? s.ownerName(), memoryPersonId, ...(ownerConfirmed ? { ownerConfirmed: true } : {}),
         ...(credRemovedKinds.length > 0 ? { sessionNote: sessionRemovedKeyNote(credTeam && !!deps.credentialNotice) } : {}) });
       // SEC-164 §4.5: the person who pasted the key gets one fixed notice in the same conversation.
       if (credTeam && deps.credentialNotice) {
@@ -1255,6 +1288,20 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     res.json(getAppPoolMoves()?.placement(key) ?? { conversationRef: `app:${key}`, moved: false, bringBack: { can: false } });
   });
 
+  const attachmentOpenTokens = new AppAttachmentOpenToken();
+  const attachmentContext = (req: Request, key: string) => {
+    if (!deps.mediaEnabled || !isMobileMediaEnabled(deps.config) || !svc?.media
+      || deps.config.mobilePairing?.native?.attachmentBrowse?.enabled !== true || !svc.liveConversation(key)) return {};
+    const owner = mobileOwnerDeviceAdmission(deps.pairing, req);
+    if (!owner) return {};
+    return { attachmentContext: attachmentOpenTokens.contextFor({
+      deviceId: owner.deviceId, deviceKeyHash: owner.identity.keyHash,
+      personId: owner.identity.userId, canonicalConversationKey: canonicalConversationKey(key),
+    }) };
+  };
+  registerMobileAttachmentBrowseRoute(router, deps, attachmentOpenTokens);
+  registerMobileAttachmentContentRoute(router, deps, attachmentOpenTokens);
+
   // ── Browse ──
   router.get('/mobile/chat/app/:key/messages', async (req: Request, res: Response) => {
     if (!readGate(req, res)) return;
@@ -1274,7 +1321,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const page = live ? svc!.store.browseMessages(key, before, limit) : { messages: [], nextBefore: null };
     const shown = page.messages.filter((m) => deps.pairing.mayReadStored(reader, key, m));
     const display = deps.originDisplay?.() ?? { ...DEFAULT_ORIGIN_DISPLAY };
-    const originCtx = { display, selfMachineId: deps.machineId() };
+    const originCtx = { display, selfMachineId: deps.machineId(), agentName: deps.config.projectName ?? 'agent' };
     const rows = shown.map((m) => {
       const row = historyRow(m, (x) => svc!.verify({ ...x, conversationKey: key }), svc!, originCtx);
       const heldFrom = reader === null || isOwnerPerson(reader) ? deps.pairing.heldFrom(key, m) : [];
@@ -1285,7 +1332,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const readUpTo = unreadReader && unreadOn() ? { readUpTo: unreadOn()!.readUpTo(unreadReader, `app:${key.toLowerCase()}`) } : {};
     // Pinned messages (conversation-pinned-messages) ride on every history answer, so a poll sees new pins.
     const pins = pinsOn() && live ? { pins: pinRowsFor(svc!.store, key, (id) => deps.pairing.mayReadMessageId(reader, key, id)) } : {};
-    if (!pool) { res.json({ conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins }); return; }
+    if (!pool) { res.json({ conversationKey: key, messages: rows, nextBefore: page.nextBefore, ...readUpTo, ...pins, ...attachmentContext(req, key) }); return; }
     // Pool read (§4.5/§4.8): each machine's page before the same boundary, merged by eventId
     // (this machine's row wins). A row only a peer holds is not yet replicated here, so this
     // machine cannot check it: `originVerified: "unknown"`, never the peer's verdict. Never
@@ -1297,7 +1344,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
     const peers = deps.pool
       ? await fetchPeers(deps.pool, q, MAX_POOL_BROWSE_BYTES, (body, machineId) => ({
         rows: (Array.isArray(body.messages) ? body.messages.slice(0, limit) : [])
-          .map((r) => sanitizePeerMessage(r, machineId, display))
+          .map((r) => sanitizePeerMessage(r, machineId, display, originCtx.agentName))
           .filter((r): r is Record<string, unknown> => r !== null && isBefore(String(r.at), String(r.eventId))),
         more: typeof body.nextBefore === 'string' && body.nextBefore.length > 0,
       }))
@@ -1378,6 +1425,7 @@ export function createMobileConversationRouter(deps: MobileConversationRouteDeps
         };
       }),
       cursor: page.cursor,
+      ...attachmentContext(req, key),
     });
   });
 

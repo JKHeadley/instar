@@ -1,6 +1,9 @@
+import { isDeepStrictEqual } from 'node:util';
+import { isValidProjectAnchor, type ApprovedProjectAnchor, type ApprovedProjectAnchorRecord, type ProjectAnchorChange } from './ProjectAnchorRegistry.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Maturation Path — Test Agent → Development Agent → Fleet*
 
+import type { IntelligenceFramework } from './intelligenceProviderFactory.js';
 import { validGenericMeasurement } from '../monitoring/MeasurementContractVersion.js';
 import { hasMeasurementBinding, type GenericMeasurementContract } from '../monitoring/MeasurementSubject.js';
 /**
@@ -75,6 +78,9 @@ export type InitiativeStatus =
   | 'paused'
   | 'halted'
   | 'awaiting-user';
+
+/** Every valid InitiativeStatus, for readers that must tell a known status from a malformed one. */
+export const INITIATIVE_STATUSES: readonly InitiativeStatus[] = ['active', 'completed', 'archived', 'abandoned', 'paused', 'halted', 'awaiting-user'];
 
 export type InitiativeKind = 'task' | 'project';
 
@@ -162,6 +168,17 @@ export type RoundStatus =
   | 'failed'
   | 'regressed';
 
+export interface ProjectRoundChildExit {
+  framework?: IntelligenceFramework;
+  model?: string;
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  /** Correlates with the latest machine-local stderr by project and round. */
+  diagnosticRef?: string;
+  stderrTruncated: boolean;
+  startFailed?: boolean;
+}
+
 export interface InitiativeRound {
   name: string;
   /** Child initiative IDs in this round. */
@@ -174,6 +191,8 @@ export interface InitiativeRound {
   haltReason?: string;
   /** Counter; round-runner caps this at 3. */
   resumeAttempts?: number;
+  /** Latest child diagnostic for the most recent execution that spawned a process. */
+  lastChildExit?: ProjectRoundChildExit;
   /** Cached drift verdict from the most recent attempt. See DriftVerdict in types.ts. */
   lastDriftVerdict?: DriftVerdict;
   /** ISO timestamp the lastDriftVerdict was computed; round-runner uses this for the 24h freshness window. */
@@ -274,6 +293,9 @@ export interface Initiative {
   autoAdvance?: boolean;
   /** For round-complete and halt notifications. */
   telegramTopicId?: string;
+  approvedProjectAnchor?: ApprovedProjectAnchorRecord;
+  /** Monotone across conversation moves, including after the approved content is cleared. */
+  approvedProjectAnchorRevision?: number;
   /** Current round owner (Phase 1.5). */
   ownerMachineId?: string;
   /** Absolute path to the target source repo; required for projects. */
@@ -504,6 +526,9 @@ export class InitiativeTracker {
   /** In-process cache. Authoritative when TaskFlow is not wired; otherwise
    * a read-side projection of TaskFlow's stateJson. */
   private readonly initiatives = new Map<string, Initiative>();
+  private jsonLoadError: string | null = null;
+  private jsonDropped = 0;
+  private taskFlowDropped = 0;
 
   // ── TaskFlow Phase 4 wiring ────────────────────────────────────
   private taskFlowRegistry: TaskFlowRegistry | null = null;
@@ -568,13 +593,21 @@ export class InitiativeTracker {
   // ── Legacy JSON storage (used until TaskFlow is wired) ─────────
 
   private loadFromDisk(): void {
+    this.jsonLoadError = null;
+    this.jsonDropped = 0;
     try {
       if (!fs.existsSync(this.filePath)) return;
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf-8'));
+      // A file that parses but is not the registry's shape ({}, null, [] or a non-array list) is a failed
+      // load for exhaustive readers, never a healthy empty registry. list() behaviour is unchanged.
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw) || !Array.isArray(raw.initiatives)) {
+        this.jsonLoadError = 'initiatives-not-an-array';
+      }
       if (Array.isArray(raw?.initiatives)) {
         let backfilled = 0;
         for (const item of raw.initiatives) {
-          if (item && typeof item.id === 'string') {
+          if (!(item && typeof item.id === 'string')) { this.jsonDropped++; continue; }
+          {
             // Phase 1.1 idempotent backfill: legacy records (missing `kind`)
             // get `kind: 'task'` + `schemaVersion: 1`. Records that already
             // carry `kind` are untouched. Second load is a no-op because
@@ -595,8 +628,27 @@ export class InitiativeTracker {
         }
       }
     } catch (err) {
+      this.jsonLoadError = 'load-failed';
       console.error(`[initiatives] Failed to load: ${err instanceof Error ? err.message : err}`);
     }
+  }
+
+  /**
+   * Whether the last read of the registry was complete (project-roster-shadow-inventory spec).
+   * A JSON parse failure leaves an empty list and a flow without a readable initiative is skipped,
+   * so `list()` alone cannot tell "no projects" from "could not read them". Read-only; a reader
+   * that needs an exhaustive answer treats any loadError or dropped record as an incomplete read.
+   */
+  readStatus(): { store: 'taskflow' | 'json'; loadError: string | null; dropped: number; unknownStatusIds: string[] } {
+    const taskflow = this.isTaskFlowEnabled();
+    const known = new Set<string>(INITIATIVE_STATUSES);
+    const unknownStatusIds = Array.from(this.initiatives.values())
+      .filter((i) => typeof i.status !== 'string' || !known.has(i.status))
+      .map((i) => i.id)
+      .sort();
+    return taskflow
+      ? { store: 'taskflow', loadError: null, dropped: this.taskFlowDropped, unknownStatusIds }
+      : { store: 'json', loadError: this.jsonLoadError, dropped: this.jsonDropped, unknownStatusIds };
   }
 
   private saveToDisk(): void {
@@ -623,14 +675,20 @@ export class InitiativeTracker {
       INITIATIVE_TASKFLOW_CONTROLLER_ID
     );
     this.initiatives.clear();
+    let dropped = 0;
     for (const f of flows) {
       const init = this.initiativeFromFlow(f);
       // Tombstone-removed initiatives are filtered out so callers can't
       // see them via list() / get() after remove().
+      const readable = !!init && typeof init.id === 'string' && init.id.length > 0; // a bad status is the reader's malformed-record, not a failed load
       if (init && !this.isTombstoned(f)) {
-        this.initiatives.set(init.id, init);
+        this.initiatives.set(init.id, init); // unchanged list projection
+      }
+      if (!readable && !this.isTombstoned(f)) {
+        dropped++; // a live flow whose initiative cannot be read: counted, never silently treated as absent
       }
     }
+    this.taskFlowDropped = dropped;
   }
 
   /**
@@ -701,6 +759,26 @@ export class InitiativeTracker {
    * shape. Returns the Initiative as projected from TaskFlow after
    * transitions settle.
    */
+  private async persistProjectAnchorThroughTaskFlow(initiative: Initiative, expectedVersion: number): Promise<Initiative> {
+    const registry = this.taskFlowRegistry;
+    const principal = this.taskFlowPrincipal();
+    const flowId = this.findFlowIdForInitiative(initiative.id);
+    const flow = flowId ? registry?.getFlow(flowId, { bypassCache: true }) : undefined;
+    if (!registry || !principal || !flow || this.initiativeFromFlow(flow)?.version !== expectedVersion) {
+      throw new Error('Project anchor approval is stale');
+    }
+    const result = await registry.replaceControllerState({
+      flowId: flow.flowId,
+      expectedRevision: flow.revision,
+      principal,
+      stateJson: { initiative },
+    });
+    const stored = this.initiativeFromFlow(result.flow);
+    if (!stored) throw new Error('Project anchor approval was not stored');
+    this.initiatives.set(stored.id, stored);
+    return stored;
+  }
+
   private async persistThroughTaskFlow(init: Initiative): Promise<Initiative> {
     const registry = this.taskFlowRegistry;
     const principal = this.taskFlowPrincipal();
@@ -1108,11 +1186,51 @@ export class InitiativeTracker {
       this.saveToDisk();
       result = initiative;
     }
+    this.notifyProjectAnchorChange(undefined, result);
     this.digestCacheInvalidator();
     return result;
   }
 
-  async update(id: string, input: InitiativeUpdateInput): Promise<Initiative> {
+  private readonly projectAnchorListeners = new Set<(change: ProjectAnchorChange) => void>();
+
+  onProjectAnchorChanged(listener: (change: ProjectAnchorChange) => void): () => void {
+    this.projectAnchorListeners.add(listener);
+    return () => { this.projectAnchorListeners.delete(listener); };
+  }
+
+  private notifyProjectAnchorChange(previous?: Initiative, current?: Initiative): void {
+    const project = current ?? previous;
+    if (project?.kind !== 'project' || (previous?.telegramTopicId === current?.telegramTopicId &&
+      previous?.status === current?.status &&
+      isDeepStrictEqual(previous?.approvedProjectAnchor, current?.approvedProjectAnchor))) return;
+    const topics = new Set([previous?.telegramTopicId, current?.telegramTopicId].filter((id): id is string => !!id));
+    if (topics.size === 0) return;
+    const change = {
+      projectId: project.id,
+      revision: current?.approvedProjectAnchor?.anchor.revision ?? null,
+      conversationKeys: [...topics].map((id) => `telegram:${id}`),
+    };
+    for (const listener of this.projectAnchorListeners) {
+      try { listener(change); } catch { /* Notification is advisory. Recovery also checks the registry revision. */ }
+    }
+  }
+
+  /** Only the authenticated owner-review route calls this entry point. */
+  async approveProjectAnchor(id: string, expectedVersion: number, conversationKey: string, anchor: ApprovedProjectAnchor): Promise<Initiative> {
+    const current = this.get(id);
+    const lastRevision = current?.approvedProjectAnchorRevision ?? current?.approvedProjectAnchor?.anchor.revision ?? 0;
+    if (!current || current.kind !== 'project' || current.status !== 'active' ||
+      conversationKey !== `telegram:${current.telegramTopicId}` || !isValidProjectAnchor(anchor) ||
+      anchor.revision !== lastRevision + 1) {
+      throw new Error('Project anchor or membership changed');
+    }
+    const stored = await this.update(id, { ifMatch: expectedVersion }, { conversationKey, approvedAt: new Date().toISOString(), anchor });
+    if (stored.approvedProjectAnchor?.conversationKey !== conversationKey ||
+      !isDeepStrictEqual(stored.approvedProjectAnchor?.anchor, anchor)) throw new Error('Project anchor approval was not stored');
+    return stored;
+  }
+
+  async update(id: string, input: InitiativeUpdateInput, approvedAnchor?: ApprovedProjectAnchorRecord): Promise<Initiative> {
     const existing = this.get(id);
     if (!existing) throw new Error(`Initiative "${id}" not found`);
 
@@ -1203,6 +1321,10 @@ export class InitiativeTracker {
     if (input.autoAdvance !== undefined) next.autoAdvance = input.autoAdvance;
     if (input.telegramTopicId !== undefined) {
       next.telegramTopicId = input.telegramTopicId === null ? undefined : input.telegramTopicId;
+      if (next.telegramTopicId !== existing.telegramTopicId) {
+        next.approvedProjectAnchorRevision = existing.approvedProjectAnchorRevision ?? existing.approvedProjectAnchor?.anchor.revision;
+        delete next.approvedProjectAnchor;
+      }
     }
     if (input.ownerMachineId !== undefined) {
       next.ownerMachineId = input.ownerMachineId === null ? undefined : input.ownerMachineId;
@@ -1228,17 +1350,31 @@ export class InitiativeTracker {
     if (input.measurement !== undefined) next.measurement = input.measurement === null ? undefined : input.measurement;
     this.validateMeasurementOwner(next);
 
+    if (approvedAnchor) {
+      next.approvedProjectAnchor = approvedAnchor;
+      next.approvedProjectAnchorRevision = approvedAnchor.anchor.revision;
+    }
+
     // Bump version on every successful write.
     next.version = currentVersion + 1;
 
-    this.initiatives.set(id, next);
     let result: Initiative;
-    if (this.isTaskFlowEnabled()) {
-      result = await this.persistThroughTaskFlow(next);
+    if (this.isTaskFlowEnabled() && approvedAnchor) {
+      result = await this.persistProjectAnchorThroughTaskFlow(next, currentVersion);
     } else {
-      this.saveToDisk();
-      result = next;
+      this.initiatives.set(id, next);
+      if (this.isTaskFlowEnabled()) result = await this.persistThroughTaskFlow(next);
+      else {
+        try {
+          this.saveToDisk();
+        } catch (error) {
+          this.initiatives.set(id, existing);
+          throw error;
+        }
+        result = next;
+      }
     }
+    this.notifyProjectAnchorChange(existing, result);
     this.digestCacheInvalidator();
     return result;
   }
@@ -1303,16 +1439,21 @@ export class InitiativeTracker {
       this.saveToDisk();
       result = next;
     }
+    this.notifyProjectAnchorChange(existing, result);
     this.digestCacheInvalidator();
     return result;
   }
 
   async remove(id: string): Promise<boolean> {
+    const previous = this.get(id);
     if (this.isTaskFlowEnabled()) {
       const fid = this.findFlowIdForInitiative(id);
       if (!fid) {
         const removed = this.initiatives.delete(id);
-        if (removed) this.digestCacheInvalidator();
+        if (removed) {
+          this.notifyProjectAnchorChange(previous);
+          this.digestCacheInvalidator();
+        }
         return removed;
       }
       const registry = this.taskFlowRegistry!;
@@ -1371,12 +1512,14 @@ export class InitiativeTracker {
         }
       }
       this.initiatives.delete(id);
+      this.notifyProjectAnchorChange(previous);
       this.digestCacheInvalidator();
       return true;
     }
     const removed = this.initiatives.delete(id);
     if (removed) {
       this.saveToDisk();
+      this.notifyProjectAnchorChange(previous);
       this.digestCacheInvalidator();
     }
     return removed;

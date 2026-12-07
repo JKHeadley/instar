@@ -122,6 +122,7 @@ export class WorkBoardRuntime {
     this.svc = new WorkBoardService({
       machineId: seams.machineId,
       emit: seams.emit,
+      awaitDurable: seams.awaitDurable,
       loadUnion: seams.loadUnion,
       now: this.now,
       settings,
@@ -455,6 +456,9 @@ export class WorkBoardRuntime {
     if (!this.seams.conversation.exists(conversationKey)) return;
     this.seams.conversation.appendSystemLine(conversationKey, lineId, text);
   }
+
+  /** Resolve once the work-card journal has made `seq` durable (the Chief of Staff question action acknowledges only then). */
+  awaitDurable(seq: number): Promise<void> { return this.seams.awaitDurable(seq); }
 
   ensureConversation(cardId: string, forExecution = false): void {
     const v = this.svc.view(cardId);

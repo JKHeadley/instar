@@ -24,6 +24,14 @@ export const STAGE_B_CERTIFIED_SET = {
   ],
   "excluded": [
     {
+      "file": "src/core/ThrowawayAgentGuard.ts",
+      "reason": "Test-agent leak guard (temp-folder / expiring / test-deploy classification, auto-start and job refusals, expiry teardown and startup decision, all run from the server, not from the certified files), now reached through Config only to decide whether a throwaway forwards feedback; it decides nothing about inbound delivery, recovery or session lifecycle and is not code the Stage-B canary exercises; certified by tests/unit/ThrowawayAgentGuard.test.ts and tests/unit/Config-throwaway-scheduler.test.ts."
+    },
+    {
+      "file": "src/core/verifierAdvertShape.ts",
+      "reason": "Pure shape of the lead's signed verifier block on the machine-coherence advert (field list, alphabets, byte cap, canonical payload, receive clamp): no I/O, no signing, no Local Verify imports; reached through machineCoherenceAdvert; a dropped block only yields components-unavailable on the Line Steward, outside the Stage-B canaried delivery path, certified by tests/unit/line-steward-verifier-advert.test.ts."
+    },
+    {
       "file": "src/core/importedHistoryPaths.ts",
       "reason": "Three string constants naming the imported-history folder (no I/O, no state, no delivery logic), reached through FileClassifier and the gitignore lists; outside the Stage-B canaried delivery path."
     },
@@ -114,6 +122,10 @@ export const STAGE_B_CERTIFIED_SET = {
     {
       "file": "src/core/pipeErrorGuard.ts",
       "reason": "Stream error listener reached through the excluded ClaudeCliIntelligenceProvider; it only stops a closed pipe becoming an uncaught exception, and has no part in the certified Codex Stage-B delivery path."
+    },
+    {
+      "file": "src/core/internalCallLogin.ts",
+      "reason": "Claude-only login choice and readback for the fold's three claude children (docs/specs/internal-call-pool-login.md), reached through the excluded ClaudeCliIntelligenceProvider; a Codex launch never reads it, so it cannot change the behaviour the Stage-B evidence certifies; certified by tests/unit/internalCallLogin.test.ts and tests/e2e/fold-calls-pool-login-alive.test.ts."
     },
     {
       "file": "src/core/claudeChildAuth.ts",
@@ -228,6 +240,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "The tool-free argv for Codex calls holding outside text (SEC-175), reached through the excluded CodexCliIntelligenceProvider since 2026-11-22. Launch flags only; no inbound-delivery or lifecycle logic, outside the Stage-B canaried path."
     },
     {
+      "file": "src/core/BlockingIntervalLog.ts",
+      "reason": "Signal-only freeze diagnosis (lease-git-off-event-loop) reached through InFlightSyncOpMarker and SafeGitExecutor; records timings and log lines only, no delivery or lifecycle logic, dev-gated, certified by tests/unit/blocking-interval-log.test.ts — binding it would re-freeze releases on unrelated churn"
+    },
+    {
       "file": "src/core/InFlightSyncOpMarker.ts",
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
@@ -280,6 +296,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
     {
+      "file": "src/core/safeErrorDetail.ts",
+      "reason": "pure helper that turns a failed command into fixed, prompt-free values (error class, exit code, signal, tmux failure kind); reached through the Codex provider's error path, never part of Codex delivery observation, composer, ledger or recovery; certified by its own suite"
+    },
+    {
       "file": "src/core/SafeFsExecutor.ts",
       "reason": "cross-cutting utility shared far beyond Codex delivery, certified by its own suite; binding it would re-freeze releases on unrelated churn"
     },
@@ -290,6 +310,10 @@ export const STAGE_B_CERTIFIED_SET = {
     {
       "file": "src/core/SecretMigrator.ts",
       "reason": "LLM-provider plumbing reached through a dynamic import in a certified module; shared across every internal LLM feature and certified by its own suites — binding it would re-freeze releases on unrelated provider churn"
+    },
+    {
+      "file": "src/core/macKeychainWrite.ts",
+      "reason": "macOS keychain write helper reached only through the excluded SecretStore and GlobalSecretStore. It passes the master key on private stdin; no inbound-delivery or lifecycle logic, outside the Stage-B canaried path."
     },
     {
       "file": "src/core/SecretStore.ts",

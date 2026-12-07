@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "graph-default-peers-quiet-upkeep",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T08:13:47.509Z",
+  "artifactPath": "upgrades/side-effects/graph-default-peers-quiet-upkeep.md",
+  "artifactSha256": "9a44db8a7bea14f6ac124da0744b90c283ec72dbf254a5f6c61b8ab1b0ab446f",
+  "coveredFiles": [
+    "docs/specs/graph-default-peers-quiet-upkeep.eli16.md",
+    "tests/integration/graph-default-peers.test.ts",
+    "upgrades/side-effects/graph-default-peers-quiet-upkeep.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test-only change: the graph-default-peers test waits for in-flight peer syncs and keeps a 10-second timer from starting; no product code changes; a revert restores the old test.",
+  "eli16Path": "docs/specs/graph-default-peers-quiet-upkeep.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-default-peers-quiet-upkeep.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

@@ -9,7 +9,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import {
   maintainerMode, sourceState, buildShipping, watcherLine, releaseLine, holdWords, verifyWords, rollbackWords,
-  buildPace, paceFailure, pacificDay, buildFeedback, operatorTodos, authorityCard, authorityStatusLine, progressLine, queueRow,
+  buildPace, paceFailure, pacificDay, buildFeedback, operatorTodos, fixesWithoutLink, authorityCard, authorityStatusLine, progressLine, queueRow,
   readinessAuthorityRequest, triageAuthorityRequest, commitRequest, authorityResultWords, commitResultWords, developmentHeadline, stoppedLead, foldFromHash,
   WATCHER_CADENCE_MS, STALL_TICKS, DEV_TOOLS_KEY, borrowedSummary, borrowedLaneWords,
 } from '../../dashboard/console/development-model.js';
@@ -96,7 +96,7 @@ describe('Shipping', () => {
     expect(s.tone).toBe('attn');
     expect(s.tiles.map((t) => [t.key, t.n])).toEqual([['needs', 1], ['testing', 1], ['armed', 1], ['stuck', 0]]);
     expect(s.rows.map((r) => [r.group, r.pr])).toEqual([['needs', 2391], ['testing', 2388], ['armed', 2380], ['held', 2377]]);
-    expect(s.rows[0].sub).toBe('waiting for your code-owner review on GitHub');
+    expect(s.rows[0].sub).toBe('waiting for your approval on GitHub');
     expect(s.rows[0].href).toBe('https://github.com/JKHeadley/instar/pull/2391/files');
     expect(s.rows[1].sub).toBe('1st in line · about 45 min each');
     expect(s.rows[2].stage).toBe('set to merge');
@@ -268,11 +268,19 @@ describe('Feedback', () => {
     expect(feedback({ ...consumerProposal, localAction: undefined }).state).toBe('cant-tell');
   });
   it('the fix worker’s one-time OK and a held secret-shaped fix are plan to-dos with their attempt id', () => {
-    const f = buildFeedback(feedbackOk({ execute: ok({ reason: 'approver-not-independent', live: 0, openPrs: 0, attempts: [{ attemptId: 'at-1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['.env.example'] }] }) }), NOW);
+    const f = buildFeedback(feedbackOk({ execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance: true, live: 0, openPrs: 0, attempts: [{ attemptId: 'at-1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['.env.example'] }] }) }), NOW);
     expect(f.todos.map((t) => [t.kind, t.action])).toEqual([['plan', 'accept-approver-dependence'], ['plan', 'publish-secret-shape'], ['link', undefined]]);
     expect(f.todos[1].attemptId).toBe('at-1');
     expect(f.todos[1].detail).toContain('.env.example');
     expect(f.settings.executor).toContain('waiting for your one-time OK');
+  });
+
+  it.each([false, undefined])('keeps a non-actionable approval hold out of Development (signal: %s)', (needsApproverAcceptance) => {
+    const f = buildFeedback(feedbackOk({
+      execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance, attempts: [] }),
+    }), NOW);
+    expect(f.todos.some((todo) => todo.action === 'accept-approver-dependence')).toBe(false);
+    expect(f.settings.executor).toContain('paused while its approval settings are checked');
   });
   it('any failed read that feeds the to-do list makes the headline "can’t tell", never "Nothing needs you"', () => {
     const f = buildFeedback(feedbackOk({ triageSummary: fail('no answer within 5 seconds') }), NOW);
@@ -306,6 +314,60 @@ describe('Feedback', () => {
     expect(f.tiles.map((t) => [t.key, t.n])).toEqual([['needs', 0], ['fixing', 3], ['sorting', 14], ['progress', '8 min ago']]);
     expect(f.settings.ignoreLive).toBe(false);
     expect(f.settings.triage.authorityWords).toBe('Triage is sorting.');
+  });
+  describe('fixes waiting on GitHub: the To do list', () => {
+    const LINK = 'https://github.com/JKHeadley/instar/pull/2400';
+    const item = (over: Record<string, unknown>) => ({ rank: 1, initiativeId: 'i1', title: 'Telegram replies lost on restart', severity: 'serious', priority: 1, executionState: 'pr-open', prLink: LINK, reviewFailed: false, ...over });
+    const withQueue = (...items: unknown[]) => buildFeedback(feedbackOk({ queue: ok({ items }) }), NOW);
+
+    it('an open fix with its link is the GitHub to-do', () => {
+      const f = withQueue(item({}));
+      expect(f.state).toBe('ok');
+      expect(f.todos).toEqual([expect.objectContaining({ kind: 'link', href: LINK, sentence: 'A fix is waiting for your approval on GitHub.' })]);
+    });
+
+    it('an open fix with no link yet is "can’t tell", never "nothing needs you" (Needs you and the To do list read the same rule)', () => {
+      const f = withQueue(item({ prLink: null }));
+      expect(f.todos).toEqual([]);
+      expect(operatorTodos(feedbackOk({ queue: ok({ items: [item({ prLink: null })] }) }))).toEqual([]);
+      expect(f.state).toBe('cant-tell');
+      expect(f.headline).toBe('I can’t tell whether feedback needs you: the GitHub link of an open fix is not known yet (it appears once the fix worker reads its repository again).');
+      expect(f.headline).not.toMatch(/nothing needs you/i);
+      expect(f.tiles.find((t) => t.key === 'needs')).toMatchObject({ n: 'Can’t tell', tone: 'unknown' });
+      expect(f.line).toBe('Feedback: can’t tell');
+      const spec = withQueue(item({ prLink: null }), item({ initiativeId: 'i2', executionState: 'spec-pr-open', prLink: undefined }));
+      expect(spec.headline).toContain('the GitHub links of 2 open fixes are not known yet (they appear once');
+    });
+
+    it('a linked fix stays a to-do beside an unlinked one, under the can’t-tell headline', () => {
+      const f = withQueue(item({}), item({ initiativeId: 'i2', prLink: null }));
+      expect(f.state).toBe('cant-tell');
+      expect(f.todos.map((t) => t.kind)).toEqual(['link']);
+      expect(f.sub).toContain('from the reads that answered');
+    });
+
+    it('a fix that failed its review is not waiting for approval, linked or not', () => {
+      const f = withQueue(item({ reviewFailed: true }), item({ initiativeId: 'i2', reviewFailed: true, prLink: null }));
+      expect(f.todos).toEqual([]);
+      expect(f.state).toBe('ok');
+      expect(f.headline).toBe('Nothing needs you.');
+      expect(queueRow(item({ reviewFailed: true })).sub).toBe('1 · serious · did not pass its review');
+      expect(queueRow(item({})).sub).toBe('1 · serious · fix waiting for your approval');
+    });
+
+    it('an unlinked fix that failed its review is not "could not check" either', () => {
+      expect(fixesWithoutLink({ items: [item({ prLink: null, reviewFailed: true })] })).toEqual([]);
+      expect(fixesWithoutLink({ items: [item({ prLink: null })] })).toHaveLength(1);
+    });
+
+    it('the calm line and the Being fixed tile do not count a failed-review fix as waiting for review', () => {
+      // feedbackOk's fix worker reports 1 live attempt and 2 open PRs; one of those failed its review.
+      const f = withQueue(item({ reviewFailed: true }));
+      expect(f.sub).toBe('Feedback is being sorted and fixed on its own: 3 items picked to work on, 14 waiting to be sorted, 1 fix waiting for GitHub approval.');
+      expect(f.tiles.find((t) => t.key === 'fixing')).toMatchObject({ n: 3, reason: '1 attempt running, 1 fix waiting for review, 1 fix that did not pass review' });
+      const calm = withQueue();
+      expect(calm.tiles.find((t) => t.key === 'fixing')!.reason).toBe('1 attempt running, 2 fixes waiting for review');
+    });
   });
   it('progress: stalled sorting (≥ 6 failed runs) is amber and says nothing is paused; a brake pause names the reason; no authority is "not set up"', () => {
     const stalled = ok({ posture: { state: 'live' }, readinessProgress: { consecutiveFailedTicks: 7, stalledSince: minsAgo(200), lastSuccessAt: minsAgo(400) }, lastReadinessFailure: { outcome: 'call-failed', at: minsAgo(20), diagnosis: { check: 'provider', message: 'HTTP 429' } } });

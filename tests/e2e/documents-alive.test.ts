@@ -21,12 +21,13 @@ import { MachineIdentityManager } from '../../src/core/MachineIdentity.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { PrivateViewer } from '../../src/publishing/PrivateViewer.js';
+import { MemoryPrivacy } from '../../src/users/MemoryPrivacy.js';
 
 const AUTH = 'e2e-documents';
 const dirs: string[] = [];
 const servers: AgentServer[] = [];
 
-async function boot(extra: Record<string, unknown>, opts: { viewer?: PrivateViewer; telegram?: unknown } = {}) {
+async function boot(extra: Record<string, unknown>, opts: { viewer?: PrivateViewer; telegram?: unknown; privacy?: boolean } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'documents-e2e-'));
   dirs.push(dir);
   const stateDir = path.join(dir, '.instar');
@@ -41,10 +42,16 @@ async function boot(extra: Record<string, unknown>, opts: { viewer?: PrivateView
     messaging: [], monitoring: {}, updates: {},
     ...extra,
   } as unknown as InstarConfig;
-  const server = new AgentServer({ config, sessionManager: { listRunningSessions: () => [], getSession: () => null } as never, state: new StateManager(stateDir), ...(opts.viewer ? { viewer: opts.viewer } : {}), ...(opts.telegram ? { telegram: opts.telegram as never } : {}) });
-  await server.start();
+  // Session tokens (a session serving one conversation), issued the way SessionManager issues them at spawn.
+  const memoryPrivacy = opts.privacy ? new MemoryPrivacy({ stateDir, instarRoot: path.join(dir, 'instar-root'), agentId: 'documents-e2e', config: () => ({ enabled: true }), users: () => [], reachable: () => ({}) }) : undefined;
+  const server = new AgentServer({ config, sessionManager: { listRunningSessions: () => [], getSession: () => null, ...(memoryPrivacy ? { memoryPrivacyStatus: () => ({ enabled: true, sandboxReady: true, multiPerson: false, ownerUserId: null, blocker: null, fix: null }) } : {}) } as never, state: new StateManager(stateDir), ...(opts.viewer ? { viewer: opts.viewer } : {}), ...(opts.telegram ? { telegram: opts.telegram as never } : {}), ...(memoryPrivacy ? { memoryPrivacy } : {}) } as never);
   servers.push(server);
-  return { app: server.getApp(), stateDir };
+  await server.start();
+  const address = (server as unknown as { server: import('node:http').Server }).server.address();
+  if (!address || typeof address === 'string') throw new Error('document fixture has no TCP listener');
+  // The test-only origin callback reads this same fixture config on request.
+  config.port = address.port;
+  return { app: server.getApp(), stateDir, origin: `http://127.0.0.1:${address.port}`, memoryPrivacy };
 }
 
 afterAll(async () => {
@@ -96,6 +103,25 @@ describe('Instar Documents — feature is alive', () => {
     expect(graph.body.edges).toContainEqual({ from: `doc:${id}`, to: 'telegram:7', kind: 'primary' });
   });
 
+  it('a document made from the owner\'s own topic lives in that topic, so a decision asked on it is answered there (CMT-2751)', async () => {
+    // Production wiring: the owner conversation is the Lifeline topic (7). Before the fix, an owner-reach
+    // session's document without a primary went to Lifeline, so the owner's answer and the session notice did too.
+    const { app, memoryPrivacy } = await boot({ developmentAgent: true, documents: { loopbackOrigin: true }, memoryPrivacy: { enabled: true } }, { telegram: { getLifelineTopicId: () => 7 }, privacy: true });
+    const edgeOf = async (id: string) => (await request(app).get(`/docs/graph?from=doc:${id}`).set(auth())).body.edges.find((e: { kind: string }) => e.kind === 'primary')?.to;
+    const asker = memoryPrivacy!.issueSessionToken('e2e-cos-session', { kind: 'owner' }, 'telegram:topic:42');
+    const asked = await request(app).post('/docs').set('Authorization', `Bearer ${asker}`).send({ title: 'Plan', markdown: '# Plan\n\nShip it.\n' });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    expect(await edgeOf(asked.body.id)).toBe('telegram:42');
+    // A system session (scheduler, lifeline) has no conversation of its own: still the owner default.
+    const sys = memoryPrivacy!.issueSessionToken('e2e-job-session', { kind: 'system' }, null);
+    const report = await request(app).post('/docs').set('Authorization', `Bearer ${sys}`).send({ title: 'Report', markdown: '# r\n' });
+    expect(report.status, JSON.stringify(report.body)).toBe(201);
+    expect(await edgeOf(report.body.id)).toBe('telegram:7');
+    // The bearer, too.
+    const bearer = await request(app).post('/docs').set(auth()).send({ title: 'Bearer', markdown: '# b\n' });
+    expect(await edgeOf(bearer.body.id)).toBe('telegram:7');
+  });
+
   it('without a permanent address, a create says so instead of handing out a link nobody can open', async () => {
     const { app } = await boot({ developmentAgent: true });
     const r = await request(app).post('/docs').set(auth()).send({ title: 'x', markdown: 'y', primary: 'telegram:7' });
@@ -104,10 +130,10 @@ describe('Instar Documents — feature is alive', () => {
   });
 
   it('with the test-only loopback switch and no tunnel, a create links to the agent\'s own loopback address', async () => {
-    const { app } = await boot({ developmentAgent: true, port: 4987, documents: { loopbackOrigin: true } });
-    const r = await request(app).post('/docs').set(auth()).send({ title: 'x', markdown: 'y', primary: 'telegram:7' });
+    const { origin } = await boot({ developmentAgent: true, documents: { loopbackOrigin: true } });
+    const r = await request(origin).post('/docs').set(auth()).send({ title: 'x', markdown: 'y', primary: 'telegram:7' });
     expect(r.status).toBe(201);
-    expect(JSON.stringify(r.body)).toContain('http://127.0.0.1:4987/docs/');
+    expect(r.body.url).toBe(`${origin}/docs/${r.body.id}`);
   });
 
   it('the old-link guarantee (§3.9b): with documents serving, POST /view refuses a new page and old pages stay served', async () => {

@@ -117,8 +117,10 @@ export interface EpisodeReconcileInput {
   /** machineId → operator-facing nickname (registry display label; escaped at render). */
   nicknameOf: (machineId: string) => string;
   now: number;
-  /** calm-alerting M-P0 feed (consumed only under cfg.calmEnabled): this tick's
-   *  POST-M6-suppression raw divergent rows + raw advertised versions + cadence. */
+  /** This tick's POST-M6-suppression raw divergent rows + raw advertised versions
+   *  + cadence. The anchors (M-P0) consume them only under cfg.calmEnabled; the
+   *  close decision reads rawRows on EVERY path (a raw divergence on an episode
+   *  key is not agreement — CMT-2635). */
   rawRows?: SkewRow[];
   versionsByMachine?: Record<string, string>;
   tickMs?: number;
@@ -141,6 +143,10 @@ export class MachineCoherenceEpisodeManager {
   private file: EpisodeFile;
   /** In-memory tick counters (R2-N3 — never persisted; warm-up-absorbed on restart). */
   private resolveCleanTicks = 0;
+  /** When the current clean (agreement) run began; a `restored` close needs the
+   *  agreement to hold for cfg.resolveHoldMs as well as cfg.resolveTicks ticks.
+   *  In-memory like resolveCleanTicks: a restart restarts the hold (conservative). */
+  private cleanSinceMs: number | null = null;
   /** The last self machine id seen on reconcile (for approveFix's raiser==divergent check). */
   private lastSelfMachineId: string | null = null;
   /** The last nickname resolver seen on reconcile (for out-of-tick approveFix notes). */
@@ -231,6 +237,13 @@ export class MachineCoherenceEpisodeManager {
 
     const ep = this.file.episode;
 
+    // ── Same-disagreement shift: a confirmed row on one of the episode's
+    //    (dimension, key) pairs whose identity changed — a machine moved to a
+    //    new version while the pool STILL disagrees — supersedes the old row.
+    //    The disagreement never cleared, so it must not count toward closing
+    //    (the 2026-12 grading: 367 of 367 fast close→open pairs were this). ──
+    this.applySameKeyShift(input, ep, rowById, effects);
+
     // ── Manifest-membership removal (§4.3 manifest-changed): an episode row's
     //    key is no longer a compared manifest key → the row vanishes for a
     //    NON-skew reason. If EVERY episode row is gone AND at least one vanished
@@ -255,6 +268,15 @@ export class MachineCoherenceEpisodeManager {
 
     // ── All rows cleared (skew gone) → resolve-ticks toward `restored` ──
     if (survivingIds.length === 0) {
+      // A raw (not-yet-confirmed) divergence on an episode key is NOT
+      // agreement: hold the episode open and restart the clean clock.
+      if (this.episodeKeyStillRawDivergent(ep, input)) {
+        this.resolveCleanTicks = 0;
+        this.cleanSinceMs = null;
+        // Still divergent, so the 24 h escalation clock keeps running here too.
+        this.maybeEscalate(input, ep, effects);
+        return effects;
+      }
       // Distinguish manifest-changed (a key retired) from restored (skew healed).
       const anyKeyRetired = ep.skewRowIdentities.some((id) => this.rowKeyRetired(id, input));
       if (anyKeyRetired && !this.anyEpisodeKeyStillCompared(ep, input)) {
@@ -262,7 +284,9 @@ export class MachineCoherenceEpisodeManager {
         return effects;
       }
       this.resolveCleanTicks += 1;
-      if (this.resolveCleanTicks >= this.cfg.resolveTicks) {
+      if (this.cleanSinceMs === null) this.cleanSinceMs = now;
+      // Sustained agreement: BOTH the tick count and the wall-clock hold.
+      if (this.resolveCleanTicks >= this.cfg.resolveTicks && now - this.cleanSinceMs >= this.cfg.resolveHoldMs) {
         this.closeEpisode(input, ep, 'restored', effects);
       }
       return effects;
@@ -270,6 +294,7 @@ export class MachineCoherenceEpisodeManager {
 
     // Skew still present → reset the resolve clock; JOIN any newly-confirmed rows.
     this.resolveCleanTicks = 0;
+    this.cleanSinceMs = null;
     const newRows = [...confirmedIds].filter((id) => !ep.skewRowIdentities.includes(id));
     if (newRows.length > 0) {
       // §4.2.1-i: a skew-set change INVALIDATES a not-yet-executed pendingFix.
@@ -485,13 +510,13 @@ export class MachineCoherenceEpisodeManager {
     }
     this.file.episode = ep;
     this.persist();
-    this.log({ t: 'open', episodeId, rows: rowIds, spoke: this.speaks(input), overCap });
+    this.log({ t: 'open', episodeStart: true, episodeId, rows: rowIds, spoke: this.speaks(input), overCap });
   }
 
   /** §4.5 reopen: a newly-confirmed skew intersecting a recently-closed episode
    *  re-opens it — SAME item un-resolved + one short append, no new item (reopens
    *  don't count toward the per-day cap). Latched-flapping bounds the appends. */
-  private reopenEpisode(input: EpisodeReconcileInput, rowIds: string[], target: { itemId?: string }, effects: EpisodeEffect[]): void {
+  private reopenEpisode(input: EpisodeReconcileInput, rowIds: string[], target: { itemId?: string; closedAtMs: number }, effects: EpisodeEffect[]): void {
     const openedAtMs = input.now;
     const episodeId = mintEpisodeId(openedAtMs);
     const latch = (this.file.recurrence.reopenLatch ??= { latched: false, reopenCount: 0, windowStartMs: input.now });
@@ -528,7 +553,9 @@ export class MachineCoherenceEpisodeManager {
     }
     // else: latched → jsonl-only (no append).
     this.persist();
-    this.log({ t: 'reopen', episodeId, reusedItem: target.itemId, reopenCount: latch.reopenCount, latched: latch.latched });
+    // episodeStart marks every episode start (open OR reopen) so the maturation
+    // ladder can read reopen-share as reopens / all starts.
+    this.log({ t: 'reopen', episodeStart: true, sameDisagreement: true, sinceCloseMs: input.now - target.closedAtMs, episodeId, reusedItem: target.itemId, reopenCount: latch.reopenCount, latched: latch.latched });
   }
 
   private maybeCapGiveup(input: EpisodeReconcileInput, effects: EpisodeEffect[]): void {
@@ -537,7 +564,8 @@ export class MachineCoherenceEpisodeManager {
     rec.capGiveupAtMs = input.now;
     const mostRecent = [...rec.recentlyClosed].reverse().find((c) => c.itemId)?.itemId ?? this.file.episode?.attentionItemId;
     if (mostRecent) effects.push({ kind: 'append', itemId: mostRecent, text: 'coherence is flapping faster than I\'ll alarm — further episodes today are recorded silently; see /pool/machine-coherence' });
-    this.log({ t: 'cap-giveup' });
+    // episodeBar marks give-ups counted by the corrected ladder bar (CMT-2635).
+    this.log({ t: 'cap-giveup', episodeBar: true });
   }
 
   private joinRows(input: EpisodeReconcileInput, ep: EpisodeState, newRowIds: string[], effects: EpisodeEffect[]): void {
@@ -552,6 +580,7 @@ export class MachineCoherenceEpisodeManager {
     ep.suspended = true;
     ep.suspendReason = offline.length > 0 ? 'peer-offline' : 'peer-unverifiable';
     this.resolveCleanTicks = 0;
+    this.cleanSinceMs = null;
     this.counters.suspends += 1;
     // §4.2.1-i/iv: suspension INVALIDATES a proposed/approved-holding pendingFix
     // (an executing-verifying fix is exempt — its write already happened; R5-N2).
@@ -652,7 +681,11 @@ export class MachineCoherenceEpisodeManager {
   private verifyPendingFix(input: EpisodeReconcileInput, ep: EpisodeState, confirmedIds: Set<string>, effects: EpisodeEffect[]): void {
     const pf = ep.pendingFix;
     if (!pf || pf.state !== 'executing-verifying') return;
-    if (!confirmedIds.has(pf.rowIdentity)) { ep.pendingFix = undefined; this.fixVerifyTicks = 0; this.log({ t: 'fix-cleared-row-gone', episodeId: ep.episodeId }); return; }
+    // The fix is judged on its DISAGREEMENT (dimension|key), not the exact row:
+    // after a same-key shift the old identity is gone while the key still
+    // diverges, and that must reach the honest "didn't take" note below.
+    const target = disagreementOf(pf.rowIdentity);
+    if (![...confirmedIds].some((id) => disagreementOf(id) === target)) { ep.pendingFix = undefined; this.fixVerifyTicks = 0; this.log({ t: 'fix-cleared-row-gone', episodeId: ep.episodeId }); return; }
     this.fixVerifyTicks += 1;
     if (this.fixVerifyTicks >= this.cfg.fixVerifyTicks) {
       ep.pendingFix = undefined;
@@ -710,13 +743,48 @@ export class MachineCoherenceEpisodeManager {
     if (rec.appendBudget) rec.appendBudget.appendTimestamps = rec.appendBudget.appendTimestamps.filter((t) => now - t < this.cfg.episodeAppendWindowMs);
   }
 
-  private findReopenTarget(rowIds: string[], now: number): { itemId?: string } | null {
-    const want = new Set(rowIds);
-    for (const c of this.file.recurrence.recentlyClosed) {
+  /**
+   * A reopen target is a recently-closed episode that shared a DISAGREEMENT
+   * (the same dimension + key) — not the exact row identity, which embeds every
+   * machine's value and so changes whenever one machine moves while the pool
+   * still disagrees. Newest close wins (its item is the one to un-resolve).
+   */
+  private findReopenTarget(rowIds: string[], now: number): { itemId?: string; closedAtMs: number } | null {
+    const want = new Set(rowIds.map((id) => disagreementOf(id)));
+    const recent = [...this.file.recurrence.recentlyClosed].sort((a, b) => b.closedAtMs - a.closedAtMs);
+    for (const c of recent) {
       if (now - c.closedAtMs >= this.cfg.reopenWindowMs) continue;
-      if (c.rowIdentities.some((id) => want.has(id))) return c;
+      if (c.rowIdentities.some((id) => want.has(disagreementOf(id)))) return c;
     }
     return null;
+  }
+
+  /** Replace an episode row whose disagreement is still confirmed under a new
+   *  identity (same dimension + key, different values). Logged, never narrated:
+   *  the operator-facing story ("these machines disagree on X") is unchanged. */
+  private applySameKeyShift(input: EpisodeReconcileInput, ep: EpisodeState, rowById: Map<string, SkewRow>, effects: EpisodeEffect[]): void {
+    const epIds = new Set(ep.skewRowIdentities);
+    const epKeys = new Set(ep.skewRowIdentities.map((id) => disagreementOf(id)));
+    const shiftedKeys = new Set<string>();
+    for (const id of rowById.keys()) {
+      if (!epIds.has(id) && epKeys.has(disagreementOf(id))) shiftedKeys.add(disagreementOf(id));
+    }
+    if (shiftedKeys.size === 0) return;
+    const from = ep.skewRowIdentities.filter((id) => shiftedKeys.has(disagreementOf(id)));
+    const to = [...rowById.keys()].filter((id) => shiftedKeys.has(disagreementOf(id)));
+    ep.skewRowIdentities = [...ep.skewRowIdentities.filter((id) => !shiftedKeys.has(disagreementOf(id))), ...to];
+    // The values a pending fix targeted have changed: it no longer applies.
+    this.invalidatePendingFix(input, ep, 'skew-set-changed', effects);
+    this.persist();
+    this.log({ t: 'row-shift', episodeId: ep.episodeId, keys: [...shiftedKeys], from, to });
+  }
+
+  /** Is any of the episode's disagreements still present in this tick's RAW
+   *  (pre-confirmation) rows? Only read when the caller supplies raw rows. */
+  private episodeKeyStillRawDivergent(ep: EpisodeState, input: EpisodeReconcileInput): boolean {
+    if (!input.rawRows || input.rawRows.length === 0) return false;
+    const epKeys = new Set(ep.skewRowIdentities.map((id) => disagreementOf(id)));
+    return input.rawRows.some((r) => epKeys.has(disagreementOf(r.identity)));
   }
 
   private applyResume(input: EpisodeReconcileInput, ep: EpisodeState, effects: EpisodeEffect[]): void {
@@ -797,6 +865,7 @@ export class MachineCoherenceEpisodeManager {
 
     this.counters.closes[reason] = (this.counters.closes[reason] ?? 0) + 1;
     this.resolveCleanTicks = 0;
+    this.cleanSinceMs = null;
     this.file.episode = null;
     this.persist();
     this.log({ t: 'close', episodeId: ep.episodeId, reason, escalated: (ep.derivedItemIds?.length ?? 0) > 0, interacted: ep.operatorInteracted === true });
@@ -982,6 +1051,11 @@ function dimensionOf(rowIdentity: string): string {
 }
 function keyOf(rowIdentity: string): string {
   return rowIdentity.split('|')[1] ?? '';
+}
+/** The disagreement a row is about — `dimension|key` — independent of the
+ *  per-machine values that make up the rest of its identity. */
+function disagreementOf(rowIdentity: string): string {
+  return `${dimensionOf(rowIdentity)}|${keyOf(rowIdentity)}`;
 }
 function participantsOf(rowIdentity: string): string[] {
   const tail = rowIdentity.split('|').slice(2).join('|');

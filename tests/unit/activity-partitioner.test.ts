@@ -314,7 +314,7 @@ describe('ActivityPartitioner', () => {
         messages.push(makeTelegramMessage({
           messageId: i,
           text: `Message ${i}`,
-          timestamp: makeTimestamp(10, i * 10),  // 0, 10, 20, ... 90 min
+          timestamp: new Date(Date.parse(makeTimestamp(10, 0)) + i * 10 * 60_000).toISOString(),  // 0, 10, 20, ... 90 min
         }));
       }
 
@@ -469,6 +469,7 @@ describe('ActivityPartitioner', () => {
         sessionOutput: sessionContent,
         telegramMessages: messages,
         lastDigestedAt: makeTimestamp(10, 0),  // Close to telegram timestamps to stay in same unit
+        now: makeTimestamp(10, 15),  // pane captured just after the last message
       });
 
       expect(units.length).toBeGreaterThanOrEqual(1);

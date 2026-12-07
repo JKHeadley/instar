@@ -123,11 +123,12 @@ describe('feedback triage — production lifecycle (live on a development agent)
     });
     await server.start();
     const app = server.getApp();
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const inbox = await request(app).get('/feedback-inbox/status').set(H);
-      if (inbox.body?.drained >= submissions.length) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    // The drainer primes one pass at start and its next poll is a minute away, so a loaded machine can
+    // still be mid-pass here. A fixed 100 x 20 ms loop fell through silently and the drain tick then saw
+    // fewer reports than were submitted (main 95305b7e, 2026-11-28 19:05Z). Wait to the same deadline as
+    // the background ticks, and fail here, naming the inbox status, if the drain never completes.
+    await waitForBackground('inbox drain: every submitted report ingested', async () => (await request(app).get('/feedback-inbox/status').set(H)).body,
+      (inbox) => inbox?.drained >= submissions.length, (inbox) => JSON.stringify(inbox).slice(0, 600));
   });
 
   afterAll(async () => {

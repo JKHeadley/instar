@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "codex-never-started-ledger-honesty",
+  "sessionId": "22111e12-c56a-45be-810b-e5fbbefa32b1",
+  "timestamp": "2026-12-06T18:15:37.708Z",
+  "artifactPath": "upgrades/side-effects/codex-never-started-ledger-honesty.md",
+  "artifactSha256": "cd383b1dbc9f0aecb329e2228acecdf6983054a1523619ece9540e12c7afb191",
+  "specPath": "docs/specs/codex-never-started-ledger-honesty.md",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/messaging/earlierSessionCloseout.ts",
+    "tests/unit/earlier-session-closeout-cmt2795.test.ts",
+    "tests/unit/injection-marker-live-line-cmt2795.test.ts",
+    "upgrades/side-effects/codex-never-started-ledger-honesty.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Follow-up to the CMT-2795 delivery change from its second-pass review: two detection fixes in inbound dispatch bookkeeping and the review record.",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

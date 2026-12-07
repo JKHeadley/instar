@@ -46,7 +46,7 @@ import type { AgentSdkCreditSnapshot } from '../providers/primitives/observabili
  * related to this type by the compiler; they are a hand-audit checklist
  * (see APPRENTICESHIP-STEP2-GEMINI-RUNTIME-ADAPTER-SPEC §4.3).
  */
-export type IntelligenceFramework = 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+export type IntelligenceFramework = 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | 'antigravity-cli';
 
 export interface BuildIntelligenceProviderOptions {
   /**
@@ -271,6 +271,22 @@ export function buildIntelligenceProvider(
         `[intelligenceProviderFactory] grok-build is not eligible for internal ` +
         `background routing (unobservable weekly pool — spec §6.1). ` +
         `Degrading to default framework.`,
+      );
+      return null;
+    }
+    case 'antigravity-cli': {
+      // REFUSED, by Google's terms — not a capacity choice. Antigravity terms
+      // clause 6 bars "repurposing the Antigravity harness to act as a raw
+      // model proxy for an external agent loop or inference backend". Every
+      // caller of this factory is exactly that: an Instar-internal LLM call
+      // (gate, classifier, routing chain, summary). agy runs only as the agent
+      // itself (interactive topic sessions, scheduled jobs) and in the
+      // read-only review lane — never here. Returning null routes the caller
+      // to the internal route order, loudly (P21: it is not "the default framework",
+      // which on an Antigravity-only agent would be the very engine refused here).
+      console.warn(
+        `[intelligenceProviderFactory] no internal provider from antigravity-cli; using the internal route order ` +
+        `(Antigravity terms clause 6: no raw-model-proxy use).`,
       );
       return null;
     }

@@ -45,7 +45,7 @@ function app(opts: { loop: boolean }) {
   let asks: Record<string, PauseAsk> = {};
   const loop = new ChiefOfStaffLoop({
     now: () => Date.now(), machineId: 'm1', enabled: () => true, holdsLease: () => true, config: () => CHIEF_OF_STAFF_LOOP_DEFAULTS,
-    journal: { emit, loadUnion: () => entries.slice(), awaitDurable: async () => {} },
+    journal: { emit, loadUnion: () => entries.slice(), readDashboard: async () => ({ complete: entries.slice(), recent: entries.slice() }), awaitDurable: async () => {} },
     verifyRenewal: () => false,
     gather: async () => { throw new Error('n/a'); }, judge: async () => null,
     protocol: { claim: async () => ({ outcome: 'rejected', reason: 'n/a' }), standDown: () => null, settleOpenIntent: async () => 'lost', operatorLeaseLive: () => false } as never,

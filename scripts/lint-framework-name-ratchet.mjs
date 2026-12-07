@@ -33,7 +33,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
-export const FRAMEWORK_IDS = new Set(['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build']);
+export const FRAMEWORK_IDS = new Set(['claude-code', 'codex-cli', 'gemini-cli', 'pi-cli', 'grok-build', 'antigravity-cli']);
 export const DEFAULT_EXCLUDE = ['src/providers/adapters/', 'src/core/frameworkFacts.ts', 'src/core/intelligenceProviderFactory.ts'];
 
 const isExcluded = (p, exclude) => exclude.some((x) => (x.endsWith('/') ? p.startsWith(x) : p === x));

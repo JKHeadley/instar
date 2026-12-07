@@ -375,6 +375,11 @@ export interface MeteredSpendLedgerOptions {
   zoneForKey?: (keyRef: string) => string | undefined;
 }
 
+let activeLedger: MeteredSpendLedger | null = null;
+/** The money layer's ledger (set by AgentServer when it builds one), for other bounded spenders (D124). */
+export function setActiveMeteredSpendLedger(l: MeteredSpendLedger | null): void { activeLedger = l; }
+export function activeMeteredSpendLedger(): MeteredSpendLedger | null { return activeLedger; }
+
 export class MeteredSpendLedger {
   private readonly rowsPath: string;
   private readonly totalsPath: string;

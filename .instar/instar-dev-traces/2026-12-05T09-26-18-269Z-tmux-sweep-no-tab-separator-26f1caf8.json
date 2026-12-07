@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "tmux-sweep-no-tab-separator",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T09:26:18.269Z",
+  "artifactPath": "upgrades/side-effects/tmux-sweep-no-tab-separator.md",
+  "artifactSha256": "e23da6da05b665acc096fd47abaf5d85e43bf9e055da4cfb2828156a2a74e462",
+  "coveredFiles": [
+    "docs/specs/tmux-sweep-no-tab-separator.eli16.md",
+    "src/core/SessionManager.ts",
+    "tests/unit/tmux-format-no-control-chars.test.ts",
+    "upgrades/side-effects/tmux-sweep-no-tab-separator.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A one-line tmux format fix in the dead job pane sweep, with the same filters; a revert restores the old format; a guard test keeps control characters out of tmux formats.",
+  "eli16Path": "docs/specs/tmux-sweep-no-tab-separator.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/tmux-sweep-no-tab-separator.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

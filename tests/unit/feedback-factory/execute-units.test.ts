@@ -12,7 +12,7 @@ import http from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import {
-  EVIDENCE_FILE, RESULT_FILE, attemptBranch, buildClaudeSandboxSettings, buildSandboxRuntimeSettings, confinedEnv, credentialReadDenies, isToolingPath, nodeInstallReadAllows,
+  EVIDENCE_FILE, RESULT_FILE, attemptBranch, buildClaudeSandboxSettings, buildSandboxRuntimeSettings, confinedEnv, confinedNodeBinDir, credentialReadDenies, isToolingPath, nodeInstallReadAllows, testModelCacheDir,
   pathSlug, resolveExecuteConfig, systemTempDenies, systemTempRoots, testRunnerSemaphoreFiles, CANARY_PROBE_DETAIL_BUDGET, CLAUDE_CONFINED_PERMISSION_ARGS, clampProbeDetail, confinedCacheEnv, effectiveLatchUntil, CANARY_VERSION,
 } from '../../../src/feedback-factory/execute/executePolicy.js';
 import { ChangeSetError, applyChangeSet, buildChangeSet, claudeDirBreach, checkSpecDraft, credentialShaped, secretGate, readBaseFile, addsCredentialShape, sourcePaths, testEntries, toolingPathsTouched } from '../../../src/feedback-factory/execute/changeSet.js';
@@ -21,7 +21,7 @@ import { approvedAtHead, approvedSha, approverIndependence, codeownersOutsideApp
 import { effectChecks, evaluateSessionCanary, failureTail, findSessionTranscript, linkEffectChecks, prepareCanaryFixture, prepareSessionLinkProbe, runRunnerCanary, sessionCanaryPrompt, sessionReadTargets, sessionToolTargets, transcriptChecks, verdictOf, canaryStamp, canaryLinkPaths, PROBE_TAIL_CHARS, SESSION_CANARY_STEPS } from '../../../src/feedback-factory/execute/confinementCanary.js';
 import { readCallLines, toolCallLines } from '../../fixtures/feedbackExecuteHarness.js';
 import { resolveSandboxRuntime, runCapped, shortTmpDir, treeBytes, SandboxRuntimeRunner, type ConfinedRunner } from '../../../src/feedback-factory/execute/ConfinedRunner.js';
-import { DepsCache, dependencyManifestText, rebuildFailureTail, FIX_SCRIPT_SIBLINGS } from '../../../src/feedback-factory/execute/depsCache.js';
+import { DepsCache, DEPS_CACHE_LAYOUT, dependencyManifestText, rebuildFailureTail, FIX_SCRIPT_SIBLINGS, scanDepsCacheSize } from '../../../src/feedback-factory/execute/depsCache.js';
 import { attemptTrashPending, attemptTrashSettled, removeAttemptTree, sweepTrash } from '../../../src/feedback-factory/execute/attemptFs.js';
 import { isCredentialEnvName } from '../../../src/core/credentialEnvNames.js';
 import { claudeHeadlessExtraFlags } from '../../../src/core/frameworkSessionLaunch.js';
@@ -78,6 +78,18 @@ describe('policy', () => {
     expect(ss.filesystem.allowWrite).not.toContain(shortTmp);
     expect(ss.filesystem.allowWrite).not.toContain('/tmp');
     expect(buildSandboxRuntimeSettings(p, { network: ['registry.npmjs.org'] }).network.allowedDomains).toEqual(['registry.npmjs.org']);
+    // The pinned test embedding-model cache (under the read-denied home) is re-allowed for reads only.
+    const cache = '/u/.cache/instar/test-embeddings-v1';
+    const withCache = buildSandboxRuntimeSettings({ ...p, testModelCache: cache });
+    expect(withCache.filesystem.allowRead).toEqual([p.workspace, p.depsCache, p.tmpDir, cache]);
+    expect(withCache.filesystem.denyWrite).toContain(cache);
+    expect(withCache.filesystem.allowWrite).not.toContain(cache);
+    expect(withCache.filesystem.denyRead).toEqual(expect.arrayContaining(['/u', '/u/.ssh', '/u/.claude', '/u/.config']));
+    expect(testModelCacheDir('/u')).toBe(cache);
+    // A parent override is never honoured: it would become a read grant inside the denied home.
+    const saved = process.env.INSTAR_TEST_EMBEDDING_CACHE;
+    process.env.INSTAR_TEST_EMBEDDING_CACHE = '/u';
+    try { expect(testModelCacheDir('/u')).toBe(cache); } finally { if (saved === undefined) delete process.env.INSTAR_TEST_EMBEDDING_CACHE; else process.env.INSTAR_TEST_EMBEDDING_CACHE = saved; }
     expect(credentialReadDenies('/u')).toContain('/u/Library/Keychains');
     expect(systemTempDenies('/tmp/x/ws')).not.toContain('/tmp');
     // The attempt's OWN temp directory lives under the system temp on purpose (short unix socket
@@ -183,11 +195,34 @@ describe('policy', () => {
   });
 
   it('confined environment drops every credential-shaped variable', () => {
-    const env = confinedEnv({ PATH: '/bin', HOME: '/u', GH_TOKEN: 'x', MY_API_KEY: 'y', INSTAR_AUTH_TOKEN: 'z', SSH_AUTH_SOCK: '/s' } as NodeJS.ProcessEnv, { TMPDIR: '/t', SOME_SECRET: 'no' });
+    const env = confinedEnv({ PATH: '/bin', HOME: '/u', GH_TOKEN: 'x', MY_API_KEY: 'y', INSTAR_AUTH_TOKEN: 'z', SSH_AUTH_SOCK: '/s' } as NodeJS.ProcessEnv, { TMPDIR: '/t', SOME_SECRET: 'no' }, '/nonexistent/bin/node');
     expect(env).toMatchObject({ PATH: '/bin', HOME: '/u', TMPDIR: '/t', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' });
     for (const k of ['GH_TOKEN', 'MY_API_KEY', 'INSTAR_AUTH_TOKEN', 'SSH_AUTH_SOCK', 'SOME_SECRET']) expect(env[k]).toBeUndefined();
     expect(isCredentialEnvName('CLAUDE_CODE_OAUTH_TOKEN')).toBe(true);
     expect(isCredentialEnvName('PATH')).toBe(false);
+  });
+
+  it('confined PATH finds the running Node install first, by its real path (the one the sandbox re-allows)', () => {
+    // Studio 2026-11-28: the server ran a node symlink into runtime v24, while /opt/homebrew/bin/node
+    // linked to runtime v22 under the read-denied home, so every confined probe said "node: command not found".
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'confined-node-'));
+    try {
+      const realBin = path.join(root, 'runtime', 'node-v24', 'bin');
+      fs.mkdirSync(realBin, { recursive: true });
+      fs.writeFileSync(path.join(realBin, 'node'), '');
+      const linkDir = path.join(root, 'agent', 'bin');
+      fs.mkdirSync(linkDir, { recursive: true });
+      fs.symlinkSync(path.join(realBin, 'node'), path.join(linkDir, 'node'));
+      const realDir = fs.realpathSync(realBin);
+      expect(confinedNodeBinDir(path.join(linkDir, 'node'))).toBe(realDir);
+      const env = confinedEnv({ PATH: `/opt/homebrew/bin${path.delimiter}${realDir}${path.delimiter}/usr/bin` } as NodeJS.ProcessEnv, {}, path.join(linkDir, 'node'));
+      // First, and not duplicated further down.
+      expect(env.PATH.split(path.delimiter)).toEqual([realDir, '/opt/homebrew/bin', '/usr/bin']);
+      // No real path: the inherited PATH is kept as it was.
+      expect(confinedEnv({ PATH: '/bin' } as NodeJS.ProcessEnv, {}, path.join(root, 'missing', 'node')).PATH).toBe('/bin');
+    } finally {
+      SafeFsExecutor.safeRmSync(root, { recursive: true, force: true, operation: 'execute-units confined-node-path' });
+    }
   });
 
   it('branch and directory names stay inside the safe charset and short', () => {
@@ -1090,6 +1125,47 @@ describe('runner and filesystem helpers', () => {
 });
 
 describe('dependency cache', () => {
+  it('measures nested files without following symlinks and respects entry and time bounds', async () => {
+    const root = tmp();
+    const cache = path.join(root, 'cache');
+    write(cache, 'one', '123');
+    write(cache, 'nested/two', '4567');
+    write(root, 'outside/large', 'z'.repeat(100));
+    fs.symlinkSync(path.join(root, 'outside'), path.join(cache, 'link'));
+    fs.symlinkSync(cache, path.join(root, 'root-link'));
+    expect(await scanDepsCacheSize(cache)).toEqual({ state: 'current', bytes: 7 });
+    expect(await scanDepsCacheSize(path.join(root, 'root-link'))).toEqual({ state: 'current', bytes: 0 });
+    expect(await scanDepsCacheSize(path.join(root, 'absent'))).toEqual({ state: 'current', bytes: 0 });
+    expect(await scanDepsCacheSize(cache, { maxEntries: 1 })).toMatchObject({ state: 'capped' });
+    expect(await scanDepsCacheSize(cache, { budgetMs: 0 })).toEqual({ state: 'capped', bytes: 0 });
+  });
+
+  it('keeps the last complete size and backs off when a refresh fails', async () => {
+    const root = tmp();
+    write(root, 'deps/file', '123');
+    const cache = new DepsCache({
+      root: path.join(root, 'deps'), agentHome: root, trashRoot: path.join(root, 'trash'),
+      runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
+      testRunnerHoldersFile: path.join(root, 'holders.json'),
+    });
+    expect(cache.sizeSnapshot()).toEqual({ state: 'pending', bytes: 0 });
+    await vi.waitFor(() => expect(cache.sizeSnapshot()).toEqual({ state: 'current', bytes: 3 }));
+    const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5 * 60_000);
+    const open = vi.spyOn(fs.promises, 'opendir').mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
+    try {
+      expect(cache.sizeSnapshot()).toEqual({ state: 'stale', bytes: 3 });
+      await vi.waitFor(() => expect(cache.sizeSnapshot()).toEqual({ state: 'unavailable', bytes: 3 }));
+      for (let i = 0; i < 10; i++) cache.sizeSnapshot();
+      expect(open).toHaveBeenCalledTimes(1);
+      write(root, 'deps/file', '12345');
+      now.mockReturnValue(performance.now() + 60_001);
+      await vi.waitFor(() => expect(cache.sizeSnapshot()).toEqual({ state: 'current', bytes: 5 }));
+    } finally {
+      open.mockRestore();
+      now.mockRestore();
+    }
+  });
+
   it('a release that only bumps the project version reuses the cache; a dependency change does not', async () => {
     const root = tmp();
     let installs = 0;
@@ -1102,7 +1178,7 @@ describe('dependency cache', () => {
       runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
       readAtCommit: (_s, _sha, f) => files[f] ?? null, listAtCommit: () => [],
       install: async (dir) => { installs++; fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true }); },
-      hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+      hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
     });
     const first = await cache.ensure('/src', 'a'.repeat(40));
     Object.assign(files, { 'package.json': manifest('1.3.1703'), 'package-lock.json': locked('1.3.1703') });
@@ -1138,12 +1214,63 @@ describe('dependency cache', () => {
       runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async (cmd) => { runs.push(cmd.command); return { exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }; } },
       readAtCommit: (_s, _sha, f) => (f === 'package.json' || f === 'package-lock.json' ? '{"name":"x"}' : null), listAtCommit: () => [],
       install: async (dir) => { write(dir, 'node_modules/better-sqlite3/package.json', JSON.stringify({ version: '1.0.0' })); },
-      hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+      hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
     });
     const result = await cache.ensure('/src', 'd'.repeat(40));
     expect(result.ok).toBe(true);
     expect(runs).toEqual([]);
     if (result.ok) expect(fs.readFileSync(path.join(result.dir, bin), 'utf8')).toBe('right-binary');
+  });
+
+  it('a same-version binary that does not load under this node is never copied; it is rebuilt and checked (2026-11-28)', async () => {
+    const root = tmp();
+    const bin = path.join('node_modules', 'better-sqlite3', 'build', 'Release', 'better_sqlite3.node');
+    // The agent home holds the right VERSION, built by another Node: it must not be copied.
+    write(path.join(root, 'home'), bin, 'home-binary-other-node');
+    write(path.join(root, 'home'), 'node_modules/better-sqlite3/package.json', JSON.stringify({ version: '12.8.0' }));
+    const runs: string[] = [];
+    const checked: string[] = [];
+    const cache = new DepsCache({
+      root: path.join(root, 'deps'), agentHome: path.join(root, 'home'), trashRoot: path.join(root, '.instar', 'trash'),
+      runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async (cmd) => {
+        runs.push(cmd.command);
+        write(cmd.cwd, bin, 'rebuilt-binary');
+        return { exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false };
+      } },
+      readAtCommit: (_s, _sha, f) => (f === 'package.json' || f === 'package-lock.json' ? '{"name":"x"}' : null), listAtCommit: () => [],
+      install: async (dir) => { write(dir, 'node_modules/better-sqlite3/package.json', JSON.stringify({ version: '12.8.0' })); },
+      hasPnpm: () => false,
+      loadsNative: (p) => { checked.push(fs.readFileSync(p, 'utf8')); return fs.readFileSync(p, 'utf8') === 'rebuilt-binary'; },
+      testRunnerHoldersFile: path.join(root, 'h.json'),
+    });
+    const result = await cache.ensure('/src', 'e'.repeat(40));
+    expect(result.ok).toBe(true);
+    expect(runs).toHaveLength(1); // rebuilt, not copied
+    expect(checked).toEqual(['home-binary-other-node', 'rebuilt-binary']);
+    if (result.ok) expect(fs.readFileSync(path.join(result.dir, bin), 'utf8')).toBe('rebuilt-binary');
+  });
+
+  it('a rebuild that leaves a binary this node cannot load fails the cache instead of marking it ready', async () => {
+    const root = tmp();
+    const bin = path.join('node_modules', 'better-sqlite3', 'build', 'Release', 'better_sqlite3.node');
+    const cache = new DepsCache({
+      root: path.join(root, 'deps'), agentHome: path.join(root, 'home'), trashRoot: path.join(root, '.instar', 'trash'),
+      runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async (cmd) => {
+        write(cmd.cwd, bin, 'built-for-another-node');
+        return { exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false };
+      } },
+      readAtCommit: (_s, _sha, f) => (f === 'package.json' || f === 'package-lock.json' ? '{"name":"x"}' : null), listAtCommit: () => [],
+      install: async (dir) => { write(dir, 'node_modules/better-sqlite3/package.json', JSON.stringify({ version: '12.8.0' })); },
+      hasPnpm: () => false, loadsNative: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+    });
+    const result = await cache.ensure('/src', 'f'.repeat(40));
+    expect(result).toMatchObject({ ok: false });
+    if (!result.ok) expect(result.reason).toMatch(/does not load under node/);
+    expect(fs.readdirSync(path.join(root, 'deps')).filter((n) => /^[0-9a-f]{20}$/.test(n))).toHaveLength(0);
+  });
+
+  it('the cache key carries the layout version, so a cache from an older layout is never reused', () => {
+    expect(DEPS_CACHE_LAYOUT).toBe('2');
   });
 
   it('builds from the base SHA manifests only, reuses a ready cache, evicts all but the two newest unless in use', async () => {
@@ -1155,7 +1282,7 @@ describe('dependency cache', () => {
       runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
       readAtCommit: (_s, _sha, f) => files[f] ?? null, listAtCommit: () => ['packages/a/package.json', 'packages/a/index.js'],
       install: async (dir, tool) => { installs.push({ dir, tool }); fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true }); },
-      hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+      hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
     });
     const a = await cache.ensure('/src', 'a'.repeat(40));
     expect(a.ok).toBe(true);
@@ -1177,8 +1304,12 @@ describe('dependency cache', () => {
       const t = new Date(Date.UTC(2026, 0, 1, 0, i));
       fs.utimesSync(path.join(root, 'deps', name, '.ready'), t, t);
     });
+    await vi.waitFor(() => expect(cache.sizeSnapshot().state).toBe('current'));
+    const previousBytes = cache.sizeSnapshot().bytes;
     expect(cache.evict(new Set([a.hash]))).toBe(1);
-    expect(cache.sizeBytes()).toBeGreaterThan(0);
+    expect(cache.sizeSnapshot()).toEqual({ state: 'stale', bytes: previousBytes });
+    await vi.waitFor(() => expect(cache.sizeSnapshot().state).toBe('current'));
+    expect(cache.sizeSnapshot().bytes).toBeLessThan(previousBytes);
   });
 
   it('a missing lockfile or a failed install is deps-unavailable and leaves no partial cache', async () => {
@@ -1187,7 +1318,7 @@ describe('dependency cache', () => {
       root: path.join(root, 'deps'), agentHome: root, trashRoot: path.join(root, '.instar', 'trash'),
       runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
       readAtCommit: (_s, _sha, f) => (f === 'package.json' ? '{}' : f === 'package-lock.json' ? '{}' : null), listAtCommit: () => [],
-      install: async () => { throw new Error('registry down'); }, hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+      install: async () => { throw new Error('registry down'); }, hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
     });
     const r = await cache.ensure('/src', 'a'.repeat(40));
     expect(r).toMatchObject({ ok: false });
@@ -1209,7 +1340,7 @@ describe('confined native rebuild: a writable HOME and a self-diagnosing failure
       fs.mkdirSync(mod, { recursive: true });
       fs.writeFileSync(path.join(mod, 'package.json'), '{"name":"better-sqlite3","version":"12.8.0"}');
     },
-    hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+    hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
   });
 
   it('points HOME at the attempt temp (never the real home) so node-gyp can write its devdir', async () => {
@@ -1282,7 +1413,7 @@ describe('confined native rebuild: the fix script and its siblings', () => {
       fs.mkdirSync(mod, { recursive: true });
       fs.writeFileSync(path.join(mod, 'package.json'), '{"name":"better-sqlite3","version":"12.8.0"}');
     },
-    hasPnpm: () => false, testRunnerHoldersFile: path.join(root, 'h.json'),
+    hasPnpm: () => false, loadsNative: () => true, testRunnerHoldersFile: path.join(root, 'h.json'),
   });
 
   it('copies every declared sibling next to the fix script, so its relative require resolves', async () => {

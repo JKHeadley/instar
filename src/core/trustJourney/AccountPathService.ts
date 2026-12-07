@@ -76,6 +76,12 @@ export type DeviceAcceptanceResult =
   | { status: 'refused' | 'not-holder' | 'not-recorded'; reason: string; message: string };
 
 const KEY_POLICIES = new Set(['biometryCurrentSet', 'userPresence']);
+/** bound-board-policy-approval row 9: recovery deadline after the consumption. */
+export const BOUND_RECOVER_MS = 15 * 60_000;
+/** Row 3: what the owner is told when the cards changed before the tap (nothing consumed). */
+function boundStaleText(s: { detail: string; refreshed: string }): string {
+  return s.refreshed ? `${s.refreshed}` : `Nothing was approved: ${s.detail}.`;
+}
 const HOLDER_MESSAGE = 'This machine is not the one deciding approvals right now. Try again in a moment.';
 
 export interface DirectChatPort {
@@ -100,6 +106,16 @@ export interface AccountPathDeps {
   cardTtlDays: () => number;
   /** Is this machine the serving-lease holder (absent: a single machine, always true). */
   holdsLease?: () => boolean;
+  /**
+   * bound-board-policy-approval (rows 3, 9): the exact-cohort check run before the consumption write, the per-kind
+   * request window, the refresh after a stale tap, and this machine's id (recovery acts only on its own consumptions).
+   */
+  boundPolicy?: {
+    preflight: (change: TrustChange) => { ok: true } | { ok: false; stale: boolean; detail: string };
+    requestTtlMs: () => number;
+    onStale: (req: RequestRecord & { change: TrustChange }) => Promise<string>;
+    machineId: string;
+  };
   /** The paired devices (app-trust-approval); absent means no device can approve. Settable later with `bindDevices`. */
   devices?: DeviceDirectory | null;
   now?: () => Date;
@@ -121,9 +137,12 @@ export type ProposeResult =
   | { status: 'no-approver'; message: string; requestId?: string }
   | { status: 'not-holder'; message: string }
   | { status: 'awaiting-acceptance' | 'sent'; requestId: string; code: string; expiresAt: string; deduped?: boolean; via?: 'chat' | 'device'; message?: string }
-  | { status: 'undelivered'; message: string }
+  | { status: 'undelivered' | 'delivery-unconfirmed'; message: string; requestId?: string }
   | { status: 'not-recorded'; message: string }
-  | { status: 'too-large' | 'too-many-open' | 'too-many-undelivered' | 'withdrawn-recently'; message: string };
+  | { status: 'too-large' | 'too-many-open' | 'too-many-undelivered' | 'withdrawn-recently'; message: string }
+  /** SEC-162: a settings change asked on a machine that does not hold the lease. An approval is
+   *  consumed and applied on the holder, so it would change the holder's settings, not this machine's. */
+  | { status: 'other-machine'; message: string };
 
 /** The card's change lines may not exceed this (the card must fit whole in one message). */
 export const MAX_CARD_SUMMARY = 3000;
@@ -196,7 +215,59 @@ export class AccountPathService {
     }
   }
 
-  async propose(change: TrustChange, principal = 'owner'): Promise<ProposeResult> {
+  async propose(change: TrustChange, principal = 'owner', opts: { raisedBy?: string } = {}): Promise<ProposeResult> {
+    const result = await this.proposeLocal(change, principal);
+    if (opts.raisedBy && 'requestId' in result && result.requestId) await this.recordOrigin(result.requestId, opts.raisedBy);
+    return result;
+  }
+
+  /**
+   * The operations gate's ask (approval-request-delivery): the same proposal, then a recheck of the actual current
+   * approval surfaces, so the asking session hears "waiting" only for a request the owner can act on now. Other
+   * callers (the app setup flow, /trust/requests) keep `propose`'s answers.
+   */
+  async proposeForAdmission(change: TrustChange, principal = 'owner', opts: { raisedBy?: string } = {}): Promise<ProposeResult> {
+    return this.presentLocal(await this.propose(change, principal, opts));
+  }
+
+  /** Who raised the request, as the calling session named itself. A label only; a failure changes nothing about the request. */
+  private async recordOrigin(requestId: string, raisedBy: string): Promise<void> {
+    const label = raisedBy.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 200);
+    if (!label || this.d.store.requestOrigin(requestId)) return;
+    try {
+      const w = await this.d.store.write('request-origin', { requestId, raisedBy: label }, `tj:request-origin:${requestId}`);
+      if (!w.ok) this.d.log?.('trust-request-origin-not-recorded', { requestId });
+    } catch (err) {
+      // @silent-fallback-ok: the origin is a label; the request and its delivery stand without it, and the failure is logged.
+      this.d.log?.('trust-request-origin-not-recorded', { requestId, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
+  /** Presentation is evidence, never permission. Recheck every actual current surface. */
+  private async presentLocal(result: ProposeResult): Promise<ProposeResult> {
+    if (!('requestId' in result) || !result.requestId) return result;
+    const before = this.d.store.request(result.requestId);
+    const devices = before ? await this.approvingDevices(before.principal) : [];
+    const req = this.d.store.request(result.requestId);
+    if (!req || req.status !== 'open' || this.d.store.requestConsumedOrPending(req.requestId) || new Date(req.expiresAt) <= this.now()) {
+      return { status: 'delivery-unconfirmed', message: 'This request is no longer waiting for approval. Nothing new was approved.' };
+    }
+    const message = 'message' in result && result.message ? { message: result.message } : {};
+    const base = { requestId: req.requestId, code: req.code, expiresAt: req.expiresAt, ...('deduped' in result && result.deduped ? { deduped: true } : {}), ...message };
+    if (devices.length > 0 && req.adapter === 'device') return { status: 'sent', via: 'device', ...base };
+    if (req.adapter !== 'device' && this.d.adapters[req.adapter] && this.d.ownerPlatformId(req.adapter) === req.approverPlatformId) {
+      const acceptance = this.d.store.acceptance(req.principal, req.adapter);
+      const accepted = acceptance?.accountId === req.approverPlatformId;
+      if (accepted && req.cardMessageId && req.cardChatId) return { status: 'sent', via: 'chat', ...base };
+      const marker = this.d.store.acceptanceStatementSent(req.principal, req.adapter);
+      if (!accepted && marker?.accountId === req.approverPlatformId && this.now().getTime() - new Date(marker.at).getTime() < 86_400_000) {
+        return { status: 'awaiting-acceptance', via: 'chat', ...base };
+      }
+    }
+    return { status: result.status === 'undelivered' ? 'undelivered' : 'delivery-unconfirmed', requestId: req.requestId, message: ('message' in result && result.message) || 'The request is saved, but delivery of an actionable approval request to the current owner could not be confirmed. Nothing was approved.' };
+  }
+
+  private async proposeLocal(change: TrustChange, principal = 'owner'): Promise<ProposeResult> {
     // Reserve fresh-request admission through the durable write, never across an external chat call.
     const before = this.proposalTail;
     let release!: () => void;
@@ -212,6 +283,11 @@ export class AccountPathService {
     if (this.d.raisesOf(change).length === 0) return { status: 'not-a-raise' };
     const delivery = await this.approvalDelivery(principal);
     if (delivery.state === 'unknown') return { status: 'not-recorded', message: delivery.message };
+    // bound-board-policy-approval send floor: this kind is approved only with Face ID on an accepted device,
+    // so it is never sent while no device has accepted approvals (no card nobody can answer).
+    if (change.kind === 'board-policy-bound' && (delivery.state !== 'accepted' || !this.d.boundPolicy)) {
+      return { status: 'no-approver', message: `No card was sent: no device has turned on approvals yet. ${delivery.message}` };
+    }
     const app = delivery.state === 'accepted' || delivery.state === 'setup';
     const adapter = this.ownerAdapter();
     const proposalHash = proposalHashOf(proofSubject(change));
@@ -239,17 +315,23 @@ export class AccountPathService {
     const summary = this.d.summarize(change);
     if (summary.join('\n').length > MAX_CARD_SUMMARY || (app && !appApprovalSummaryLines(summary))) return { status: 'too-large', message: 'This change is too large to show whole on one card, so no card was sent. Split it into smaller changes.' };
     const live = this.d.store.openRequests().filter((r) => r.principal === principal && new Date(r.expiresAt) > this.now());
-    if (this.deliveryCount(principal) >= MAX_OPEN_REQUESTS) return { status: 'too-many-open', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting for the person; no new card is sent until one is answered or expires.` };
-    if (live.filter((r) => !this.delivered(r)).length >= MAX_OPEN_REQUESTS) return { status: 'too-many-undelivered', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting to be delivered. Answer, deliver or let one expire before creating another.` };
+    // Chief 97f33cbd addition 1: a device request no accepted device can show neither counts nor holds a place.
+    const deviceShowable = delivery.state === 'accepted';
+    if (this.deliveryCount(principal, deviceShowable) >= MAX_OPEN_REQUESTS) return { status: 'too-many-open', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting for the person; no new card is sent until one is answered or expires.` };
+    // Device requests nothing can show yet (app approvals still in setup) have their own bound, so they are never unlimited.
+    if (!deviceShowable && app && live.filter((r) => r.adapter === 'device').length >= MAX_OPEN_REQUESTS) return { status: 'too-many-undelivered', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting for app approvals to be turned on. No new request is saved until approvals are on, or one is answered or expires.` };
+    if (live.filter((r) => r.adapter !== 'device' && !r.cardMessageId).length >= MAX_OPEN_REQUESTS) return { status: 'too-many-undelivered', message: `There are already ${MAX_OPEN_REQUESTS} requests waiting to be delivered. Answer, deliver or let one expire before creating another.` };
     const code = newApprovalCode((c) => this.d.store.codeTaken(c));
-    const expiresAt = new Date(this.now().getTime() + this.d.cardTtlDays() * 86_400_000).toISOString();
+    const ttlMs = change.kind === 'board-policy-bound' && this.d.boundPolicy ? this.d.boundPolicy.requestTtlMs() : this.d.cardTtlDays() * 86_400_000;
+    const expiresAt = new Date(this.now().getTime() + ttlMs).toISOString();
     const requestId = `tr-${proposalHash.slice(0, 12)}-${code}`;
     const carrier = app ? 'device' as const : adapter!;
     const ownerId = app ? '' : this.d.ownerPlatformId(adapter!)!;
-    const base = { requestId, code, proposalHash, principal, adapter: carrier, approverPlatformId: ownerId, expiresAt, status: 'open' as const, change, summary, cardMessageId: '', cardChatId: '' };
+    const base = { requestId, code, proposalHash, principal, adapter: carrier, approverPlatformId: ownerId, expiresAt, status: 'open' as const, change, summary, cardMessageId: '', cardChatId: '',
+      ...(change.kind === 'board-policy-bound' ? { minReader: 2 } : {}) };
     if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
     // Reserve before the durability await so an independent acceptance flush cannot take this slot.
-    const creatorReserved = !app && !!this.d.store.acceptance(principal, adapter!);
+    const creatorReserved = !app && this.d.store.acceptance(principal, adapter!)?.accountId === ownerId;
     if (app || creatorReserved) this.deliveryReservations.set(requestId, principal);
     let w: { ok: boolean };
     try { w = await this.d.store.write('request', base, `tj:request:${requestId}`); }
@@ -270,11 +352,11 @@ export class AccountPathService {
     return async () => {
       try {
       if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
-      if (!this.d.store.acceptance(principal, adapter!)) {
-        if (!(await this.sendAcceptanceStatement(principal, adapter!, ownerId))) return { status: 'undelivered', message: 'The acceptance message could not be delivered to the owner’s private chat. The request remains visible in Needs-you and in the Instar app. Nothing was approved.' };
+      if (this.d.store.acceptance(principal, adapter!)?.accountId !== ownerId) {
+        if (!(await this.sendAcceptanceStatement(principal, adapter!, ownerId))) return { status: 'undelivered', requestId, message: 'The acceptance message could not be delivered to the owner’s private chat. The request remains visible in Needs-you and in the Instar app. Nothing was approved.' };
         return { status: 'awaiting-acceptance', via: 'chat', requestId, code, expiresAt };
       }
-      return await this.sendCard(base, creatorReserved);
+      return await this.sendCard(base, creatorReserved, deviceShowable);
       } finally { if (creatorReserved) this.deliveryReservations.delete(requestId); }
     };
   }
@@ -282,7 +364,7 @@ export class AccountPathService {
   /** True when the statement is in the person's chat (sent now, or within the last day). */
   private async sendAcceptanceStatement(principal: string, adapter: AdapterKind, ownerId: string): Promise<boolean> {
     const sent = this.d.store.acceptanceStatementSent(principal, adapter);
-    if (sent && this.now().getTime() - new Date(sent.at).getTime() < 86_400_000) return true;
+    if (sent?.accountId === ownerId && this.now().getTime() - new Date(sent.at).getTime() < 86_400_000) return true;
     const statement = acceptanceStatement({ adapter, accountId: ownerId, installationId: this.d.installationId });
     const text = [
       'Before I can ask you to approve changes to what I may do on my own, I need your acceptance once.',
@@ -290,19 +372,21 @@ export class AccountPathService {
       '',
       statement,
     ].join('\n');
-    const r = await this.d.adapters[adapter]!.sendDirect(ownerId, text);
-    if (r) { await this.d.store.write('acceptance-sent', { principal, adapter, statementMessageId: r.messageId }); return true; }
+    let r: { chatId: string; messageId: string } | null;
+    try { r = await this.d.adapters[adapter]!.sendDirect(ownerId, text); } catch { return false; } // @silent-fallback-ok: caller reports uncertain delivery, never approval
+    if (r) { const recorded = await this.d.store.write('acceptance-sent', { principal, adapter, accountId: ownerId, statementMessageId: r.messageId }); return recorded.ok; }
     this.d.log?.('trust-acceptance-undelivered', { adapter });
     return false;
   }
 
-  private async sendCard(req: RequestRecord & { summary: string[]; change?: TrustChange }, creatorReserved = false): Promise<ProposeResult> {
+  /** `deviceShowable` is read by the caller before any reservation check, so the check and the reservation below run with no await between them. */
+  private async sendCard(req: RequestRecord & { summary: string[]; change?: TrustChange }, creatorReserved: boolean, deviceShowable: boolean): Promise<ProposeResult> {
     if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
     if (req.adapter === 'device') return { status: 'sent', via: 'device', requestId: req.requestId, code: req.code, expiresAt: req.expiresAt };
     if (!creatorReserved && this.deliveryReservations.has(req.requestId)) return { status: 'awaiting-acceptance', via: 'chat', requestId: req.requestId, code: req.code, expiresAt: req.expiresAt, deduped: true, message: 'Delivery of this existing request is already in progress.' };
     const ownsReservation = !creatorReserved;
     if (ownsReservation) {
-      if (this.deliveryCount(req.principal) >= MAX_OPEN_REQUESTS) return { status: 'too-many-open', message: 'The existing approval delivery allowance is full. This pending request stays visible until another is answered or expires.' };
+      if (this.deliveryCount(req.principal, deviceShowable) >= MAX_OPEN_REQUESTS) return { status: 'too-many-open', message: 'The existing approval delivery allowance is full. This pending request stays visible until another is answered or expires.' };
       this.deliveryReservations.set(req.requestId, req.principal);
     }
     try {
@@ -310,10 +394,11 @@ export class AccountPathService {
       const live = this.verified(req);
       if (!live.ok) return { status: 'undelivered', message: 'This request does not match the change it would make, so no card was sent and nothing was approved.' };
       const text = renderRequestCard({ summary: { lines: live.summary }, code: req.code, expiresAt: req.expiresAt });
-      const sent = await port.sendDirect(req.approverPlatformId, text);
-      if (!sent) return { status: 'undelivered', message: 'The request card could not be delivered to the owner’s private chat. The pending request remains visible; nothing was approved.' };
+      let sent: { chatId: string; messageId: string } | null;
+      try { sent = await port.sendDirect(req.approverPlatformId, text); } catch { sent = null; } // @silent-fallback-ok: ambiguous send is reported unconfirmed, not retried
+      if (!sent) return { status: 'undelivered', requestId: req.requestId, message: 'The request card could not be delivered to the owner’s private chat. The pending request remains visible; nothing was approved.' };
       const w = await this.d.store.write('request', { ...req, cardMessageId: sent.messageId, cardChatId: sent.chatId, status: 'open' }, `tj:request:${req.requestId}:card`);
-      if (!w.ok) return { status: 'not-recorded', message: 'The chat accepted the card but its delivery record is unconfirmed. The pending request remains visible; a reply to that unrecorded card cannot approve anything.' };
+      if (!w.ok) return { status: 'delivery-unconfirmed', requestId: req.requestId, message: 'The chat accepted the card but its delivery record is unconfirmed. The pending request remains visible; a reply to that unrecorded card cannot approve anything.' };
       return { status: 'sent', via: 'chat', requestId: req.requestId, code: req.code, expiresAt: req.expiresAt };
     } finally { if (ownsReservation) this.deliveryReservations.delete(req.requestId); }
   }
@@ -373,17 +458,20 @@ export class AccountPathService {
     const statement = acceptanceStatement({ adapter, accountId: ownerId, installationId: this.d.installationId });
     if (isAcceptanceReply(r.text, statement)) {
       const principal = 'owner';
-      if (!this.d.store.acceptance(principal, adapter)) {
-        await this.d.store.write('acceptance', { acceptanceId: `acc-${r.uniqueKey}`, principal, adapter, accountId: ownerId, acceptedAt: this.now().toISOString(), messageId: r.messageId });
+      if (this.d.store.acceptance(principal, adapter)?.accountId !== ownerId) {
+        const recorded = await this.d.store.write('acceptance', { acceptanceId: `acc-${r.uniqueKey}`, principal, adapter, accountId: ownerId, acceptedAt: this.now().toISOString(), messageId: r.messageId });
+        if (!recorded.ok) return this.instruct(r, 'Your acceptance could not be saved, so it has not taken effect. Nothing was approved.');
       }
       await this.d.adapters[adapter]?.replyTo(r.chatId, r.messageId, 'Recorded. Your replies from this account now count as your approval. You can withdraw this at any time by saying so.');
       // The flush is bounded (agent-work-cards-default §5): min(cap − delivered open, undelivered), newest first; the
       // rest stay undelivered and expire at `cardTtlDays`.
+      // Read once, before the synchronous room/selection/reservation steps, so no await separates them.
+      const deviceShowable = (await this.approvingDevices(principal)).length > 0;
       const open = this.d.store.openRequests().filter((x) => x.principal === principal && new Date(x.expiresAt) > this.now());
-      const room = Math.max(0, MAX_OPEN_REQUESTS - this.deliveryCount(principal));
-      const undelivered = open.filter((x) => x.adapter === adapter && !x.cardMessageId && !this.deliveryReservations.has(x.requestId)).sort((a, b) => (a.expiresAt < b.expiresAt ? 1 : a.expiresAt > b.expiresAt ? -1 : 0));
+      const room = Math.max(0, MAX_OPEN_REQUESTS - this.deliveryCount(principal, deviceShowable));
+      const undelivered = open.filter((x) => x.adapter === adapter && x.approverPlatformId === ownerId && !x.cardMessageId && !this.deliveryReservations.has(x.requestId)).sort((a, b) => (a.expiresAt < b.expiresAt ? 1 : a.expiresAt > b.expiresAt ? -1 : 0));
       for (const q of undelivered.slice(0, room)) {
-        await this.sendCard(q);
+        await this.sendCard(q, false, deviceShowable);
       }
       return 'acceptance-recorded';
     }
@@ -442,6 +530,10 @@ export class AccountPathService {
     }
     const done = await this.consumeAndApply(req, { consumptionId: `c:${r.receiptId}`, receiptId: r.receiptId, acceptanceId: acceptance.acceptanceId });
     if (!done.recorded) {
+      if (done.stale) {
+        await this.d.adapters[adapter]!.replyTo(r.chatId, r.messageId, boundStaleText(done.stale));
+        return 'refused';
+      }
       if (done.alreadyApproved) {
         await this.d.adapters[adapter]!.replyTo(r.chatId, r.messageId, 'This request was already approved, so nothing more changed.');
         return 'refused';
@@ -468,20 +560,37 @@ export class AccountPathService {
    */
   private async consumeAndApply(req: RequestRecord & { summary: string[]; change: TrustChange },
     c: { consumptionId: string; receiptId: string; acceptanceId: string; kind?: 'accepted-device'; deviceId?: string }):
-    Promise<{ recorded: false; alreadyApproved: boolean } | { recorded: true; consumptionId: string; applied: { ok: boolean; detail?: string }; outcomeRecorded: boolean }> {
+    Promise<{ recorded: false; alreadyApproved: boolean; stale?: { detail: string; refreshed: string } } | { recorded: true; consumptionId: string; applied: { ok: boolean; detail?: string }; outcomeRecorded: boolean }> {
+    const bound = req.change.kind === 'board-policy-bound';
+    // bound-board-policy-approval row 3: the exact signed cohort is rechecked BEFORE anything irreversible. A stale
+    // board does not use the tap: the card is refreshed from the live board instead.
+    if (bound) {
+      if (!this.d.boundPolicy) return { recorded: false, alreadyApproved: false, stale: { detail: 'the work board is not running', refreshed: '' } };
+      const pre = this.d.boundPolicy.preflight(req.change);
+      if (!pre.ok) {
+        const refreshed = pre.stale ? await this.d.boundPolicy.onStale(req) : '';
+        return { recorded: false, alreadyApproved: false, stale: { detail: pre.detail, refreshed } };
+      }
+    }
     const w = await this.d.store.write('consumption', {
       consumptionId: c.consumptionId, requestId: req.requestId, receiptId: c.receiptId, acceptanceId: c.acceptanceId,
       proposalHash: req.proposalHash, principal: req.principal,
       ...(c.kind ? { kind: c.kind, deviceId: c.deviceId } : {}),
+      // Row 9: only the machine that consumed recovers, by this deadline. Row 7: an older reader cannot read it.
+      ...(bound ? { minReader: 2, machine: this.d.boundPolicy!.machineId, recoverBy: new Date(this.now().getTime() + BOUND_RECOVER_MS).toISOString() } : {}),
     }, `tj:consumption:${req.requestId}`);
     if (!w.ok) return { recorded: false, alreadyApproved: this.d.store.requestConsumedOrPending(req.requestId) };
     const proof = issueOperatorProofFromConsumedReceipt({ proposalHash: req.proposalHash, receiptRef: c.consumptionId, acceptanceRef: c.acceptanceId, principal: req.principal, kind: c.kind ?? 'accepted-account' });
-    let applied: { ok: boolean; detail?: string };
+    let applied: { ok: boolean; detail?: string; uncertain?: boolean };
     try { applied = await this.d.apply(req.change, proof); }
     catch (err) { applied = { ok: false, detail: err instanceof Error ? err.message : String(err) }; } // @silent-fallback-ok: the failure is told to the person by the caller and recorded as not-applied just below
+    // bound-board-policy-approval row 9: a record that may still become durable has no outcome yet. The owner is told the
+    // result is unknown, and recovery on this machine applies it or cancels it by the deadline.
+    if (bound && applied.uncertain) return { recorded: true, consumptionId: c.consumptionId, applied, outcomeRecorded: false };
     const o = await this.d.store.write('apply-outcome', {
       requestId: req.requestId, consumptionId: c.consumptionId, outcome: applied.ok ? 'applied' : 'not-applied',
       ...(applied.detail ? { detail: applied.detail.slice(0, 500) } : {}),
+      ...(bound ? { minReader: 2 } : {}),
     }, `tj:outcome:${req.requestId}`);
     if (!o.ok) this.d.log?.('trust-apply-outcome-not-recorded', { requestId: req.requestId });
     return { recorded: true, consumptionId: c.consumptionId, applied, outcomeRecorded: o.ok };
@@ -493,12 +602,16 @@ export class AccountPathService {
   }
 
   /** The person withdraws their acceptance (a narrowing: stops new consumption, keeps committed grants). */
+  /** Whether a consumption of this request is running in this process now (recovery skips it). */
+  isInFlight(requestId: string): boolean { return this.inFlight.has(requestId); }
+
   /** A request counts as delivered when its card is in the person's chat, or it is a device request. */
-  private delivered(r: { adapter: string; cardMessageId: string }): boolean { return r.adapter === 'device' || !!r.cardMessageId; }
+  /** A sent chat card, or a device request while an accepted device can show it (Chief 97f33cbd addition 1). */
+  private delivered(r: { adapter: string; cardMessageId: string }, deviceShowable: boolean): boolean { return r.adapter === 'device' ? deviceShowable : !!r.cardMessageId; }
 
   /** In-flight reservations count even before their base request is durable; never count a durable row twice. */
-  private deliveryCount(principal: string): number {
-    const delivered = this.d.store.openRequests().filter((r) => r.principal === principal && new Date(r.expiresAt) > this.now() && this.delivered(r));
+  private deliveryCount(principal: string, deviceShowable: boolean): number {
+    const delivered = this.d.store.openRequests().filter((r) => r.principal === principal && new Date(r.expiresAt) > this.now() && this.delivered(r, deviceShowable));
     const ids = new Set(delivered.map((r) => r.requestId));
     return delivered.length + [...this.deliveryReservations].filter(([id, who]) => who === principal && !ids.has(id)).length;
   }
@@ -514,7 +627,8 @@ export class AccountPathService {
     const req = this.d.store.request(requestId);
     if (!req) return { ok: false, reason: 'not-found' };
     if (req.status !== 'open') return { ok: false, reason: 'not-open' };
-    if ((req.change as { kind?: string } | undefined)?.kind === 'board-policy') return { ok: false, reason: 'board-policy-not-withdrawable' };
+    const k = (req.change as { kind?: string } | undefined)?.kind;
+    if (k === 'board-policy' || k === 'board-policy-bound') return { ok: false, reason: 'board-policy-not-withdrawable' };
     const w = await this.d.store.write('request-status', { requestId, status: 'withdrawn' });
     if (!w.ok) return { ok: false, reason: 'not-recorded' };
     this.d.log?.('trust-request-withdrawn', { requestId, proposalHash: req.proposalHash });
@@ -796,6 +910,7 @@ export class AccountPathService {
         acceptanceId: acceptance.acceptanceId, kind: 'accepted-device', deviceId: auth.deviceId,
       });
       if (!done.recorded) {
+        if (done.stale) return refuse('cards-changed', boundStaleText(done.stale));
         return done.alreadyApproved
           ? { status: 'already-approved', reason: 'already-approved', message: 'This request was already approved.' }
           : { status: 'not-recorded', reason: 'not-recorded', message: 'Your approval could not be recorded, so nothing changed. The request is still open; try again.' };

@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "adopt-3788-card-link-home",
+  "sessionId": "c03ec9b5-bee1-4c69-b965-890acff33b70",
+  "timestamp": "2026-12-04T07:15:14.375Z",
+  "artifactPath": "upgrades/side-effects/adopt-3788-card-link-home.md",
+  "artifactSha256": "1a0a30fb9edac6b09f57ea7b8c01b354ac86faab3dd783da48da3c64a4b83a85",
+  "specPath": "docs/specs/telegram-card-approval-buttons.md",
+  "coveredFiles": [
+    "docs/design/screens.json",
+    "docs/specs/reports/telegram-card-approval-buttons-convergence.md",
+    "docs/specs/telegram-card-approval-buttons.eli16.md",
+    "docs/specs/telegram-card-approval-buttons.md",
+    "site/public/a.js",
+    "site/public/a/index.html",
+    "src/core/AgentLinks.ts",
+    "src/data/awareness/agent-links.md",
+    "tests/fixtures/agent-link-vectors.json",
+    "tests/unit/agent-links.test.ts",
+    "upgrades/next/work-card-app-links.md",
+    "upgrades/side-effects/adopt-3788-card-link-home.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Static link page button, three reject vectors, one screen registration and comment/awareness wording; reverting the commit undoes it; no state or authority",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

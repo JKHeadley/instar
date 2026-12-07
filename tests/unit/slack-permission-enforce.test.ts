@@ -29,6 +29,17 @@ function harness(tmp: string, observer: any) {
     { botToken: 'xoxb-test', appToken: 'xapp-test', authorizedUserIds: ['U_TEST'], workspaceMode: 'dedicated' } as any,
     tmp,
   );
+  // No network: the allow path resolves the sender's name via users.info. Left real, that is
+  // an HTTP call to slack.com with a fake token, and its latency decided whether this test
+  // finished inside 10s on a loaded CI shard (run 41934715219 timed out at 10000ms).
+  const apiCalls: string[] = [];
+  (adapter as any).apiClient = {
+    call: async (method: string) => {
+      apiCalls.push(method);
+      if (method === 'users.info') return { ok: true, user: { id: 'U_TEST', name: 'tester' } };
+      throw new Error(`unexpected Slack API call in test: ${method}`);
+    },
+  };
   adapter.onMessage(async (m) => { messages.push(m.content); });
   (adapter as any).sendToChannel = async (ch: string, txt: string) => { sends.push({ ch, txt }); return 'ts'; };
   adapter.setPermissionObserver(observer as SlackPermissionObserver);

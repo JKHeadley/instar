@@ -52,6 +52,7 @@ describe('dangerous-command-guard.sh: gh pr merge gate is present in both writer
     expect(guard).toMatch(/gh \+pr \+merge/);
     expect(guard).toContain('--auto');
     expect(guard).toContain('watch-exit-merge');
+    expect(guard).not.toMatch(/^\+$/m);
     expect(guard).toContain('gh pr checks');
   });
 
@@ -60,6 +61,7 @@ describe('dangerous-command-guard.sh: gh pr merge gate is present in both writer
     expect(guard).toMatch(/gh \+pr \+merge/);
     expect(guard).toContain('--auto');
     expect(guard).toContain('watch-exit-merge');
+    expect(guard).not.toMatch(/^\+$/m);
   });
 });
 
