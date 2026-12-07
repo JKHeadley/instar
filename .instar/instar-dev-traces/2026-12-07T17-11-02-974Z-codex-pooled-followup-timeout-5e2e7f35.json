@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "codex-pooled-followup-timeout",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-07T17:11:02.974Z",
+  "artifactPath": "upgrades/side-effects/codex-pooled-followup-timeout.md",
+  "artifactSha256": "de0a8882581ba5c5e3f8829e47d26c5fcb579c3bf9f33368651a830c4b9b0a9c",
+  "coveredFiles": [
+    "tests/helpers/codexFollowupTerminal.ts",
+    "tests/unit/codex-pooled-followup.test.ts",
+    "upgrades/codex-pooled-followup-timeout.eli16.md",
+    "upgrades/next/codex-pooled-followup-timeout.md",
+    "upgrades/side-effects/codex-pooled-followup-timeout.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change adds a deterministic timeout case to an existing test fixture. It changes no runtime behavior.",
+  "eli16Path": "upgrades/codex-pooled-followup-timeout.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/codex-pooled-followup-timeout.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
