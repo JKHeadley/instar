@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "promised-time-explicit-tomorrow",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-06T18:37:33.121Z",
+  "artifactPath": "upgrades/side-effects/promised-time-explicit-tomorrow.md",
+  "artifactSha256": "1464c25e5587e2f0e18a1b97158a44dfe12947e7b5d98297be8cad38d6d4acc7",
+  "coveredFiles": [
+    "docs/specs/promised-time-explicit-tomorrow.eli16.md",
+    "src/monitoring/promisedUpdateDetector.ts",
+    "tests/unit/promised-update-detector.test.ts",
+    "upgrades/next/promised-time-explicit-tomorrow.md",
+    "upgrades/side-effects/promised-time-explicit-tomorrow.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: one horizon line in a pure deadline reader, a revert fully undoes it, no state or config.",
+  "eli16Path": "docs/specs/promised-time-explicit-tomorrow.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/promised-time-explicit-tomorrow.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
