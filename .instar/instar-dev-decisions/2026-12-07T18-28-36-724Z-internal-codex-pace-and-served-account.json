@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-07T18:28:36.724Z",
+  "slug": "internal-codex-pace-and-served-account",
+  "headCommit": "ad77c117b73712fd0cd87347182dc166b387d4bd",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 143,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SubscriptionPool.ts",
+      "src/core/intelligenceProviderFactory.ts",
+      "src/core/internalCodexAccount.ts",
+      "src/data/state-coherence-registry.json"
+    ],
+    "addedLines": 140,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow refinement inside the approved reset-first rule: it changes the pick only for an account projected to reach its weekly wall before its reset (the case reset-first exists to avoid), never refuses a call, and falls back to the old order when every account is on pace. Plus a recording-only tally. Size is over the Tier-1 line because of tests and notes; the logic is ~25 lines. An independent second reader concurred with nits, all taken.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T18-28-16-621Z-internal-codex-pace-and-served-account-2972fbcd.json",
+      "hash": "edfbfc3a3b32d4173cfbac14c3ddd0acda3a3c3c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/internal-codex-pace-and-served-account.md",
+      "hash": "bd8faf34353495366c1e885a81e7e0783bb8dd35",
+      "stagedHash": "bd8faf34353495366c1e885a81e7e0783bb8dd35"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 340
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 382
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 354
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 180
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 971
+      },
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1479
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 13,
+        "deleted": 1,
+        "baseBlob": "daf632301d959043e98217408785dc0c3a61c94d",
+        "stagedBlob": "28fd353c9e8c90842d83d4d350d96e3c6de83511"
+      },
+      {
+        "path": "src/core/SubscriptionPool.ts",
+        "added": 35,
+        "deleted": 2,
+        "baseBlob": "fb6bf1f9720629a97becb3c492c46ef480fab7bf",
+        "stagedBlob": "0b3888001ef5c1c16aa92faa14ee7a6ff2319ff8"
+      },
+      {
+        "path": "src/core/intelligenceProviderFactory.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "54dbbf13751559defedf471024e5193b50291824",
+        "stagedBlob": "de4ac116002ab198908aeb2ca0216a3cd674e9be"
+      },
+      {
+        "path": "src/core/internalCodexAccount.ts",
+        "added": 71,
+        "deleted": 0,
+        "baseBlob": "629b0cf99afa20221c7c8f3ced9410dede5fab36",
+        "stagedBlob": "76920fd3c88fed6a36487e61588802139fd80b20"
+      },
+      {
+        "path": "src/data/state-coherence-registry.json",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "7c11d733cf373814448e7d9d9827bfe9e311f181",
+        "stagedBlob": "8271e7e6d43071a5d10fc9ccf37767f61ed53f88"
+      }
+    ]
+  }
+}

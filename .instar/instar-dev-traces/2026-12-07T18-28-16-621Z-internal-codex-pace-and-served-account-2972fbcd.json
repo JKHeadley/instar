@@ -1,0 +1,39 @@
+{
+  "version": 3,
+  "slug": "internal-codex-pace-and-served-account",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T18:28:16.621Z",
+  "artifactPath": "upgrades/side-effects/internal-codex-pace-and-served-account.md",
+  "artifactSha256": "b17ba98e8181bfddb528f0f43d1feaf3394bdc15197616814a95ca6697145d9a",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SubscriptionPool.ts",
+    "src/core/intelligenceProviderFactory.ts",
+    "src/core/internalCodexAccount.ts",
+    "src/data/state-coherence-registry.json",
+    "tests/unit/internal-codex-pace-and-served.test.ts",
+    "upgrades/next/internal-codex-pace-and-served-account.md",
+    "upgrades/side-effects/internal-codex-pace-and-served-account.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow refinement inside the approved reset-first rule: it changes the pick only for an account projected to reach its weekly wall before its reset (the case reset-first exists to avoid), never refuses a call, and falls back to the old order when every account is on pace. Plus a recording-only tally. Size is over the Tier-1 line because of tests and notes; the logic is ~25 lines. An independent second reader concurred with nits, all taken.",
+  "eli16Path": "upgrades/next/internal-codex-pace-and-served-account.md",
+  "sideEffectsPath": "upgrades/side-effects/internal-codex-pace-and-served-account.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}

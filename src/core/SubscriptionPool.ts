@@ -50,7 +50,7 @@ import type { ComponentHealth } from './types.js';
 import type { SubscriptionAccountMetaReplicationEmitter } from './SubscriptionAccountMetaReplicatedStore.js';
 import type { IdentityOracle } from './CredentialLocationLedger.js';
 import { CODEX_CLI_FRAMEWORK, frameworkHasNoUsageSurface } from './frameworkFacts.js';
-import { compareWeeklyReset } from './windowAwareChoice.js';
+import { compareWeeklyReset, WEEKLY_WINDOW_MS } from './windowAwareChoice.js';
 import {
   SubscriptionPoolAuthorityReadError,
   SubscriptionPoolAuthorityStore,
@@ -397,6 +397,9 @@ function orderByRoom(accounts: SubscriptionAccount[], nowMs: number): Subscripti
  * accounts of the same framework sat with room (Mama PC, 2026-11-06 20:49 PST). This picks
  * an eligible account with room. Codex uses the soonest fresh weekly reset first,
  * preserving room order for tied or unknown deadlines. Other frameworks use most room.
+ * An account on pace to reach its weekly wall before its reset (weeklyPaceWouldWall)
+ * is passed over while another eligible account is not (Codex Dawn SageMind took every
+ * internal call, ~515 an hour, at 70% and rising, 2026-12-07).
  *
  * Deliberately conservative: only `active` accounts with a local login and no identity
  * drift, only a live reading below 100% on every window. No such account ⇒ null ⇒ the
@@ -418,8 +421,38 @@ export function pickInternalCallAccount(
   // Apply deadline preference only after eligibility; it cannot revive a full account.
   const ordered = orderByRoom(candidates, nowMs);
   ordered.sort((a, b) => compareWeeklyReset(a, b, nowMs));
-  const best = ordered[0];
+  // Reset order spends room that would otherwise expire. It must not drive an account
+  // into its wall BEFORE that reset: then the room was never going to expire, and the
+  // sessions living on that account lose it. Internal calls skip such an account while
+  // another eligible one is not on that pace; if every account is, order is unchanged.
+  const best = ordered.find((a) => !weeklyPaceWouldWall(a, nowMs)) ?? ordered[0];
   return best ? { accountId: best.id, configHome: best.configHome } : null;
+}
+
+/** Projected weekly use at the reset, as a percent, at or above which an account is on pace to wall. */
+export const WEEKLY_PACE_WALL_PCT = 95;
+/** Below this share of the week elapsed, the pace is too early to read and is never acted on. */
+const WEEKLY_PACE_MIN_ELAPSED = 0.1;
+
+/**
+ * True when an account's weekly reading, spent at its average pace so far this week, is
+ * projected to reach WEEKLY_PACE_WALL_PCT (95%) by the time the window resets. An account
+ * already at 95% or more is always flagged, even close to its reset: it is skipped only
+ * while another eligible account is not flagged, and costs at most its last ~5%. Projected use = used% / share
+ * of the week elapsed. Example (Codex Dawn SageMind, Mon 7 Dec 2026 09:53 PST): 70% used
+ * with 62 h of 168 left ⇒ 63% elapsed ⇒ ~110% projected ⇒ on pace to wall well
+ * before its reset. An account at 70% resetting in 12 h projects ~75%: not on pace.
+ *
+ * Unknown, passed or too-early readings answer false, so they never move a call.
+ */
+export function weeklyPaceWouldWall(a: SubscriptionAccount, nowMs: number = Date.now()): boolean {
+  const w = a?.lastQuota?.sevenDay;
+  if (!w || typeof w.utilizationPct !== 'number' || !Number.isFinite(w.utilizationPct)) return false;
+  const reset = Date.parse(w.resetsAt);
+  if (!Number.isFinite(reset) || reset <= nowMs) return false;
+  const elapsed = 1 - Math.min(WEEKLY_WINDOW_MS, reset - nowMs) / WEEKLY_WINDOW_MS;
+  if (elapsed < WEEKLY_PACE_MIN_ELAPSED) return false;
+  return w.utilizationPct / elapsed >= WEEKLY_PACE_WALL_PCT;
 }
 
 /**
