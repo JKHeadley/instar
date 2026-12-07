@@ -1,0 +1,80 @@
+{
+  "ts": "2026-12-07T07:46:05.223Z",
+  "slug": "watchdog-git-helper-interrupt-context",
+  "headCommit": "2898bca9bf654c23722dca68e22dd1cf348e2138",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 64,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/SessionWatchdog.ts"
+    ],
+    "addedLines": 63,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Recording-only: one optional field on the intervention event and escalation state, fed by a bounded per-PID map pruned on exit; no verdict, threshold or authority changes. An independent second reader concurred.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T07-45-48-561Z-watchdog-git-helper-interrupt-context-4f28ae0d.json",
+      "hash": "217dcf74f6f40612ee6478beb5831140bfdf4426",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/watchdog-git-helper-interrupt-context.md",
+      "hash": "5eae2ab97cc158b68e33a2ff5f190bd042dd12e4",
+      "stagedHash": "5eae2ab97cc158b68e33a2ff5f190bd042dd12e4"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 25
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 25
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 173
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 39
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 365
+      },
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1237
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 63,
+        "deleted": 1,
+        "baseBlob": "8026dfb3c08c2c64ccbf5ebeeb785a94563d5a0a",
+        "stagedBlob": "3028af5d258c5a89c09446cd0798a6ce2c1912e6"
+      }
+    ]
+  }
+}
