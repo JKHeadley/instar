@@ -227,6 +227,15 @@ export const DEFAULT_RESUME_DRAINER_CONFIG: ResumeQueueDrainerConfig = {
   pressureHeldNoticeMs: 20 * 60_000, // ~2 reaper ticks — surface a pressure-held revival, never silent
 };
 
+/**
+ * The directory a resumed session actually starts in: the entry's worktree when it
+ * names one, else its recorded cwd. The project-binding check and the respawn both
+ * use this one answer, so a worktree override can never skip the check.
+ */
+export function resumeDirectoryOf(entry: Pick<ResumeQueueEntry, 'cwd' | 'worktreePath'>): string {
+  return entry.worktreePath ?? entry.cwd;
+}
+
 export class ResumeQueueDrainer {
   private readonly deps: ResumeQueueDrainerDeps;
   private readonly cfg: ResumeQueueDrainerConfig;
@@ -667,7 +676,8 @@ export class ResumeQueueDrainer {
       if (current === 'unreadable') return 'resume-map-unreadable';
       if ((entry.resumeUuid ?? null) !== current) return 'resume-uuid-stale';
       if (this.safeBool(() => this.deps.topicOwnerElsewhere(topicId), true)) return 'topic-owner-elsewhere';
-      if (!this.safeBool(() => this.deps.topicBindingMatches(topicId, entry.cwd), false)) return 'binding-mismatch';
+      // The directory the session will actually start in, worktree override included.
+      if (!this.safeBool(() => this.deps.topicBindingMatches(topicId, resumeDirectoryOf(entry)), false)) return 'binding-mismatch';
       if (this.safeBool(() => this.deps.operatorStopSince(topicId, sinceIso), true)) return 'operator-stop';
       if (this.deps.cosStandDown) {
         let cos: string | null = 'cos-dep-threw';
