@@ -118,3 +118,22 @@ export function formatCarriedBriefBlock(prompt: string): string {
     `--- End Original Task Brief ---`,
   ].join('\n');
 }
+
+/**
+ * The block a session started by an internal process (Orders follow-through)
+ * receives instead of a latest message. It is never framed as the person's
+ * message and carries no `[telegram:N]` tag, so the relay rule (acknowledge
+ * and reply in the conversation) does not fire on it. Pure — exported for tests.
+ */
+export function formatInternalNoticeBlock(notice: string): string {
+  return [
+    `--- Internal notice (agent-internal, not from the person) ---`,
+    `This session was started by an internal process to hand you the notice below.`,
+    `The person in this conversation did NOT write it and is not waiting on a reply to it.`,
+    `Do not acknowledge it or answer it in this conversation. Act on it through session-to-session messages or the routes it names, and message the person only if the work itself needs them.`,
+    `It is work in flight for this session: act on it now, even if nothing else is in flight and an instruction above says to wait:`,
+    ``,
+    notice,
+    `--- End internal notice ---`,
+  ].join('\n');
+}

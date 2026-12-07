@@ -178,7 +178,7 @@ import {
   type ProfileSpawnFailureClass,
   type TopicProfileOrchestratorDeps,
 } from '../core/TopicProfileOrchestrator.js';
-import { TopicSpawnBriefStore, formatCarriedBriefBlock } from '../core/TopicSpawnBriefStore.js';
+import { TopicSpawnBriefStore, formatCarriedBriefBlock, formatInternalNoticeBlock } from '../core/TopicSpawnBriefStore.js';
 import { effectivePending, heavyFit, HEAVY_WORK_FLOOR, PENDING_HEAVY_PER_CORE, peerMemoryReason, selfHeavyJobProfile } from '../core/machineResourceProfile.js';
 import { loadReportSignals } from '../core/machineLoadReport.js';
 import { acceptedHeavy, heavyReservations } from '../core/heavyWorkPlacement.js';
@@ -1757,6 +1757,10 @@ export async function spawnSessionForTopic(
      *  session sees nothing in flight and idles. Ignored when a user message
      *  drives the spawn. */
     carriedBrief?: string;
+    /** Orders follow-through: a notice from an internal process, shown as a marked internal
+     *  block (never as the person's latest message, never with a `[telegram:N]` tag). Ignored
+     *  when a real latest message drives the spawn. */
+    internalNotice?: string;
     /** Chief of Staff §2.4 step 3: the caller already holds the conversation lock (it is NOT
      *  reentrant), so spawn through the unlocked entry point. Never set outside that lock. */
     unlocked?: boolean;
@@ -1773,6 +1777,10 @@ export async function spawnSessionForTopic(
   const carriedBriefBlock = !silentStart && typeof spawnOpts?.carriedBrief === 'string' && spawnOpts.carriedBrief.length > 0
     && !(typeof latestMessage === 'string' && latestMessage.length > 0)
     ? formatCarriedBriefBlock(spawnOpts.carriedBrief)
+    : null;
+  const internalNoticeBlock = !silentStart && typeof spawnOpts?.internalNotice === 'string' && spawnOpts.internalNotice.length > 0
+    && !(typeof latestMessage === 'string' && latestMessage.length > 0)
+    ? formatInternalNoticeBlock(spawnOpts.internalNotice)
     : null;
   const hasLatestMessage = typeof latestMessage === 'string' && latestMessage.length > 0;
   // SEC-106 decision 7: only a real latest message is ever framed as agent-written.
@@ -1991,6 +1999,10 @@ export async function spawnSessionForTopic(
         parts.push(carriedBriefBlock, ``);
       }
       parts.push(buildHandoffContinuationInstruction(openCommitments));
+      // After the handoff instruction, so its "wait silently" line cannot leave the notice unacted on.
+      if (internalNoticeBlock) {
+        parts.push(``, internalNoticeBlock);
+      }
     }
 
     bootstrapMessage = parts.join('\n');
@@ -2008,7 +2020,7 @@ export async function spawnSessionForTopic(
       newSessionParts.push(userContextBlock);
       newSessionParts.push(``);
     }
-    newSessionParts.push(carriedBriefBlock ? `[telegram:${topicId}]\n${carriedBriefBlock}` : firstLabel ? `${recoveryPreamble ? `${recoveryPreamble}\n\n` : ''}${firstLabel.tag} ${msg}` : `[telegram:${topicId}] ${msg}`);
+    newSessionParts.push(internalNoticeBlock ? internalNoticeBlock : carriedBriefBlock ? `[telegram:${topicId}]\n${carriedBriefBlock}` : firstLabel ? `${recoveryPreamble ? `${recoveryPreamble}\n\n` : ''}${firstLabel.tag} ${msg}` : `[telegram:${topicId}] ${msg}`);
 
     bootstrapMessage = newSessionParts.join('\n');
   }
@@ -2246,6 +2258,8 @@ async function respawnSessionForTopic(
   userProfile?: UserProfile,
   recoveryPrompt?: string,
   options?: { silent?: boolean; quietAfterRespawn?: boolean; configHome?: string; accountId?: string; awaitInitialInjection?: boolean;
+    /** Orders follow-through: hand the new session this internal notice instead of a latest message. */
+    internalNotice?: string;
     /** SEC-106 decision 7: threaded explicitly to spawnSessionForTopic. */
     firstMessageLabel?: { signedByAgent: string; senderName?: string } },
 ): Promise<void> {
@@ -2296,6 +2310,9 @@ async function respawnSessionForTopic(
   const labelled = !!options?.firstMessageLabel && typeof latestMessage === 'string' && latestMessage.length > 0;
   const effectiveMessage = labelled
     ? latestMessage
+    : options?.internalNotice && !(typeof latestMessage === 'string' && latestMessage.length > 0)
+      // An internal notice is delivered as its own block; recovery text joins it there, never as a latest message.
+      ? undefined
     : recoveryPrompt
       ? `${recoveryPrompt}\n\n${latestMessage || 'Session recovered — continue where you left off.'}`
       : latestMessage;
@@ -2310,9 +2327,10 @@ async function respawnSessionForTopic(
     userProfile,
     undefined,
     (options?.configHome || options?.accountId) ? { configHome: options?.configHome, accountId: options?.accountId } : undefined,
-    (options?.awaitInitialInjection || labelled)
+    (options?.awaitInitialInjection || labelled || options?.internalNotice)
       ? {
         ...(options?.awaitInitialInjection ? { awaitInitialInjection: true } : {}),
+        ...(options?.internalNotice ? { internalNotice: recoveryPrompt && !(typeof latestMessage === 'string' && latestMessage.length > 0) ? `${recoveryPrompt}\n\n${options.internalNotice}` : options.internalNotice } : {}),
         ...(labelled ? { firstMessageLabel: options!.firstMessageLabel, ...(recoveryPrompt ? { recoveryPreamble: recoveryPrompt } : {}) } : {}),
       }
       : undefined,
@@ -29521,10 +29539,12 @@ export async function startServer(options: StartOptions): Promise<void> {
           return path.resolve(config.projectDir).startsWith(path.resolve(binding.projectDir));
         },
         // Silent: the pass never tells the person a session came back (nothing it sends reaches the person).
-        respawn: (session, topicId, brief) => respawnSessionForTopic(sessionManager, tg, session, topicId, brief, topicMemory, undefined, undefined, { silent: true }),
+        // The brief goes in as an internal notice, never as the person's latest message (a latest
+        // message is framed as the user's Telegram message and the session would answer it there).
+        respawn: (session, topicId, brief) => respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { silent: true, internalNotice: brief }),
         spawn: async (topicId, brief) => {
           const name = (await tg.resolveTopicName(topicId)) ?? `topic-${topicId}`;
-          tg.registerTopicSession(topicId, await spawnSessionForTopic(sessionManager, tg, name, topicId, brief, topicMemory), name);
+          tg.registerTopicSession(topicId, await spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief }), name);
         },
       });
     }

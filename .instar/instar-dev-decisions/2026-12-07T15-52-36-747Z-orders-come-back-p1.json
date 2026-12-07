@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-07T15:52:36.747Z",
+  "slug": "orders-come-back-p1",
+  "headCommit": "6136dbabad397709dfd2d811238ef8e61267e0b6",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 146,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/TopicSpawnBriefStore.ts",
+      "src/orders/FollowThroughPass.ts"
+    ],
+    "addedLines": 113,
+    "deletedLines": 33
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 2: part of the Orders Come Back change (approved spec); this fix changes how a session is started for an order (session start-up framing) plus two pass fixes, about 200 lines in 7 files.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T15-51-54-415Z-orders-come-back-p1-d1b837a1.json",
+      "hash": "7139104cf85fc95a78351792c76e0a2d3b85872a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/orders-come-back-p1.md",
+      "hash": "6d10b747dd0acbfedbdcf27c6b483e12571745e6",
+      "stagedHash": "6d10b747dd0acbfedbdcf27c6b483e12571745e6"
+    },
+    "spec": {
+      "path": "docs/specs/orders-come-back.md",
+      "hash": "064f4b3f1a4b8335e97b91f6ba07fc1a89a8e1ac",
+      "stagedHash": "064f4b3f1a4b8335e97b91f6ba07fc1a89a8e1ac",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/orders-come-back-convergence.md",
+        "stagedHash": "41f45a73b64d3821d150d72d680f5216edffa46c"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 713
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1177
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 696
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 454
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 296
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1144
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1052
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1535
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 520
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 126
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 7689
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 25,
+        "deleted": 5,
+        "baseBlob": "9a6e0ae9dc7d289aa852fbbc9fc60c3f3da186ad",
+        "stagedBlob": "bc09c968eb7bb556ffc0f96b521d2a3a25a3c662"
+      },
+      {
+        "path": "src/core/TopicSpawnBriefStore.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "91e43cd4d92eda2121ea1523a2a060bedc315156",
+        "stagedBlob": "97bd900350f86958833980e475d5e4e1470dd1ee"
+      },
+      {
+        "path": "src/orders/FollowThroughPass.ts",
+        "added": 69,
+        "deleted": 28,
+        "baseBlob": "a6de95c1a10032c7c99abbaa40a4eb94caeae4ba",
+        "stagedBlob": "bae9494621c709d435db749fed696597c03c24b1"
+      }
+    ]
+  }
+}

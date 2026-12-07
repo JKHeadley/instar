@@ -80,6 +80,9 @@ export interface FollowThroughReport {
 
 const DAY_MS = 24 * 60 * 60_000;
 
+/** At most this many lines per list in the Chief of Staff copy; the rest are named as a count. */
+const COS_LIST_MAX_LINES = 50;
+
 export class FollowThroughPass {
   /** orderId → the latest pickup outcome, shown in the issuer's next list. */
   private readonly pickupNotes = new Map<string, string>();
@@ -87,6 +90,17 @@ export class FollowThroughPass {
 
   constructor(private readonly d: FollowThroughDeps) {
     this.lastLivePath = path.join(d.stateDir, 'state', 'follow-through', 'last-live.json');
+  }
+
+  /** One pool listing answer per conversation per pass: the listing fans out to every peer,
+   *  so a pass that asks again per order and per issuer would repeat that fan-out. */
+  private passLocations: Map<string, Promise<SessionLocation>> | null = null;
+
+  private locate(conversationKey: string): Promise<SessionLocation> {
+    if (!this.passLocations) return this.d.locateSession(conversationKey);
+    let hit = this.passLocations.get(conversationKey);
+    if (!hit) { hit = this.d.locateSession(conversationKey); this.passLocations.set(conversationKey, hit); }
+    return hit;
   }
 
   pickupNoteMap(): Map<string, string> {
@@ -100,33 +114,39 @@ export class FollowThroughPass {
       digestsSent: 0, startsRequested: 0, startsRefused: 0, failures: 0, unreadable: [], errors: [],
     };
     if (!this.d.holdsLease()) { report.skipped = 'not-lease-holder'; return report; }
-    if (this.d.readPeerLedgers) {
-      try { this.d.ledger.absorb(await this.d.readPeerLedgers()); } catch { /* @silent-fallback-ok — an unread ledger can repeat at most a capped notice */ }
-    }
+    const locations = new Map<string, Promise<SessionLocation>>();
+    this.passLocations = locations;
+    try {
+      if (this.d.readPeerLedgers) {
+        try { this.d.ledger.absorb(await this.d.readPeerLedgers()); } catch { /* @silent-fallback-ok — an unread ledger can repeat at most a capped notice */ }
+      }
 
-    const { copies, unreadable } = await this.d.readOrders();
-    report.unreadable = unreadable;
-    const merged = await this.settleCopies(copies, report);
-    report.orders = merged.length;
-    const lastLive = this.readLastLive();
+      const { copies, unreadable } = await this.d.readOrders();
+      report.unreadable = unreadable;
+      const merged = await this.settleCopies(copies, report);
+      report.orders = merged.length;
+      const lastLive = this.readLastLive();
 
-    for (const item of merged) {
+      for (const item of merged) {
+        try {
+          await this.handleOrder(item, nowMs, report);
+        } catch (err) {
+          report.failures++;
+          report.errors.push(`${item.block.orderId}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+
       try {
-        await this.handleOrder(item, nowMs, report);
+        await this.sendDigests(merged, nowMs, report, unreadable, lastLive);
       } catch (err) {
         report.failures++;
-        report.errors.push(`${item.block.orderId}: ${err instanceof Error ? err.message : String(err)}`);
+        report.errors.push(`digests: ${err instanceof Error ? err.message : String(err)}`);
       }
+      this.writeLastLive(lastLive);
+      return report;
+    } finally {
+      if (this.passLocations === locations) this.passLocations = null;
     }
-
-    try {
-      await this.sendDigests(merged, nowMs, report, unreadable, lastLive);
-    } catch (err) {
-      report.failures++;
-      report.errors.push(`digests: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    this.writeLastLive(lastLive);
-    return report;
   }
 
   /**
@@ -195,7 +215,7 @@ export class FollowThroughPass {
     }
 
     if (isOverdue(view, nowMs)) {
-      const where = await this.d.locateSession(view.assigneeKey);
+      const where = await this.locate(view.assigneeKey);
       if (where.state === 'live') {
         await this.notify(`n:${id}:${view.dueAt}:overdue`, 'overdue', block, view, report, where);
       } else if (where.state === 'none') {
@@ -212,7 +232,7 @@ export class FollowThroughPass {
       const r = this.d.ledger.get(key);
       return r?.state === 'sent' ? true : r?.state === 'gave-up' ? false : null;
     }
-    const where = known ?? await this.d.locateSession(view.assigneeKey);
+    const where = known ?? await this.locate(view.assigneeKey);
     // Not running: the session-start fetch lists what the conversation owes, so nothing is lost.
     if (where.state !== 'live') return null;
     if (!this.d.ledger.beginAttempt(key)) return false;
@@ -241,6 +261,8 @@ export class FollowThroughPass {
     report.startsRequested++;
     const res = await this.d.startConversation(view.assigneeKey, renderAssigneeNotice('pickup', block, view), { since: block.createdAt });
     if (res.started) {
+      // The conversation now has a session: later lookups in this pass must not reuse "none".
+      this.passLocations?.delete(view.assigneeKey);
       this.d.ledger.markSent(key);
       this.pickupNotes.set(id, `the assignee's session was started (${res.reason})`);
     } else {
@@ -253,14 +275,18 @@ export class FollowThroughPass {
   private async sendDigests(items: Array<{ block: OrderBlock; view: OrderView }>, nowMs: number, report: FollowThroughReport, unreadable: string[], lastLive: Record<string, string>): Promise<void> {
     const date = localDate(nowMs, this.d.timeZone);
     const hourReached = localHour(nowMs, this.d.timeZone) >= this.d.digestHour;
-    const issuers = new Set(items.map((i) => i.block.issuer.conversationKey));
+    // An issuer whose orders all closed before the digest window has nothing to list and
+    // nothing overdue, so it is not looked up at all.
+    const relevant = (i: { view: OrderView }) => i.view.state === 'open'
+      || (typeof i.view.closedAt === 'string' && Date.parse(i.view.closedAt) >= nowMs - DAY_MS);
+    const issuers = new Set(items.filter(relevant).map((i) => i.block.issuer.conversationKey));
     const orders: DigestOrder[] = items.map((i) => ({ block: i.block, view: i.view }));
     const cos = this.d.chiefOfStaffKey?.() ?? null;
     const stoppedIssuerOrders: DigestOrder[] = [];
     const louder: DigestOrder[] = [];
 
     for (const issuer of issuers) {
-      const where = await this.d.locateSession(issuer);
+      const where = await this.locate(issuer);
       if (where.state === 'live') lastLive[issuer] = new Date(nowMs).toISOString();
       const seen = lastLive[issuer] ? Date.parse(lastLive[issuer]) : NaN;
       const mine = orders.filter((o) => o.block.issuer.conversationKey === issuer);
@@ -286,24 +312,39 @@ export class FollowThroughPass {
     }
 
     if (cos && hourReached && (stoppedIssuerOrders.length || louder.length)) {
+      // Each long-overdue order is copied once: its key is stamped only after the copy is
+      // actually delivered, so a Chief of Staff that was not running gets it on a later day.
       const lines: string[] = [];
+      const copiedKeys: string[] = [];
       for (const o of louder) {
         const key = `cos7:${o.block.orderId}`;
         if (!this.d.ledger.shouldSend(key)) continue;
+        if (lines.length >= COS_LIST_MAX_LINES) continue;
         lines.push(`- ${o.block.orderId} from ${o.block.issuer.conversationKey} to ${o.view.assigneeKey}: ${daysOverdue(o.view, nowMs)} days overdue`);
-        this.d.ledger.markSent(key);
+        copiedKeys.push(key);
       }
-      const stopped = stoppedIssuerOrders.map((o) => `- ${o.block.orderId} from ${o.block.issuer.conversationKey} to ${o.view.assigneeKey}: ${daysOverdue(o.view, nowMs)} days overdue`);
+      const louderLeft = louder.filter((o) => this.d.ledger.shouldSend(`cos7:${o.block.orderId}`)).length - lines.length;
+      const stoppedAll = stoppedIssuerOrders.map((o) => `- ${o.block.orderId} from ${o.block.issuer.conversationKey} to ${o.view.assigneeKey}: ${daysOverdue(o.view, nowMs)} days overdue`);
+      const stopped = stoppedAll.slice(0, COS_LIST_MAX_LINES);
       const key = `cosd:${date}`;
-      const where = await this.d.locateSession(cos);
+      const where = await this.locate(cos);
       if ((lines.length || stopped.length) && where.state === 'live' && this.d.ledger.shouldSend(key) && this.d.ledger.beginAttempt(key)) {
         const body = [
           'Order follow-through for the Chief of Staff (fixed list from the order pass).',
           ...(lines.length ? ['Overdue seven days or more (copied once):', ...lines] : []),
+          ...(louderLeft > 0 ? [`(${louderLeft} more, listed on a later day)`] : []),
           ...(stopped.length ? ['Orders from a conversation that has stopped:', ...stopped] : []),
+          ...(stoppedAll.length > stopped.length ? [`(${stoppedAll.length - stopped.length} more)`] : []),
         ].join('\n');
         const res = await this.d.send({ session: where.session, machineId: where.machineId }, { subject: 'Orders: long overdue or from stopped conversations', body });
-        if (res.ok) { this.d.ledger.markSent(key); report.digestsSent++; }
+        if (res.ok) {
+          this.d.ledger.markSent(key);
+          for (const k of copiedKeys) this.d.ledger.markSent(k);
+          report.digestsSent++;
+        } else {
+          report.failures++;
+          report.errors.push(`Chief of Staff copy: ${res.reason ?? 'send failed'}`);
+        }
       }
     }
   }

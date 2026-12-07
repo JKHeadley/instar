@@ -197,3 +197,53 @@ The remaining limits are the spec's own stated gaps: the self-reported issuer li
   - howCaught: the control-loop edge is tick → per-key send. The steady-state bound is SENT_MAX_ATTEMPTS (3) emits per key, plus one start per assignee conversation per local day, counted in a ledger written before the send and reloaded on restart. The settling brake is the `gave-up` stamp. The ratchet drives the model under sustained failure and fails if the cap is removed.
 
 **Author, at PR open (2026-12-05):** the Change class line's two semicolons were replaced with commas and joining words. The change-class parser splits a ladder on `;` into separate routes, so the reviewed wording failed to parse. The meaning is unchanged: one `not applicable:` route with the same reason.
+
+---
+
+## Round 2: independent check of the whole delta at 6136dbab (2026-12-07)
+
+After the merge with main 2898bca9, a fresh independent reviewer subagent read the whole PR delta against main, with the post-review commit 8b9a080a and the five last-round design fixes as focus. Verdict: concern, one blocking finding. It also confirmed 8b9a080a is correct and that the last-round adoption and replay fixes hold.
+
+**Blocking, fixed here: a restart was not silent toward the person.** The order brief was passed to `respawnSessionForTopic` / `spawnSessionForTopic` as the latest message. The session bootstrap frames a latest message as "The user's latest message: [telegram:N] ..." and tells the session to acknowledge it. `silent: true` only suppresses the "session back" notice. So a restarted assignee would have read the order as the person's own message and answered it in the person's conversation, against section 6 and the Change class line.
+
+Fix: a new start option, `internalNotice`, in `spawnSessionForTopic` (and threaded through `respawnSessionForTopic`). It renders `formatInternalNoticeBlock` (`src/core/TopicSpawnBriefStore.ts`): a block marked as agent-internal and not from the person, telling the session not to acknowledge or answer it in the conversation. It has no `[telegram:N]` tag and no "latest message" framing, in both the history (restart) and no-history (fresh start) branches. A real latest message still wins over a notice. The Orders start path now passes no latest message and the brief as `internalNotice`, for both restart and fresh start.
+
+Side effects of the fix:
+- Over-block: none. The option is used only by the Orders start path; every other caller is byte-identical.
+- Under-block: a session can still choose to message the person if the work itself needs it, which the notice allows on purpose. The bootstrap's restart instruction still tells a session to answer an unanswered real user message already in the history, unchanged from any restart.
+- Signal vs authority: no new decision point; this changes framing only.
+- Multi-machine: unchanged. The start happens on the machine that owns the conversation.
+- Rollback: revert the commit; the earlier framing returns.
+
+**Non-blocking, fixed here:**
+- The Chief of Staff copy stamped each `cos7:` key before the send. If the Chief of Staff was not running or the send failed, those orders were never copied. Keys are now stamped only after a delivered copy, both lists are capped at 50 lines with the remainder named as a count, and a failed copy is reported in the pass report.
+- The pass looked up the pool listing (which fans out to every peer) per order and per issuer. Lookups are now remembered for the length of one pass, and issuers whose orders all closed before the digest window are not looked up at all.
+
+**Non-blocking, triaged to the Orders queue (not in this PR; tracked under CMT-2872):** <!-- tracked: CMT-2872 -->
+- Forwarded order writes from a peer machine are stored without re-validating the block and patch keys (`OrderService.applyForwarded`). Peers are this agent's own authenticated machines, so this is defense in depth, not an open door.
+- `SentLedger.absorb` uses `in` on the state rank (accepts inherited keys), does not validate row fields, and keeps absorbed rows in memory only.
+- A caller-chosen event id that repeats an existing id is accepted with no change.
+- An overdue notice gives up after three failed passes (about 15 minutes); the digest and the session-start fetch still list the order.
+- The 1.5 s capture wait on a remote recipient, and unconfirmed captures reaching the issuer by pull only (within the design).
+
+Tests added: `tests/unit/TopicSpawnBriefStore.test.ts` (the notice block), `tests/unit/orders-wiring.test.ts` (the start path passes the brief only as `internalNotice`; both bootstrap branches render it without a telegram tag), `tests/unit/orders-pass.test.ts` (Chief of Staff copy stamped only after delivery; one lookup per conversation per pass; idle issuers skipped). All 9 new tests fail on 6136dbab and pass with the fix. `tsc --noEmit` clean.
+
+### Round 2 second pass
+
+**Reviewer:** independent reviewer subagent (Claude), on the uncommitted fix diff
+**Independent read of the artifact: concern**
+
+- In the restart-with-history branch the notice sat before the handoff instruction, whose "wait silently" line could leave the order unacted on (non-blocking, likely to matter).
+- `respawnSessionForTopic` with a recovery prompt and no latest message built a non-empty message, which would suppress the notice (latent; the Orders caller passes no recovery prompt).
+- The per-pass lookup memo kept "none" for a conversation the pass had just started, so the same conversation as an issuer could look stopped and its list slip a day; the memo was a shared field that an overlapping run could clear.
+- Smaller notes: the server.ts wiring tests are source-level; the stopped-issuer list beyond 50 is counted but not listed later; a closed order just outside the window can lose an "acted on by others" line.
+
+**Author response:**
+1. The notice block now says it is work in flight and is to be acted on even if an instruction above says to wait, and in the history branch it is placed after the handoff instruction, so it is the last word.
+2. When an internal notice is set and there is no latest message, `effectiveMessage` is undefined and any recovery text is folded into the notice block instead.
+3. The memo is a per-run map, cleared only by its own run, and the assignee's entry is dropped after a successful start (new test in `orders-pass.test.ts` that fails without it).
+4. The "never passes the brief" test now extracts both start calls and asserts the latest-message argument is undefined; placement and the recovery guard are pinned. A behaviour test of the full bootstrap text needs the whole session manager and is left to the end-to-end test.
+5. The smaller notes are within the design or added to CMT-2872. <!-- tracked: CMT-2872 -->
+
+**Reviewer (re-check):** independent reviewer subagent (Claude)
+**Re-check: concur.** Findings 1, 2 and 4 are fixed. The production `locateSession` catches every error and answers `unknown`, so no rejected lookup is cached. Residual, non-blocking: overlapping runs would share the lookup map; the ticker runs one pass at a time, and the guard prevents a wrong clear.

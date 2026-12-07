@@ -5,6 +5,8 @@
  * the order-write verb's fence class.
  */
 import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { locateFromPoolListing, buildPeerOrderReader, buildPeerLedgerReader } from '../../src/orders/orderWiring.js';
 import { readOrderWriteReply, claimAllowsStart, buildTopicStartPath, type TopicStartDeps } from '../../src/orders/orderBridge.js';
 import { MESH_VERB_FENCE_CLASS } from '../../src/core/meshVerbFenceClass.js';
@@ -162,5 +164,45 @@ describe('buildPeerLedgerReader', () => {
         : { status: 500, json: async () => ({}) }),
     });
     expect((await reader()).map((r) => r.key)).toEqual(['k']);
+  });
+});
+
+describe('the order start path hands the brief over as an internal notice (server.ts wiring)', () => {
+  const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
+  const block = src.slice(src.indexOf('buildTopicStartPath({'), src.indexOf('buildTopicStartPath({') + 2500);
+
+  it('a restart passes no latest message and the brief as internalNotice, silently', () => {
+    expect(block).toContain('respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { silent: true, internalNotice: brief })');
+  });
+
+  it('a fresh start passes no latest message and the brief as internalNotice', () => {
+    expect(block).toContain('spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief })');
+  });
+
+  it('never passes the brief where a latest message goes', () => {
+    const calls = block.match(/(?:re)?spawnSessionForTopic\(sessionManager, tg, [a-z]+, topicId, [^,]+,/g) ?? [];
+    expect(calls).toHaveLength(2);
+    for (const c of calls) expect(c.endsWith('topicId, undefined,')).toBe(true);
+  });
+
+  it('a fresh session shows the notice block with no telegram tag', () => {
+    expect(src).toContain('newSessionParts.push(internalNoticeBlock ? internalNoticeBlock :');
+  });
+
+  it('a restart with history shows the notice block LAST, after the handoff instruction that can say "wait silently"', () => {
+    const handoff = src.indexOf('parts.push(buildHandoffContinuationInstruction(openCommitments));');
+    const notice = src.indexOf('parts.push(``, internalNoticeBlock);');
+    expect(handoff).toBeGreaterThan(0);
+    expect(notice).toBeGreaterThan(handoff);
+    expect(notice - handoff).toBeLessThan(300);
+  });
+
+  it('respawn threads the notice through and never turns recovery text into a latest message beside it', () => {
+    expect(src).toContain(': options?.internalNotice && !(typeof latestMessage === \'string\' && latestMessage.length > 0)\n      // An internal notice is delivered as its own block; recovery text joins it there, never as a latest message.\n      ? undefined');
+    expect(src).toContain('...(options?.internalNotice ? { internalNotice: recoveryPrompt && !(typeof latestMessage === \'string\' && latestMessage.length > 0) ? `${recoveryPrompt}\\n\\n${options.internalNotice}` : options.internalNotice } : {}),');
+  });
+
+  it('a real latest message still wins over a notice', () => {
+    expect(src).toMatch(/internalNoticeBlock = !silentStart && typeof spawnOpts\?\.internalNotice === 'string'[^;]*&& !\(typeof latestMessage === 'string' && latestMessage\.length > 0\)/);
   });
 });

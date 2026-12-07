@@ -175,6 +175,67 @@ describe('FollowThroughPass', () => {
     expect(sends.filter((s) => s.subject.includes('morning list') && s.to.session === 'x9')).toHaveLength(0);
   });
 
+  it('stamps a Chief of Staff copy only once the copy is actually delivered', async () => {
+    const { svc, pass, ledger } = rig({ chiefOfStaffKey: () => 'telegram:50' });
+    const { block } = await svc.create(order(), issuer);
+    now = T0 + 8 * 24 * H + 3 * H; // 09:00 UTC, eight days overdue
+    // The Chief of Staff is not running: nothing is copied and nothing is stamped.
+    await pass.run();
+    expect(sends.filter((s) => s.subject.includes('long overdue'))).toHaveLength(0);
+    expect(ledger.shouldSend(`cos7:${block.orderId}`)).toBe(true);
+    // Running but the send fails: still not stamped.
+    live.set('telegram:50', { state: 'live', session: 'cos-x', machineId: 'local' });
+    sendOk = false;
+    now += 24 * H;
+    await pass.run();
+    expect(ledger.shouldSend(`cos7:${block.orderId}`)).toBe(true);
+    // Delivered: stamped, and never copied again.
+    sendOk = true;
+    now += 24 * H;
+    await pass.run();
+    const copies = sends.filter((s) => s.subject.includes('long overdue'));
+    expect(copies).toHaveLength(1);
+    expect(copies[0].body).toContain(block.orderId);
+    expect(ledger.shouldSend(`cos7:${block.orderId}`)).toBe(false);
+    now += 24 * H;
+    await pass.run();
+    expect(sends.filter((s) => s.subject.includes('long overdue') && s.body.includes('copied once'))).toHaveLength(1);
+  });
+
+  it('looks each conversation up once per pass, and skips issuers with nothing to list', async () => {
+    const lookups: string[] = [];
+    const { svc, pass } = rig({ locateSession: async (key) => { lookups.push(key); return live.get(key) ?? { state: 'none' }; } });
+    await svc.create(order({ retryId: 'a' }), issuer);
+    await svc.create(order({ retryId: 'b' }), issuer);
+    const done = await svc.create(order({ retryId: 'c' }), { session: 'old', conversationKey: 'telegram:7', verified: true });
+    await svc.act(done.block.orderId, 'deliver', { evidence: 'filed it' }, { session: 'a2', conversationKey: 'telegram:2', verified: true });
+    live.set('telegram:1', { state: 'live', session: 'cos', machineId: 'local' });
+    live.set('telegram:2', { state: 'live', session: 'a2', machineId: 'local' });
+    now = T0 + 3 * 24 * H + 3 * H; // the delivered order closed more than a day ago
+    lookups.length = 0;
+    await pass.run();
+    expect(lookups.filter((k) => k === 'telegram:2')).toHaveLength(1);
+    expect(lookups.filter((k) => k === 'telegram:1')).toHaveLength(1);
+    expect(lookups).not.toContain('telegram:7');
+    // A conversation started during the pass is looked up again, not served the cached "none".
+    lookups.length = 0;
+    live.delete('telegram:2');
+    now += 24 * H;
+    const started: string[] = [];
+    const r2 = rig({
+      locateSession: async (key) => { lookups.push(key); return live.get(key) ?? { state: 'none' }; },
+      startConversation: async (key) => { started.push(key); live.set(key, { state: 'live', session: 'a2', machineId: 'local' }); return { started: true, reason: 'started its session' }; },
+    });
+    await r2.svc.create(order({ retryId: 'd', softDeadlineAt: new Date(now - H).toISOString() }), { session: 'a2', conversationKey: 'telegram:2', verified: true });
+    await r2.pass.run();
+    expect(started).toEqual(['telegram:2']);
+    expect(lookups.filter((k) => k === 'telegram:2').length).toBeGreaterThanOrEqual(2);
+    // A new pass looks again (a session may have started or stopped in between).
+    lookups.length = 0;
+    await pass.run();
+    expect(lookups.filter((k) => k === 'telegram:2')).toHaveLength(1);
+  });
+
   it('never pushes a list to a self-reported issuer', async () => {
     const { svc, pass } = rig();
     await svc.create(order({ softDeadlineAt: new Date(T0 + H).toISOString() }), { session: 's', conversationKey: 'telegram:1', verified: false });
