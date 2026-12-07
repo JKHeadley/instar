@@ -74,7 +74,7 @@ These rules can be measured without a person. They are the ones to build automat
 | `DS-ACTION-6` | Every control has a visible label or an accessible name. |
 | `DS-WORDS-2` | No word from the internal-terms list appears in screen text. |
 | `DS-WORDS-5` | Every screen has a purpose sentence. |
-| `DS-WORDS-7` | Rendering a fixed set of awkward documents through the real renderer yields no multi-line or `name: value` heading and no settings line in the body. |
+| `DS-WORDS-7` | Rendering a fixed set of awkward documents through the real renderer yields no multi-line or `name: value` heading and no settings line in the body. Pending: this check is not built yet. |
 | `DS-STATE-1` | Every data area declares an empty-state message. |
 | `DS-STATE-6` | Every referenced image and icon exists. |
 | `DS-PARITY-2` | Each surface's thresholds equal the shared definition. |
@@ -534,7 +534,7 @@ These rules can be measured without a person. They are the ones to build automat
 - **Bad**: A draft article whose first phone screen is one giant bold heading made of its title, short name, author, status and requester lines run together.
 - **Good**: The article's title in the page header, then its first paragraph; the settings collapsed under "About this document".
 - **Surfaces**: All.
-- **Check**: machine, on every change to the document renderer or the document page. Render a fixed set of awkward documents (a settings block at the top; a paragraph directly above a line of dashes; a very long first line) through the real renderer: no heading block may span more than one source line or contain a `name: value` line, and no settings line may appear in the rendered body. Review, at 390 x 844, that the first screen shows the document's own text.
+- **Check**: machine, on every change to the document renderer or the document page. Render a fixed set of awkward documents (a settings block at the top; a paragraph directly above a line of dashes; a very long first line) through the real renderer: no heading block may span more than one source line or contain a `name: value` line, and no settings line may appear in the rendered body. Review, at 390 x 844, that the first screen shows the document's own text. Pending: the machine check is not built yet.
 - **Source**: owner feedback. **Earned from**: DF-0007.
 
 ## 7. States: empty, loading, error
