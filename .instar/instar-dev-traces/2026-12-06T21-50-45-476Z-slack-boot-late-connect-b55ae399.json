@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "slack-boot-late-connect",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-06T21:50:45.476Z",
+  "artifactPath": "upgrades/side-effects/slack-boot-late-connect.md",
+  "artifactSha256": "92fe86722bb2849757a8cc377fe29f39e7528740f9a72abc2aecf646b62c8075",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/slack/SlackAdapter.ts",
+    "src/messaging/slack/SlackApiClient.ts",
+    "src/messaging/slack/SocketModeClient.ts",
+    "src/monitoring/DegradationReporter.ts",
+    "tests/e2e/slack-boot-late-connect-alive.test.ts",
+    "tests/integration/slack-boot-late-connect.test.ts",
+    "tests/unit/slack-boot-connect-budget.test.ts",
+    "upgrades/next/slack-boot-late-connect.md",
+    "upgrades/side-effects/slack-boot-late-connect.eli16.md",
+    "upgrades/side-effects/slack-boot-late-connect.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: Slack boot connection lifecycle in 5 source files (~190 LOC); a plain revert fully undoes it (no state, config, schema or migration). It decides whether Slack runs at all, a floor signal for a messaging channel boot; recorded deliberately below that floor because it is revert-safe and was independently reviewed (4 concerns, all fixed; reviewer concurred on the re-check).",
+  "eli16Path": "upgrades/side-effects/slack-boot-late-connect.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/slack-boot-late-connect.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
