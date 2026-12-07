@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "local-verify-named-retry-whole-file-fallback",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-06T22:51:06.439Z",
+  "artifactPath": "upgrades/side-effects/local-verify-named-retry-whole-file-fallback.md",
+  "artifactSha256": "12722601b55778117510f1dbd7d645a149df61000d56a795af5c0452e7ecc5ad",
+  "coveredFiles": [
+    "docs/specs/local-verify-named-flake-retry.md",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/next/local-verify-named-retry-whole-file-fallback.md",
+    "upgrades/side-effects/local-verify-named-retry-whole-file-fallback.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow correction inside Local Verify's existing isolation re-run: a failure the named retry cannot select now takes the existing whole-file re-run instead of no retry. No new state, setting or route; verdict authority unchanged; quarantine and unreadable history still refuse.",
+  "eli16Path": "docs/specs/local-verify-named-flake-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-named-retry-whole-file-fallback.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "project-momentum-s11-purpose-review",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T21:31:42.248Z",
+  "artifactPath": "upgrades/side-effects/project-momentum-s11-purpose-review.md",
+  "artifactSha256": "f1cab94c9af59b0967f13a35746faa9191b1a295eb075060b7d884188b00c7bd",
+  "specPath": "docs/specs/project-momentum-s11-purpose-review.md",
+  "coveredFiles": [
+    "docs/specs/project-momentum-s11-purpose-review.eli16.md",
+    "docs/specs/reports/project-momentum-s11-purpose-review-convergence.md",
+    "site/src/content/docs/architecture/project-momentum-purpose-review.md",
+    "site/src/content/docs/architecture/project-momentum-wait-pipeline.md",
+    "site/src/content/docs/architecture/project-momentum.md",
+    "site/src/content/docs/reference/cli.md",
+    "src/server/routes.ts",
+    "tests/unit/PurposeOwnerDocument.test.ts",
+    "upgrades/side-effects/project-momentum-s11-purpose-review.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The parent daily purpose review is a fleet capability with durable records; this follow-up is a narrow reply correctness and documentation repair within that reviewed capability.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

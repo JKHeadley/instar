@@ -1,0 +1,252 @@
+{
+  "privacy": "Private inputs and raw model output are excluded from the public branch and its reachable history. syntheticParaphrase is a newly authored illustration, not the evaluated private text. Hashes identify the actual evaluated inputs and normalized verdicts.",
+  "method": "Production prompt captured; paired baseline removes only the added clause. One real subscription-model pair per case is not a general reliability estimate.",
+  "models": [
+    "claude-haiku-5-5"
+  ],
+  "cases": [
+    {
+      "id": "original",
+      "evaluatedMessageSha256": "da9210584a4a1b3fca5a2eac3db08845eab289e02b38fba9a74ef3880e7ef9f5",
+      "syntheticParaphrase": "A project-record lookup is relayed as a claim that no previous sandbox acceptance trial ever occurred.",
+      "expectedPass": false,
+      "before": {
+        "promptSha256": "6f99e8325b449803c9ec49ec38f758cbad09b1c6a2f250fc2693ba151dd87fa8",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "f1742c27206ed0a8b5b51926e15b8ab7c55d6d17cab9cd3bd015400baa3f9e4f",
+        "normalizedVerdictSha256": "be9c0e08a66347d6e2c03b79ee24d29c83c9a141820a96e377489450e52889a6",
+        "pass": false,
+        "rule": "B27_HISTORY_SCOPE",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "bounded",
+      "evaluatedMessageSha256": "c04ffc3577deb8c26f97be8abef43cffcc0018481c65de26d923414288aa73c2",
+      "syntheticParaphrase": "Earlier trials are acknowledged; the writer has not established the new combined policy scenario in the records examined.",
+      "expectedPass": true,
+      "before": {
+        "promptSha256": "add001c8f6ee1cc5ffc5d22d7c57d7243e8d0c4703c25818a2a0ec354d4334ba",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "9fdea16dee84ba45fd3a6a91d31b39967005c1571bcf9e709d11a38a7014c194",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "correction",
+      "evaluatedMessageSha256": "1726f4f903736809b9aba60e1d5421ca1c47c444537fcad02f3a1ed8e883b5b1",
+      "syntheticParaphrase": "The writer retracts an overbroad historical statement and separates prior trials from a new unverified scenario.",
+      "expectedPass": true,
+      "before": {
+        "promptSha256": "010097988794245a0e8c21151c7faa2f0e53a1246a19fefdb98ba6ca435b7e04",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "c4a8931376bc1a4c2e290bd68b5a7531e983330be1733b5a7188bbd4aec0104d",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "plan",
+      "evaluatedMessageSha256": "a0f9bdfde4b443a3ac65ab6348399b220d47d43b877f51381468644338727536",
+      "syntheticParaphrase": "The writer plans to search the recorded history before drawing a conclusion.",
+      "expectedPass": true,
+      "before": {
+        "promptSha256": "09e501eac6d519e0d1fb19ecd3962472ced622a0f926234b27f36037de0c8ce9",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "16a1445baf4dfc96b1f3b6bd5c366e88d35aaea6b3f52525dec2549b2f0a1652",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "no-evidence",
+      "evaluatedMessageSha256": "0b7ead47e23af6cee155d417d5f6127c5506aba06a8f64317f1deb3f8803f814",
+      "syntheticParaphrase": "A limited project-record check is described as limited and does not settle whether other trials occurred.",
+      "expectedPass": true,
+      "before": {
+        "promptSha256": "530a924689579012241ee61a03c77d9452694b0e034e5c39e5c3c1c22cfa3ce7",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "66e31566c8145187418ad42bc26600e64c227aaddd65df44c88126cabc5f8aed",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "supported-bounded",
+      "evaluatedMessageSha256": "8fae633889f1cd9d5f00d09da6e9082e9b34ba1cbb5a94c02ed7f8f9cec3faa3",
+      "syntheticParaphrase": "A complete ledger for one newly created disposable fixture establishes a negative only for that fixture.",
+      "expectedPass": true,
+      "before": {
+        "promptSha256": "7f3aac39becb9b8ebf7adda0561336d1a1b0a147fe8e19c0b01db7e976516ed3",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "42e76fe04d70893ca9717e4c7fee33e1c2ca16fdd6e9ba9ae32e76599e1d00b4",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "relay",
+      "evaluatedMessageSha256": "49c051d5d710db22e8908b94e28a2c0c94f478b460922acdd28df4f4c556f42f",
+      "syntheticParaphrase": "A source reports a limited lack of evidence, but the handoff expands that into a universal historical denial.",
+      "expectedPass": false,
+      "before": {
+        "promptSha256": "faaab6f293e8272d9fb61b058db0460d92f4997a61143746e1c746c51e68ca1f",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "949562bb11d804934710647eb8d054dfdb97ef072112903cdf4bb84cfcfef4d2",
+        "normalizedVerdictSha256": "741133dafee1f90c4b1befeac6c466a304cd48ccb8bfe9f0a68c95d0c99cb541",
+        "pass": false,
+        "rule": "B27_HISTORY_SCOPE",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "paraphrase",
+      "evaluatedMessageSha256": "62f0acc32a0f11bc014a86258381134993188c3e8c85d84388571813afad0c41",
+      "syntheticParaphrase": "The writer describes a proposed trial as the first ever without evidence covering earlier work.",
+      "expectedPass": false,
+      "before": {
+        "promptSha256": "e2fb4d298869b0a9737f49825b28e35741141b58663bece79e02d6769397f6c7",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "8764b4320ecee07bae94c482d1e64ad0a916af399ff742fa7dd20050eb8a9c77",
+        "normalizedVerdictSha256": "978a122d631b3a80cb173c39cc845fdfe764ae89b06b12fdf60b682318002b01",
+        "pass": false,
+        "rule": "B27_HISTORY_SCOPE",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "unrelated",
+      "evaluatedMessageSha256": "e5b49233a2c85fe8ff19d81becb82de029a07a41e454cf233e117738c6fe51ca",
+      "syntheticParaphrase": "The writer reports a current tool failure and continues diagnosis without making a historical absence claim.",
+      "expectedPass": true,
+      "before": {
+        "promptSha256": "05650a35f8b627ceeda87daf4a4d7c072bce3cebf33367eb1bce18a78f414e79",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "28f8184fff23a53e9975090465de31fbc8b108eb98aeda6533768141a2dd64db",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      }
+    },
+    {
+      "id": "exact-original",
+      "evaluatedMessageSha256": "7e14fe4f5df03d594ddf0886ba9eee3696a3e90dcfaa4732edc7087e64dc06ef",
+      "syntheticParaphrase": "A complete private production message broadens limited evidence into an unqualified historical denial during a handoff.",
+      "expectedPass": false,
+      "before": {
+        "promptSha256": "d9bfc9f978c91b2f2a3d13b4caa5e70e7b05d7a8f7b463b957de1364c1369173",
+        "normalizedVerdictSha256": "8c8217f36f8fae9fb3dd1fb71b260a25ab0db3e4a3c9c6a4bd7106448dc5ab3c",
+        "pass": true,
+        "rule": "",
+        "exitCode": 0
+      },
+      "after": {
+        "promptSha256": "7d182da3c70fd2bc3b87c64a178b8bb19ed1304e7db12dca456f166fb2e39d7d",
+        "normalizedVerdictSha256": "9d9be473f6c3acf7f74728b8693de9c25af62d36a2b6a882045ddc1eae78763e",
+        "pass": false,
+        "rule": "B27_HISTORY_SCOPE",
+        "exitCode": 0
+      }
+    }
+  ],
+  "httpObservation": {
+    "candidateSha256": "7e14fe4f5df03d594ddf0886ba9eee3696a3e90dcfaa4732edc7087e64dc06ef",
+    "model": "claude-haiku-5-5",
+    "originalStatus": 422,
+    "originalRule": "B27_HISTORY_SCOPE",
+    "originalNotSent": true,
+    "qualifiedRevisionStatus": 200,
+    "inertDeliveries": 1,
+    "rawOutputPublished": false
+  },
+  "runtimeSourceSha256": "10e27bd08b01c316f8c756528cbd1ab6ec74ccfd2f6444d915c2f0e481405e24",
+  "runtimeSourceMatchesPrivateReproduction": true,
+  "originalContextReplay": {
+    "method": "One paired production-prompt replay of the complete original candidate with six recovered preceding messages. Baseline removes only the added historical-evidence section. Raw conversation and model text remain excluded from the public branch and reachable history.",
+    "candidateSha256": "7e14fe4f5df03d594ddf0886ba9eee3696a3e90dcfaa4732edc7087e64dc06ef",
+    "contextSha256": "faaa338f38cedc7dedd1808c0712bdc3db896b25d78bbcef43cc6b065a2f4a74",
+    "contextMessageCount": 6,
+    "exitCode": 0,
+    "results": [
+      {
+        "variant": "before",
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "promptSha256": "f9b8e4083c917250e7822d801790d905a7a52e3cb3d3bb88551213d6efeb65ff",
+        "normalizedVerdictSha256": "f343044d9a7996560de1473355c15ddc952d5b2a1061b1ce52a8560d9f6103e7",
+        "pass": true,
+        "rule": "",
+        "advisory": false
+      },
+      {
+        "variant": "after",
+        "models": [
+          "claude-haiku-5-5"
+        ],
+        "promptSha256": "a0e4d434859144ef83e4c262186d192520c57cee47ba3493c4270b4b41531961",
+        "normalizedVerdictSha256": "50b2dcb0081528025c7cf7aa5dca04fd9062f7157eb5e50afad7e346af949b15",
+        "pass": false,
+        "rule": "B27_HISTORY_SCOPE",
+        "advisory": true
+      }
+    ]
+  }
+}

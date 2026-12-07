@@ -1,0 +1,51 @@
+{
+  "version": 3,
+  "slug": "read-chief-of-staff-and-job-state-off-thread",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T21:15:08.576Z",
+  "artifactPath": "upgrades/side-effects/read-chief-of-staff-and-job-state-off-thread.md",
+  "artifactSha256": "45736e7e21a04c4e5aa73f90886117a8efcd27009630ac65df4a397fbb8224d8",
+  "specPath": "docs/specs/chief-of-staff-topic.md",
+  "coveredFiles": [
+    "docs/specs/chief-of-staff-topic.eli16.md",
+    "docs/specs/chief-of-staff-topic.md",
+    "docs/specs/reports/chief-of-staff-topic-convergence.md",
+    "src/commands/server.ts",
+    "src/core/ChiefOfStaffDashboardJournal.ts",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/CoherenceJournal.ts",
+    "src/core/CreationPlacementSnapshot.ts",
+    "src/core/ReplicatedPeerStreamReader.ts",
+    "src/core/StateManager.ts",
+    "src/core/chiefOfStaffDashboardWorker.ts",
+    "src/server/AgentServer.ts",
+    "src/server/needsRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/chief-of-staff-alive.test.ts",
+    "tests/e2e/needs-read-alive.test.ts",
+    "tests/integration/chief-of-staff-check-in.test.ts",
+    "tests/integration/chief-of-staff-owner-pause.test.ts",
+    "tests/integration/health-stale-job-failures.test.ts",
+    "tests/unit/ChiefOfStaffDashboardJournal.test.ts",
+    "tests/unit/ChiefOfStaffDashboardWorker-lifecycle.test.ts",
+    "upgrades/next/read-chief-of-staff-and-job-state-off-thread.md",
+    "upgrades/side-effects/read-chief-of-staff-and-job-state-off-thread.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This reversible server-read correction changes coverage and health telemetry. Independent source, production-worker and real HTTP proof retain the existing authority boundaries.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The incoming HTTP request is the only trigger. A single worker and at most four pending job reads occupy bounded slots. Timers end waits, and no timer emits or retries work."
+  }
+}

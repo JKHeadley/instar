@@ -99,8 +99,18 @@ const PAIRING_WORDS = {
 export function pairingWord(state) { return state ? (PAIRING_WORDS[state] || `Pairing: ${String(state).replace(/-/g, ' ')}`) : null; }
 export const isPaired = (state) => state === 'mutual-verified' || state === 'identity-verified';
 
-/** Invites waiting for this operator's Finish: used, with an acceptor, undecided, not leaked. */
-export function finishPrompts(invites) { return (Array.isArray(invites) ? invites : []).filter((i) => i && i.state === 'used' && i.acceptor && !i.decision && !i.secondAccept); }
+/**
+ * How long after an invite's expiry the other agent still accepts this side's Finish
+ * (threadline-core FINISH_GRACE_MS). Past it a Finish tap cannot complete the pairing.
+ */
+export const FINISH_GRACE_MS = 24 * 60 * 60_000;
+/** True when the other side can no longer receive a Finish for this invite. An unreadable expiry is never treated as past. */
+export function finishWindowClosed(invite, now = Date.now()) {
+  const exp = Date.parse(invite && invite.exp);
+  return Number.isFinite(exp) && now > exp + FINISH_GRACE_MS;
+}
+/** Invites waiting for this operator's Finish: used, with an acceptor, undecided, not leaked, and still finishable. */
+export function finishPrompts(invites, now = Date.now()) { return (Array.isArray(invites) ? invites : []).filter((i) => i && i.state === 'used' && i.acceptor && !i.decision && !i.secondAccept && !finishWindowClosed(i, now)); }
 /** Leak alarms from the last 24 h. */
 export function leakAlarms(invites, now = Date.now()) { return (Array.isArray(invites) ? invites : []).filter((i) => i && i.secondAccept && now - Date.parse(i.secondAccept.at) < LEAK_ALARM_MS); }
 export function openInvites(invites, now = Date.now()) { return (Array.isArray(invites) ? invites : []).filter((i) => i && i.state === 'open' && Date.parse(i.exp) > now); }
@@ -129,7 +139,7 @@ export function pairingModel(pairingRes, invitesRes, poolRes, now = Date.now()) 
   } else {
     out = { ...out, invitesReason: `Couldn’t read my invites: ${invitesRes ? (errText(invitesRes) || invitesRes.reason) : 'not read'}.` };
   }
-  out.finishPrompts = finishPrompts(out.invites);
+  out.finishPrompts = finishPrompts(out.invites, now);
   out.alarms = leakAlarms(out.invites, now);
   out.openInvites = openInvites(out.invites, now);
   return out;

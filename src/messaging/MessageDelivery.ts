@@ -42,8 +42,15 @@ export interface TmuxOperations {
   currentSessionGeneration?(tmuxSession: string): string | null;
   isSessionGeneration?(tmuxSession: string, sessionId: string): boolean;
   hasActiveHumanInput(tmuxSession: string): boolean;
-  sendKeys(tmuxSession: string, text: string): boolean;
+  sendKeys(tmuxSession: string, text: string, onSubmitted?: () => void): boolean;
+  /** True when the last accepted sendKeys for this session queued the text instead of typing it. Read once. */
+  consumeQueuedNotTyped?(tmuxSession: string): boolean;
   getOutputLineCount(tmuxSession: string): number;
+  /**
+   * Called once after a confirmed send (Project Momentum S11 §5: the message joins the session's current turn for the
+   * `purposeReplyOf` reply link). Metadata only: it can never change the delivery result.
+   */
+  onDelivered?(tmuxSession: string, messageId: string, sender: AgentMessage['from']): void;
 }
 
 /** Context budget threshold — if output exceeds this many lines, use pointer delivery */
@@ -140,8 +147,16 @@ export class MessageDelivery implements IMessageDelivery {
     if (retryBegan !== undefined && Date.now() - retryBegan >= HOLDER_RETRY_WINDOW_MS)
       return { success: false, phase: 'failed', failureReason: 'holder retry work window ended before injection', shouldRetry: false };
     // Step 4: Inject via tmux send-keys
+    const onSubmitted = this.tmux.onDelivered && (() => {
+      try { this.tmux.onDelivered?.(sessionId, envelope.message.id, envelope.message.from); }
+      catch { /* @silent-fallback-ok: submission observers cannot change delivery */ }
+    });
     let success = false;
-    try { success = this.tmux.sendKeys(sessionId, formatted); }
+    try {
+      success = onSubmitted
+        ? this.tmux.sendKeys(sessionId, formatted, onSubmitted)
+        : this.tmux.sendKeys(sessionId, formatted);
+    }
     catch { /* @silent-fallback-ok: classify a physical injection error as uncertain, never retry it */ }
     if (!success) {
       // A chunk or Enter may have reached tmux before the error/timeout. False
@@ -152,11 +167,14 @@ export class MessageDelivery implements IMessageDelivery {
         shouldRetry: false, outcomeUnknown: true,
       };
     }
-
+    let queuedNotTyped = false;
+    try { queuedNotTyped = this.tmux.consumeQueuedNotTyped?.(sessionId) === true; }
+    catch { /* @silent-fallback-ok: the label only; custody is already decided */ }
     return {
       success: true,
       phase: 'delivered',
       shouldRetry: false,
+      ...(queuedNotTyped ? { queuedNotTyped: true } : {}),
     };
   }
 

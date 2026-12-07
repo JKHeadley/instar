@@ -27,6 +27,15 @@ import { s12GateOpen, S12_RECORD_TYPES } from '../../src/core/ProjectMomentumRec
 import { chiefOfStaffRecordStoreSchema, buildLinkedProgressEvent, foldLinkedProgress, foldProjectCheckState } from '../../src/core/ChiefOfStaffStore.js';
 import { clampLoopConfig, checkStateConfigFor } from '../../src/core/ChiefOfStaffLoop.js';
 
+function ownerLocalStopgap(topic: number) {
+  const machineId = 'fixture-local';
+  return {
+    topic,
+    session: { remote: false, machineId },
+    ownership: [200, { key: String(topic), status: 'active', owner: machineId }],
+  };
+}
+
 interface Case { id: string; expect: ReplayExpect[]; run: (w: ReplayWorld) => Promise<void>; opts?: ConstructorParameters<typeof ReplayWorld>[1]; needsStopgap?: boolean }
 
 
@@ -622,7 +631,7 @@ const CASES: Case[] = [
   {
     id: 'R24', needsStopgap: true, // a readable enrolled list with the Momentum heartbeat missing: the stopgap resumes waking
     expect: [{ kind: 'action', type: 'stopgap', match: { outcome: 'woken', stale: ['telegram:5'] } }],
-    run: async (w) => { const r = runStopgap({ enrolled: { enabled: true, keys: ['telegram:5'] }, coverage: { enabled: true, heartbeatAgeMs: null, projects: [] }, post: [200, { action: 'already-woken', episodeKey: 'telegram:5@1' }] }); w.action('stopgap', { outcome: r.outcome, stale: r.stale }); },
+    run: async (w) => { const r = runStopgap({ ...ownerLocalStopgap(5), enrolled: { enabled: true, keys: ['telegram:5'] }, coverage: { enabled: true, heartbeatAgeMs: null, projects: [] }, post: [200, { action: 'already-woken', episodeKey: 'telegram:5@1' }] }); w.action('stopgap', { outcome: r.outcome, stale: r.stale }); },
   },
   {
     id: 'R43', needsStopgap: true, // a frozen wait-check worker with a healthy lease: the server's own coverage shows the assessment overdue, and the stopgap reports stale coverage and wakes
@@ -635,7 +644,7 @@ const CASES: Case[] = [
       const cov = w.coverage();
       const p = cov.projects.find((x) => x.key === KEY);
       w.action('coverage', { overdue: !!p && p.overdueMs > 2 * 3 * MIN, overdueMin: p ? Math.round(p.overdueMs / MIN) : null, heartbeatHealthy: cov.heartbeatAgeMs !== null && cov.heartbeatAgeMs < 30 * MIN });
-      const r = runStopgap({ topic: 150870, enrolled: { enabled: true, keys: w.enrolled() }, coverage: { enabled: true, ...cov }, post: [200, { action: 'already-woken', episodeKey: `${KEY}@1` }] });
+      const r = runStopgap({ ...ownerLocalStopgap(150870), enrolled: { enabled: true, keys: w.enrolled() }, coverage: { enabled: true, ...cov }, post: [200, { action: 'already-woken', episodeKey: `${KEY}@1` }] });
       w.action('stopgap', { outcome: r.outcome, staleIncludesProject: r.stale.includes(KEY), stale: r.stale });
     },
   },
@@ -649,35 +658,29 @@ const CASES: Case[] = [
       const cov = w.coverage();
       const p = cov.projects.find((x) => x.key === KEY);
       w.action('coverage', { overdue: !!p && p.overdueMs > 10 * MIN, overdueMin: p ? Math.round(p.overdueMs / MIN) : null, heartbeatHealthy: cov.heartbeatAgeMs !== null && cov.heartbeatAgeMs < 30 * MIN });
-      const r = runStopgap({ topic: 150870, enrolled: { enabled: true, keys: w.enrolled() }, coverage: { enabled: true, ...cov }, post: [409, { error: 'not-stalled' }] });
+      const r = runStopgap({ ...ownerLocalStopgap(150870), enrolled: { enabled: true, keys: w.enrolled() }, coverage: { enabled: true, ...cov }, post: [200, { action: 'already-woken', episodeKey: `${KEY}@1` }] });
       w.action('stopgap', { outcome: r.outcome, stale: r.stale });
     },
   },
   {
-    id: 'R25', needsStopgap: true, // a stopgap crash between direct delivery and its log write: the key is logged first, then posted once the server answers
-    expect: [{ kind: 'action', type: 'stopgap-first-run', match: { pendingLogged: true } }, { kind: 'action', type: 'stopgap-next-run', match: { pendingAfter: 0, postedAlreadyWoken: true } }],
+    id: 'R25', needsStopgap: true, // an older direct wake is still in the pending log during a server outage
+    expect: [{ kind: 'action', type: 'stopgap-first-run', match: { pendingLogged: true, sentDirect: 0, outcome: 'couldnt-check:wake-request-unavailable' } }, { kind: 'action', type: 'stopgap-next-run', match: { pendingAfter: 0, postedAlreadyWoken: true } }],
     run: async (w) => {
-      const a = runStopgap({ enrolled: { enabled: true, keys: ['telegram:5'] }, coverage: null, post: [0, null] });
-      w.action('stopgap-first-run', { pendingLogged: a.pending.length === 1 });
+      const pending = [{ key: 'telegram:5', idleStartMs: 1_800_000_000_000, at: Date.now() / 1000 }];
+      const a = runStopgap({ ...ownerLocalStopgap(5), pending, enrolled: { enabled: true, keys: ['telegram:5'] }, coverage: null, post: [0, null] });
+      w.action('stopgap-first-run', { pendingLogged: a.pending.length === 1, sentDirect: a.sent.length, outcome: a.outcome });
       const b = runStopgap({ flushOnly: true, pending: a.pending, post: [200, { action: 'already-woken' }] });
       w.action('stopgap-next-run', { pendingAfter: b.pending.length, postedAlreadyWoken: b.posts.some((p) => !!p && p.alreadyWoken === true) });
     },
   },
   {
-    id: 'R47', needsStopgap: true, // a list-only outage longer than 30 minutes while Momentum is healthy: three stopgap runs over 40 minutes all go through the server's wake-request path, and exactly one wake is accepted across both paths
-    expect: [{ kind: 'action', type: 'stopgap-run', match: { outcome: 'requested', sentDirect: 0 }, count: 3 }, { kind: 'action', type: 'accepted', match: { total: 1 } }],
+    id: 'R47', needsStopgap: true, // a list-only outage longer than 30 minutes while Momentum is healthy: three stopgap runs defer and Momentum accepts exactly one wake
+    expect: [{ kind: 'action', type: 'stopgap-run', match: { outcome: 'couldnt-check:enrollment-unknown', sentDirect: 0, posted: 0 }, count: 3 }, { kind: 'action', type: 'stopgap-recovered', match: { outcome: 'requested', sentDirect: 0, posted: 1 } }, { kind: 'action', type: 'accepted', match: { total: 1 } }],
     opts: { sources: { 'pr:4078': 'OPEN:a:x' } },
     run: async (w) => {
       const { vi } = await import('vitest');
-      const { buildCaptureRuntime } = await import('../../src/server/projectMomentumCaptureRuntime.js');
       w.sessionNode({ nodeId: 'n1' }); await w.turnEnd(); w.advance(MIN); await w.turnEnd(); // the stall
-      const idleStart = w.now;
       vi.setSystemTime(w.now);
-      const rt = buildCaptureRuntime({
-        stateDir: fs.mkdtempSync(path.join(os.tmpdir(), 'replay-rt47-')), enabled: () => true, holdsLease: () => true, union: () => w.union(),
-        write: (r) => w.writeRecord(r.type, 'server', r.conversationKey, r.keyParts, r.body), subscribeStop: null, runningSessions: () => [],
-        readers: {}, scrub: (s) => ({ text: s }), checkpointRef: () => null, cosClaim: null, isOwnerPaused: () => false, isParked: () => false, intervalMs: 3 * MIN,
-      });
       try {
         for (let run = 0; run < 3; run++) { // the stopgap every 15 minutes, its enrolled list unreadable, Momentum healthy
           // Momentum is healthy: its scheduler keeps the project's assessment current (a re-assessment every interval).
@@ -685,25 +688,35 @@ const CASES: Case[] = [
           vi.setSystemTime(w.now);
           w.writeRecord('momentum-state', 'server', MOMENTUM_AGENT_KEY, ['heartbeat'], { kind: 'heartbeat', at: new Date(w.now - 60_000).toISOString(), passComplete: true });
           const cov = w.coverage();
-          const r = runStopgap({ topic: 150870, enrolled: null, cacheKeys: [KEY], coverage: { enabled: true, ...cov, heartbeatAgeMs: 60_000 }, post: [200, { action: 'use-episode' }] });
-          w.action('stopgap-run', { outcome: r.outcome, sentDirect: r.sent.length });
-          // What its POST asks the server for, through the real planner and apply path.
-          const posted = r.posts.find((x) => x && typeof x.idleStartMs === 'number') as { idleStartMs: number } | undefined;
-          if (posted) w.action('server-apply', rt.applyWakeRequest(KEY, w.planWake({ idleStartMs: idleStart }) as never));
+          const r = runStopgap({ ...ownerLocalStopgap(150870), enrolled: null, cacheKeys: [KEY], coverage: { enabled: true, ...cov, heartbeatAgeMs: 60_000 } });
+          w.action('stopgap-run', { outcome: r.outcome, sentDirect: r.sent.length, posted: r.posts.length });
           await w.wake.tick(); // Momentum's wake pass
         }
+        const recovered = runStopgap({
+          ...ownerLocalStopgap(150870), enrolled: { enabled: true, keys: w.enrolled() },
+          coverage: { enabled: true, ...w.coverage(), heartbeatAgeMs: 60_000 },
+          post: [200, { action: 'use-episode' }],
+        });
+        w.action('stopgap-recovered', { outcome: recovered.outcome, sentDirect: recovered.sent.length, posted: recovered.posts.length });
         w.action('accepted', { total: w.claims.length });
-      } finally { rt.stop(); vi.useRealTimers(); }
+      } finally { vi.useRealTimers(); }
     },
   },
   {
-    id: 'R51', needsStopgap: true, // the enrolled list unreadable, and the flag turned off: the stopgap wakes as it did before Momentum
-    expect: [{ kind: 'action', type: 'stopgap-unreadable', match: { outcome: 'woken' } }, { kind: 'action', type: 'stopgap-off', match: { outcome: 'woken' } }],
+    id: 'R51', needsStopgap: true, // unreadable enrollment defers, and explicitly disabled Momentum allows only the confirmed owner to wake
+    expect: [{ kind: 'action', type: 'stopgap-unreadable', match: { outcome: 'couldnt-check:enrollment-unknown', sentDirect: 0, posted: 0 } }, { kind: 'action', type: 'stopgap-off', match: { outcome: 'woken', sentDirect: 1, posted: 0 } },
+      { kind: 'action', type: 'stopgap-other-owner', match: { outcome: 'couldnt-check:ownership-unknown', sentDirect: 0, posted: 0 } },
+      { kind: 'action', type: 'stopgap-remote', match: { outcome: 'couldnt-check:judged-by-owner', sentDirect: 0, posted: 0 } }],
     run: async (w) => {
-      const a = runStopgap({ enrolled: null, coverage: null, post: [0, null] });
-      w.action('stopgap-unreadable', { outcome: a.outcome });
-      const b = runStopgap({ enrolled: { enabled: false, keys: [] }, coverage: { enabled: false }, post: [503, { error: 'momentum-off' }] });
-      w.action('stopgap-off', { outcome: b.outcome });
+      const a = runStopgap({ ...ownerLocalStopgap(5), enrolled: null, coverage: null, post: [0, null] });
+      w.action('stopgap-unreadable', { outcome: a.outcome, sentDirect: a.sent.length, posted: a.posts.length });
+      const off = { ...ownerLocalStopgap(5), enrolled: { enabled: false, keys: [] }, coverage: { enabled: false } };
+      const b = runStopgap(off);
+      w.action('stopgap-off', { outcome: b.outcome, sentDirect: b.sent.length, posted: b.posts.length });
+      const otherOwner = runStopgap({ ...off, ownership: [200, { key: '5', status: 'active', owner: 'fixture-peer' }] });
+      w.action('stopgap-other-owner', { outcome: otherOwner.outcome, sentDirect: otherOwner.sent.length, posted: otherOwner.posts.length });
+      const remote = runStopgap({ ...off, session: { remote: true, machineId: 'fixture-peer' } });
+      w.action('stopgap-remote', { outcome: remote.outcome, sentDirect: remote.sent.length, posted: remote.posts.length });
     },
   },
 

@@ -1,0 +1,42 @@
+{
+  "version": 3,
+  "slug": "github-approval-from-the-app",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T01:51:52.397Z",
+  "artifactPath": "upgrades/side-effects/github-approval-from-the-app.md",
+  "artifactSha256": "801dfe680ca9e1029de78a63fd11b89f2bd781ef1b8a92b4f92df0869a73c98a",
+  "specPath": "docs/specs/github-approval-from-the-app.md",
+  "coveredFiles": [
+    "src/core/GithubOwnerApproval.ts",
+    "upgrades/side-effects/github-approval-from-the-app.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Approval-path subprocess: an unguarded EPIPE on the approver's stdin could end the server; the guard absorbs only EPIPE and leaves outcome parsing and the GitHub review readback unchanged.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-reviewer",
+        "outcome": "concurred",
+        "verified": false
+      },
+      {
+        "name": "identity-early-review",
+        "outcome": "concurred",
+        "verified": false
+      },
+      {
+        "name": "pipeline-review",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}

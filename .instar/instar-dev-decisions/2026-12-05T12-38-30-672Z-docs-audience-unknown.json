@@ -1,0 +1,121 @@
+{
+  "ts": "2026-12-05T12:38:30.672Z",
+  "slug": "docs-audience-unknown",
+  "headCommit": "55ca36fe6cfe399ab1f35d44f5d9ced0df55df31",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 149,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/documents/access.ts",
+      "src/documents/readablePages.ts",
+      "src/documents/service.ts",
+      "src/documents/teamAdapter.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 124,
+    "deletedLines": 25
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A narrowing-only correction in the documents access bridge: an unprovable conversation audience is treated as unknown and refused instead of owner-only. No stored data, config or schema changes; a revert restores the previous behaviour at once. An independent reviewer concurred.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T12-34-26-650Z-docs-audience-unknown-28ba4302.json",
+      "hash": "aac46928b52323a93599dc6d40e28aebe4f757b1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/docs-audience-unknown.md",
+      "hash": "27d0a5730151b4a57a9ae594c2f1e20cf3e08fc8",
+      "stagedHash": "27d0a5730151b4a57a9ae594c2f1e20cf3e08fc8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 682
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 381
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 342
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 132
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 455
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 366
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 276
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 99
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 300
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/documents/access.ts",
+        "added": 9,
+        "deleted": 2,
+        "baseBlob": "259ddc4dc0d0f6d003efece99a91cfbc78051c51",
+        "stagedBlob": "c4fa1f044778e4db0a2fd57f29107e4729e10749"
+      },
+      {
+        "path": "src/documents/readablePages.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "f87f582e756dd48b6cbc8642664da8d816de420e",
+        "stagedBlob": "28f8ca8f638340accc66ac6d8780b8ff9d077fed"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 21,
+        "deleted": 7,
+        "baseBlob": "2a5af1696bbacfc9dba5a02cacdd30b281a079f2",
+        "stagedBlob": "aa4eb86096f3602c11807b6f8209687cdc719cec"
+      },
+      {
+        "path": "src/documents/teamAdapter.ts",
+        "added": 52,
+        "deleted": 3,
+        "baseBlob": "7cd2757d6bc7da4d628cd3d0ee267ac3ec9c0b15",
+        "stagedBlob": "dc03f4563b258984f28651e53f8573b85fe2c44e"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 35,
+        "deleted": 11,
+        "baseBlob": "e851f0a642cb3baa260714d845514777f062c0a1",
+        "stagedBlob": "be521e3a4d624bcb3876c37d689508a3342c723b"
+      }
+    ]
+  }
+}

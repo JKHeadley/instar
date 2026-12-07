@@ -25,6 +25,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
+import { AGE_KILL_PER_SESSION_CEILING } from '../../src/monitoring/selfaction/policies.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import {
   initSelfActionGovernor,
@@ -118,17 +119,28 @@ describe('GET /self-action-governor', () => {
 
   it('reports LIVE per-class counters after a real emit path routes through admit()', async () => {
     const app = makeApp();
+    // The configured per-session ceiling (CMT-2541: 12 an hour, above the 6-8/h kept-session re-ask pace).
+    expect(AGE_KILL_PER_SESSION_CEILING).toBe(12);
     const h = gov.for('age-kill-backoff');
-    for (let i = 0; i < 6; i++) h.admitSync({ key: 'session:s1', classId: 'session', keyIsVolatile: false });
-    const res = await request(app).get('/self-action-governor').set(auth()).expect(200);
-    expect(res.body.initialized).toBe(true);
-    expect(res.body.emergencyDisable).toBe(false);
-    const row = (res.body.classes as Array<{ controllerId: string; counters: { admits: number; wouldDeny: number }; mode: string }>).find(
-      (c) => c.controllerId === 'age-kill-backoff',
-    )!;
-    expect(row.mode).toBe('observe');
-    expect(row.counters.admits).toBe(6);
-    expect(row.counters.wouldDeny).toBe(1); // the 6th would-deny (per-target ceiling 5)
+    const target = { key: 'session:s1', classId: 'session', keyIsVolatile: false };
+    type Row = { controllerId: string; counters: { admits: number; wouldDeny: number }; mode: string };
+    const read = async (): Promise<Row> => {
+      const res = await request(app).get('/self-action-governor').set(auth()).expect(200);
+      expect(res.body.initialized).toBe(true);
+      expect(res.body.emergencyDisable).toBe(false);
+      return (res.body.classes as Row[]).find((c) => c.controllerId === 'age-kill-backoff')!;
+    };
+    // Up to the ceiling: every admit is clean, nothing would-denies.
+    for (let i = 0; i < AGE_KILL_PER_SESSION_CEILING; i++) expect(h.admitSync(target).reason).not.toBe('observe-would-deny');
+    const atCeiling = await read();
+    expect(atCeiling.mode).toBe('observe');
+    expect(atCeiling.counters.admits).toBe(AGE_KILL_PER_SESSION_CEILING);
+    expect(atCeiling.counters.wouldDeny).toBe(0);
+    // One past the ceiling: observe still allows, but the route reports the would-deny.
+    expect(h.admitSync(target)).toMatchObject({ outcome: 'allow', reason: 'observe-would-deny' });
+    const pastCeiling = await read();
+    expect(pastCeiling.counters.admits).toBe(AGE_KILL_PER_SESSION_CEILING + 1);
+    expect(pastCeiling.counters.wouldDeny).toBe(1);
   });
 
   it('is a PURE read: two GETs report identical counters (no write side effects)', async () => {

@@ -24,11 +24,13 @@
  * Spec: docs/specs/capabilities-introspection.md (PR #N — follow-up #2 of two).
  */
 
+import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { configuredVoiceProvider, describeVoiceTranscription } from '../core/VoiceTranscription.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 import { resolveDevAgentGate } from '../core/devAgentGate.js';
+import { getInternalIntelligenceState } from '../core/internalProviderGap.js';
 import { browserCapability } from '../core/linuxBrowserProvision.js';
 import { activeAutonomousJobs, DEFAULT_MAX_CONCURRENT_AUTONOMOUS } from '../core/AutonomousSessions.js';
 import type { SecretDrop } from './SecretDrop.js';
@@ -63,6 +65,12 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
     prefixes: ['/channels'],
     description: 'Which peer-to-peer channels exist and which are usable right now, with the evidence for each verdict.',
     build: () => ({ configured: true, endpoints: ['GET /channels'] }),
+  },
+  {
+    key: 'internalIntelligence',
+    prefixes: [],
+    description: 'What powers the agent\'s own quick background checks (tone gate, sentinels, classifiers, summaries), separate from the engine that runs conversations. `available: false` means those checks run on simple rules. An Antigravity-only agent can never use Antigravity here (Google terms), so `nextStep` is the ONE plan: `use-silently` means use the held routes and say nothing; `ask-once` names one route to set up yourself (check /playwright-profiles first: with the owner\'s Google profile the ask is the one-tap Approve sentence), and only a step that truly needs the owner gets `nextStep.ownerSentence` with its one `tap`. Use Jev (typesafe_api_key) whenever held. `gap.routes` is the full list, for you only, never for the owner.',
+    build: () => getInternalIntelligenceState() ?? { available: null, source: 'not resolved yet' },
   },
   {
     key: 'memoryPrivacy',
@@ -162,6 +170,8 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'DELETE /subscription-pool/:id',
         'POST /subscription-pool/poll',
         'GET /subscription-pool/:id/quota',
+        'GET /subscription-pool/antigravity/quota',
+        'POST /subscription-pool/antigravity/quota/read',
         'POST /subscription-pool/swap',
         'GET /subscription-pool/proactive-swap',
         'POST /subscription-pool/proactive-swap/check',
@@ -173,6 +183,19 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /subscription-pool/follow-me/completion',
         'GET /subscription-pool/follow-me/enroll/:id/completion',
       ],
+    }),
+  },
+  // E2E-PAIRING: EXEMPT — capability classification metadata only; the internal Gemini routes
+  // are covered by the antigravity-ai-pro-lane unit, integration and e2e tests.
+  {
+    key: 'internalGemini',
+    prefixes: ['/internal-gemini'],
+    description: 'The light internal model route for quick decisions when the agent holds no Codex or Gemini CLI login for internal calls (antigravity-ai-pro-lane): a free-tier Gemini API key. GET /internal-gemini/tier reads the last free-tier check of that key (a still-paid key is never used); POST /internal-gemini/verify-tier re-checks it on demand; GET /internal-gemini/day-count is today\'s call count (Pacific), read pool-wide by peers. All three answer 503 internal-gemini-off when the route is not set up.',
+    build: () => ({
+      // Which door serves internal calls right now (null until resolved); the routes themselves
+      // answer 503 internal-gemini-off when the Gemini route is not set up.
+      internalCallsServedBy: getInternalIntelligenceState()?.servedBy ?? null,
+      endpoints: ['GET /internal-gemini/tier', 'POST /internal-gemini/verify-tier', 'GET /internal-gemini/day-count'],
     }),
   },
   {
@@ -239,6 +262,21 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         'GET /desktop/requests/:id', 'GET /desktop/requests/:id/displays', 'POST /desktop/requests/:id/ticket',
         'POST /desktop/requests/:id/revoke', 'WebSocket /desktop-stream'],
     }),
+  },
+  {
+    key: 'userIntentAlignment',
+    // The top-level 'intent' prefix is already classified (INTERNAL_PREFIXES, the decision journal); the
+    // discoverability lint reads top-level prefixes only, so this sub-feature lists its endpoints in build()
+    // and claims no prefix (the empty-prefix precedent, as the /pool/* sub-feature entries do).
+    prefixes: [],
+    description: 'User Intent Alignment (docs/specs/user-intent-alignment.md): a request ledger filled by a model from every message the owner and team members send, with their words sealed, the agent\'s promises, and a standing review that checks each open request against real outcome reads (merged, released, switched on, delivered), not activity. Read it before saying a request is done or answering "what has my person asked for?". Read-only: no session sets a state or closes a request. A scoped session sees only its own conversation\'s requests; a team member only their own.',
+    build: () => {
+      const rt = getIntentAlignmentRuntime();
+      return {
+        enabled: !!rt && rt.enabled(),
+        endpoints: ['GET /intent/requests (?open=1, ?state=, ?project=, ?conversation=, ?includeMessages=1)', 'GET /intent/requests/:id', 'GET /intent/watchlist', 'GET /intent/review/latest'],
+      };
+    },
   },
   {
     key: 'guardPosture',
@@ -1321,7 +1359,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       enabled: true,
       endpoints: [
         'GET /tokens/summary — aggregate token usage',
-        'GET /tokens/sessions — per-session token usage',
+        'GET /tokens/sessions — per-session token usage (?since=&until=&limit=, epoch ms; until reaches older windows)',
         'GET /tokens/by-project — usage grouped by project',
         'GET /tokens/orphans — sessions with no project binding',
       ],

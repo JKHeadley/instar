@@ -113,6 +113,8 @@ export interface WorkBoardRouteDeps {
    * agent-work-cards-default §5: raise the `board-policy` trust request (the owner's path to the lighter policy) with the
    * record it rests on. Absent ⇒ "Approve and widen" approves the cards and says the request could not be raised here.
    */
+  /** bound-board-policy-approval row 11: the PIN route narrowed a bound approval in force; the owner is told in one line. */
+  boundSuperseded?: () => Promise<void>;
   proposeBoardPolicy?: (record: { approvedUnchanged: number; changed: number; declined: number; waiting: number }) => Promise<{ status: string; requestId?: string; message?: string }>;
 }
 
@@ -461,7 +463,8 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     // A phone-only card (project-apps-sandbox §3.4): a PIN tap could make it read approved while nothing
     // runs, and the PIN is available to the agent. Only withdraw-approval (it only stops an app) is taken here.
     if (deps.phoneOnlyCard?.(String(req.params.id)) && (req.body as { action?: unknown } | undefined)?.action !== 'withdraw-approval') {
-      res.status(403).json({ error: 'phone-only-card', message: 'Approve this on your phone' });
+      // E2E-PAIRING: EXEMPT — refusal copy only; the HTTP integration file checks this response.
+      res.status(403).json({ error: 'phone-only-card', message: 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode' });
       return;
     }
     if ((req.body as { pin?: unknown } | undefined)?.pin === undefined) { res.status(403).json({ error: 'person-required', message: 'A tap is a person\'s: it needs the dashboard PIN (console) or Face ID (phone). The agent cannot tap.' }); return; }
@@ -527,6 +530,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
       const r = svc.setPolicy({ kind: 'person', personKey: owner, proof: 'pin', isOwner: true }, policy);
       if (!r.ok) { send(res, r); return; }
       policyResult = { recordId: r.recordId, wouldStart: r.wouldStart };
+      if (r.supersededBound) await deps.boundSuperseded?.().catch(() => { /* @silent-fallback-ok: the notice is presentation; the narrowing record stands */ });
       const started = before.filter((id) => svc.view(id)?.card.workable);
       const rec = svc.policyRecords().find((x) => x.id === r.recordId);
       if (rec && started.length) await deps.afterPolicy?.(rec.d, started).catch(() => { /* @silent-fallback-ok: the line is presentation; the policy record stands */ });

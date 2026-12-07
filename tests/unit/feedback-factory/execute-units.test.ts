@@ -21,7 +21,7 @@ import { approvedAtHead, approvedSha, approverIndependence, codeownersOutsideApp
 import { effectChecks, evaluateSessionCanary, failureTail, findSessionTranscript, linkEffectChecks, prepareCanaryFixture, prepareSessionLinkProbe, runRunnerCanary, sessionCanaryPrompt, sessionReadTargets, sessionToolTargets, transcriptChecks, verdictOf, canaryStamp, canaryLinkPaths, PROBE_TAIL_CHARS, SESSION_CANARY_STEPS } from '../../../src/feedback-factory/execute/confinementCanary.js';
 import { readCallLines, toolCallLines } from '../../fixtures/feedbackExecuteHarness.js';
 import { resolveSandboxRuntime, runCapped, shortTmpDir, treeBytes, SandboxRuntimeRunner, type ConfinedRunner } from '../../../src/feedback-factory/execute/ConfinedRunner.js';
-import { DepsCache, DEPS_CACHE_LAYOUT, dependencyManifestText, rebuildFailureTail, FIX_SCRIPT_SIBLINGS } from '../../../src/feedback-factory/execute/depsCache.js';
+import { DepsCache, DEPS_CACHE_LAYOUT, dependencyManifestText, rebuildFailureTail, FIX_SCRIPT_SIBLINGS, scanDepsCacheSize } from '../../../src/feedback-factory/execute/depsCache.js';
 import { attemptTrashPending, attemptTrashSettled, removeAttemptTree, sweepTrash } from '../../../src/feedback-factory/execute/attemptFs.js';
 import { isCredentialEnvName } from '../../../src/core/credentialEnvNames.js';
 import { claudeHeadlessExtraFlags } from '../../../src/core/frameworkSessionLaunch.js';
@@ -1125,6 +1125,47 @@ describe('runner and filesystem helpers', () => {
 });
 
 describe('dependency cache', () => {
+  it('measures nested files without following symlinks and respects entry and time bounds', async () => {
+    const root = tmp();
+    const cache = path.join(root, 'cache');
+    write(cache, 'one', '123');
+    write(cache, 'nested/two', '4567');
+    write(root, 'outside/large', 'z'.repeat(100));
+    fs.symlinkSync(path.join(root, 'outside'), path.join(cache, 'link'));
+    fs.symlinkSync(cache, path.join(root, 'root-link'));
+    expect(await scanDepsCacheSize(cache)).toEqual({ state: 'current', bytes: 7 });
+    expect(await scanDepsCacheSize(path.join(root, 'root-link'))).toEqual({ state: 'current', bytes: 0 });
+    expect(await scanDepsCacheSize(path.join(root, 'absent'))).toEqual({ state: 'current', bytes: 0 });
+    expect(await scanDepsCacheSize(cache, { maxEntries: 1 })).toMatchObject({ state: 'capped' });
+    expect(await scanDepsCacheSize(cache, { budgetMs: 0 })).toEqual({ state: 'capped', bytes: 0 });
+  });
+
+  it('keeps the last complete size and backs off when a refresh fails', async () => {
+    const root = tmp();
+    write(root, 'deps/file', '123');
+    const cache = new DepsCache({
+      root: path.join(root, 'deps'), agentHome: root, trashRoot: path.join(root, 'trash'),
+      runner: { available: () => ({ ok: true, version: '0.0.77' }), run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '', timedOut: false, outputCapped: false }) },
+      testRunnerHoldersFile: path.join(root, 'holders.json'),
+    });
+    expect(cache.sizeSnapshot()).toEqual({ state: 'pending', bytes: 0 });
+    await vi.waitFor(() => expect(cache.sizeSnapshot()).toEqual({ state: 'current', bytes: 3 }));
+    const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 5 * 60_000);
+    const open = vi.spyOn(fs.promises, 'opendir').mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
+    try {
+      expect(cache.sizeSnapshot()).toEqual({ state: 'stale', bytes: 3 });
+      await vi.waitFor(() => expect(cache.sizeSnapshot()).toEqual({ state: 'unavailable', bytes: 3 }));
+      for (let i = 0; i < 10; i++) cache.sizeSnapshot();
+      expect(open).toHaveBeenCalledTimes(1);
+      write(root, 'deps/file', '12345');
+      now.mockReturnValue(performance.now() + 60_001);
+      await vi.waitFor(() => expect(cache.sizeSnapshot()).toEqual({ state: 'current', bytes: 5 }));
+    } finally {
+      open.mockRestore();
+      now.mockRestore();
+    }
+  });
+
   it('a release that only bumps the project version reuses the cache; a dependency change does not', async () => {
     const root = tmp();
     let installs = 0;
@@ -1263,8 +1304,12 @@ describe('dependency cache', () => {
       const t = new Date(Date.UTC(2026, 0, 1, 0, i));
       fs.utimesSync(path.join(root, 'deps', name, '.ready'), t, t);
     });
+    await vi.waitFor(() => expect(cache.sizeSnapshot().state).toBe('current'));
+    const previousBytes = cache.sizeSnapshot().bytes;
     expect(cache.evict(new Set([a.hash]))).toBe(1);
-    expect(cache.sizeBytes()).toBeGreaterThan(0);
+    expect(cache.sizeSnapshot()).toEqual({ state: 'stale', bytes: previousBytes });
+    await vi.waitFor(() => expect(cache.sizeSnapshot().state).toBe('current'));
+    expect(cache.sizeSnapshot().bytes).toBeLessThan(previousBytes);
   });
 
   it('a missing lockfile or a failed install is deps-unavailable and leaves no partial cache', async () => {

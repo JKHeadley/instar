@@ -1,0 +1,148 @@
+{
+  "ts": "2026-12-03T03:56:21.570Z",
+  "slug": "one-decision-card-migrator-wording",
+  "headCommit": "71a3820434b61281c45e6e873eb1ff9593894e5a",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 85,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/ContextHierarchy.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/types.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 65,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action added or modified: the guard still fires once per tool call; the two migration steps run once per update and are idempotent"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Wording-sized change, but it edits PostUpdateMigrator (fleet-wide migration surface: two new idempotent migration steps and the hook generator) and the dangerous-command guard text; the gate's risk floor and the Chief of Staff ruling of 2026-12-02 16:15 put it at Tier 2 with full review",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T03-12-08-077Z-one-decision-card-migrator-wording-45e429e1.json",
+      "hash": "19c10e23f65c997f1315b362817f86f63e9268c2",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/one-decision-card-migrator-wording.md",
+      "hash": "6230362c6413a35b884671f0f7ea54f524493faf",
+      "stagedHash": "6230362c6413a35b884671f0f7ea54f524493faf"
+    },
+    "spec": {
+      "path": "docs/specs/one-decision-card-migrator-wording.md",
+      "hash": "20fdfd77bdce84f63c9e01ec68005a7492775b4d",
+      "stagedHash": "20fdfd77bdce84f63c9e01ec68005a7492775b4d",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/one-decision-card-migrator-wording-convergence.md",
+        "stagedHash": "2973c16dfc09b76d4280afe0114ec8a6ec6f0587"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 171
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 484
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 294
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 360
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 180
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 557
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 334
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 247
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 188
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 93
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 45
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 807
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "1c105f1c4e3e1369a138732eef89fadf0ca39e31",
+        "stagedBlob": "96b0ebd9a2bea80a2a3aec14ea4ff670720f4fea"
+      },
+      {
+        "path": "src/core/ContextHierarchy.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "019a103beb84b4a99579b82c595b81c5d463ea7c",
+        "stagedBlob": "27cb79fe5420fc23f242f2e530a15800cf9e8966"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 49,
+        "deleted": 7,
+        "baseBlob": "3527a08cc5484044bd499ac410c0b5582497eabd",
+        "stagedBlob": "27dfc36e400dc1d6450c33ebc0f926211b4d11ae"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "7d4f5695062c4cff4ace2cd33a5e6dc6d1131611",
+        "stagedBlob": "da1b265d1864e2e50da17ef9342a7edb0765f9c8"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "3b9eef95538ab9f4d7663cab16ba53a207eabc63",
+        "stagedBlob": "1c247871396db29036a8e623c63ba16fa304c9d7"
+      }
+    ]
+  }
+}

@@ -17,6 +17,7 @@
  *     outbound/{machineId}/         — cross-machine offline queue
  */
 
+import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -369,7 +370,7 @@ export class MessageStore implements IMessageStore {
   }
 
   async queryOutbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
-    const envelopes = this.readAllEnvelopes();
+    const envelopes = traceStudioSync('message-outbox', () => this.readAllEnvelopes());
 
     let results = envelopes.filter(e => e.message.from.agent === agentName);
 
@@ -593,6 +594,20 @@ export class MessageStore implements IMessageStore {
   }
 
   async getStats(): Promise<MessagingStats> {
+    const span = studioTraceBegin('message-stats');
+    const stats = this.collectStats();
+    if (!span) return stats;
+    try {
+      const result = await stats;
+      studioTraceEnd(span, 'ok');
+      return result;
+    } catch (error) {
+      studioTraceEnd(span, 'error');
+      throw error;
+    }
+  }
+
+  private async collectStats(): Promise<MessagingStats> {
     const envelopes = this.readAllEnvelopes();
     const now = Date.now();
     const fiveMinAgo = now - 5 * 60_000;

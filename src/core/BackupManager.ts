@@ -32,6 +32,8 @@ const BLOCKED_FILES = new Set(['config.json', 'secrets', 'machine']);
 // defense against that failure mode. Any entry under one of these prefixes is
 // skipped during snapshot creation regardless of config source.
 const BLOCKED_PATH_PREFIXES = new Set([
+  'logs/studio-serving-trace',
+  '.instar/logs/studio-serving-trace',
   ...ORIGIN_LOCAL_BACKUP_PREFIXES,
   // Key material (a2a-single-agent-identity §5.3), in BOTH spellings the set
   // uses: an operator adding `identity.json` to `backup.includeFiles` must not
@@ -76,6 +78,9 @@ const BLOCKED_PATH_PREFIXES = new Set([
   // (NOT the remediation-gated F-7 list). stateDir-relative prefixes, matching
   // how includeFiles entries resolve (sourcePath = path.join(stateDir, entry)).
   'state/pending-inbound.',
+  // User Intent Alignment (docs/specs/user-intent-alignment.md §2): per-source quote keys never enter a backup,
+  // so a deleted source's words cannot come back from a snapshot.
+  'intent-alignment-keys/',
   'state/pending-inbound-quarantine/',
   // A2A inbound message-id ledger (docs/specs/a2a-inbound-id-ledger.md): per-
   // machine in-flight dedup state, never copied between machines.
@@ -275,6 +280,8 @@ const DEFAULT_CONFIG: BackupConfig = {
     // Line Steward lead state (test-machine-version-self-heal A1/A3): skew rows and out-of-line episodes.
     'state/local-verify/skew.json',
     'state/local-verify/line-episodes.json',
+    // User Intent Alignment request ledger (§2: never pruned, backed up; its words are sealed, keys excluded above).
+    'state/intent-alignment/ledger.jsonl',
     'users.json',
     'relationships/',
     // A person's choices, so a no survives restoring a lone machine.

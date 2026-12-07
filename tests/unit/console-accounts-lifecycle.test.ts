@@ -174,7 +174,8 @@ describe('Accounts action dialog ownership', () => {
     click('Cancel this sign-in');
     await settle(850);
     expect(document.querySelector('[role=dialog]')).toBeNull();
-    expect(get.mock.calls.filter(([path]) => path !== '/quota-pacing')).toHaveLength(8);
+    // Five reads per render (pool, sign-in repairs, in use, machines, Antigravity quota), two renders.
+    expect(get.mock.calls.filter(([path]) => path !== '/quota-pacing')).toHaveLength(10);
     expect(get.mock.calls.filter(([path]) => path === '/quota-pacing')).toHaveLength(0);
     expect(writes(fetch)).toEqual([start, cancel]);
   });
@@ -320,7 +321,7 @@ describe('Accounts action dialog ownership', () => {
     pending.resolve(reply({ completion: { state: 'done' } }));
     await settle(4000);
     expectNextDialog();
-    expect(get.mock.calls.filter(([path]) => path !== '/quota-pacing')).toHaveLength(4);
+    expect(get.mock.calls.filter(([path]) => path !== '/quota-pacing')).toHaveLength(5);
     expect(get.mock.calls.filter(([path]) => path === '/quota-pacing')).toHaveLength(0);
     expect(fetch.mock.calls.filter(([path]) => path.includes('/completion?'))).toHaveLength(1);
   });

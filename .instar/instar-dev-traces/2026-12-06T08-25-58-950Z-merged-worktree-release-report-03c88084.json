@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "merged-worktree-release-report",
+  "sessionId": "667b93af-1130-43a3-b170-ce266b9e4558",
+  "timestamp": "2026-12-06T08:25:58.950Z",
+  "artifactPath": "upgrades/side-effects/merged-worktree-release-report.md",
+  "artifactSha256": "a33e8e8e97732be3d1282a81aeceaa0f05e04abeca48bb2948f79737c3700616",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-12-06T08-25-44-727Z-merged-worktree-release-report.json",
+    "docs/specs/merged-worktree-release.eli16.md",
+    "docs/specs/merged-worktree-release.md",
+    "docs/specs/merged-worktree-removal-followup.md",
+    "docs/specs/reports/merged-worktree-release-convergence.md",
+    "scripts/report-merged-worktrees.mjs",
+    "upgrades/next/merged-worktree-release-report.md",
+    "upgrades/side-effects/merged-worktree-release-report.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Offline report-only script with no caller and no write path; a revert removes it completely.",
+  "eli16Path": "docs/specs/merged-worktree-release.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/merged-worktree-release-report.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

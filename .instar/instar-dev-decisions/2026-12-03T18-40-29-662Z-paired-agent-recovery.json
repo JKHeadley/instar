@@ -1,0 +1,159 @@
+{
+  "ts": "2026-12-03T18:40:29.662Z",
+  "slug": "paired-agent-recovery",
+  "headCommit": "79f1649194727df16da7f47e1daf027993c78db3",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 349,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/pairing-records-unreadable.md",
+      "src/server/routes.ts",
+      "src/threadline/AgentTrustManager.ts",
+      "src/threadline/InboundMessageGate.ts",
+      "src/threadline/StandingPeerSend.ts",
+      "src/threadline/ThreadlineBootstrap.ts",
+      "src/threadline/ThreadlineMCPServer.ts",
+      "src/threadline/pairingStatus.ts"
+    ],
+    "addedLines": 269,
+    "deletedLines": 80
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "This correction changes persistent trust authority and credential eligibility. Tier 2 meets the safety floor; Identity admission, independent exact-tree review, three focused test tiers and normal full release gates remain required.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-03T18-32-39-044Z-paired-agent-recovery-23abe56e.json",
+      "hash": "b90043919e109ab9177a98f907309307b6042fcd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/paired-agent-recovery.md",
+      "hash": "c5131d007a22b11ac6b6d9dae6b125676d47ee34",
+      "stagedHash": "c5131d007a22b11ac6b6d9dae6b125676d47ee34"
+    },
+    "spec": {
+      "path": "docs/specs/paired-agent-recovery.md",
+      "hash": "2ed53c64d57d31756c5b36c6196ffe13b39a3d9e",
+      "stagedHash": "2ed53c64d57d31756c5b36c6196ffe13b39a3d9e",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/paired-agent-recovery-convergence.md",
+        "stagedHash": "b0d4d2a0a99413de64fd8d7732ada9015bb36edb"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1111
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1367
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 629
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 566
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 452
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1412
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 532
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 610
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 426
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 495
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/pairing-records-unreadable.md",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a009c78959e2db3fe0c0166ad07e24578b60da7d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "8794ee9f14e8f7b7850d4646b57b0928d4adb574",
+        "stagedBlob": "faa941fb327a7fa0e2cc448c3c5f3931068ffabf"
+      },
+      {
+        "path": "src/threadline/AgentTrustManager.ts",
+        "added": 155,
+        "deleted": 27,
+        "baseBlob": "22aeafc7708f7b43248d009c86e38258e87c27ea",
+        "stagedBlob": "09e82bcb8d86adb355130adecc356694de79af41"
+      },
+      {
+        "path": "src/threadline/InboundMessageGate.ts",
+        "added": 14,
+        "deleted": 2,
+        "baseBlob": "b5df91f492233b6d74e49ebc91b80cf797adc52e",
+        "stagedBlob": "650969741da50609a44a335e47f10bed258beaca"
+      },
+      {
+        "path": "src/threadline/StandingPeerSend.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "5af5ad51f1b8cdbb0bcf64a8d0812f2f4f75c8e7",
+        "stagedBlob": "21d8ed770b2567b2a053c0e56991ad3c8b0d6933"
+      },
+      {
+        "path": "src/threadline/ThreadlineBootstrap.ts",
+        "added": 16,
+        "deleted": 9,
+        "baseBlob": "22dab621f743b2e6f942b60c6622bb6e46902541",
+        "stagedBlob": "a103d41a17dd9b44220f5b7934202820995e9221"
+      },
+      {
+        "path": "src/threadline/ThreadlineMCPServer.ts",
+        "added": 46,
+        "deleted": 39,
+        "baseBlob": "135e531acd45787f14437580bd01e8ced59ba67e",
+        "stagedBlob": "14b962304de63691cdf208c539b1b7edc67a2d7c"
+      },
+      {
+        "path": "src/threadline/pairingStatus.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "bf0e487ee8a51589dea64fdc65f4ac813573bebb"
+      }
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "version": 3,
+  "slug": "self-action-governor-recalibration",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T00:44:55.338Z",
+  "artifactPath": "upgrades/side-effects/self-action-governor-recalibration.md",
+  "artifactSha256": "a1ca6fcac96f98e62832b3f1b40daae2b0efca4135358b8794539e4f1c571d1a",
+  "coveredFiles": [
+    "docs/specs/self-action-governor-recalibration.eli16.md",
+    "docs/specs/unified-self-action-backpressure.md",
+    "src/data/feature-ladders.json",
+    "src/monitoring/selfaction/governor.ts",
+    "src/monitoring/selfaction/policies.ts",
+    "tests/unit/self-action-governor-recalibration.test.ts",
+    "tests/unit/self-action-governor-snapshot.test.ts",
+    "tests/unit/self-action-governor.test.ts",
+    "upgrades/next/self-action-governor-recalibration.md",
+    "upgrades/side-effects/self-action-governor-recalibration.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Correction inside an existing observe-only guard: counting fixes and one recalibrated ceiling, verified on live evidence with tests on both sides of each boundary. No class changes mode and no blocking power is added. The size signal suggests tier 2 (mostly tests and docs); the only risk-floor-type change, the snapshot format, is additive and readable both ways (an old build reads windowTotal and ignores the bucket ring and window start; the new build reads old scalar snapshots), so a revert restores the previous behaviour exactly.",
+  "eli16Path": "docs/specs/self-action-governor-recalibration.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/self-action-governor-recalibration.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "the convergence ratchet proves every registered controller settles under its own brake; this change touches the governor's accounting and one ceiling, not a controller's loop: the age-kill control-loop edge (request, KEEP veto, back-off re-ask), its steady-state bound (one request per back-off per session) and its settling brake (AgeKillBackoff plus the P19 breaker) are unchanged, and tests/unit/self-action-governor-recalibration.test.ts pins both sides of the recalibrated ceiling"
+    }
+  }
+}

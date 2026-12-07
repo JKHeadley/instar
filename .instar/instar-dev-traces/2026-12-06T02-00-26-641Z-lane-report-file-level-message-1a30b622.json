@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "lane-report-file-level-message",
+  "sessionId": "13482d16-4ae2-4bf9-a33e-0c5b3503eada",
+  "timestamp": "2026-12-06T02:00:26.641Z",
+  "artifactPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "artifactSha256": "2706a44a4185778c9a072a590f28ef7c590a5bde9f665789790b738510cdb8c5",
+  "coveredFiles": [
+    "upgrades/next/lane-report-file-level-message.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Release-note fragment only: adds the user-facing sections because the fix ships runtime src changes; no code change.",
+  "eli16Path": "upgrades/eli16/lane-report-file-level-message.md",
+  "sideEffectsPath": "upgrades/side-effects/lane-report-file-level-message.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true
+}

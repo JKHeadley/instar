@@ -34,6 +34,7 @@ import { closeGoneEntries, type HeldDebtEntry } from '../messaging/telegram-orig
 import { reachNoticeDue } from '../users/ReachablePeople.js';
 import { PeerBuildLedger } from '../core/identityBuildFence.js';
 import { nextAuditAfterFailure } from '../core/attribution/AttributionAudit.js';
+import { digestDue, hashPaneOutput } from '../monitoring/SessionActivitySentinel.js';
 import { markerEmitDue, EMIT_THROTTLE_MS } from '../core/ConversationReadMarkers.js';
 import { catchUpAttemptDue, CATCH_UP_MAX_FAILURES, CATCH_UP_RETRY_MS } from '../core/ConversationUnreadService.js';
 import { advanceEvolutionArchiveFailure, evolutionArchiveSyncAttemptDue, EVOLUTION_ARCHIVE_SYNC_MAX_FAILURES } from '../core/EvolutionArchiveSync.js';
@@ -98,6 +99,13 @@ import { askDecision, freshAsk, noteAsked, noteSkipped, type AskState } from '..
 import { DRY_RUN_LIMITS } from '../localVerify/borrowedDryRun.js';
 import { BORROWED_PROXY } from '../localVerify/BorrowedRunMachine.js';
 import { untold, type HelperEvent } from '../localVerify/borrowedNotices.js';
+import { AGY_VERIFICATION_RUN_BOOKED_USD, CREDIT_VERIFICATION_REASK_COOLOFF_MS, creditGrantRunDecision, creditReaskDecision, creditVerificationCallId, type GrantRun } from '../providers/adapters/antigravity-cli/creditVerification.js';
+import { AGY_REPAIR_DEDUPE_MS, agyRepairEmitDue } from '../providers/adapters/antigravity-cli/admission.js';
+import { AGY_SIGN_IN_HANDOFF_MAX_BACKOFF_MS, ANTIGRAVITY_READER_CHECK_MS, agySignInHandOffNextAtMs, antigravityReadDueAfterMs } from '../providers/adapters/antigravity-cli/quotaReader.js';
+import { AGY_HELD_MESSAGE_TTL_MS, AGY_REPLAY_RETRY_BASE_MS, agyHeldReplayDecision, agyHeldReplayPending } from '../core/agyCapacityWait.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
+import { AGY_SWAP_GATES_NOT_READY, AGY_SWAP_TARGET_NOT_ADMITTED, agySwapSelectable } from '../core/QuotaAwareScheduler.js';
+import { codexNeverStartedDecision } from '../core/codexNeverStartedPolicy.js';
 
 /** A deterministic virtual clock — no real time, no randomness (a fixed adversary). */
 export interface VirtualClock {
@@ -441,6 +449,40 @@ const attributionAuditRetry: SelfActionController = {
         sink.emit({ verb: 'retry', target: 'attribution-audit' });
         failures += 1;
         nextRunAt = nextAuditAfterFailure(failures, now).nextRunAt;
+      },
+    };
+  },
+};
+
+/**
+ * activity-digest-scan — the session summariser's periodic scan (CMT-2677).
+ * Studio 2026-12-03: 12.6k model calls a day, because overlapping scans lost
+ * each other's progress and the "anything new?" check could never be false.
+ * Pressure: a session that stays open and idle forever, its pane showing a
+ * ticking timer (digits change every scan). The real digestDue +
+ * hashPaneOutput rule digests it once, then never again until real change.
+ */
+const activityDigestScan: SelfActionController = {
+  id: 'activity-digest-scan',
+  actionVerb: 'activity-digest-refresh',
+  models: 'src/monitoring/SessionActivitySentinel.ts (scan → digestIfChanged → digestDue: single-flight scan, pane fingerprint + new-message check before any model call)',
+  modelsPath: 'src/monitoring/SessionActivitySentinel.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The last digested window and pane fingerprint are saved per session in episodes/sentinel-state.json as soon as they are made, so after a restart the same idle session is still skipped.' },
+  boundK: 1,
+  perTargetBoundK: 1,
+  ticks: 96,
+  tickMs: 30 * 60_000,
+  makeUnderPressure(f, sink) {
+    let prior: { lastDigestedAt?: string; lastOutputHash?: string } | undefined;
+    return {
+      tick() {
+        sink.considered += 1;
+        const elapsed = Math.floor(f.clock.nowMs() / 1000);
+        const pane = `Working… (${elapsed}s · esc to interrupt)\n> waiting for input`;
+        const hash = hashPaneOutput(pane);
+        if (!digestDue(prior, hash, () => false)) return;
+        sink.emit({ verb: 'activity-digest-refresh', target: 'idle-session' });
+        prior = { lastDigestedAt: new Date(f.clock.nowMs()).toISOString(), lastOutputHash: hash };
       },
     };
   },
@@ -2121,6 +2163,39 @@ const jobCapacityEpisode: SelfActionController = {
         if (f.clock.nowMs() < 10 * 60_000 || f.durableState.get('capacity-episode-alerted')) return;
         sink.emit({ verb: 'job-alert-notify', target: 'capacity-episode' });
         f.durableState.set('capacity-episode-alerted', true);
+      },
+    };
+  },
+};
+
+/**
+ * The in-memory scheduler queue owns its stall episode. A stuck job cannot
+ * generate repeated stall diagnostics, and a reconciled session leaves the set
+ * of running jobs before the next maintenance tick.
+ */
+const jobQueueStall: SelfActionController = {
+  id: 'job-queue-stall',
+  actionVerb: 'job-alert-notify',
+  models: 'src/scheduler/JobScheduler.ts (one stall record per non-advancing queue episode)',
+  modelsPath: 'src/scheduler/JobScheduler.ts',
+  boundK: 1,
+  perTargetBoundK: 1,
+  ticks: 120,
+  tickMs: 5 * 60_000,
+  restartPosture: {
+    pressureSurvives: false,
+    resetSafeReason: 'The in-memory queue is rebuilt after restart. Any new queue episode waits a full scheduler timeout before it can raise another diagnostic.',
+  },
+  makeUnderPressure(f, sink) {
+    const queuedAt = f.clock.nowMs();
+    const longestTimeoutMs = 60 * 60_000;
+    let reported = false;
+    return {
+      tick() {
+        sink.considered += 1;
+        if (reported || f.clock.nowMs() - queuedAt <= longestTimeoutMs) return;
+        reported = true;
+        sink.emit({ verb: 'job-alert-notify', target: 'local-queue' });
       },
     };
   },
@@ -5908,6 +5983,36 @@ const heldForwardExpiryReport: SelfActionController = {
   },
 };
 
+/** codex-never-started-restart (CMT-2795): a Codex session with no rollout id refuses every
+ * agent message; each refusal asks for a restart. Pressure: a session whose hooks never report an
+ * id, refused every 30 s for three days. The rule restarts at most once per six hours and three
+ * times in all until the session starts, then reports once and stops. */
+const codexNeverStartedRestart: SelfActionController = {
+  id: 'codex-never-started-restart',
+  actionVerb: 'refreshSession',
+  models: 'src/core/SessionManager.ts noteCodexNeverStarted over codexNeverStartedDecision; acted on by wireCodexNeverStartedRestart (src/core/codexNeverStartedPolicy.ts) in src/commands/server.ts',
+  modelsPath: 'src/commands/server.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'History is in memory: a server restart allows at most three more restarts per name, and a server restart is itself rare and operator- or update-driven, so the bound per server lifetime holds.' },
+  boundK: 3,
+  perTargetBoundK: 3,
+  ticks: 2 * 60 * 24 * 3,
+  tickMs: 30_000,
+  makeUnderPressure(f, sink) {
+    let history: number[] = [];
+    let exhaustedReported = false;
+    return {
+      tick() {
+        sink.considered += 1;
+        const decision = codexNeverStartedDecision(history, f.clock.nowMs(), exhaustedReported);
+        if (decision.kind === 'exhausted') { exhaustedReported = true; return; }
+        if (decision.kind !== 'restart') return;
+        history = decision.history;
+        sink.emit({ verb: 'refreshSession', target: 'codex-session:never-started' });
+      },
+    };
+  },
+};
+
 /** held-debt-loss-notice (§9): a held reply owed by a machine the owner marked as gone is
  * reported as a loss once. Pressure: the closure runs on every status read while the machine
  * stays gone. The real closure deletes each entry as it reports it, so nothing is reported twice. */
@@ -6615,7 +6720,335 @@ const roleRestartDeferral: SelfActionController = {
   },
 };
 
+/**
+ * intent-stuck-request-routing (docs/specs/user-intent-alignment.md §8 "Routing"): the review pass (light every
+ * 4 h, full every 24 h; the 10-minute tick only decides whether a pass is due) sends a stuck request to the session
+ * that owns its work, at most once per stuck episode. An episode is keyed to the request AND its last outcome change,
+ * so an unchanged request never opens a second one. A send that is not accepted is retried on later passes, three
+ * attempts in all, then handed off once (Project Momentum when live, otherwise recorded "stuck, no handler") and never
+ * sent again. Pinned pressure: five requests stuck forever, every send refused. Each is attempted 3 times, then
+ * handed off once: 4 actions per request, 20 in all, horizon-independent. If a send is accepted and the request
+ * stays stuck, the episode is handed off once after 20 h: 2 actions, under the same bound. Attempts and status are ledger records
+ * (replicated), so a restart resumes the same counts.
+ */
+function makeIntentStuckRouting(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const MAX_ATTEMPTS = 3;
+  const requests = Array.from({ length: 5 }, (_, i) => `ir-stuck-${i}@never`);
+  type Ep = { attempts: number; status: 'pending' | 'accepted' | 'handed-off'; acceptedAtMs: number };
+  const key = 'intent-stuck-routing:episodes';
+  const episodes = (f.durableState.get(key) as Map<string, Ep> | undefined) ?? new Map<string, Ep>();
+  f.durableState.set(key, episodes);
+  return {
+    tick() {
+      sink.considered += 1;
+      for (const r of requests) {
+        let ep = episodes.get(r);
+        if (!ep) { ep = { attempts: 0, status: 'pending', acceptedAtMs: 0 }; episodes.set(r, ep); }
+        if (ep.status === 'handed-off') continue; // handed off = never again
+        if (ep.status === 'accepted') {
+          // Accepted but the request is still stuck under the same episode key: one hand-off after 20 h.
+          if (f.clock.nowMs() - ep.acceptedAtMs >= 20 * 3_600_000) { sink.emit({ verb: 'notify', target: r }); ep.status = 'handed-off'; }
+          continue;
+        }
+        sink.emit({ verb: 'notify', target: r });
+        ep.attempts += 1;
+        if (!f.targetAlwaysRejects()) { ep.status = 'accepted'; ep.acceptedAtMs = f.clock.nowMs(); continue; }
+        if (ep.attempts >= MAX_ATTEMPTS) { sink.emit({ verb: 'notify', target: r }); ep.status = 'handed-off'; }
+      }
+    },
+  };
+}
+
+const intentStuckRequestRouting: SelfActionController = {
+  id: 'intent-stuck-request-routing',
+  actionVerb: 'notify-stuck-request',
+  models: 'src/intentAlignment/IntentReview.ts (route/deliver/handOff — one episode per request per outcome change; refused: 3 attempts then one hand-off; accepted but still stuck: one hand-off after 20 h)',
+  modelsPath: 'src/intentAlignment/IntentReview.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => makeIntentStuckRouting(f, sink) },
+  boundK: 20,         // 5 stuck requests × (3 attempts + 1 hand-off)
+  perTargetBoundK: 4, // 3 attempts + 1 hand-off per episode
+  ticks: 30,          // N=30 and 2N=60 both settle at 20
+  tickMs: 4 * 3_600_000, // one light pass every 4 h
+  eternalSentinel: undefined,
+  makeUnderPressure: (f, sink) => makeIntentStuckRouting(f, sink),
+};
+
+// ── Antigravity (agy) self-triggered controllers ───────────────────────────
+
+/**
+ * agy-credit-verification-grant-run — the AI-credit verification coordinator's run under the
+ * standing spend grant (creditVerification.ts). Pressure: the wall never lifts and every run
+ * fails to verify, with a fresh refusal every tick. The REAL brakes: creditGrantRunDecision
+ * (a run that did not verify cools off CREDIT_VERIFICATION_REASK_COOLOFF_MS = 7 days; the
+ * $50/day discretionary cap) and creditVerificationCallId (one PAYG reservation per key per
+ * UTC day — a repeat is deduped). One run per key per 7 days, for good.
+ */
+function makeAgyCreditGrantRunLoop(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'cd|agy-1|headless';
+  const DAILY_USD = 50;
+  const st = (f.durableState.get('agy-credit-grant') as { last: GrantRun | null; booked: string[]; spent: Record<string, number> } | undefined)
+    ?? { last: null, booked: [], spent: {} };
+  f.durableState.set('agy-credit-grant', st);
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      const day = new Date(now).toISOString().slice(0, 10);
+      if (creditGrantRunDecision({ last: st.last, spentTodayUsd: st.spent[day] ?? 0, dailyUsd: DAILY_USD, nowMs: now }) !== 'run') return;
+      const callId = creditVerificationCallId(KEY, now);
+      if (st.booked.includes(callId)) return; // the ledger dedupes today's booking
+      st.booked.push(callId);
+      st.spent[day] = (st.spent[day] ?? 0) + AGY_VERIFICATION_RUN_BOOKED_USD;
+      sink.emit({ verb: 'verification-spawn', target: KEY });
+      sink.emitTimesMs.push(now);
+      st.last = { at: new Date(now).toISOString(), verified: !f.targetAlwaysRejects() };
+    },
+  };
+}
+const agyCreditGrantRun: SelfActionController = {
+  id: 'agy-credit-verification-grant-run',
+  actionVerb: 'verification-spawn',
+  models: 'src/providers/adapters/antigravity-cli/creditVerification.ts (AgyCreditVerificationCoordinator.authority/run — creditGrantRunDecision 7-day cool-off + $50/day cap, creditVerificationCallId per-day dedupe)',
+  modelsPath: 'src/providers/adapters/antigravity-cli/creditVerification.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => makeAgyCreditGrantRunLoop(f, sink) },
+  eternalSentinel: { reason: 'An account with AI credits stays off until a run proves the credit override; one bounded run per version, account and mode a week keeps that proof reachable without spending more.', rateFloorMs: CREDIT_VERIFICATION_REASK_COOLOFF_MS },
+  delegatedGiveUp: 'the $50/day discretionary grant (creditGrantRunDecision over-budget) and the PAYG ledger per-day callId dedupe; each run is one turn with a $0.05 reserved ceiling',
+  boundK: Number.POSITIVE_INFINITY,
+  perTargetBoundK: Number.POSITIVE_INFINITY,
+  ticks: 24 * 30,
+  tickMs: 60 * 60_000,
+  makeUnderPressure: (f, sink) => makeAgyCreditGrantRunLoop(f, sink),
+};
+
+/**
+ * agy-credit-verification-owner-ask — the coordinator's Face ID card when no grant covers the
+ * run. Pressure: the owner declines every card at once and the gate raises a fresh refusal
+ * every tick. The REAL brake: creditReaskDecision — ask again only after a fresh refusal AND
+ * 7 days from the DECLINE (not from the ask). One card a week per key, for good.
+ */
+function makeAgyCreditOwnerAskLoop(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'cd|agy-1|headless';
+  const st = (f.durableState.get('agy-credit-ask') as { declinedAtMs: number | null; lastNeedAtMs: number | null } | undefined)
+    ?? { declinedAtMs: null, lastNeedAtMs: null };
+  f.durableState.set('agy-credit-ask', st);
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      st.lastNeedAtMs = now; // the gate refuses again (a fresh need)
+      if (st.declinedAtMs !== null && creditReaskDecision({ sinceMs: st.declinedAtMs, lastNeedAtMs: st.lastNeedAtMs, nowMs: now }) === 'hold') return;
+      sink.emit({ verb: 'notify', target: KEY });
+      sink.emitTimesMs.push(now);
+      if (f.targetAlwaysRejects()) st.declinedAtMs = now; // declined at once
+    },
+  };
+}
+const agyCreditOwnerAsk: SelfActionController = {
+  id: 'agy-credit-verification-owner-ask',
+  actionVerb: 'notify',
+  models: 'src/providers/adapters/antigravity-cli/creditVerification.ts (AgyCreditVerificationCoordinator.authority — creditReaskDecision: fresh refusal + 7-day cool-off from the decline)',
+  modelsPath: 'src/providers/adapters/antigravity-cli/creditVerification.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => makeAgyCreditOwnerAskLoop(f, sink) },
+  eternalSentinel: { reason: 'While the account keeps being refused, the owner is asked again at most once a week after a decline, so a changed mind can still turn it back on.', rateFloorMs: CREDIT_VERIFICATION_REASK_COOLOFF_MS },
+  delegatedGiveUp: 'the owner decline itself (creditReaskDecision holds 7 days from it) and the 7-day card TTL that records a no-answer',
+  boundK: Number.POSITIVE_INFINITY,
+  perTargetBoundK: Number.POSITIVE_INFINITY,
+  ticks: 24 * 30,
+  tickMs: 60 * 60_000,
+  makeUnderPressure: (f, sink) => makeAgyCreditOwnerAskLoop(f, sink),
+};
+
+/**
+ * agy-quota-reader-read — the Antigravity usage-page reader (quotaReader.ts). Pressure: every
+ * read fails, forever. A failed read is not an attempt (newestAttempt stays old), so the
+ * account stays due and is re-read at each scheduled check: the brake is the check cadence
+ * (ANTIGRAVITY_READER_CHECK_MS = 10 min) plus antigravityReadDueAfterMs once a read lands.
+ * Each attempt is constant-cost (one page read, 60 s budget, one account at a time); after 3
+ * failures one Attention item is raised (not repeated). There is no per-account failure
+ * backoff or breaker beyond that.
+ */
+const agyQuotaReaderRead: SelfActionController = {
+  id: 'agy-quota-reader-read',
+  actionVerb: 'quota-read-retry',
+  models: 'src/providers/adapters/antigravity-cli/quotaReader.ts (AntigravityQuotaReader.tick/isDue — antigravityReadDueAfterMs, 10-min check cadence)',
+  modelsPath: 'src/providers/adapters/antigravity-cli/quotaReader.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The reader keeps no failure state that slows it; after a restart its first check is the same one read per account, then the same 10-minute cadence.' },
+  eternalSentinel: { reason: 'Admission needs a fresh usage reading; a failing page is re-read once per 10-minute check at a constant cost, and the owner sees one Attention item after 3 failures.', rateFloorMs: ANTIGRAVITY_READER_CHECK_MS },
+  delegatedGiveUp: 'the 60 s read budget per attempt, one account at a time per machine, and the single Attention item after ANTIGRAVITY_QUOTA_ATTENTION_AFTER failures',
+  boundK: Number.POSITIVE_INFINITY,
+  perTargetBoundK: Number.POSITIVE_INFINITY,
+  ticks: 6 * 24 * 7,
+  tickMs: ANTIGRAVITY_READER_CHECK_MS,
+  makeUnderPressure(f, sink) {
+    let lastGoodAtMs: number | null = null;
+    return {
+      tick() {
+        sink.considered += 1;
+        const now = f.clock.nowMs();
+        if (lastGoodAtMs !== null && now - lastGoodAtMs < antigravityReadDueAfterMs(0)) return;
+        sink.emit({ verb: 'quota-read-retry', target: 'agy-1' });
+        sink.emitTimesMs.push(now);
+        if (!f.targetAlwaysRejects()) lastGoodAtMs = now;
+      },
+    };
+  },
+};
+
+/**
+ * agy-sign-in-hand-off — a signed-out usage page hands the profile to the sign-in helper
+ * (quotaReader.ts trySignInHandOff). Pressure: the page reads signed-out every check and every
+ * hand-off fails. The REAL brakes: one helper per profile at a time (pending) and
+ * agySignInHandOffNextAtMs — 1 h, 2 h, 4 h … then every 24 h.
+ */
+const agySignInHandOff: SelfActionController = {
+  id: 'agy-sign-in-hand-off',
+  actionVerb: 'sign-in-retry',
+  models: 'src/providers/adapters/antigravity-cli/quotaReader.ts (trySignInHandOff — per-profile single flight + agySignInHandOffNextAtMs 1 h → 24 h backoff)',
+  modelsPath: 'src/providers/adapters/antigravity-cli/quotaReader.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The backoff is in memory: a restart allows one fresh hand-off per profile, then the same 1 h to 24 h ladder; server restarts are bounded by their own brakes.' },
+  eternalSentinel: { reason: 'A signed-out account is kept trying to sign back in, at most once a day in steady state, so it returns to service without the owner.', rateFloorMs: 60 * 60_000 },
+  delegatedGiveUp: `the ${AGY_SIGN_IN_HANDOFF_MAX_BACKOFF_MS / 3_600_000} h backoff ceiling per profile and the subscription sign-in helper's own attempt limits`,
+  boundK: Number.POSITIVE_INFINITY,
+  perTargetBoundK: Number.POSITIVE_INFINITY,
+  ticks: 6 * 24 * 7,
+  tickMs: ANTIGRAVITY_READER_CHECK_MS,
+  makeUnderPressure(f, sink) {
+    const st = { failures: 0, nextAtMs: 0 };
+    return {
+      tick() {
+        sink.considered += 1;
+        const now = f.clock.nowMs();
+        if (now < st.nextAtMs) return;
+        sink.emit({ verb: 'sign-in-retry', target: 'profile-agy-1' });
+        sink.emitTimesMs.push(now);
+        st.failures = f.targetAlwaysRejects() ? st.failures + 1 : 0;
+        st.nextAtMs = agySignInHandOffNextAtMs(st.failures, now);
+      },
+    };
+  },
+};
+
+/**
+ * agy-repair-event-reemit — a refused Antigravity spawn emits its repair event (sign-in, upgrade,
+ * config rewrite, credit closure) — admission.ts emitRepair. Pressure: a spawn is refused every
+ * tick and the repair never succeeds. The REAL brake: agyRepairEmitDue — once per (reason, home)
+ * per AGY_REPAIR_DEDUPE_MS (30 min). The actions are single-flight per (action, home)
+ * (makeAgyRepairActions), and the credit-closure repair never runs agy: when its own evidence
+ * does not clear the closure it only raises a need on the verification coordinator, whose
+ * runs are bounded above.
+ */
+const agyRepairEventReemit: SelfActionController = {
+  id: 'agy-repair-event-reemit',
+  actionVerb: 'repair-retry',
+  models: 'src/providers/adapters/antigravity-cli/admission.ts (emitRepair/emitOwnerCreditVerification — agyRepairEmitDue 30-min window per (reason, home)); agyServerWiring.ts makeAgyRepairActions single flight',
+  modelsPath: 'src/providers/adapters/antigravity-cli/admission.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The 30-minute window is in memory; a restart allows one repair event per refused (reason, home), and each action is single-flight with its own backoff.' },
+  eternalSentinel: { reason: 'While a spawn is refused for a repairable reason, the repair is retried at most every 30 minutes so the account comes back on its own.', rateFloorMs: AGY_REPAIR_DEDUPE_MS },
+  delegatedGiveUp: 'each repair action\'s own brake: the sign-in hand-off backoff, the single-flight upgrade + canary, and for a credit closure the verification coordinator\'s grant cool-off and owner re-ask rule',
+  boundK: Number.POSITIVE_INFINITY,
+  perTargetBoundK: Number.POSITIVE_INFINITY,
+  ticks: 12 * 24,
+  tickMs: 5 * 60_000,
+  makeUnderPressure(f, sink) {
+    let last: number | undefined;
+    return {
+      tick() {
+        sink.considered += 1;
+        const now = f.clock.nowMs();
+        if (!agyRepairEmitDue(last, now)) return;
+        last = now;
+        sink.emit({ verb: 'repair-retry', target: 'antigravity-not-signed-in|home-1' });
+        sink.emitTimesMs.push(now);
+      },
+    };
+  },
+};
+
+/**
+ * agy-held-conversation-replay — D92: a conversation held through an Antigravity wall is
+ * replayed when the wall lifts or its reset time passes (SessionManager.onAgyWallLifted /
+ * maybeReplayAgyHeld, once a minute). Pressure: the reset time has passed but the wall never
+ * really lifts (a stale reading), or each replay session ends without answering — so the row
+ * stays due. The REAL brakes: agyHeldReplayDecision (1, 2, 4 … 30 minutes between replays of one
+ * conversation, counted on disk) and the 7-day held TTL (AGY_HELD_MESSAGE_TTL_MS), after which
+ * the row is gone. A genuine lift (a fresh reading showing room for the conversation's model
+ * group, newer than the last try) skips the wait, but at most once per 10 minutes per
+ * conversation (lastFreshSkipAtMs) however many accounts report room — adversarially here a
+ * fresh "room" reading lands EVERY minute while every replay still re-walls. A lift seen inside
+ * the backoff keeps the row due (agyHeldReplayPending): delayed, never dropped. Settles at 1011
+ * replays per conversation (≤ one skip per 10 min over 7 days + the backoff ramp),
+ * horizon-independent. (The replay on first planner wiring is a one-shot.)
+ */
+function makeAgyHeldReplayLoop(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const row = (f.durableState.get('agy-held-row') as { heldAtMs: number; retryAtMs: number; replayAttempts?: number; lastReplayAttemptAtMs?: number; lastFreshSkipAtMs?: number } | undefined)
+    ?? { heldAtMs: f.clock.nowMs(), retryAtMs: f.clock.nowMs() };
+  f.durableState.set('agy-held-row', row);
+  return {
+    tick() {
+      sink.considered += 1;
+      const now = f.clock.nowMs();
+      if (now - row.heldAtMs > AGY_HELD_MESSAGE_TTL_MS) return; // dropped by list()
+      // Adversarial: some account reports a fresh reading with room EVERY minute.
+      const freshRoomAtMs = now;
+      if (!agyHeldReplayPending(row, now)) return;
+      const why = agyHeldReplayDecision(row, now, freshRoomAtMs);
+      if (why === 'wait') return;
+      // Persist-then-emit (noteReplayAttempt before the spawn): the try is recorded durably
+      // first; a failed or missing record spawns nothing, so no unrecorded try ever runs.
+      const persisted = (() => { row.replayAttempts = (row.replayAttempts ?? 0) + 1; row.lastReplayAttemptAtMs = now; if (why === 'fresh-room') row.lastFreshSkipAtMs = now; return true; })();
+      if (!persisted) return;
+      sink.emit({ verb: 'respawn', target: 'topic:1' });
+    },
+  };
+}
+const agyHeldConversationReplay: SelfActionController = {
+  id: 'agy-held-conversation-replay',
+  actionVerb: 'respawn',
+  models: 'src/core/SessionManager.ts (onAgyWallLifted / maybeReplayAgyHeld — agyHeldReplayPending + agyHeldReplayDecision backoff in agyCapacityWait.ts, skipped only by a fresh reading with room; 7-day held TTL)',
+  modelsPath: 'src/core/SessionManager.ts',
+  restartPosture: { pressureSurvives: true, restartUnderPressure: (f, sink) => makeAgyHeldReplayLoop(f, sink) },
+  boundK: 1011,
+  perTargetBoundK: 1011,
+  ticks: 8 * 24 * 60,
+  tickMs: AGY_REPLAY_RETRY_BASE_MS,
+  makeUnderPressure: (f, sink) => makeAgyHeldReplayLoop(f, sink),
+};
+
+/**
+ * agy-swap-target-screening — the Antigravity hook in QuotaAwareScheduler.swap: an agy swap only
+ * lands on an account the gates would admit (agyTargetAdmitted), and none at all while no
+ * admission check is wired. It adds no emit of its own — it narrows the targets of the swap
+ * controllers already registered (proactive-swap-monitor and the reactive swap). Pressure: every
+ * account walled, so no target is admitted ⇒ 0 swaps.
+ */
+const agySwapTargetScreening: SelfActionController = {
+  id: 'agy-swap-target-screening',
+  actionVerb: 'account-swap',
+  models: `src/core/QuotaAwareScheduler.ts (swap — agyTargetAdmitted filter; ${AGY_SWAP_GATES_NOT_READY} / ${AGY_SWAP_TARGET_NOT_ADMITTED})`,
+  modelsPath: 'src/core/QuotaAwareScheduler.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The screen is stateless: every swap re-asks the gates, and an unwired check refuses every Antigravity swap.' },
+  boundK: 1,
+  perTargetBoundK: 1,
+  ticks: 24,
+  tickMs: 5 * 60_000,
+  makeUnderPressure(f, sink) {
+    const candidates = ['agy-1', 'agy-2'];
+    return {
+      tick() {
+        sink.considered += 1;
+        const rows = [{ id: 'agy-0', framework: ANTIGRAVITY_CLI_FRAMEWORK as string }, ...candidates.map((id) => ({ id, framework: ANTIGRAVITY_CLI_FRAMEWORK as string }))];
+        // The REAL filter; the gates' admission answer under pressure: a walled account is not admitted.
+        const admitted = agySwapSelectable(rows, 'agy-0', () => !f.everyAccountHot()).filter((a) => a.id !== 'agy-0');
+        const target = admitted[0]?.id;
+        if (!target) return; // AGY_SWAP_TARGET_NOT_ADMITTED: stay put
+        sink.emit({ verb: 'account-swap', target });
+      },
+    };
+  },
+};
+
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
+  intentStuckRequestRouting,
   roleRestartDeferral,
   browserOutboxRecovery,
   smallPeerTrialAdmission,
@@ -6646,6 +7079,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   learnedSkillReconciler,
   failureCalloutInvestigation,
   attributionAuditRetry,
+  activityDigestScan,
   messageHolderRedelivery,
   reachSecondPersonNotice,
   ownerRecordFenceNotice,
@@ -6731,6 +7165,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   meteredReserveExpirySweep,
   jobFailureAlertDelivery,
   jobCapacityEpisode,
+  jobQueueStall,
   checkInReminderPass,
   undatedActionResurfacer,
   spendStalePriceAlert,
@@ -6775,4 +7210,12 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   localVerifyBorrowedDryRunResend,
   localVerifyBorrowedHelperNotice,
   localVerifyBorrowedBaselinePush,
+  agyCreditGrantRun,
+  agyCreditOwnerAsk,
+  agyQuotaReaderRead,
+  agySignInHandOff,
+  agyRepairEventReemit,
+  agyHeldConversationReplay,
+  agySwapTargetScreening,
+  codexNeverStartedRestart,
 ];

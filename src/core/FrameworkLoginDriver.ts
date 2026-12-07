@@ -24,6 +24,8 @@
 
 import type { LoginArtifact, LoginDriver } from './EnrollmentWizard.js';
 import type { LoginFlowKind, LoginProvider } from './PendingLoginStore.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
+import { agyTokenPath } from '../providers/adapters/antigravity-cli/config.js';
 
 /**
  * The per-framework login COMMAND the enrollment wizard spawns to obtain a public
@@ -48,6 +50,9 @@ export const DEFAULT_ENROLL_LOGIN_COMMANDS: Record<string, string> = {
   // device-code auth is the phone-approvable flow the enrollment wizard scrapes
   // (public code/URL only, never a token).
   'grok-build': 'grok login --device-auth',
+  // antigravity-cli: a signed-out `agy` opens its Google sign-in (an OAuth URL
+  // plus a paste-the-code prompt) — the phone-friendly url-code-paste flow.
+  [ANTIGRAVITY_CLI_FRAMEWORK]: 'agy',
 };
 
 /**
@@ -98,6 +103,10 @@ export function enrollmentIsolationEnv(
       return { CODEX_HOME: configHome };
     case 'grok-build':
       return { GROK_HOME: configHome };
+    case ANTIGRAVITY_CLI_FRAMEWORK:
+      // agy keeps its login under $HOME/.gemini/antigravity-cli, so the slot
+      // home IS the HOME the login runs under.
+      return { HOME: configHome, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
     default:
       return {};
   }
@@ -129,6 +138,10 @@ export function enrollmentCredentialPath(
       return join(configHome ?? env['CODEX_HOME'] ?? join(homedir, '.codex'), 'auth.json');
     case 'grok-build':
       return join(configHome ?? env['GROK_HOME'] ?? join(homedir, '.grok'), 'auth.json');
+    case ANTIGRAVITY_CLI_FRAMEWORK:
+      // Witnessed by stat (existence + mtime) only — the token is never read
+      // (Antigravity terms clause 6).
+      return agyTokenPath(configHome ?? homedir);
     default:
       return null;
   }
@@ -137,7 +150,7 @@ export function enrollmentCredentialPath(
 /** A login flow we know how to launch + scrape. */
 export interface FrameworkLoginRequest {
   provider: LoginProvider;
-  framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  framework: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
   kind: LoginFlowKind;
   /** The account's CLAUDE_CONFIG_DIR — isolates this login to its own slot. */
   configHome?: string;

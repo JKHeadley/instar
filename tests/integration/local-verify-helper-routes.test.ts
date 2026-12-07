@@ -82,6 +82,16 @@ describe('helper routes (integration, real HTTP)', () => {
     expect((await request(off.url).get('/local-verify/helper-status').set(H)).status).toBe(200);
   });
 
+  it('returns fresh idle capacity over the authenticated status route', async () => {
+    const r = helperRig({}, dirs);
+    const { url } = await serve(r);
+    expect((await request(url).get('/local-verify/helper-status').set(H)).body.owner).toBeNull();
+    const status = await request(url).get('/local-verify/helper-status?freshOwner=1').set(H);
+    expect(status.status).toBe(200);
+    expect(status.body).toMatchObject({ owner: { workersFree: expect.any(Number), at: expect.any(Number) }, sandbox: { up: false } });
+    expect((await request(url).get('/local-verify/helper-status?freshOwner=1').set({ ...H, 'cf-connecting-ip': '198.51.100.7' })).status).toBe(403);
+  });
+
   it('refuses with reasons: unsigned, tunnel, expired, replayed, not on main', async () => {
     const r = helperRig({}, dirs);
     const { url } = await serve(r);

@@ -1,0 +1,27 @@
+{
+  "ts": "2026-11-29T15:40:27.584Z",
+  "slug": "laptop-helper-owner-readback",
+  "headCommit": "895ec08e87a8d6f3d0e31fede2a8f6439bf4fd07",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 49,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/helper/HelperService.ts",
+      "src/localVerify/helper/helperRoutes.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 39,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "blocked"
+}

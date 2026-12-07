@@ -17,7 +17,7 @@ import {
   createBrowserDevice, consolePathAllowed, secureContextOk, newRequestId, sha256Hex, DELETED_REASON, refusalWords, readRecord, readAllRecords, deleteRecord,
 } from './browser-device.js';
 import {
-  parseConversationRef, refString, refFromQuery, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
+  UNNAMED_TELEGRAM_CONVERSATION, parseConversationRef, refString, refFromQuery, messageFromQuery, hashFor, listRows, listMeta, mergeListPages, validTitle,
   bubbles, mergeBubbles, applyEvents, deliveryLabel, mediaRefFor, declaredKindFor, checkFiles, humanSize,
   UNFINISHED_KEY, pollUnion, createScheduler, ANNOUNCE_EVERY_MS, readMarkFor, telegramReadOnlyNote,
   setupRefusal, approvalWords, privateChatWords, blobTypeFor, attachmentView, readAttachmentBrowsePage, listPinned, orderWithTree,
@@ -634,7 +634,10 @@ class ChatsPage {
     const open = this.view ? refString(this.view.ref) : '';
     if (this.view && this.view.titleEl) {
       const row = this.rows.find((r) => r.key === open);
-      if (row) { this.view.titleEl.textContent = row.title; this.view.titleEl = null; }
+      if (row) {
+        this.view.titleEl.textContent = row.title;
+        if (row.title !== UNNAMED_TELEGRAM_CONVERSATION) this.view.titleEl = null;
+      }
     }
     // Grouped | All: the toggle shows only when the hierarchy answered; without it the list is the full flat list.
     const grouped = Boolean(this.hierarchy) && this.listView === 'grouped';
@@ -814,8 +817,8 @@ class ChatsPage {
     const v = { ref, sourceTarget, sourceGeneration: 0, historyReady: false, earlierLoadSeq: 0, live: true, list: [], nextBefore: null, oldestTs: null, media: new Map(), mediaQueue: [], mediaInFlight: 0, slackKey: null, abort: this.abortable(), sending: 0, pins: [], pinIndex: 0 };
     this.view = v;
     const title = el('h2', { class: 'chat-title', text: row ? row.title : 'Conversation' });
-    // Opened from a link before the list arrived: the real title is filled in when the list paints.
-    v.titleEl = row ? null : title;
+    // Fill in a verified name when a later list read resolves this conversation.
+    v.titleEl = !row || row.title === UNNAMED_TELEGRAM_CONVERSATION ? title : null;
     const back = el('a', { class: 'btn-quiet chat-back', href: '#/work/chats', 'aria-label': 'Back to conversations', text: '‹' });
     const menu = el('div', { class: 'chat-menu' });
     if (ref.kind === 'app') {
@@ -904,7 +907,7 @@ class ChatsPage {
     if (kind === 'app') return `/mobile/chat/app/${encodeURIComponent(id)}/messages?limit=50${pool ? '&scope=pool' : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
     // Hashes describe rows we actually hold, not a time boundary that could skip late messages.
     const since = knownRows !== undefined && !before ? `&knownRows=${encodeURIComponent(knownRows)}` : '';
-    if (kind === 'telegram') return `/telegram/topics/${encodeURIComponent(id)}/messages?limit=50${pool ? '&scope=pool' : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}${since}`;
+    if (kind === 'telegram') return `/telegram/topics/${encodeURIComponent(id)}/messages?limit=50&includeOrigin=1${pool ? '&scope=pool' : ''}${before ? `&before=${encodeURIComponent(before)}` : ''}${since}`;
     return `/mobile/chat/slack/${encodeURIComponent(id)}/messages?limit=50&machine=${encodeURIComponent(this.slackMachine(v.ref) || '')}${before ? `&before=${encodeURIComponent(before)}` : ''}${since}`;
   }
   /** Keep full quick pages for every tab; a leader change never inherits hashes without rows. */
@@ -1051,7 +1054,7 @@ class ChatsPage {
     for (const [id, n] of v.nodes) if (!want.has(id)) { n.remove(); v.nodes.delete(id); }
     let prev = null;
     for (const b of v.list) {
-      const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.attachments.length, b.who, this.isPinned(v, b)]);
+      const sig = JSON.stringify([b.text, b.delivery && b.delivery.label, b.mark && b.mark.label, b.originLine, b.attachments.length, b.who, this.isPinned(v, b)]);
       let n = v.nodes.get(b.id);
       if (!n || n.dataset.sig !== sig) {
         const fresh = this.bubbleNode(v, b);
@@ -1088,6 +1091,7 @@ class ChatsPage {
       b.who ? el('div', { class: 'chat-who', text: b.who }) : null,
       b.text ? messageTextNode(b.text) : null,
       b.attachments.length ? el('div', { class: 'chat-files' }, b.attachments.map((a) => this.attachmentNode(v, a))) : null,
+      b.originLine ? el('div', { class: 'chat-origin-line', text: b.originLine }) : null,
       el('div', { class: 'chat-meta' }, meta));
   }
 

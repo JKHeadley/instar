@@ -6,13 +6,26 @@
  * E2E-PAIRING: tests/e2e/never-silent-alive.test.ts.
  */
 import { Router, type Request, type Response } from 'express';
+import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import type { NeverSilentStore } from '../monitoring/neverSilent/NeverSilentStore.js';
 
-let instance: { store: NeverSilentStore; enabled: () => boolean } | null = null;
+let instance: { store: NeverSilentStore; enabled: () => boolean; noticeAfterMs?: () => number } | null = null;
 
 /** Set by server boot once the feature is built (null when it is not). */
-export function setNeverSilentInstance(next: { store: NeverSilentStore; enabled: () => boolean } | null): void {
+export function setNeverSilentInstance(next: { store: NeverSilentStore; enabled: () => boolean; noticeAfterMs?: () => number } | null): void {
   instance = next;
+}
+
+/** Observe an explicit conversational reply rejection; it never changes the send verdict. */
+export function observeRejectedConversationReply(channel: string, key: string | undefined, conversationReply: boolean): void {
+  if (channel !== 'telegram' || key === undefined || !conversationReply || !instance?.enabled()) return;
+  try {
+    instance.store.recordRejectedReply('telegram', key, instance.noticeAfterMs?.() ?? 120_000);
+  } catch {
+    DegradationReporter.getInstance().report({ feature: 'neverSilent.rejectedReply', primary: 'Record an undelivered answer',
+      fallback: 'Original outbound verdict is unchanged', reason: 'Rejected-reply observation could not be saved',
+      impact: 'The silence monitor may miss this undelivered answer.' });
+  }
 }
 
 export function createNeverSilentRoutes(): Router {

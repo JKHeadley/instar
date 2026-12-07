@@ -1,0 +1,152 @@
+{
+  "ts": "2026-12-05T03:22:17.410Z",
+  "slug": "telegram-privacy-launch-recheck",
+  "headCommit": "9c2951f0d8f1c1d9d87f43289aea9e9c90fdffcc",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 410,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/PendingInjectStore.ts",
+      "src/core/SessionManager.ts",
+      "src/messaging/NotificationSelectivityGate.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/messaging/notificationCategories.ts",
+      "src/messaging/userNotices.ts",
+      "src/server/routes.ts",
+      "src/users/MemoryInboundTracker.ts",
+      "src/users/MemoryPrivacy.ts"
+    ],
+    "addedLines": 379,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The reader refresh follows inbound or launch. The existing audience retirement and one startup notice per scoped session introduce no recurring loop."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change affects permission classification and first-message delivery at Telegram session startup. It uses the existing privacy authority and has an additive state format.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T03-21-04-636Z-telegram-privacy-launch-recheck-b17c882f.json",
+      "hash": "da3e5c603c0bb047ad01ac0e65da0b7bd61022c4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/telegram-privacy-launch-recheck.md",
+      "hash": "a52bb9744e75deeab4d8b46ddcc6c69dd254b74d",
+      "stagedHash": "a52bb9744e75deeab4d8b46ddcc6c69dd254b74d"
+    },
+    "spec": {
+      "path": "docs/specs/telegram-privacy-launch-recheck.md",
+      "hash": "b78c8ff25df2e126857b341c425b9ad9baa50101",
+      "stagedHash": "b78c8ff25df2e126857b341c425b9ad9baa50101",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/telegram-privacy-launch-recheck-convergence.md",
+        "stagedHash": "614f2f99ca9f7e1df11b286e3dfef5b7fde43bf2"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 444
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 57,
+        "deleted": 11,
+        "baseBlob": "e0bb2d421dc9c1836b82f12a1a56e89dbfd45a7b",
+        "stagedBlob": "a7acc3900296f6822db55f04fe210e4ae3e9ee79"
+      },
+      {
+        "path": "src/core/PendingInjectStore.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "5edc5d2c26afd14f1c9174bda6f1aa5ca5395b2a",
+        "stagedBlob": "0e08ef551520d770b7d40641acc4dec5497482d9"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 106,
+        "deleted": 8,
+        "baseBlob": "f70949d72b53a16dd82ebc0eab2c581b7de67576",
+        "stagedBlob": "12ea49de2fa5ea9197421c6d7edf1e6de752eda9"
+      },
+      {
+        "path": "src/messaging/NotificationSelectivityGate.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "9c44c8d1d59899465afaa178f956f6f3c741d0f8",
+        "stagedBlob": "330f2ab6e48f926449af9bfd11b418684f884e29"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 71,
+        "deleted": 0,
+        "baseBlob": "462fe444fe996c8d93f0423afb471a6d9c232796",
+        "stagedBlob": "1aea2641e5bb033b6e4ecd05ba78b1500fd78f64"
+      },
+      {
+        "path": "src/messaging/notificationCategories.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "ff8599ce15d292f1e7bb9a6413398f4e247197e9",
+        "stagedBlob": "ac2419ab6a1304e7158b46619c5695e1eeeeeb1f"
+      },
+      {
+        "path": "src/messaging/userNotices.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "a121fb0d9f9ab8ebef70bbc32d1c9df130c7f624",
+        "stagedBlob": "59349be084dd80d83a67ad6a9e213a8453632401"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "f4f34281f1ff59fceef9f898308486528d621d62",
+        "stagedBlob": "0674ee3da87d294c4d0858d1bcc6755511870124"
+      },
+      {
+        "path": "src/users/MemoryInboundTracker.ts",
+        "added": 99,
+        "deleted": 10,
+        "baseBlob": "86e0e0297f0c6af16e8a28f6d152bb74de5b8857",
+        "stagedBlob": "b9e17b61e28a96e8aa4ef822937b4f3ee1fe9f37"
+      },
+      {
+        "path": "src/users/MemoryPrivacy.ts",
+        "added": 29,
+        "deleted": 1,
+        "baseBlob": "e1153b22ded4b1306df78ba0d934ea087598afae",
+        "stagedBlob": "aa73ce08b558734b804fb1e95ecde1c53b33c82a"
+      }
+    ]
+  }
+}

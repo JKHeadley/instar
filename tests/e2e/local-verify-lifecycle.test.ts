@@ -421,6 +421,7 @@ describe('local-verify lifecycle (production wiring)', () => {
     coordSeams.isPrOpen = async () => true;
     coordSeams.commitInfo = undefined; // no release-collapse lookup: the observed head is the head to verify
     peerSeams.foreignSuiteHolders = () => [];
+    coordSeams.readMainForDispatch = async () => HEAD; // current protected head in this fixture
     peerSeams.baseHead = async () => HEAD; // the peer's own read of main
     // A run child that ends at once with the given outcome, built from the input the service wrote.
     const child = (machineId: string, outcome: 'success' | 'failure', starts: string[]) => (a: { args: string[] }) => {

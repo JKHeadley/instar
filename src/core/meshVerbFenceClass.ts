@@ -38,6 +38,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'secret-share': { cls: 'authority', why: 'sends secrets' },
   'agent-identity-request': { cls: 'authority', why: 'sends the agent identity key' },
   'account-follow-me-mandate-deliver': { cls: 'authority', why: 'sends an account-use mandate' },
+  'topic-profile-token-check': { cls: 'authority', why: 'signs an operation-scoped profile token readiness fact' },
   'slice-renew': { cls: 'authority', why: 'issues a spend slice' },
   'ssh-bootstrap-advert': { cls: 'authority', why: 'asks to have its SSH key trusted' },
   'ssh-proof-publish': { cls: 'authority', why: 'publishes SSH trust proof' },
@@ -50,6 +51,10 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'commitment-mutate': { cls: 'authority', why: 'changes a commitment' },
   'notification-preference': { cls: 'authority', why: "changes the owner's notification settings" },
   'telegram-origin': { cls: 'conversation', why: "a standby's replies (submit) go through the holder's bot; from a below machine only for a topic it actively owns; its other actions are reads" },
+  // ── Project Momentum purpose review ──
+  purposeBrief: { cls: 'authority', why: 'the lease holder authorizes taking a brief into custody for later injection' },
+  purposeBriefCurrent: { cls: 'read', why: 'checks a held brief with the current lease holder' },
+  purposeSpendHeld: { cls: 'read', why: 'checks committed reservation blocks; never creates or renews a reservation' },
   // ── reads ──
   'capacity-report': { cls: 'read', why: 'reports load' },
   'session-status': { cls: 'read', why: 'reports session state' },
@@ -69,6 +74,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'session-transcript-pull': { cls: 'read', why: 'reads a transcript' },
   'working-set-pull': { cls: 'read', why: 'reads working-set files' },
   'app-media-pull': { cls: 'read', why: 'reads app media blobs' },
+  'intent-source-key': { cls: 'read', why: 'moves a sealed per-source quote key; never authority (user-intent-alignment §2)' },
   'owner-record-push': { cls: 'read', why: 'gated separately by piece 2c (confirmed peers only)' },
   'owner-record-pull': { cls: 'read', why: 'gated separately by piece 2c (confirmed peers only)' },
   // ── Gemini pay-per-use lane (docs/specs/gemini-payg-metered-lane.md §6) ──

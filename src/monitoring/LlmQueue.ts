@@ -62,6 +62,8 @@ interface Waiter {
   lane: LlmLane;
   fn: (signal: AbortSignal) => Promise<string>;
   costCents: number;
+  signal?: AbortSignal;
+  detachWaitingAbort?: () => void;
   resolve: (v: string) => void;
   reject: (e: Error) => void;
 }
@@ -72,7 +74,12 @@ interface Waiter {
  */
 export type LlmQueueAdmissionCode = 'daily-spend-cap' | 'lane-reserve' | 'component-budget';
 export class LlmQueueAdmissionError extends Error {
-  constructor(readonly code: LlmQueueAdmissionCode, message: string) { super(message); }
+  /**
+   * For `component-budget`: whether an hourly rate limit (`rate`) or a daily budget (`budget`) refused it. A rate refusal
+   * clears within the hour; a budget refusal lasts the day. Absent for the other codes.
+   */
+  readonly reason?: 'rate' | 'budget';
+  constructor(readonly code: LlmQueueAdmissionCode, message: string, reason?: 'rate' | 'budget') { super(message); if (reason) this.reason = reason; }
 }
 
 export class LlmQueue {
@@ -112,12 +119,15 @@ export class LlmQueue {
    *
    * `costCents` is the caller's best estimate of the call cost. Used only
    * for the daily cap — if the cap is already exceeded the call is rejected.
+   * `signal` covers both time in the queue and provider execution.
    */
   async enqueue(
     lane: LlmLane,
     fn: (signal: AbortSignal) => Promise<string>,
     costCents = 0,
+    signal?: AbortSignal,
   ): Promise<string> {
+    signal?.throwIfAborted();
     this.rollDateIfNeeded();
 
     // Daily cap check.
@@ -136,7 +146,17 @@ export class LlmQueue {
     }
 
     return new Promise<string>((resolve, reject) => {
-      this.waiters.push({ lane, fn, costCents, resolve, reject });
+      const waiter: Waiter = { lane, fn, costCents, resolve, reject, signal };
+      if (signal) {
+        const abort = () => {
+          const index = this.waiters.indexOf(waiter);
+          if (index !== -1) this.waiters.splice(index, 1);
+          reject(signal.reason);
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        waiter.detachWaitingAbort = () => signal.removeEventListener('abort', abort);
+      }
+      this.waiters.push(waiter);
       this.drain();
     });
   }
@@ -146,14 +166,15 @@ export class LlmQueue {
     const now = this.now();
     const rows = (this.metered.get(request.component) ?? []).filter((row) => now - row.at <= 86_400_000);
     const hourly = rows.filter((row) => now - row.at <= 3_600_000);
-    if (hourly.length >= request.hourly.requests
-      || (request.hourly.topic && request.hourly.perTopicRequests !== undefined
-        && hourly.filter((row) => row.topic === request.hourly.topic).length >= request.hourly.perTopicRequests)
+    const rateLimited = hourly.length >= request.hourly.requests
+      || (!!request.hourly.topic && request.hourly.perTopicRequests !== undefined
+        && hourly.filter((row) => row.topic === request.hourly.topic).length >= request.hourly.perTopicRequests);
+    if (rateLimited
       || rows.length >= request.daily.requests
       || rows.reduce((sum, row) => sum + row.inputTokens, 0) + request.estimatedInputTokens > request.daily.inputTokens
       || rows.reduce((sum, row) => sum + row.outputTokens, 0) + request.maxOutputTokens > request.daily.outputTokens
       || rows.reduce((sum, row) => sum + row.costCents, 0) + request.estimatedCostCents > request.daily.costCents) {
-      throw new LlmQueueAdmissionError('component-budget', 'LLM metered component budget exhausted');
+      throw new LlmQueueAdmissionError('component-budget', 'LLM metered component budget exhausted', rateLimited ? 'rate' : 'budget');
     }
     const reservation = { at: now, ...(request.hourly.topic ? { topic: request.hourly.topic } : {}),
       inputTokens: request.estimatedInputTokens, outputTokens: request.maxOutputTokens, costCents: request.estimatedCostCents };
@@ -249,6 +270,7 @@ export class LlmQueue {
   }
 
   private start(w: Waiter): void {
+    w.detachWaitingAbort?.();
     const controller = new AbortController();
     const inflight: InFlight = {
       lane: w.lane,
@@ -257,7 +279,8 @@ export class LlmQueue {
     };
     this.inFlight.add(inflight);
 
-    w.fn(controller.signal)
+    const signal = w.signal ? AbortSignal.any([controller.signal, w.signal]) : controller.signal;
+    w.fn(signal)
       .then(result => {
         if (!this.inFlight.has(inflight)) return; // aborted
         this.inFlight.delete(inflight);

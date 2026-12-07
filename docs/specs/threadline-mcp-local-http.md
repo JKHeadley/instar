@@ -20,6 +20,7 @@ cheap-to-change-tags: 0
 contested-then-cleared: 10
 approved: true
 approved-by: "Justin (Telegram topic 131280, 2026-10-27 17:55 PDT: \"please start\", confirming an autonomous run whose completion condition named this work: spec converged via /spec-converge, then built and merged off-by-default with measurements). Recorded under the written delegation that the operator approves constitution changes only; this spec changes no constitution text."
+related-work-review-sha256: c8667a9292df58e7e2e6e09ddf7dbc79d8ff60b59a7035631742d8807599d172
 ---
 
 ## Problem statement
@@ -173,3 +174,106 @@ machine-local-justification: physical-credential-locality impossible-because="th
 - R1 (resolved by real spawns, 2026-10-27): Claude Code 2.1.310 expands `${VAR}` headers and lets a same-named `--mcp-config` entry replace the global one; codex-cli 0.156.1 needs a separately named entry plus a conditional disable. Future client versions are covered by the version floor and the first-call record (D3, D4).
 - R2: one shared endpoint serves every session's tools; today every helper already needs the same server for every call, so this removes copies, not adds a dependency (D4 names the one difference).
 - R3: prompt injection through tool results is unchanged: the same untrusted peer text returns through the same handlers.
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-05T03:59:07Z",
+  "paths": [
+    "src/threadline/ThreadlineMCPServer.ts",
+    "src/threadline/mcp-stdio-entry.ts",
+    "src/threadline/mcpAuthToken.ts",
+    "src/threadline/serverOwnedTrustClient.ts"
+  ],
+  "keywords": [
+    "Threadline",
+    "local MCP",
+    "paired agent"
+  ],
+  "semanticScope": "Session trust tools and the existing local MCP service",
+  "mergedLookbackHours": 48,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "Read the 32 native project records and searched their identifiers and titles.",
+      "locator": "evidence:native-related-projects",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "identity-security-levels",
+          "decision": "extend",
+          "reason": "Owns the trust behavior and review."
+        },
+        {
+          "ref": "telegram-parity",
+          "decision": "set-aside",
+          "reason": "Telegram delivery verification is separate from local MCP trust routing."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "Ran the path and keyword claim check, then compared the specs covering local transport, pairing authority, conversation storage and credential interop.",
+      "locator": "repo:docs/specs",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "docs/specs/threadline-mcp-local-http.md",
+          "decision": "reuse",
+          "reason": "Use the existing authenticated loopback MCP service and tool validation."
+        },
+        {
+          "ref": "docs/specs/paired-agent-recovery.md",
+          "decision": "extend",
+          "reason": "Keep the server-owned pairing and trust state as the authority."
+        },
+        {
+          "ref": "docs/specs/THREADLINE-SINGLE-STORE-SPEC.md",
+          "decision": "set-aside",
+          "reason": "Defines conversation storage and does not own trust-tool routing."
+        },
+        {
+          "ref": "docs/specs/secure-a2a-verified-pairing.md",
+          "decision": "reuse",
+          "reason": "Keep the pairing approval and denial boundaries."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "The claim check found no open PR touching the exact selected paths.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "limit": "The result is limited to claim-check's inspected PR file lists.",
+      "matchCount": 0,
+      "matches": []
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "The 48-hour claim check returned one overlapping change.",
+      "locator": "https://github.com/JKHeadley/instar/pull/4226",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "#4226",
+          "decision": "extend",
+          "reason": "Keep the pairing trust authority and integrity behavior while using the existing authenticated service for session readouts."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "Read the local project registry; Echo is its only project entry.",
+      "locator": "evidence:local-project-registry",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "echo",
+          "decision": "reuse",
+          "reason": "Use the existing Threadline server and configuration in Echo's agent workspace."
+        }
+      ]
+    }
+  }
+}
+```

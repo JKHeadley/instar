@@ -1,0 +1,26 @@
+{
+  "version": 3,
+  "slug": "antigravity-cli-framework",
+  "sessionId": "42b65c09-0994-4bb2-9772-0c266b8fb44a",
+  "timestamp": "2026-12-02T15:03:20.457Z",
+  "artifactPath": "upgrades/side-effects/antigravity-cli-framework.md",
+  "artifactSha256": "8046322b1e8c32016b3b18b1f55af5a5ca251b5515bf9bc098db84a4a4ee9cbc",
+  "specPath": "docs/specs/antigravity-ai-pro-lane.md",
+  "coveredFiles": [
+    "src/commands/setup.ts",
+    "tests/integration/setup-gemini-dispatch.test.ts",
+    "upgrades/side-effects/antigravity-cli-framework.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Shared-verify follow-up: the setup skill-guard integration test pins the deliberate Claude Code + Antigravity predicate (negatives for gemini/codex kept and widened), plus a comment-only setup.ts fix; reviewer and Identity concurred.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/antigravity-ai-pro-lane-convergence.md",
+      "iterations": 11,
+      "verified": true
+    }
+  }
+}

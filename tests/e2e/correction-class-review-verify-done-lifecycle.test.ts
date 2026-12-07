@@ -34,7 +34,7 @@ describe('Correction class review + Verify Before Done production lifecycle', ()
       monitoring: {
         correctionLearning: { enabled: true },
         correctionClassReview: { enabled: true, dryRun: false },
-        completionClaimVerification: { enabled: true, dryRun: true },
+        completionClaimVerification: { enabled: true, dryRun: true, generalObservationSampleRate: 1 },
       },
     } as InstarConfig;
     const intelligence = { evaluate: vi.fn(async (prompt: string) => prompt.includes('standardReview')

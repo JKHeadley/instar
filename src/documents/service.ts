@@ -8,7 +8,8 @@
  */
 import crypto from 'node:crypto';
 import { canonicalJson } from './chain.js';
-import { mayDoDocument, type DocFacts, type DocOp, type Principal, type TeamView } from './access.js';
+import { AUDIENCE_UNKNOWN_SENTENCE, mayDoDocument, type DocFacts, type DocOp, type Principal, type TeamView } from './access.js';
+import { audienceOf } from './teamAdapter.js';
 import { reanchor, makeQuote, verifyQuote, type Anchor, type Quote } from './anchor.js';
 import { blobHash, listHash, newSalt, textToBlobs, type Blob } from './blobs.js';
 import { chunkText } from './chunker.js';
@@ -60,7 +61,10 @@ export class DocumentService {
     if (!s.primary) return null;
     return {
       primary: s.primary, ownerPerson: s.ownerPerson,
-      everShared: s.everSharedPrimaries.some((p) => !this.team.ownerOnly(p)) || !this.team.ownerOnly(s.primary),
+      // Real sharing history only (CMT-2752): a conversation whose audience cannot be read right now is
+      // kept apart in sharingUnknown, so a passing lookup failure never becomes permanent history.
+      everShared: [...s.everSharedPrimaries, s.primary].some((p) => audienceOf(this.team, p) === 'shared'),
+      sharingUnknown: [...s.everSharedPrimaries, s.primary].some((p) => audienceOf(this.team, p) === 'unknown'),
       tombstoned: s.tombstoned, purged: s.purged || this.store.isPurged(docId),
     };
   }
@@ -161,14 +165,24 @@ export class DocumentService {
 
   // ── Writing ─────────────────────────────────────────────────────────────────────────
 
+  /** Is this conversation the owner's alone (no team member reads it)? The same rule create() applies to an owner-reach caller. */
+  isOwnerOnly(ref: ConversationRef): boolean {
+    // Only a proven owner-only audience counts; 'unknown' is not owner-only (CMT-2752).
+    return isConversationRef(ref) && audienceOf(this.team, ref) === 'owner-only';
+  }
+
   /** Create a document in a conversation; the caller's own conversation by default (§3.9). */
   create(caller: Caller, input: { title: string; markdown: string; primary: ConversationRef; createdFrom?: NodeRef; ownerPerson?: string }): { id: string; versionId: string } {
     if (!isConversationRef(input.primary)) throw new DocError(400, 'bad-primary');
     if (caller.principal.kind === 'agent' && !caller.principal.ownerReach && !this.team.sessionInPlace(caller.principal.placeKey, input.primary)) throw new DocError(409, 'primary-wider-than-caller');
-    if ((caller.principal.kind === 'bearer' || (caller.principal.kind === 'agent' && caller.principal.ownerReach)) && !this.team.ownerOnly(input.primary)) {
-      throw new DocError(409, 'primary-wider-than-caller', 'Only your phone can put a document into a shared conversation.');
-    }
     if (caller.principal.kind === 'pin-session' || caller.principal.kind === 'msp') throw new DocError(403, 'not-allowed');
+    // No caller creates a document in a conversation whose audience cannot be confirmed (CMT-2752).
+    const audience = audienceOf(this.team, input.primary);
+    if (audience === 'unknown') throw new DocError(409, 'audience-unknown', AUDIENCE_UNKNOWN_SENTENCE);
+    if (caller.principal.kind === 'bearer' || (caller.principal.kind === 'agent' && caller.principal.ownerReach)) {
+      // Owner-reach callers need proof the conversation is the owner's alone.
+      if (audience !== 'owner-only') throw new DocError(409, 'primary-wider-than-caller', 'Only your phone can put a document into a shared conversation.');
+    }
     const title = this.cleanTitle(input.title);
     const id = crypto.randomUUID();
     const docSalt = newSalt();
@@ -284,7 +298,13 @@ export class DocumentService {
     const f = this.requireAccess(docId, caller, 'move');
     if (!isConversationRef(primary)) throw new DocError(400, 'bad-primary');
     if (primary === f.primary) return;
-    if (f.everShared && this.team.ownerOnly(primary)) throw new DocError(409, 'once-shared-stays-shared');
+    // An unreadable destination is refused before the once-shared comparison (CMT-2752 rule 3), and an
+    // unreadable history is refused wherever it could change that comparison: a move into an owner-only
+    // conversation is allowed only when the document provably never left one.
+    const dest = audienceOf(this.team, primary);
+    if (dest === 'unknown') throw new DocError(409, 'audience-unknown', AUDIENCE_UNKNOWN_SENTENCE);
+    if (dest === 'owner-only' && f.everShared) throw new DocError(409, 'once-shared-stays-shared');
+    if (dest === 'owner-only' && f.sharingUnknown) throw new DocError(409, 'audience-unknown', AUDIENCE_UNKNOWN_SENTENCE);
     const held: Record<string, number> = {};
     for (const r of this.store.rowsOf(docId)) { const k = `${r.origin}/${r.incarnation}`; held[k] = Math.max(held[k] ?? 0, r.seq); }
     for (const [k, seq] of Object.entries(docDepsSigned)) if (!Number.isSafeInteger(seq) || seq < 1 || (held[k] ?? 0) < seq) throw new DocError(409, 'document-not-here-yet');
@@ -417,7 +437,7 @@ export class DocumentService {
       const v = decisionView(s);
       if (!v.ask || !v.needsOwner) continue;
       // Owner-reach sessions never read a shared document's text (viewer §3.3): metadata only for those.
-      const textOk = opts.sharedTitles || !f.everShared;
+      const textOk = opts.sharedTitles || (!f.everShared && !f.sharingUnknown);
       out.push({ id, title: textOk ? this.textOf(id, s.titleHash) : null, question: textOk ? this.textOf(id, v.ask.questionHash) : null, versionLabel: latestVersion(s)?.label ?? null, primary: f.primary });
     }
     return out.slice(0, 200);

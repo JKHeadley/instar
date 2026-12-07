@@ -4,7 +4,7 @@
  * and the time arithmetic in the agent's zone (including DST and rollover).
  */
 import { describe, it, expect } from 'vitest';
-import { detectPromisedUpdate, splitSentences, MAX_HORIZON_MS } from '../../src/monitoring/promisedUpdateDetector.js';
+import { detectPromisedUpdate, detectPromisedTime, splitSentences, MAX_HORIZON_MS, MAX_WEEKDAY_HORIZON_MS } from '../../src/monitoring/promisedUpdateDetector.js';
 
 const TZ = 'America/Los_Angeles';
 // 2026-11-07 17:01:59 PST (UTC-8) — the moment the live promise was made.
@@ -131,6 +131,44 @@ describe('things that are not a promised update', () => {
 
   it('an invalid zone falls back instead of throwing', () => {
     expect(() => detectPromisedUpdate('Next update by 7 PM.', LIVE_NOW, 'Not/AZone')).not.toThrow();
+  });
+});
+
+describe('an explicit "tomorrow" reaches the end of the next local day', () => {
+  // 2026-12-06 03:00 PST, a morning hand-off.
+  const MORNING = Date.parse('2026-12-06T11:00:00Z');
+
+  it('"by 11:59 PM tomorrow" said at 3 AM is a promise about 45 hours out (beyond 36 hours)', () => {
+    const t = detectPromisedTime('Finish the bench refresh by 11:59 PM tomorrow.', MORNING, TZ);
+    expect(t).not.toBeNull();
+    expect(new Date(t!.dueAtMs).toISOString()).toBe('2026-12-08T07:59:00.000Z');
+    expect(t!.dueAtMs - MORNING).toBeGreaterThan(MAX_HORIZON_MS);
+    const u = detectPromisedUpdate("I'll send the results by 11:59 PM tomorrow.", MORNING, TZ);
+    expect(u?.dueAtMs).toBe(t!.dueAtMs);
+  });
+
+  it('counts a 25-hour fall-back day: Saturday 00:00 PDT to Sunday 11:59 PM PST (2026-11-01)', () => {
+    const SAT_MIDNIGHT = Date.parse('2026-10-31T07:00:00Z'); // 2026-10-31 00:00 PDT
+    const t = detectPromisedTime('Ship it by 11:59 PM tomorrow.', SAT_MIDNIGHT, TZ);
+    expect(t).not.toBeNull();
+    expect(new Date(t!.dueAtMs).toISOString()).toBe('2026-11-02T07:59:00.000Z');
+    expect(t!.dueAtMs - SAT_MIDNIGHT).toBe(48 * 3_600_000 + 59 * 60_000);
+    expect(detectPromisedUpdate("I'll report back by 11:59 PM tomorrow.", SAT_MIDNIGHT, TZ)?.dueAtMs).toBe(t!.dueAtMs);
+  });
+
+  it('a plain clock time keeps the 36-hour horizon, and a weekday keeps its week', () => {
+    // 11:59 PM with no day named, said at 3 AM, resolves to tonight (within 36 hours).
+    const tonight = detectPromisedTime('Done by 11:59 PM.', MORNING, TZ);
+    expect(new Date(tonight!.dueAtMs).toISOString()).toBe('2026-12-07T07:59:00.000Z');
+    // A weekday six days out is still accepted, and never past a week.
+    const fri = detectPromisedTime('Done by 5 PM Friday.', MORNING, TZ);
+    expect(fri).not.toBeNull();
+    expect(fri!.dueAtMs - MORNING).toBeLessThanOrEqual(MAX_WEEKDAY_HORIZON_MS);
+  });
+
+  it('a time already past on the day named "tomorrow" is never read as today or the day after', () => {
+    const r = detectPromisedTime('Done by 2 AM tomorrow.', MORNING, TZ);
+    expect(new Date(r!.dueAtMs).toISOString()).toBe('2026-12-07T10:00:00.000Z');
   });
 });
 

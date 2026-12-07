@@ -95,9 +95,9 @@ describe('Pre-push gate script', () => {
     // so the three-dot diff is the PR's true diff. Source-presence (like #23):
     // the git-diff path is not executed in unit tests.
     const content = fs.readFileSync(gatePath, 'utf-8');
-    expect(content).toContain('pickRef');
-    expect(content).toContain("'JKHeadley/main'");
-    expect(content).toContain('never UNDER-reports');
+    expect(content).toContain('show-ref');
+    expect(content).toContain("'JKHeadley'");
+    expect(content).toContain("refs/remotes/");
     // still falls back to @{u} when no main ref resolves in the clone
     expect(content).toContain('@{u}');
   });
@@ -118,6 +118,7 @@ describe('Pre-push gate script', () => {
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
 
 describe('Pre-push gate integration — malformed NEXT.md', () => {
   let scratch: string;
@@ -155,14 +156,316 @@ describe('Pre-push gate integration — malformed NEXT.md', () => {
     SafeFsExecutor.safeRmSync(scratch, { recursive: true, force: true, operation: 'tests/unit/pre-push-gate.test.ts:afterEach' });
   });
 
-  function runGate(): { status: number | null; stdout: string; stderr: string } {
-    const result = spawnSync(process.execPath, [path.join(scratch, 'scripts', 'pre-push-gate.js')], {
+  // The hook passes the push's remote name and URL. These fixtures push nowhere canonical unless a test says so.
+  // A canonical test serves GitHub's main from a local bare repository through a test-only git shim on PATH.
+  let githubStandIn: string | null = null;
+  function runGate(hookArgs: string[] = []): { status: number | null; stdout: string; stderr: string } {
+    const shim = githubStandIn ? { PATH: `${scratch}-bin${path.delimiter}${process.env.PATH}`, REAL_PATH: process.env.PATH, FIXTURE_GITHUB: githubStandIn } : {};
+    const result = spawnSync(process.execPath, [path.join(scratch, 'scripts', 'pre-push-gate.js'), ...hookArgs], {
       cwd: scratch,
       encoding: 'utf-8',
-      env: { ...process.env, CI: '', NODE_ENV: 'test' },
+      env: { ...process.env, CI: '', NODE_ENV: 'test', ...shim },
     });
     return { status: result.status, stdout: result.stdout, stderr: result.stderr };
   }
+
+  function git(...args: string[]): void {
+    SafeGitExecutor.execSync(['-c', 'commit.gpgsign=false', ...args], {
+      cwd: scratch,
+      operation: 'pre-push-gate-test:fixture-git',
+      env: { ...process.env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.test',
+        GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.test' },
+    });
+  }
+
+  function writeFragment(file: string, internal: boolean): void {
+    const note = [
+      '# Upgrade Guide — vNEXT', '', '<!-- bump: patch -->',
+      ...(internal ? ['<!-- internal-only -->'] : []),
+      '', '## What Changed', '', 'The fixture uses a private workspace.',
+      ...(internal
+        ? ['', '## Evidence', '', 'The fixture ran.']
+        : ['', '## What to Tell Your User', '', 'The workspace is private.',
+          '', '## Summary of New Capabilities', '', 'The workspace is private.']),
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(scratch, 'upgrades', 'next', file), note);
+  }
+
+  function mergeMainWithStaleAlias(): void {
+    git('init', '-b', 'main');
+    const url = 'https://github.com/example/instar.git';
+    git('remote', 'add', 'JKHeadley', url);
+    git('remote', 'add', 'origin', url);
+    git('add', '.');
+    git('commit', '-m', 'baseline');
+    git('update-ref', 'refs/remotes/JKHeadley/main', 'HEAD');
+    git('branch', 'work');
+
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'));
+    writeFragment('from-main.md', true);
+    git('add', 'upgrades');
+    git('commit', '-m', 'main fixture');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+
+    git('checkout', 'work');
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'), { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'src', 'runtime.ts'), 'export const enabled = true;\n');
+    writeFragment('branch-release.md', false);
+    git('add', 'src', 'upgrades');
+    git('commit', '-m', 'feature branch');
+    git('merge', '--no-edit', 'origin/main');
+  }
+
+  it('ignores an inherited internal fragment when a fresh alias tracks the same main', () => {
+    mergeMainWithStaleAlias();
+    const { status, stdout, stderr } = runGate();
+    expect(stdout + stderr).not.toContain('Internal-only release fragment(s) accompany');
+    expect(status).toBe(0);
+  });
+
+  it('still rejects an internal fragment authored on a runtime branch', () => {
+    mergeMainWithStaleAlias();
+    writeFragment('branch-internal.md', true);
+    git('add', 'upgrades');
+    git('commit', '-m', 'branch internal fragment');
+    const { status, stdout, stderr } = runGate();
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('Internal-only release fragment(s) accompany');
+    expect(stdout + stderr).toContain('upgrades/next/branch-internal.md (marked');
+    expect(stdout + stderr).not.toContain('upgrades/next/from-main.md (marked');
+  });
+
+  it('keeps checking a runtime branch when a local branch shadows origin/main', () => {
+    mergeMainWithStaleAlias();
+    writeFragment('branch-internal.md', true);
+    git('add', 'upgrades');
+    git('commit', '-m', 'branch internal fragment');
+    git('branch', 'origin/main');
+    const { status, stdout, stderr } = runGate();
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('upgrades/next/branch-internal.md (marked');
+  });
+
+  it('ignores a local origin/main stand-in when no main or upstream ref exists', () => {
+    git('init', '-b', 'work');
+    git('add', '.');
+    git('commit', '-m', 'baseline');
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'));
+    fs.writeFileSync(path.join(scratch, 'src', 'runtime.ts'), 'export const enabled = true;\n');
+    writeFragment('branch-internal.md', true);
+    git('add', 'src', 'upgrades');
+    git('commit', '-m', 'branch internal fragment');
+    git('branch', 'origin/main');
+    git('branch', 'refs/remotes/origin/main');
+    const { status, stdout, stderr } = runGate();
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('upgrades/next/branch-internal.md (marked');
+  });
+
+  // CMT-2855: every tracking ref lags GitHub's main (the pushing copy fetched main only into
+  // FETCH_HEAD), and the branch was refreshed onto that newer main. The range from the stale ref
+  // would charge the branch for main's own files. For a push to the canonical repository the gate
+  // reads GitHub's main live. Tests point the canonical URL at a local bare repository through
+  // git's own url.<base>.insteadOf, so the gate's real lookup runs with no override of any kind.
+  const CANONICAL = 'https://github.com/JKHeadley/instar.git';
+  const PUSH_CANONICAL = ['JKHeadley', CANONICAL];
+  const readHead = (cwd: string, rev = 'HEAD'): string =>
+    String(SafeGitExecutor.readSync(['rev-parse', rev], { cwd, encoding: 'utf-8', stdio: 'pipe', operation: 'pre-push-gate-test:read-rev' })).trim();
+
+  // The shim rewrites only the gate's exact read of GitHub's main and passes every other git call through.
+  function bareRemote(standIn = `${scratch}-github.git`): string {
+    if (standIn.endsWith('-github.git')) {
+      SafeGitExecutor.execSync(['init', '-q', '--bare', '-b', 'main', standIn], { cwd: path.dirname(scratch), operation: 'pre-push-gate-test:bare-remote' });
+    }
+    fs.mkdirSync(`${scratch}-bin`, { recursive: true });
+    fs.writeFileSync(path.join(`${scratch}-bin`, 'git'), [
+      '#!/bin/sh',
+      `if [ "$1" = ls-remote ] && [ "$2" = "${CANONICAL}" ] && [ "$3" = refs/heads/main ]; then shift 2; set -- ls-remote "$FIXTURE_GITHUB" "$@"; fi`,
+      'PATH="$REAL_PATH" exec git "$@"',
+      '',
+    ].join('\n'), { mode: 0o755 });
+    githubStandIn = standIn;
+    return standIn;
+  }
+  afterEach(() => {
+    githubStandIn = null;
+    for (const extra of [`${scratch}-github.git`, `${scratch}-elsewhere`, `${scratch}-bin`]) {
+      SafeFsExecutor.safeRmSync(extra, { recursive: true, force: true, operation: 'tests/unit/pre-push-gate.test.ts:afterEach-extra' });
+    }
+  });
+  function setGithubMain(sha: string, ref = 'refs/heads/main'): void {
+    git('push', '-q', `${scratch}-github.git`, `${sha}:${ref}`);
+  }
+
+  function mergeNewerMainWithAllAliasesStale(url = 'https://github.com/example/instar.git'): { baseline: string; liveMain: string } {
+    git('init', '-b', 'main');
+    git('remote', 'add', 'JKHeadley', url);
+    git('remote', 'add', 'origin', url);
+    git('add', '.');
+    git('commit', '-m', 'baseline');
+    const baseline = readHead(scratch);
+    git('update-ref', 'refs/remotes/JKHeadley/main', 'HEAD');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('branch', 'work');
+
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'));
+    writeFragment('from-main.md', true);
+    git('add', 'upgrades');
+    git('commit', '-m', 'main moved on GitHub');
+    const liveMain = readHead(scratch);
+
+    git('checkout', 'work');
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'), { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'src', 'runtime.ts'), 'export const enabled = true;\n');
+    writeFragment('branch-release.md', false);
+    git('add', 'src', 'upgrades');
+    git('commit', '-m', 'feature branch');
+    git('merge', '--no-edit', liveMain);
+    return { baseline, liveMain };
+  }
+
+  it("a push to a non-canonical target keeps the tracking ref, unverified (today's behaviour, the fault shown)", () => {
+    mergeNewerMainWithAllAliasesStale();
+    const { status, stdout, stderr } = runGate(['fork', 'https://github.com/someone/instar.git']);
+    expect(stdout + stderr).toContain('upgrades/next/from-main.md (marked');
+    expect(stdout + stderr).not.toContain("GitHub's main");
+    expect(status).toBe(1);
+  });
+
+  it("uses GitHub's main for a canonical push, so main's own files are not charged to the branch", () => {
+    const { liveMain } = mergeNewerMainWithAllAliasesStale(CANONICAL);
+    bareRemote();
+    setGithubMain(liveMain);
+    const { status, stdout, stderr } = runGate(PUSH_CANONICAL);
+    expect(stdout + stderr).not.toContain('Internal-only release fragment(s) accompany');
+    expect(stdout + stderr).not.toContain("GitHub's main");
+    expect(status).toBe(0);
+  });
+
+  it("falls back to the preferred alias URL when run without hook arguments", () => {
+    const { liveMain } = mergeNewerMainWithAllAliasesStale(CANONICAL);
+    bareRemote();
+    setGithubMain(liveMain);
+    expect(runGate().status).toBe(0);
+  });
+
+  it("still checks the branch's own files against GitHub's main", () => {
+    const { liveMain } = mergeNewerMainWithAllAliasesStale(CANONICAL);
+    bareRemote();
+    setGithubMain(liveMain);
+    writeFragment('branch-internal.md', true);
+    git('add', 'upgrades');
+    git('commit', '-m', 'branch internal fragment');
+    const { status, stdout, stderr } = runGate(PUSH_CANONICAL);
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('upgrades/next/branch-internal.md (marked');
+    expect(stdout + stderr).not.toContain('upgrades/next/from-main.md (marked');
+  });
+
+  it("refuses with a fetch instruction when GitHub's main is not in this copy", () => {
+    mergeNewerMainWithAllAliasesStale(CANONICAL);
+    const bare = bareRemote();
+    const elsewhere = `${scratch}-elsewhere`;
+    SafeGitExecutor.execSync(['clone', '-q', bare, elsewhere], { cwd: path.dirname(scratch), operation: 'pre-push-gate-test:elsewhere' });
+    fs.writeFileSync(path.join(elsewhere, 'only-on-github.txt'), 'x\n');
+    SafeGitExecutor.execSync(['-c', 'commit.gpgsign=false', '-c', 'user.name=F', '-c', 'user.email=f@example.test', 'commit', '-q', '--allow-empty', '-m', 'elsewhere'], { cwd: elsewhere, operation: 'pre-push-gate-test:elsewhere' });
+    SafeGitExecutor.execSync(['push', '-q', 'origin', 'HEAD:refs/heads/main'], { cwd: elsewhere, operation: 'pre-push-gate-test:elsewhere' });
+    const { status, stdout, stderr } = runGate(PUSH_CANONICAL);
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain("This copy does not have GitHub's main yet");
+    expect(stdout + stderr).toContain('git fetch JKHeadley main');
+  });
+
+  it('refuses when GitHub cannot be reached for a canonical push', () => {
+    mergeNewerMainWithAllAliasesStale(CANONICAL);
+    bareRemote(`${scratch}-missing.git`);
+    const { status, stdout, stderr } = runGate(PUSH_CANONICAL);
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain("Could not confirm GitHub's main for this push (GitHub could not be reached)");
+  });
+
+  it('refuses when GitHub reports no main branch', () => {
+    const { liveMain } = mergeNewerMainWithAllAliasesStale(CANONICAL);
+    bareRemote();
+    setGithubMain(liveMain, 'refs/heads/not-main');
+    const { status, stdout, stderr } = runGate(PUSH_CANONICAL);
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('GitHub reported no main branch');
+  });
+
+  it("refuses when GitHub's main is older than this copy's record", () => {
+    const { baseline, liveMain } = mergeNewerMainWithAllAliasesStale(CANONICAL);
+    git('update-ref', 'refs/remotes/JKHeadley/main', liveMain);
+    git('update-ref', 'refs/remotes/origin/main', liveMain);
+    bareRemote();
+    setGithubMain(baseline);
+    const { status, stdout, stderr } = runGate(PUSH_CANONICAL);
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('is older or has diverged');
+  });
+
+  it("refuses when GitHub's main has diverged from this copy's record", () => {
+    mergeNewerMainWithAllAliasesStale(CANONICAL);
+    git('checkout', '-q', '--orphan', 'side');
+    git('commit', '-q', '-m', 'unrelated history');
+    const side = readHead(scratch);
+    git('checkout', '-q', 'work');
+    bareRemote();
+    setGithubMain(side);
+    const { status, stdout, stderr } = runGate(PUSH_CANONICAL);
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain('is older or has diverged');
+  });
+
+  it('classifies the URL git itself hands the hook: a pushInsteadOf redirect away from GitHub is not a canonical push', () => {
+    const { liveMain } = mergeNewerMainWithAllAliasesStale(CANONICAL);
+    bareRemote();
+    setGithubMain(liveMain);
+    // A real hook, invoked by a real `git push --dry-run`; git rewrites the push URL and passes it as $2.
+    git('config', `url.file://${scratch}-github.git.pushInsteadOf`, CANONICAL);
+    const hooks = path.join(scratch, '.git', 'test-hooks');
+    fs.mkdirSync(hooks, { recursive: true });
+    fs.writeFileSync(path.join(hooks, 'pre-push'), `#!/bin/sh\necho "hook-url-class: $(echo "$2" | sed 's#^file://.*#local-file-url#')"\nexec "${process.execPath}" scripts/pre-push-gate.js "$1" "$2"\n`, { mode: 0o755 });
+    let output = '';
+    let refused = false;
+    try {
+      output = SafeGitExecutor.execSync(['-c', `core.hooksPath=${hooks}`, 'push', '--dry-run', 'JKHeadley', 'HEAD:refs/heads/work'], {
+        cwd: scratch, operation: 'pre-push-gate-test:real-hook-push', encoding: 'utf-8', stdio: 'pipe',
+        env: { ...process.env, CI: '', NODE_ENV: 'test' },
+      } as never);
+    } catch (err) {
+      refused = true;
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      output = `${e.stdout ?? ''}${e.stderr ?? ''}${e.message ?? ''}`;
+    }
+    expect(output).toContain('hook-url-class: local-file-url');
+    // Not canonical, so the old tracking-ref behaviour applies (main's file is charged) and no GitHub claim is made.
+    expect(output).toContain('upgrades/next/from-main.md (marked');
+    expect(output).not.toContain("GitHub's main");
+    expect(refused).toBe(true);
+  });
+
+  it('ignores a stale alias that does not track the instar repository and uses GitHub\'s main', () => {
+    const { liveMain } = mergeNewerMainWithAllAliasesStale();
+    bareRemote();
+    setGithubMain(liveMain);
+    const { status, stdout, stderr } = runGate(PUSH_CANONICAL);
+    expect(stdout + stderr).not.toContain('upgrades/next/from-main.md (marked');
+    expect(status).toBe(0);
+  });
+
+  it('names the canonical URL in the fetch instruction when no local record tracks it', () => {
+    mergeNewerMainWithAllAliasesStale();
+    const bare = bareRemote();
+    const elsewhere = `${scratch}-elsewhere`;
+    SafeGitExecutor.execSync(['clone', '-q', bare, elsewhere], { cwd: path.dirname(scratch), operation: 'pre-push-gate-test:elsewhere' });
+    SafeGitExecutor.execSync(['-c', 'commit.gpgsign=false', '-c', 'user.name=F', '-c', 'user.email=f@example.test', 'commit', '-q', '--allow-empty', '-m', 'elsewhere'], { cwd: elsewhere, operation: 'pre-push-gate-test:elsewhere' });
+    SafeGitExecutor.execSync(['push', '-q', 'origin', 'HEAD:refs/heads/main'], { cwd: elsewhere, operation: 'pre-push-gate-test:elsewhere' });
+    const { status, stdout, stderr } = runGate(PUSH_CANONICAL);
+    expect(status).toBe(1);
+    expect(stdout + stderr).toContain(`git fetch ${CANONICAL} main`);
+  });
 
   it('REJECTS malformed NEXT.md with inline code in "What to Tell Your User"', () => {
     fs.writeFileSync(
@@ -323,8 +626,9 @@ describe('Pre-push gate integration — release-note fragments', () => {
     SafeFsExecutor.safeRmSync(scratch, { recursive: true, force: true, operation: 'tests/unit/pre-push-gate.test.ts:afterEach' });
   });
 
-  function runGate(): { status: number | null; stdout: string; stderr: string } {
-    const result = spawnSync(process.execPath, [path.join(scratch, 'scripts', 'pre-push-gate.js')], {
+  // The hook passes the push's remote name and URL. These fixtures push nowhere canonical unless a test says so.
+  function runGate(hookArgs: string[] = []): { status: number | null; stdout: string; stderr: string } {
+    const result = spawnSync(process.execPath, [path.join(scratch, 'scripts', 'pre-push-gate.js'), ...hookArgs], {
       cwd: scratch,
       encoding: 'utf-8',
       env: { ...process.env, CI: '', NODE_ENV: 'test' },
@@ -523,5 +827,94 @@ describe('Pre-push gate integration — release-note fragments', () => {
     expect(stdout).toContain('no side-effects review artifact is as recent as it');
     // And the remedy it names must be the slug form, never a version-named file.
     expect(stdout).toContain('upgrades/side-effects/<slug>.md');
+  });
+});
+
+// ── Paperwork warn mode (scripts/lib/paperwork-mode.mjs) ─────────────
+//
+// One switch, OFF by default, that turns the gate's PAPERWORK refusals
+// (sections 1, 2, 3b, 3c, 5) into a warning plus an owed record in
+// $HOME/.instar/paperwork-owed.jsonl. Engineering refusals (lints, adapter
+// contract evidence, the URL.pathname guard) keep refusing in warn mode.
+
+describe('Pre-push gate integration — paperwork warn mode', () => {
+  let scratch: string;
+  let home: string;
+
+  beforeEach(() => {
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'prepush-paperwork-'));
+    home = path.join(scratch, '.home');
+    fs.mkdirSync(home);
+    fs.mkdirSync(path.join(scratch, 'scripts', 'lib'), { recursive: true });
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'side-effects'), { recursive: true });
+    fs.mkdirSync(path.join(scratch, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(scratch, 'package.json'),
+      JSON.stringify({ name: 'instar-test', version: '0.28.999' }),
+    );
+    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js', 'lib/paperwork-mode.mjs']) {
+      fs.copyFileSync(path.join(ROOT, 'scripts', file), path.join(scratch, 'scripts', file));
+    }
+  });
+
+  afterEach(() => {
+    SafeFsExecutor.safeRmSync(scratch, { recursive: true, force: true, operation: 'tests/unit/pre-push-gate.test.ts:afterEach' });
+  });
+
+  function runGate(mode: 'warn' | 'off'): { status: number | null; stdout: string; stderr: string } {
+    const result = spawnSync(process.execPath, [path.join(scratch, 'scripts', 'pre-push-gate.js')], {
+      cwd: scratch,
+      encoding: 'utf-8',
+      env: { ...process.env, CI: '', NODE_ENV: 'test', HOME: home, INSTAR_PAPERWORK_MODE: mode === 'warn' ? 'warn' : '' },
+    });
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+  }
+
+  function owedLines(): Array<Record<string, unknown>> {
+    const file = path.join(home, '.instar', 'paperwork-owed.jsonl');
+    if (!fs.existsSync(file)) return [];
+    return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  }
+
+  it('switch OFF: a missing release note still refuses and records nothing', () => {
+    // No upgrades/next/*.md, no NEXT.md, no versioned guide.
+    const { status, stdout } = runGate('off');
+    expect(status).toBe(1);
+    expect(stdout).toContain('No upgrade guide found');
+    expect(stdout).not.toContain('paperwork mode: warn');
+    expect(owedLines()).toEqual([]);
+  });
+
+  it('warn mode: the same missing release note passes with a warning and one owed record', () => {
+    const { status, stdout } = runGate('warn');
+    expect(status).toBe(0);
+    expect(stdout).toContain('paperwork mode: warn (owed items recorded in ~/.instar/paperwork-owed.jsonl)');
+    expect(stdout).toContain('⚠️ paperwork owed (warn mode): release-note-missing');
+    expect(stdout).toContain('No upgrade guide found');
+    const owed = owedLines();
+    expect(owed).toHaveLength(1);
+    expect(owed[0]).toMatchObject({ hook: 'pre-push', check: 'release-note-missing' });
+    expect(String(owed[0].message).length).toBeLessThanOrEqual(300);
+    expect(typeof owed[0].ts).toBe('string');
+  });
+
+  it('warn mode: a malformed release note is owed as release-note-format, not refused', () => {
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'), { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'upgrades', 'next', 'broken.md'), 'just some prose with no section headings at all');
+    const { status } = runGate('warn');
+    expect(status).toBe(0);
+    expect(owedLines().map((r) => r.check)).toContain('release-note-format');
+  });
+
+  it('warn mode does NOT relax an engineering check (URL.pathname guard still refuses)', () => {
+    fs.writeFileSync(
+      path.join(scratch, 'src', 'bad-path.ts'),
+      "export const p = new URL('./x', import.meta.url).pathname;\n",
+    );
+    const { status, stdout } = runGate('warn');
+    expect(status).toBe(1);
+    expect(stdout).toContain('URL.pathname for filesystem paths');
+    // The paperwork half of the same run was still only recorded, not refused.
+    expect(owedLines().map((r) => r.check)).toContain('release-note-missing');
   });
 });

@@ -22,6 +22,8 @@ export interface SlackApiOptions {
   useAppToken?: boolean;
   /** Max retries on rate limit (default: 3) */
   maxRetries?: number;
+  /** Abort the HTTP request after this long (ms). Unset = no limit, as before (CMT-2842). */
+  timeoutMs?: number;
 }
 
 export interface SlackApiResponse {
@@ -105,7 +107,7 @@ export class SlackApiClient {
     }
 
     const maxRetries = options.maxRetries ?? 3;
-    return this._callWithRetry(method, params, token, 0, maxRetries);
+    return this._callWithRetry(method, params, token, 0, maxRetries, options.timeoutMs);
   }
 
   /** Get the rate limit tier for a method. */
@@ -119,6 +121,7 @@ export class SlackApiClient {
     token: string,
     attempt: number,
     maxRetries: number,
+    timeoutMs?: number,
   ): Promise<SlackApiResponse> {
     let response: Awaited<ReturnType<typeof undiciFetch>>;
     // Use the package fetch with its matching Agent. Node's built-in fetch may
@@ -133,6 +136,7 @@ export class SlackApiClient {
       },
       body: encoded.body,
       dispatcher: this.dispatcher,
+      ...(timeoutMs !== undefined ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     };
     try {
       response = await undiciFetch(`https://slack.com/api/${method}`, init);
@@ -155,7 +159,7 @@ export class SlackApiClient {
         `[slack-api] Rate limited on ${method} (tier ${tier}). Retry in ${retryAfter}s (attempt ${attempt + 1}/${maxRetries})`,
       );
       await new Promise(r => setTimeout(r, retryAfter * 1000));
-      return this._callWithRetry(method, params, token, attempt + 1, maxRetries);
+      return this._callWithRetry(method, params, token, attempt + 1, maxRetries, timeoutMs);
     }
 
     if (!data.ok) {

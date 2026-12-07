@@ -1,5 +1,8 @@
+import { isActionableApproval } from './trustJourney/approvalPresentation.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
+import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
 //   *Avoid TCC-Protected Directories — No Agent State Under ~/Documents on macOS*
 //   *Maturation Path — Test Agent → Development Agent → Fleet*
@@ -106,6 +109,7 @@ import {
   agentConnectStep1,
   directJobSupervisionQualityAwareness,
   JEV_CORRECTION_CARD_V1_MARKER,
+  JEV_CIRCLES_CARD_V1_MARKER,
   jevCirclesShadowAwareness,
   jevCorrectionShadowAwareness,
   correctionMeaningGroupingAwareness,
@@ -1235,9 +1239,9 @@ export function EXTERNAL_HOG_CLAUDEMD_SECTION(port: number): string {
 
 A watcher that surfaces any sustained EXTERNAL CPU hog (broad observability) and AUTO-KILLS exactly one narrow class — orphaned Electron editor extension-host wrappers (the 2026-07-03 VS Code MongoDB-extension zombie that pinned ~2.2 cores for ~24h). Intelligence decides kill/leave/alert WITHIN a mechanical veto-only safety floor; a kill fires iff \`floor_pass && classifier==='kill'\` — the model can only ever SPARE, never widen the target set. Ships **dev-gated dark on the fleet, watch-only dryRun on a dev agent** (\`monitoring.externalHogSentinel.enabled\` OMITTED → resolveDevAgentGate; \`dryRun:true\` is the kill-safety canary). Nothing is killed until a deliberate **PIN-gated arm** — and even then only that one class.
 - **Status** (Registry First — read it, never guess): \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/external-hog\` → \`{ status: { effectiveState, samplerDead, recentOutcomes, ... }, arm: { armed, armEpoch, armedClasses, ... } }\`. 503 when dark (fleet).
-- **Arm the live kill (PIN-gated — a Bearer token CANNOT arm a real kill; Know Your Principal):** \`curl -X POST http://localhost:${port}/external-hog/arm -H 'Content-Type: application/json' -d '{"pin":"<dashboard PIN>"}'\`. Writes a durable armed marker binding the operator PIN to the CURRENT allowlist-class content-hashes; a matcher change forces a re-arm. NEVER ask the user to paste the PIN into chat — point them at the dashboard.
+- **Arm the live kill (PIN-gated — a Bearer token CANNOT arm a real kill; Know Your Principal):** \`curl -X POST http://localhost:${port}/external-hog/arm -H 'Content-Type: application/json' -d '{"pin":"<dashboard PIN>"}'\`. Writes a durable armed marker binding the operator PIN to the CURRENT allowlist-class content-hashes; a matcher change forces a re-arm. No dashboard screen arms it yet, so never send the user to one; NEVER ask the user to paste the PIN into chat.
 - **Disarm (return to watch-only, Bearer — the safe direction):** \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/external-hog/disarm\`. A disarm can NEVER be silently un-done (epoch monotonicity — returning to live-kill needs a fresh PIN arm).
-- **When to use** (PROACTIVE): user asks "what's pinning my CPU / is anything a runaway?" → \`GET /external-hog\` (\`recentOutcomes\` lists sustained hogs, killed or left-alive). "why did an editor helper get killed?" → it was an armed, orphaned (owner editor dead), sustained editor-exthost zombie the floor + the model both cleared. "why is it only watching?" → it ships watch-only; a real kill needs your PIN arm. On the fleet the routes 503 (dark) — say so honestly.
+- **When to use** (PROACTIVE): user asks "what's pinning my CPU / is anything a runaway?" → \`GET /external-hog\` (\`recentOutcomes\` lists sustained hogs, killed or left-alive). "why did an editor helper get killed?" → it was an armed, orphaned (owner editor dead), sustained editor-exthost zombie the floor + the model both cleared. "why is it only watching?" → it ships watch-only; a real kill needs a PIN arm and no screen offers that arm yet; read \`arm.armed\` from the status call before saying whether it is armed. On the fleet the routes 503 (dark) — say so honestly.
 - **Safety:** kill-SAFETY is carried entirely by the deterministic floor (same-uid non-root, orphaned-owner, launchctl-unmanaged, sustained N-window CPU, code-defined allowlist class, kill-time CPU re-confirm); the model carries EFFECTIVENESS. Spec: \`docs/specs/external-hog-zombie-autokill-sentinel.md\`.\n`;
 }
 
@@ -2244,7 +2248,7 @@ When a session is genuinely stuck at the context wall ("Context limit reached ·
  * inserts AND as the in-place replacement for the stale pre-flip paragraph
  * ("The attention queue spawns ONE Telegram forum topic per item…").
  */
-const SINGLE_ATTENTION_TOPIC_LEAD = `Attention items route into the single durable "🔔 Attention" hub topic by default (single-alerts-topic routing, 2026-07-09): EVERY priority — HIGH/URGENT included — lands as one message THERE, and alerts never spawn their own Telegram topic. The legacy per-item mode is opt-in via \`messaging[].config.attentionRouting = { "mode": "per-item" }\`; in THAT mode a per-source circuit breaker sits at the topic-creation chokepoint (\`TelegramAdapter.createAttentionItem\`): if a single attention \`sourceContext\` exceeds its topic budget within a rolling window, further NON-critical items from that source are COALESCED into ONE running "notices coalesced" topic and recorded in \`state/attention-suppressed.jsonl\` — never a wall of new topics. No item is ever dropped in either mode; every item is still in the attention store.`;
+const SINGLE_ATTENTION_TOPIC_LEAD = `Attention items route into the single durable "🔔 Attention" hub topic by default (single-alerts-topic routing, 2026-07-09): EVERY priority — HIGH/URGENT included — lands as one message THERE, and alerts never spawn their own Telegram topic. The legacy per-item mode is deprecated (a rollback lever for old installs only, never for new work) and stops working on 2027-03-01; while an install still uses it, a per-source circuit breaker sits at the topic-creation chokepoint (\`TelegramAdapter.createAttentionItem\`): if a single attention \`sourceContext\` exceeds its topic budget within a rolling window, further NON-critical items from that source are COALESCED into ONE running "notices coalesced" topic and recorded in \`state/attention-suppressed.jsonl\` — never a wall of new topics. No item is ever dropped in either mode; every item is still in the attention store.`;
 
 export interface MigrationResult {
   /** What was upgraded */
@@ -3273,7 +3277,7 @@ export class PostUpdateMigrator {
    * the parity-renderings backfill and the legacy `.claude/`-specific
    * steps consult this.
    */
-  private getEnabledFrameworks(): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build'> {
+  private getEnabledFrameworks(): ReadonlyArray<'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' | AntigravityCliFramework> {
     try {
       const configPath = path.join(this.config.stateDir, 'config.json');
       const config = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as {
@@ -3301,8 +3305,12 @@ export class PostUpdateMigrator {
           // filter admits — the previous signature still advertised 'pi-cli',
           // three lines below a comment calling that shape "a silent no-op
           // wearing a green type".
-          (f): f is 'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' =>
-            f === 'claude-code' || f === 'codex-cli' || f === 'gemini-cli' || f === 'grok-build',
+          // antigravity-cli is admitted so an Antigravity-only agent is not
+          // treated as ['claude-code'] (which scaffolds `.claude/` artifacts
+          // agy never reads — the gemini scaffold-leak shape).
+          (f): f is 'claude-code' | 'codex-cli' | 'gemini-cli' | 'grok-build' | AntigravityCliFramework =>
+            f === 'claude-code' || f === 'codex-cli' || f === 'gemini-cli' || f === 'grok-build'
+            || f === ANTIGRAVITY_CLI_FRAMEWORK,
         );
         if (filtered.length > 0) return filtered;
       }
@@ -3388,6 +3396,28 @@ export class PostUpdateMigrator {
     return result;
   }
 
+  /**
+   * One Decision Card D-032: `.instar/context/safety.md` is written once by
+   * ContextHierarchy and never overwritten. Its level-1 line told the agent to
+   * ask the user before a blocked command, but no reply lifts that block.
+   * Replace the whole stock line in place (any line ending, or end of file);
+   * a quoted copy is left alone. Runs on its own, so an agent without a
+   * CLAUDE.md (Codex-only) still gets it, and the record is never lost.
+   */
+  private migrateSafetyContext(result: MigrationResult): void {
+    try {
+      const safetyCtx = path.join(this.config.stateDir, 'context', 'safety.md');
+      if (!fs.existsSync(safetyCtx)) return;
+      const staleAsk = /^At Safety Level 1 \(default\): ask user before running\.(?=\r?\n|$)/m;
+      const ctx = fs.readFileSync(safetyCtx, 'utf-8');
+      if (!staleAsk.test(ctx)) return;
+      fs.writeFileSync(safetyCtx, ctx.replace(staleAsk, 'At Safety Level 1 (default): blocked. No reply lifts the block, and the safety level and this guard are not yours to change; use a route that destroys nothing, or tell the user plainly what is blocked and why.'));
+      result.upgraded.push('context/safety.md: level-1 line no longer tells the agent to ask the user for a yes nothing reads');
+    } catch (err) {
+      result.errors.push(`context/safety.md level-1 wording: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
   migrate(): MigrationResult {
     const result: MigrationResult = {
       upgraded: [],
@@ -3397,6 +3427,7 @@ export class PostUpdateMigrator {
 
     this.migrateHooks(result);
     this.migrateClaudeMd(result);
+    this.migrateSafetyContext(result);
     this.migrateAgentMdReportDelivery(result);
     this.migrateFrameworkShadowCapabilities(result);
     this.migrateScripts(result);
@@ -3495,6 +3526,7 @@ export class PostUpdateMigrator {
     this.migrateFeatureMaturationGate(result);
     this.migrateSpecExperienceReview(result);
     this.migrateSpecExperienceReview(result, true);
+    this.migrateSpecConformanceNotChecked(result);
     this.migrateRetireStaleReleaseReadinessEvalFailureAttention(result);
     // LAST: every step above that patches CLAUDE.md has run, so the legacy
     // file is complete before it is split (docs/specs/claude-md-reference-layout.md).
@@ -3631,6 +3663,141 @@ export class PostUpdateMigrator {
             const oldStamp = yaml.match(SKILL_STAMP_LINE_RE)?.[1];
             if (oldStamp && knownPrior(oldStamp) && oldStamp !== newStamp) {
               SafeFsExecutor.atomicWriteFileSync(sibling, yaml.replace(/^x-instar-stamp:[ \t]*[a-f0-9]{64}[ \t]*$/m, `${SKILL_STAMP_KEY}: ${newStamp}`), { operation: 'PostUpdateMigrator.specExperienceReview.metadata', mode: fs.statSync(sibling).mode & 0o777 });
+              result.upgraded.push(`${label}: Codex metadata stamp`);
+            }
+          }
+        }
+      } catch (err) {
+        result.errors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+        if (skillRoot === '.instar') return;
+      }
+    }
+  }
+
+  /**
+   * Deliver the "a check that did not run is not 0 flags" block to installed
+   * spec-converge copies (conformance-check-reads-whole, 2026-11-27). Same delivery
+   * rules as the experience-review lens: inserted once, before the lessons-aware
+   * anchor, never over a customized, learned or externally linked copy.
+   */
+  private migrateSpecConformanceNotChecked(result: MigrationResult): void {
+    const marker = '<!-- INSTAR:CONFORMANCE_NOT_CHECKED -->';
+    let block: string;
+    try {
+      const bundled = fs.readFileSync(path.join(__dirname, '..', '..', 'skills', 'spec-converge', 'SKILL.md'), 'utf8');
+      const blocks = bundled.match(/<!-- INSTAR:CONFORMANCE_NOT_CHECKED -->[\s\S]*?<!-- \/INSTAR:CONFORMANCE_NOT_CHECKED -->/g);
+      if (blocks?.length !== 1 || !blocks[0].includes('checked: false') || !blocks[0].includes('never as `ran (0 flags)`')) {
+        result.errors.push('spec-converge not-checked rule: bundled lens is missing or incomplete');
+        return;
+      }
+      block = blocks[0];
+    } catch (err) {
+      // @silent-fallback-ok: migration failure is returned explicitly in result.errors; no fallback lens is installed.
+      result.errors.push(`spec-converge not-checked rule: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    const root = fs.realpathSync(this.config.projectDir);
+    const canonical = path.join(root, '.instar', 'skills', 'spec-converge', 'SKILL.md');
+    let canonicalHash: string | null = null;
+    const previousCanonicalHashes = new Set<string>();
+    try {
+      if (fs.existsSync(canonical)) {
+        if (fs.lstatSync(canonical).isSymbolicLink() || !fs.realpathSync(canonical).startsWith(`${root}${path.sep}`)) {
+          result.skipped.push('spec-converge not-checked rule: external canonical target — left untouched');
+          return;
+        }
+        const raw = fs.readFileSync(canonical, 'utf8');
+        canonicalHash = skillBodyHash(raw);
+        if (canonicalHash) previousCanonicalHashes.add(canonicalHash);
+        // Also recognize a retry after canonical was written but a rendering was not.
+        const beforeLens = skillBodyHash(raw.replace(`${block}\n\n`, ''));
+        if (beforeLens) previousCanonicalHashes.add(beforeLens);
+      }
+    } catch (err) {
+      result.errors.push(`spec-converge not-checked rule: canonical read failed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    // Hold this skill's body migration when a rendering has local edits against
+    // the current canonical version. Advancing canonical first would turn that
+    // protected conflict into ordinary stale drift if the rendering later fails.
+    if (canonicalHash) {
+      for (const skillRoot of ['.claude', '.agents']) {
+        const file = path.join(root, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
+        try {
+          if (!fs.existsSync(file)) continue;
+          if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
+            result.skipped.push(`spec-converge not-checked rule: ${skillRoot} external rendering — migration held`);
+            return;
+          }
+          const raw = fs.readFileSync(file, 'utf8');
+          const stamp = raw.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
+          if (stamp === canonicalHash && skillBodyHash(raw) !== canonicalHash) {
+            result.skipped.push(`spec-converge not-checked rule: ${skillRoot} user-edit conflict — body migration held`);
+            return;
+          }
+        } catch (err) {
+          result.errors.push(`spec-converge not-checked rule: rendering preflight failed: ${err instanceof Error ? err.message : String(err)}`);
+          return;
+        }
+      }
+    }
+    for (const skillRoot of ['.instar', '.claude', '.agents']) {
+      const file = path.join(this.config.projectDir, skillRoot, 'skills', 'spec-converge', 'SKILL.md');
+      const label = `spec-converge not-checked rule (${skillRoot})`;
+      try {
+        if (!fs.existsSync(file)) continue; // the fresh-install path ships the bundled lens
+        if (fs.lstatSync(file).isSymbolicLink() || !fs.realpathSync(file).startsWith(`${root}${path.sep}`)) {
+          result.skipped.push(`${label}: symlink or external target — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
+        const current = fs.readFileSync(file, 'utf8');
+        if (!current.includes('# /spec-converge') || !current.includes('**Internal reviewers (Claude subagents):**') || current.includes('instar-learned-origin')) {
+          result.skipped.push(`${label}: custom or learned skill — left untouched`);
+          if (skillRoot === '.instar') return;
+          continue;
+        }
+        const markers = current.split(marker).length - 1;
+        let next = current;
+        if (!(markers === 1 && current.includes(block))) {
+          if (markers > 0 || current.includes('<!-- /INSTAR:CONFORMANCE_NOT_CHECKED -->')) {
+            result.skipped.push(`${label}: existing lens differs or is incomplete — left untouched`);
+            if (skillRoot === '.instar') return;
+            continue;
+          }
+          const anchors = [...current.matchAll(/^\*\*The lessons-aware reviewer is not optional\*\*[^\n]*$/gm)];
+          if (anchors.length !== 1) {
+            result.skipped.push(`${label}: missing or ambiguous anchor — left untouched`);
+            if (skillRoot === '.instar') return;
+            continue;
+          }
+          const at = anchors[0].index!;
+          next = `${current.slice(0, at)}${block}\n\n${current.slice(at)}`; // bounded-input-reviewed: insertion joins both complete halves; no source content is truncated or withheld.
+        }
+        const oldBodyHash = skillBodyHash(current);
+        const stamp = current.match(SKILL_FRONTMATTER_RE)?.[1].match(SKILL_STAMP_LINE_RE)?.[1];
+        const knownPrior = (hash: string) => previousCanonicalHashes.has(hash) || (!canonicalHash && hash === oldBodyHash);
+        const newStamp = canonicalHash ?? skillBodyHash(next);
+        // Advance provenance to the new canonical version, not to a customized
+        // rendering's own hash: its body difference must remain a user-edit conflict.
+        if (stamp && newStamp && knownPrior(stamp)) next = next.replace(SKILL_STAMP_LINE_RE, `${SKILL_STAMP_KEY}: ${newStamp}`);
+        if (next !== current) {
+          SafeFsExecutor.atomicWriteFileSync(file, next, { operation: 'PostUpdateMigrator.conformanceNotChecked', mode: fs.statSync(file).mode & 0o777 });
+          result.upgraded.push(label);
+        }
+        // Publish canonical provenance only after the canonical write succeeds.
+        if (skillRoot === '.instar') canonicalHash = skillBodyHash(next);
+        if (skillRoot === '.agents' && newStamp) {
+          const sibling = path.join(path.dirname(file), 'agents', 'openai.yaml');
+          if (fs.existsSync(sibling)) {
+            if (fs.lstatSync(sibling).isSymbolicLink() || !fs.realpathSync(sibling).startsWith(`${root}${path.sep}`)) {
+              result.skipped.push(`${label}: external metadata target — left untouched`);
+              continue;
+            }
+            const yaml = fs.readFileSync(sibling, 'utf8');
+            const oldStamp = yaml.match(SKILL_STAMP_LINE_RE)?.[1];
+            if (oldStamp && knownPrior(oldStamp) && oldStamp !== newStamp) {
+              SafeFsExecutor.atomicWriteFileSync(sibling, yaml.replace(/^x-instar-stamp:[ \t]*[a-f0-9]{64}[ \t]*$/m, `${SKILL_STAMP_KEY}: ${newStamp}`), { operation: 'PostUpdateMigrator.conformanceNotChecked.metadata', mode: fs.statSync(sibling).mode & 0o777 });
               result.upgraded.push(`${label}: Codex metadata stamp`);
             }
           }
@@ -10391,6 +10558,14 @@ setTimeout(() => process.exit(0), 2000);
       result.upgraded.push('CLAUDE.md: added Memory privacy recovery');
     }
 
+    // Registry First: the person's requests are a question with a place to look (user-intent-alignment §14).
+    if (!content.includes('| What has my person asked for?') && content.includes('| What jobs do I have?')) {
+      const row = `| What has my person asked for? / is it really done? | \`GET /intent/requests\` (open ones: \`?open=1\`); NEVER from memory |`;
+      content = content.replace(/^(\| What jobs do I have\?.*)$/m, `${row}\n$1`);
+      patched = true;
+      result.upgraded.push('CLAUDE.md: added the request ledger to Registry First');
+    }
+
     // Registry First: metered spend is a question with a place to look (gemini-payg §10).
     if (!content.includes('| How much have we spent on Gemini') && content.includes('| What jobs do I have?')) {
       const row = `| How much have we spent on Gemini / metered models? | \`GET /routing-spend/caps\` (answer in dollars from it; on any machine it reads the spending machine's figures). NEVER from memory |`;
@@ -10711,6 +10886,21 @@ setTimeout(() => process.exit(0), 2000);
       content += jevCirclesShadowAwareness(port);
       patched = true;
       result.upgraded.push('CLAUDE.md: added Jev circles-shadow awareness card');
+    } else if (content.includes(JEV_CIRCLES_CARD_V1_MARKER)) {
+      // CMT-2299: the card said the shadow reads Claude Code sessions only and
+      // "only writes a content-free row", no longer true once Codex sessions
+      // are read and would-nudge excerpts are kept. Replace the generated card
+      // (heading through the end of its paragraph); an edited copy without the
+      // marker is left alone.
+      const head = content.indexOf('### Jev Circles Shadow');
+      const markerAt = content.indexOf(JEV_CIRCLES_CARD_V1_MARKER, head);
+      if (head >= 0 && markerAt > head) {
+        const nextBreak = content.indexOf('\n\n', markerAt);
+        const end = nextBreak === -1 ? content.length : nextBreak;
+        content = content.slice(0, head) + jevCirclesShadowAwareness(port).trim() + content.slice(end);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: updated Jev circles card for Codex sessions and would-nudge excerpts');
+      }
     }
 
     // Retired Jev review-flag-shadow card (spec retire-staged-features-2026-10-25):
@@ -11245,6 +11435,25 @@ setTimeout(() => process.exit(0), 2000);
       content += EXTERNAL_HOG_CLAUDEMD_SECTION(port);
       patched = true;
       result.upgraded.push('CLAUDE.md: added External-Hog Zombie Auto-Kill Sentinel section');
+    }
+    // One Decision Card D-099: the arm instruction pointed the user at a
+    // dashboard screen that does not exist. Each stale instruction is matched
+    // on its own, but only on the line that carries it (the arm-route line;
+    // the "only watching" line), so an edited neighbouring sentence does not
+    // stop the fix and the passkey section's own pointer (row D-100) is untouched.
+    {
+      const staleHogPointer = /^(.*\/external-hog\/arm.*?)NEVER ask the user to paste the PIN into chat — point them at the dashboard\./m;
+      if (staleHogPointer.test(content)) {
+        content = content.replace(staleHogPointer, (_m, lead: string) => `${lead}No dashboard screen arms it yet, so never send the user to one; NEVER ask the user to paste the PIN into chat.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: external-hog arm instruction no longer points at a dashboard screen that does not exist');
+      }
+      const staleHogWhen = /^(.*why is it only watching\?.*?)a real kill needs your PIN arm\./m;
+      if (staleHogWhen.test(content)) {
+        content = content.replace(staleHogWhen, (_m, lead: string) => `${lead}a real kill needs a PIN arm and no screen offers that arm yet; read \`arm.armed\` from the status call before saying whether it is armed.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: external-hog "only watching" answer no longer asks the user for an arm nothing offers');
+      }
     }
 
     // Owned-Identities Registry (spec: correction-derived-hardening) — Agent
@@ -14733,6 +14942,17 @@ ${SINGLE_ATTENTION_TOPIC_LEAD}
       result.upgraded.push('CLAUDE.md: updated Topic-Flood Guard section for single-alerts-topic default');
     } else {
       result.skipped.push('CLAUDE.md: Topic-Flood Guard section already on single-alerts-topic wording');
+    }
+
+    // Per-item attention routing retirement (STD-SUBCOUNTDOWN-per-item-routing-retirement,
+    // 2026-11-28): the lead paragraph above used to tell agents how to switch the legacy per-item
+    // mode on. Rewrite that one clause in place so an existing agent is never told how to choose a
+    // mode that is deprecated and removed on 2027-03-01. Idempotent: keyed on the old clause.
+    const perItemOptInClause = 'The legacy per-item mode is opt-in via `messaging[].config.attentionRouting = { "mode": "per-item" }`; in THAT mode';
+    if (content.includes(perItemOptInClause)) {
+      content = content.replace(perItemOptInClause, 'The legacy per-item mode is deprecated (a rollback lever for old installs only, never for new work) and stops working on 2027-03-01; while an install still uses it,');
+      patched = true;
+      result.upgraded.push('CLAUDE.md: per-item attention routing marked deprecated with its removal date');
     }
 
     // Bounded Notification Surface (2026-06-05, flood #3) — extends the
@@ -19587,6 +19807,16 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       if (added) { config.chiefOfStaff = cos; patched = true; result.upgraded.push('config.json: Chief of Staff defaults added (owner-tunable; enabled follows the dev-agent gate)'); }
     }
 
+    // User Intent Alignment (docs/specs/user-intent-alignment.md §14): the owner-tunable defaults, added only when
+    // missing. `enabled` is deliberately NOT written: omitted follows the dev-agent gate.
+    {
+      const ua = (config.userIntentAlignment && typeof config.userIntentAlignment === 'object' && !Array.isArray(config.userIntentAlignment)) ? config.userIntentAlignment as Record<string, unknown> : {};
+      const defaults: Record<string, unknown> = {}; // every knob has a code default; the block marks the feature as known
+      let added = config.userIntentAlignment === undefined;
+      for (const [k, v] of Object.entries(defaults)) { if (ua[k] === undefined) { ua[k] = v; added = true; } }
+      if (added) { config.userIntentAlignment = ua; patched = true; result.upgraded.push('config.json: User Intent Alignment block added (enabled follows the dev-agent gate)'); }
+    }
+
     // Work Board (docs/specs/work-board-asks.md, Migration and rollout): the owner-tunable defaults,
     // each added only when missing. `enabled` is deliberately NOT written: omitted follows the
     // dev-agent gate (live on a development agent, dark on the fleet).
@@ -19627,6 +19857,11 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         outage: { consecutiveFailures: 3, probeSeconds: 300, selfJudgeMaxHours: 4 },
         // S12 §7 (docs/specs/project-momentum-s12-states.md, F1): the repeat-wake floor and its weekly caps (clamped in code).
         repeatWakeFloorHours: 1, floorWakesPerWeek: 10, fixWakesPerWeek: 14,
+        // S11 (docs/specs/project-momentum-s11-purpose-review.md §1, §12): the built-in daily purpose review ships dark
+        // and observe-first; its daily ceiling is 500 cents. Its switch is NOT written, as Momentum's own is not: absent
+        // reads as off (only an explicit true turns it on). `purposeReview.dir` is NEVER written here: only the dispatch
+        // cutover sets it (§7), so S8 never reads S11's observe folder.
+        purposeReview: { builtin: { mode: 'observe' }, llm: { maxDailyCents: 500 } },
       };
       let added = false;
       for (const [k, v] of Object.entries(defaults)) {
@@ -22205,7 +22440,7 @@ echo "=== END SESSION START ==="
     return `#!/bin/bash
 # Dangerous command guard — safety infrastructure for autonomous agents.
 # Supports safety.level in .instar/config.json:
-#   Level 1 (default): Block and ask user. Level 2: Agent self-verifies.
+#   Level 1 (default): Block; no reply lifts it. Level 2: Agent self-verifies.
 # Input: Claude passes the command as arg \$1; Codex (stdin-only) delivers the
 # hook event as JSON on stdin. Claude uses tool_input.command; Codex's exec_command
 # tool uses tool_input.cmd — accept either (verified live 2026-05-24).
@@ -22301,8 +22536,8 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
     fi
     if [ "$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: $pattern" >&2
-      echo "Authorization required: Ask the user whether to proceed with this operation." >&2
-      echo "Once they confirm, YOU execute the command — never ask the user to run it themselves." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
@@ -22335,8 +22570,8 @@ for sql_spec in \\
     if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
-      echo "Authorization required: Ask the user whether to proceed with this operation." >&2
-      echo "Once they confirm, YOU execute the command — never ask the user to run it themselves." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
@@ -22348,7 +22583,7 @@ for sql_spec in \\
     fi
   fi
 done
-+
+
 # 'gh pr merge' watch-exit-merge gate — closes the PR #539 class.
 # Justin merged #539 on 'gh run watch' exit code (= success), but 'watch'
 # returns 0 on workflow COMPLETION regardless of conclusion; meanwhile the
@@ -25443,6 +25678,7 @@ process.stdin.on('end', async () => {
   try {
     const input = JSON.parse(data);
     const toolName = input.tool_name || '';
+    const exactReadToolNames = new Set(${JSON.stringify([...EXACT_READ_TOOL_NAMES])});
 
     // Only intercept MCP tools (external service calls)
     if (!toolName.startsWith('mcp__')) {
@@ -25457,6 +25693,7 @@ process.stdin.on('end', async () => {
 
     const service = parts[1];
     const action = parts.slice(2).join('_');
+    const isActionableApproval = ${isActionableApproval.toString()};
 
     // Playwright's logged-in operator profile is one physical, host-wide seat.
     // Acquire/renew its lease before EVERY browser tool, including snapshots and
@@ -25520,7 +25757,11 @@ process.stdin.on('end', async () => {
     const writePrefix = /^(send|create|post|write|add|insert|new|compose|publish)/;
     const modifyPrefix = /^(update|modify|edit|patch|rename|move|change|set|toggle|enable|disable)/;
     let mutability = 'modify';
-    if (deletePrefix.test(action) || deletePrefix.test(mutationName)) {
+    if (exactReadToolNames.has(toolName)) {
+      // Generated from EXACT_READ_TOOL_NAMES (src/data/effect-kinds.ts) and checked first, in the
+      // same order as deriveEffect: exact raw names only.
+      mutability = 'read';
+    } else if (deletePrefix.test(action) || deletePrefix.test(mutationName)) {
       mutability = 'delete';
     } else if (writePrefix.test(action) || writePrefix.test(mutationName)) {
       mutability = 'write';
@@ -25641,9 +25882,8 @@ process.stdin.on('end', async () => {
         body: postData,
         signal: controller.signal,
       });
-      clearTimeout(timeout);
-
       const decision = await res.json();
+      clearTimeout(timeout);
 
       const actionDecision = decision.action;
       const permitsOperation = actionDecision === 'proceed' || actionDecision === 'allow';
@@ -25655,6 +25895,10 @@ process.stdin.on('end', async () => {
         process.exit(2);
       }
 
+      if (actionDecision === 'ask' && !isActionableApproval(decision.approval)) {
+        process.stderr.write('APPROVAL REQUEST UNCONFIRMED: Delivery of an actionable request to the owner could not be confirmed. The action remains refused.\\n');
+        process.exit(2);
+      }
       if (actionDecision === 'ask') {
         // A governed action waits for the person: the server has sent (or tried to send) the card.
         process.stderr.write('WAITING FOR APPROVAL: ' + (decision.reason || 'This action needs approval from the person.') + '\\n');

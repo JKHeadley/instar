@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { extractPackJson } from '../helpers/npmPackJson.js';
 
 /**
  * Package Completeness Tests
@@ -52,7 +53,9 @@ function getPackedFiles(): string[] {
   // concurrently with the full suite, where it can fail for unrelated reasons.
   // The file-list JSON is ~1.05MB, so packWhileTestsRun uses a 16MB buffer.
   const output = packWhileTestsRun(['--dry-run', '--json']);
-  const parsed = JSON.parse(output);
+  // npm 10.9 still runs `prepare` (husky) under --ignore-scripts and prints it
+  // ahead of the JSON when HUSKY=0; read only npm's own document.
+  const parsed = extractPackJson(output) as { files: Array<{ path: string }> } | Array<{ files: Array<{ path: string }> }>;
   // npm pack --json returns an array with one entry
   const entry = Array.isArray(parsed) ? parsed[0] : parsed;
   return (entry.files as Array<{ path: string }>).map(f => f.path);

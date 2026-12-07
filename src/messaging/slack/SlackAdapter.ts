@@ -275,6 +275,13 @@ export class SlackAdapter implements MessagingAdapter {
   // Consumed by isConnected() so the capacity heartbeat reports this workspace reachable
   // ONLY while the socket is genuinely up (clear-on-disconnect).
   private _connected = false;
+  /** CMT-2842: when the boot dial timed out (ms), until the background retry connects. */
+  private _bootConnectPendingSince: number | null = null;
+  private _bootConnectAlarm: ReturnType<typeof setTimeout> | null = null;
+  private _permanentConnectError: Error | null = null;
+  /** Boot dial budget and down-alarm delay; instance fields only so tests can shorten them. */
+  bootConnectBudgetMs = SLACK_BOOT_CONNECT_BUDGET_MS;
+  bootDownAlarmMs = SLACK_BOOT_DOWN_ALARM_MS;
 
   // Stall tracking (matches Telegram's trackMessageInjection pattern)
   private pendingStalls: Map<string, { channelId: string; sessionName: string; text: string; injectedAt: number }> = new Map();
@@ -419,6 +426,15 @@ export class SlackAdapter implements MessagingAdapter {
         const wasStarted = this.started;
         this.started = true;
         this._connected = true;
+        if (this._bootConnectPendingSince !== null) {
+          // CMT-2842: the boot dial timed out and the client kept retrying; it is in now.
+          console.log(`[slack] Socket Mode connected ${Math.round((Date.now() - this._bootConnectPendingSince) / 1000)}s after a boot timeout; Slack is fully up`);
+          this._bootConnectPendingSince = null;
+          if (this._bootConnectAlarm) { clearTimeout(this._bootConnectAlarm); this._bootConnectAlarm = null; }
+          // Clear any 'not connected yet' report so /health stops showing Slack down.
+          DegradationReporter.getInstance().resolveFeature('Slack', SLACK_NOT_CONNECTED_REASON);
+          if (!this.botUserId) void this._fetchIdentity();
+        }
         // On reconnection (not initial connect), recover missed messages
         if (wasStarted && this._lastDisconnectedAt > 0) {
           this._recoverMissedMessages().catch(err => {
@@ -434,6 +450,15 @@ export class SlackAdapter implements MessagingAdapter {
       onError: (err, permanent) => {
         if (permanent) {
           console.error(`[slack] Permanent error: ${err.message}`);
+          this._permanentConnectError = err;
+          // CMT-2842: a permanent error (bad or revoked token) after a boot timeout
+          // stops the background retry for good; say so instead of waiting silently.
+          if (this._bootConnectPendingSince !== null) {
+            this._bootConnectPendingSince = null;
+            if (this._bootConnectAlarm) { clearTimeout(this._bootConnectAlarm); this._bootConnectAlarm = null; }
+            DegradationReporter.getInstance().resolveFeature('Slack', SLACK_NOT_CONNECTED_REASON);
+            this._reportSlackDown('permanent', err.message);
+          }
         } else {
           console.warn(`[slack] Transient error: ${err.message}`);
         }
@@ -441,33 +466,53 @@ export class SlackAdapter implements MessagingAdapter {
     };
 
     this.socketClient = new SocketModeClient(this.apiClient, handlers);
+    this._permanentConnectError = null;
 
-    // Connect with a 15-second timeout to prevent server startup hangs
-    const SLACK_CONNECT_TIMEOUT_MS = 15000;
-    const connectPromise = this.socketClient.connect();
-    const timeoutPromise = new Promise<void>((_resolve, reject) => {
-      setTimeout(() => reject(new Error('Slack Socket Mode connection timeout after 15s')), SLACK_CONNECT_TIMEOUT_MS);
-    });
-
-    await Promise.race([connectPromise, timeoutPromise]);
+    // Boot never waits on Slack for more than SLACK_BOOT_CONNECT_BUDGET_MS. A
+    // transient dial failure (a poor link at restart) no longer fails the whole
+    // start: the Socket Mode client keeps retrying with its own backoff, and
+    // every other part of the adapter is wired now, so the late connect lands
+    // in a fully wired Slack (CMT-2842). A permanent error (bad or revoked
+    // token) still fails the start, and the abandoned dial is shut down.
+    let bootConnect: SlackBootConnect;
+    try {
+      bootConnect = await connectWithinBootBudget({
+        connect: () => this.socketClient!.connect(),
+        permanentError: () => this._permanentConnectError,
+        timeoutMs: this.bootConnectBudgetMs,
+        onLateError: (err) => {
+          console.error(`[slack] Socket Mode dial failed after the boot budget: ${err instanceof Error ? err.message : String(err)}`);
+          this._reportSlackDown('late-error', err instanceof Error ? err.message : String(err));
+        },
+      });
+    } catch (err) {
+      const client = this.socketClient;
+      this.socketClient = null;
+      if (client) await client.disconnect().catch((e) => console.warn(`[slack] closing the failed Socket Mode dial: ${(e as Error).message}`));
+      throw err;
+    }
     this.started = true;
+    if (bootConnect === 'pending') {
+      // Treat the not-yet-connected boot like a disconnect: the first connect then
+      // runs the existing missed-message recovery from this moment.
+      this._bootConnectPendingSince = Date.now();
+      this._lastDisconnectedAt = this._bootConnectPendingSince;
+      console.warn(`[slack] Socket Mode not connected within ${this.bootConnectBudgetMs / 1000}s (poor link?); starting without it, retrying in the background`);
+      this._bootConnectAlarm = setTimeout(() => {
+        this._bootConnectAlarm = null;
+        if (this._bootConnectPendingSince !== null) this._reportSlackDown('still-connecting', `not connected ${Math.round((Date.now() - this._bootConnectPendingSince + this.bootConnectBudgetMs) / 1000)}s after start`);
+      }, this.bootDownAlarmMs);
+      this._bootConnectAlarm.unref?.();
+    }
     for (const [key, entry] of this.channelToSession) if (!entry.channelName) this.resolveChannelTitle(key);
 
     // Fetch bot user ID (needed for @mention detection in shared mode) and the
     // VERIFIED connected team id (consumed by the test-cast principal source's
     // workspace scope check — config alone is never the scope authority).
-    try {
-      const authResult = await this.apiClient.call('auth.test', {}) as Record<string, unknown>;
-      this.botUserId = authResult.user_id as string ?? null;
-      this.connectedTeamId = typeof authResult.team_id === 'string' ? authResult.team_id : null;
-      this.workspaceUrl = typeof authResult.url === 'string' ? authResult.url : null;
-      if (this.botUserId) {
-        console.log(`[slack] Bot user ID: ${this.botUserId}${this.connectedTeamId ? ` (team ${this.connectedTeamId})` : ''}`);
-        reportBotOnlyAuthorization(this.config.authorizedUserIds, this.botUserId);
-      }
-    } catch {
-      console.warn('[slack] Could not fetch bot user ID — mention detection may not work');
-    }
+    // While the dial is pending the link is poor: read it in the background so
+    // boot never waits on it (CMT-2842); it is retried on the first late connect.
+    if (bootConnect === 'pending') void this._fetchIdentity();
+    else await this._fetchIdentity();
 
     // Self-verify: check scopes AND test actual API behavior at startup
     this._selfVerify();
@@ -510,8 +555,45 @@ export class SlackAdapter implements MessagingAdapter {
     this._purgeOldLogs();
   }
 
+  /** The bot's own identity (auth.test). Retried on the first late connect when the boot read failed. */
+  private async _fetchIdentity(): Promise<void> {
+    try {
+      const authResult = await this.apiClient.call('auth.test', {}, { timeoutMs: SLACK_IDENTITY_TIMEOUT_MS }) as Record<string, unknown>;
+      this.botUserId = authResult.user_id as string ?? null;
+      this.connectedTeamId = typeof authResult.team_id === 'string' ? authResult.team_id : null;
+      this.workspaceUrl = typeof authResult.url === 'string' ? authResult.url : null;
+      if (this.botUserId) {
+        console.log(`[slack] Bot user ID: ${this.botUserId}${this.connectedTeamId ? ` (team ${this.connectedTeamId})` : ''}`);
+        reportBotOnlyAuthorization(this.config.authorizedUserIds, this.botUserId);
+      }
+    } catch {
+      console.warn('[slack] Could not fetch bot user ID — mention detection may not work');
+    }
+  }
+
+  /** True while the boot dial timed out and the background retry has not connected yet (CMT-2842). */
+  get bootConnectPending(): boolean { return this._bootConnectPendingSince !== null; }
+
+  /** Report Slack inbound as down after a boot timeout; the event names why (CMT-2842). */
+  private _reportSlackDown(kind: 'still-connecting' | 'permanent' | 'late-error', detail: string): void {
+    const permanent = kind === 'permanent';
+    DegradationReporter.getInstance().report({
+      feature: 'Slack',
+      primary: 'Slack messaging adapter',
+      fallback: permanent ? 'No Slack messages until the Slack token is fixed' : 'Other messaging channels while Slack keeps reconnecting',
+      reason: permanent
+        ? `Slack Socket Mode stopped after a boot timeout: permanent error (${detail})`
+        : `${SLACK_NOT_CONNECTED_REASON} (${detail}); retrying in the background`,
+      impact: permanent
+        ? 'Slack messages are not received until the Slack token is fixed.'
+        : 'Slack messages wait until Slack reconnects; they are recovered when it does.',
+    });
+  }
+
   async stop(): Promise<void> {
     this.started = false;
+    if (this._bootConnectAlarm) { clearTimeout(this._bootConnectAlarm); this._bootConnectAlarm = null; }
+    this._bootConnectPendingSince = null;
     if (this.promptEvictionTimer) { clearInterval(this.promptEvictionTimer); this.promptEvictionTimer = null; }
     if (this.housekeepingTimer) { clearInterval(this.housekeepingTimer); this.housekeepingTimer = null; }
     if (this.logPurgeTimer) { clearInterval(this.logPurgeTimer); this.logPurgeTimer = null; }
@@ -3178,4 +3260,50 @@ export function reportBotOnlyAuthorization(authorizedUserIds: readonly string[],
     impact: 'Nobody can talk to the agent over Slack until a person is authorized (instar add slack).',
   });
   return true;
+}
+
+/** How long boot waits for the Slack Socket Mode dial before going on without it (CMT-2842). */
+export const SLACK_BOOT_CONNECT_BUDGET_MS = 15_000;
+/** After a boot timeout, how long the background retry may run before Slack is reported down. */
+export const SLACK_BOOT_DOWN_ALARM_MS = 60_000;
+/** The bot identity read (auth.test) never waits longer than this (CMT-2842). */
+export const SLACK_IDENTITY_TIMEOUT_MS = 15_000;
+/** Reason prefix of the 'still connecting' report; the late connect resolves exactly these. */
+export const SLACK_NOT_CONNECTED_REASON = 'Slack Socket Mode not connected yet after a boot timeout';
+
+export type SlackBootConnect = 'connected' | 'pending';
+
+/**
+ * Wait up to `timeoutMs` for the Socket Mode dial (CMT-2842). Returns
+ * 'connected' when the dial finished in time and 'pending' when it is still
+ * retrying in the background (a poor link). Throws when the dial reported a
+ * permanent error (bad or revoked token) or itself rejected. The timer is
+ * always cleared, and a rejection that arrives after the budget goes to
+ * `onLateError` instead of becoming an unhandled rejection.
+ */
+export async function connectWithinBootBudget(opts: {
+  connect: () => Promise<void>;
+  permanentError: () => Error | null;
+  timeoutMs: number;
+  onLateError: (err: unknown) => void;
+}): Promise<SlackBootConnect> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let budgetOver = false;
+  const dial = opts.connect();
+  const settled = dial.then(() => 'connected' as const, (err: unknown) => {
+    if (budgetOver) { opts.onLateError(err); return 'pending' as const; }
+    throw err;
+  });
+  const budget = new Promise<'pending'>((resolve) => {
+    timer = setTimeout(() => { budgetOver = true; resolve('pending'); }, opts.timeoutMs);
+  });
+  try {
+    const outcome = await Promise.race([settled, budget]);
+    const permanent = opts.permanentError();
+    if (permanent) throw permanent;
+    return outcome;
+  } finally {
+    if (timer) clearTimeout(timer);
+    budgetOver = true;
+  }
 }

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "jev-first-stop-check",
+  "sessionId": "d3f99a09-585e-48aa-8d7e-8435f3321651",
+  "timestamp": "2026-12-01T00:07:27.768Z",
+  "artifactPath": "upgrades/side-effects/jev-first-stop-check.md",
+  "artifactSha256": "19ff98f0baffcb10cb0769330734dc767c194c4f060a1ec0b780c1bac5690285",
+  "coveredFiles": [
+    "docs/specs/jev-first-stop-check.eli16.md",
+    "src/data/feature-ladders.json",
+    "upgrades/side-effects/jev-first-stop-check.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Data-only fix: shortens one feature-ladder tracking.plan from 424 to 399 characters to meet the registry's MAX_TEXT 400 (pre-push feature-ladders-coverage refused it), plus dated notes in the ELI16 and side-effects artifact; meaning unchanged; a revert fully undoes it.",
+  "eli16Path": "docs/specs/jev-first-stop-check.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/jev-first-stop-check.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -35,9 +35,26 @@ export type ProviderName =
   | 'localtunnel'
   | 'bore';
 
+/** How a connector ended after `start()` had resolved. */
+export interface TunnelHandleExit {
+  code: number | null;
+  signal: string | null;
+  /** The last stderr the provider captured, when it has any. */
+  detail?: string;
+}
+
 export interface TunnelProviderHandle {
   /** The public URL the provider exposes. */
   readonly url: string;
+  /**
+   * Register for the backend ending AFTER `start()` resolved. The manager
+   * owns what happens next (drop the URL, retry); the provider only reports.
+   * Called at most once per handle; a listener added after the exit is
+   * called at once. Providers that cannot observe their backend omit it.
+   * Without it a dead connector kept counting as `isRunning` (the Mini,
+   * 2026-12-04: local 200, public 530, no cloudflared process).
+   */
+  onExit?(listener: (exit: TunnelHandleExit) => void): void;
   /**
    * Stop the provider. MUST escalate SIGINT → SIGKILL with PID
    * verification (mirror the existing `forceStop()` pattern) so the
@@ -45,6 +62,33 @@ export interface TunnelProviderHandle {
    * switch-back. Tunnel teardown is security-load-bearing for Tier 2.
    */
   stop(): Promise<void>;
+}
+
+/**
+ * One-shot exit relay for a provider handle: `fire()` records the exit once
+ * and tells every listener; `onExit()` is the handle's registration method.
+ */
+export function createExitRelay(): {
+  onExit: (listener: (exit: TunnelHandleExit) => void) => void;
+  fire: (exit: TunnelHandleExit) => void;
+} {
+  let listeners: Array<(exit: TunnelHandleExit) => void> = [];
+  let fired: TunnelHandleExit | null = null;
+  return {
+    onExit(listener) {
+      if (fired) { listener(fired); return; }
+      listeners.push(listener);
+    },
+    fire(exit) {
+      if (fired) return;
+      fired = exit;
+      const pending = listeners;
+      listeners = [];
+      for (const listener of pending) {
+        try { listener(exit); } catch { /* a listener failure must not break the others */ }
+      }
+    },
+  };
 }
 
 export interface TunnelProvider {

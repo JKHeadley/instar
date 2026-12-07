@@ -220,3 +220,14 @@ describe('detectOldViewLink (signal only)', () => {
     expect(detectOldViewLink('').detected).toBe(false);
   });
 });
+
+describe('publishAsDocument: the owner conversation itself refused (CMT-2752)', () => {
+  it('returns null so the caller makes a private page, instead of throwing (owner conversation unknown)', () => {
+    const { deps, service } = setup({}, () => false);
+    // An audience-aware view: every conversation's audience is unknown right now.
+    (service as unknown as { team: { audience?: () => string } }).team.audience = () => 'unknown';
+    expect(publishAsDocument(deps, 'Triage', '# t')).toBeNull();
+    expect(publishAsDocument(deps, 'Triage', '# t', COS)).toBeNull();
+    expect(service.waitingOnOwner()).toHaveLength(0);
+  });
+});

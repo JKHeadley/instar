@@ -1,0 +1,38 @@
+{
+  "version": 3,
+  "slug": "tunnel-connector-exit",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-04T23:54:46.351Z",
+  "artifactPath": "upgrades/side-effects/tunnel-connector-exit.md",
+  "artifactSha256": "f29a67149bb36bf3503a6dff1284b6b93624b61d6673712a20010ec08fead132",
+  "coveredFiles": [
+    "src/tunnel/CloudflareNamedProvider.ts",
+    "src/tunnel/CloudflareQuickProvider.ts",
+    "src/tunnel/TunnelManager.ts",
+    "src/tunnel/TunnelProvider.ts",
+    "tests/unit/tunnel-manager-rewrite.test.ts",
+    "tests/unit/tunnel-self-heal.test.ts",
+    "upgrades/eli16/tunnel-connector-exit.md",
+    "upgrades/next/tunnel-connector-exit.md",
+    "upgrades/side-effects/tunnel-connector-exit.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The tunnel manager now hears its own connector exit and reuses its existing retry; a revert fully undoes it and no state format, config or route changes.",
+  "eli16Path": "upgrades/eli16/tunnel-connector-exit.md",
+  "sideEffectsPath": "upgrades/side-effects/tunnel-connector-exit.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The exit report feeds the manager existing single-flight background retry; no new self-triggered loop is added and the retry cadence is unchanged."
+  }
+}

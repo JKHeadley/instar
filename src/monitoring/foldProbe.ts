@@ -29,6 +29,7 @@
  * it misses. `no-judge` (no model on this machine) means no fold runs, §9.3
  * "Judge availability": the step runner reads it, this module decides nothing.
  */
+import { markFoldCall, NoEligibleLoginError, type NoEligibleReason } from '../core/internalCallLogin.js';
 import crypto from 'node:crypto';
 import type { IntelligenceProvider } from '../core/types.js';
 import { sampleSpan, DEFAULT_SAMPLER_ENTRY_CHARS, type SampleResult, type SpanEntry } from './contextLayers/spanSampler.js';
@@ -272,7 +273,8 @@ export function validateProbeQuestions(raw: string, m: ProbeMaterial, items: Pro
 export type ProbeGenerationOutcome =
   | { status: 'ok'; questions: ProbeQuestion[]; validation: ProbeValidation; calls: number }
   | { status: 'floor-unmet'; questions: ProbeQuestion[]; validation: ProbeValidation; calls: number }
-  | { status: 'no-judge'; calls: 0 }
+  /** No judge, or (spec internal-call-pool-login) no login fit to run one: `reason` names which. */
+  | { status: 'no-judge'; calls: 0; reason?: NoEligibleReason }
   | { status: 'unparseable'; calls: number; detail: string }
   | { status: 'error'; calls: number; detail: string };
 
@@ -286,8 +288,11 @@ export async function generateProbeQuestions(d: { intelligence: IntelligenceProv
     let raw: string;
     calls++;
     try {
-      raw = await d.intelligence.evaluate(buildProbePrompt(m, items, { maxQuestions, gaps }), { model: d.model ?? 'fast', temperature: 0, maxTokens: 4_000, timeoutMs: 120_000, attribution: { component: 'FoldProbe' } });
+      raw = await d.intelligence.evaluate(buildProbePrompt(m, items, { maxQuestions, gaps }), markFoldCall({ model: d.model ?? 'fast', temperature: 0, maxTokens: 4_000, timeoutMs: 120_000, attribution: { component: 'FoldProbe' } }, 'probe'));
     } catch (e) {
+      // No eligible login on the first ask: nothing ran, so this is no-judge, not an error. On the
+      // re-ask the first attempt's usable questions are kept, as for any failed re-ask.
+      if (e instanceof NoEligibleLoginError && !last) return { status: 'no-judge', calls: 0, reason: e.reason };
       // A failed re-ask keeps the first attempt's usable questions.
       if (last) return { status: 'floor-unmet', questions: last.questions, validation: last, calls };
       return { status: 'error', calls, detail: e instanceof Error ? e.message.slice(0, 200) : 'model call failed' };

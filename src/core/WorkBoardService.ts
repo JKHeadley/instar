@@ -19,7 +19,7 @@ import type { HlcTimestamp } from './HybridLogicalClock.js';
 import {
   buildRecord, toFoldRecords, partitionRecords, foldCard, deriveStatus, laneFor, derivePickupCauses, foldPickups,
   materialHashOf, cardConversationKey, sameValue, sha256Hex, isCardId, isRecordId, mintRecordKey, isRestrictingTap, foldOrder, compareHlc, workCardRecordStoreSchema,
-  normalizeRequestText, isAgentInternalCard,
+  normalizeRequestText, isAgentInternalCard, boundPolicyAt, cohortDigestOf, BOUND_KEY_PREFIX, voidedConsumptions, isPlainStrictBase, BOUND_COHORT_MAX, type BoundInForce,
   MATERIAL_FIELDS, WORK_BOARD_STORE_KEY, CLOSE_AS, SCHEMA_MAX, GATE_ONLY_FIELDS, MAX_REFS, NOTE_EVENT_PREFIX,
   type UnionEntry, type FoldRecord, type CardFold, type CardStatus, type Lane, type PickupState, type TapAction,
   type WorkRecordType, type SystemRecordType, type By, type ApprovalPolicy, type DoneWhenItem, type CardLink, type Carrier, type Principal, type CardRef, type HoldLiftReason, type QuestionWriter,
@@ -135,6 +135,8 @@ export interface WorkBoardDeps {
   machineId: string;
   /** Emit through the replicated-record emitter for store `workBoard`. */
   emit: (recordKey: string, build: ReturnType<typeof buildRecord>) => { outcome: string; seq?: number; hlc?: HlcTimestamp };
+  /** Resolves once the journal holds the record durably (bound-board-policy-approval row 4). */
+  awaitDurable?: (seq: number) => Promise<void>;
   /** Every work-card record this machine holds: own live file + archives, and every peer stream. */
   loadUnion: () => UnionEntry[];
   now: () => number;
@@ -400,7 +402,42 @@ export class WorkBoardService {
    * such a card reads as settled (the Done lane, never Needs-you) and an approve on it is refused.
    * Set once by the server when custom apps are wired; absent ⇒ no card is one.
    */
-  setStoppedAppCardCheck(fn: ((cardId: string) => boolean) | null): void { this.stoppedAppCheck = fn; }
+  setStoppedAppCardCheck(fn: ((cardId: string) => boolean) | null, opts?: { ready?: () => boolean; warm?: () => void }): void {
+    this.stoppedAppCheck = fn;
+    this.stoppedAppReady = opts?.ready ?? null;
+    this.stoppedAppWarm = opts?.warm ?? null;
+  }
+
+  private stoppedAppReady: (() => boolean) | null = null;
+  private stoppedAppWarm: (() => void) | null = null;
+
+  /**
+   * Whether `lane()` can answer from memory (docs/specs/waiting-in-app-checked-links.md §2): true when no
+   * stopped-app check is wired (it then reads nothing) or the check's source reports its index is built.
+   * A cold index would be rebuilt from disk inside `lane()`, which an outbound review must never wait on.
+   */
+  stoppedAppCheckReady(): boolean {
+    if (!this.stoppedAppCheck || !this.stoppedAppReady) return true;
+    try { return this.stoppedAppReady() === true; } catch { return false; } // @silent-fallback-ok — unknown readiness reads as cold: the review shows UNCONFIRMED, never a slow read
+  }
+
+  /** Ask the stopped-app source to rebuild its index soon (coalesced by the source). Never throws. */
+  warmStoppedAppCheck(): void {
+    try { this.stoppedAppWarm?.(); } catch { /* @silent-fallback-ok — the next commit or review warms it again */ }
+  }
+
+  /**
+   * Who a card is waiting on, from the owner's board lane (docs/specs/waiting-in-app-checked-links.md §2).
+   * 'nobody' for a removed or agent-internal card (never on the owner's list) and for the done, archived and
+   * with-agent lanes; 'owner' for waiting-on-you; 'someone-else' for waiting-on-others; null for a card that is
+   * not created yet (the console's card route serves no such card). Read-only; takes the view the caller holds.
+   */
+  ownerWaitingState(v: CardView, ownerStartDecision?: 'current' | 'absent'): 'owner' | 'someone-else' | 'nobody' | null {
+    if (!v.card.created) return null;
+    if (v.card.redacted || isAgentInternalCard(v.card)) return 'nobody';
+    const lane = this.lane(v, { isOwner: true, personKey: this.deps.ownerPersonKey() }, ownerStartDecision);
+    return lane === 'waiting-on-you' ? 'owner' : lane === 'waiting-on-others' ? 'someone-else' : 'nobody';
+  }
 
   isStoppedAppCard(cardId: string): boolean {
     if (!this.stoppedAppCheck) return false;
@@ -634,6 +671,8 @@ export class WorkBoardService {
   createCard(p: WorkPrincipal, input: Record<string, unknown>, serverCard?: { cardId: string; counted?: boolean }, opts?: { dryRun?: boolean }): Result<{ cardId: string; conversationKey: string; overSoftBudget?: { waiting: number; softOpenCards: number } }> {
     if (p.kind === 'session') return refuse(403, 'scoped-session-cannot-create');
     if (p.kind === 'person' && !p.isOwner) return refuse(403, 'owner-required');
+    // bound-board-policy-approval row 5: the post-approval marker is set by this service only, never by a caller.
+    if (input.seenPolicy !== undefined || input.bound !== undefined || input.voids !== undefined) return refuse(400, 'server-only-field', { field: input.seenPolicy !== undefined ? 'seenPolicy' : input.bound !== undefined ? 'bound' : 'voids' });
     const fields: Record<string, unknown> = {};
     for (const k of CREATE_FIELDS) if (input[k] !== undefined) fields[k] = input[k];
     const own = this.ownershipRefusal(p, fields, null); if (own) return own;
@@ -665,7 +704,10 @@ export class WorkBoardService {
       }
     }
     const cardId = serverCard?.cardId ?? newCardId();
-    const record = { ...fields, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() };
+    // Row 5: only a freshly minted random id carries the marker. A named id can be re-created on a lagging
+    // machine with a newer timestamp, so it never gains a later approval's release (security review F2).
+    const bound = serverCard ? null : boundPolicyAt(this.policies);
+    const record = { ...fields, ...(bound ? { seenPolicy: bound.key } : {}), by: this.byOf(p), at: new Date(this.deps.now()).toISOString() };
     if (opts?.dryRun) {
       // Every check above plus the store's own record shape, with nothing emitted (the phone's preflight,
       // docs/specs/phone-work-cards.md: a refusal known before Face ID is shown before Face ID).
@@ -1012,13 +1054,16 @@ export class WorkBoardService {
     return null;
   }
 
-  setPolicy(p: WorkPrincipal, policy: unknown): Result<{ recordId: string; wouldStart: number }> {
+  setPolicy(p: WorkPrincipal, policy: unknown): Result<{ recordId: string; wouldStart: number; supersededBound?: { key: string; requestId: string } }> {
     if (p.kind !== 'person' || !p.isOwner) return refuse(403, 'owner-required');
     if (policy !== 'every-agent-card' && policy !== 'outward-only') return refuse(400, 'unknown-policy');
     const wouldStart = this.cardsStartingUnder(policy);
+    // Row 11: writing the strict setting over a bound approval in force is a narrowing (the emergency brake); it is
+    // allowed, and the caller tells the owner in one line.
+    const supersededBound = policy === 'every-agent-card' ? this.boundInForce() : null;
     const w = this.write('policy', null, { policy, by: this.byOf(p), at: new Date(this.deps.now()).toISOString() });
     if (!w.ok) return w;
-    return { ok: true, recordId: w.recordId, wouldStart };
+    return { ok: true, recordId: w.recordId, wouldStart, ...(supersededBound ? { supersededBound: { key: supersededBound.key, requestId: supersededBound.requestId } } : {}) };
   }
 
   // ── graduation (Maturation plan) ─────────────────────────────────────────
@@ -1086,6 +1131,98 @@ export class WorkBoardService {
       if (w.ok) written.push(day);
     }
     return { written, due };
+  }
+
+  // ── bound board-policy approval (docs/specs/bound-board-policy-approval.md) ──
+
+  /**
+   * Row 1: the exact cohort a bound approval would release — created, agent-carried, inward, not redacted, archived,
+   * done or held, and workable under `outward-only` but not now. Sorted `wc_…:<materialHash>` entries.
+   */
+  cardsReleasedUnder(policy: 'outward-only'): string[] {
+    const out: string[] = [];
+    for (const id of this.views.keys()) {
+      const now = this.views.get(id)!.card;
+      if (!now.created || now.workable || now.redacted || now.done || now.archives.length || now.pickupHeld) continue;
+      if (now.carrier !== 'agent' || now.outward) continue;
+      const under = foldCard(id, this.recordsOf(id), this.policies, { policyOverride: policy });
+      if (under.workable) out.push(`${id}:${now.materialHash}`);
+    }
+    return out.sort();
+  }
+
+  /** Row 1: inward agent cards that stay paused (held) when a bound approval is taken. */
+  pausedCardIds(): string[] {
+    const out: string[] = [];
+    for (const [id, v] of this.views) {
+      const c = v.card;
+      if (c.created && !c.redacted && !c.done && !c.archives.length && c.carrier === 'agent' && !c.outward && c.pickupHeld) out.push(id);
+    }
+    return out.sort();
+  }
+
+  /** The newest policy record's key, or `none`, and whether it reads as plain strict (row 1: the base). */
+  policyBase(): { id: string; plainStrict: boolean } {
+    // Void records are not settings (they cancel one consumption), so the base is the newest record that is not a void.
+    const settings = this.policies.filter((r) => r.d.voids === undefined);
+    const last = settings[settings.length - 1];
+    if (!last) return { id: 'none', plainStrict: true };
+    return { id: last.id, plainStrict: isPlainStrictBase(last, voidedConsumptions(this.policies)) };
+  }
+
+  /** The bound approval in force on this machine now, if any (row 6). */
+  boundInForce(): BoundInForce | null { return boundPolicyAt(this.policies); }
+
+  /** Whether a void record for this consumption is already here (row 9). */
+  hasVoidFor(consumptionId: string): boolean { return this.policies.some((r) => r.d.voids === consumptionId); }
+  /** Whether this machine has the bound record for this consumption. */
+  hasBoundFor(consumptionId: string): boolean { return this.keys.has(`${BOUND_KEY_PREFIX}${consumptionId}`); }
+
+  /**
+   * Row 4: write the bound record, wait for the journal's durable write, and only then apply it to the local index.
+   * Then read it back: it must be in force under the fold rule, or the outcome is `not-in-force`.
+   */
+  async writeBoundPolicy(input: { personKey: string; at: string; requestId: string; consumptionId: string; basePolicyRecordId: string; cohortDigest: string; cohort: string[]; pausedIds: string[] }): Promise<Result<{ recordId: string; inForce: boolean }>> {
+    if (input.cohort.length > BOUND_COHORT_MAX) return refuse(413, 'cohort-too-large', { limit: BOUND_COHORT_MAX });
+    if (cohortDigestOf(input.cohort) !== input.cohortDigest) return refuse(409, 'cohort-digest-mismatch');
+    const key = `${BOUND_KEY_PREFIX}${input.consumptionId}`;
+    if (this.keys.has(key)) { const b = this.boundInForce(); return { ok: true, recordId: key, inForce: b?.key === key }; }
+    const fields = {
+      policy: 'every-agent-card', by: { kind: 'person', personKey: input.personKey, proof: 'presence' }, at: input.at,
+      bound: { requestId: input.requestId, consumptionId: input.consumptionId, basePolicyRecordId: input.basePolicyRecordId, cohortDigest: input.cohortDigest, cohort: [...input.cohort].sort(), pausedIds: [...input.pausedIds].sort() },
+    };
+    const w = await this.writeDurable('policy', fields, key);
+    if (!w.ok) return w;
+    const b = this.boundInForce();
+    return { ok: true, recordId: key, inForce: b?.key === key };
+  }
+
+  /** Row 9: the void record — a strict policy record that cancels one consumption everywhere it is seen. */
+  async writeVoid(input: { personKey: string; consumptionId: string }): Promise<Result<{ recordId: string }>> {
+    const key = `wb-policy:void:${input.consumptionId}`;
+    if (this.keys.has(key)) return { ok: true, recordId: key };
+    const w = await this.writeDurable('policy', { policy: 'every-agent-card', voids: input.consumptionId, by: { kind: 'person', personKey: input.personKey, proof: 'presence' }, at: new Date(this.deps.now()).toISOString() }, key);
+    if (!w.ok) return w;
+    return { ok: true, recordId: key };
+  }
+
+  /** Emit, wait until the journal holds it durably, then apply locally (row 4: no local effect from a record that could be lost). */
+  private async writeDurable(recordType: 'policy', fields: Record<string, unknown>, key: string): Promise<Result<{ recordId: string }>> {
+    const shape = this.shapeRefusal(recordType, null, fields, key); if (shape) return shape;
+    let built: Record<string, unknown> | null = null;
+    const inner = buildRecord(recordType, null, fields, key);
+    const r = this.deps.emit(key, (hlc, origin, observed) => { built = inner(hlc, origin, observed); return built; });
+    // `unconfirmed` means the journal may still hold the record: that is not a refusal but an unknown (second-pass review).
+    if (r.outcome === 'unconfirmed') return refuse(503, 'not-durable', { outcome: r.outcome });
+    if (r.outcome !== 'emitted' || !built) {
+      this.deps.log?.('work-board-emit-failed', { recordType, outcome: r.outcome });
+      return refuse(503, 'store-unavailable', { outcome: r.outcome });
+    }
+    if (r.seq !== undefined && this.deps.awaitDurable) {
+      try { await this.deps.awaitDurable(r.seq); } catch { return refuse(503, 'not-durable'); }
+    }
+    this.apply([{ data: built as Record<string, unknown>, origin: this.deps.machineId }]);
+    return { ok: true, recordId: key };
   }
 
   /** How many waiting cards would become workable at once under a policy (the PIN prompt says so, §7). */

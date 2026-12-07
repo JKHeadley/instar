@@ -259,6 +259,44 @@ export function judgeClass({ declaration, set, challenge = 'none', ladderEntries
 export const LIMITS = Object.freeze({ ownCommits: 50, inheritedPrs: 20, prsPerCommit: 100, labelPages: 3, labelsPerPage: 100 });
 
 /**
+ * Group promotion (test line "groups", Chief of Staff ruling 2026-12-04 22:28: change class cannot
+ * block a green group). A group PR composes up to ten member PRs onto `verify/group-YYYYMMDD-NN`,
+ * gets one full verifier run on that exact head, and lands on main as one merge commit. Its own
+ * commit count and inherited set are the members', so LIMITS.ownCommits / LIMITS.inheritedPrs do
+ * not apply to it, and the change-class outcome is warn-only per member. Ordinary PRs are unchanged.
+ * The head must be `verify/group-<8 digits>-<2 or 3 digits>` with optional `-suffix` parts, and the base `main`;
+ * the caller also requires a same-repository head and an allowed author before treating it as a group.
+ */
+// The live group line adds suffixes (-r4, -staged, -stacked on 4 Dec 2026); the same-repo and
+// allowed-author checks in change-class-github.mjs are what make the name trustworthy.
+export const GROUP_HEAD_RE = /^verify\/group-\d{8}-\d{2,3}(?:-[a-z0-9]+)*$/;
+export function isGroupPromotion({ headRef, baseRef } = {}) {
+  return typeof headRef === 'string' && GROUP_HEAD_RE.test(headRef) && baseRef === 'main';
+}
+
+/** At most this many members are listed (and read) for one group. */
+export const GROUP_MEMBER_CAP = 25;
+
+/**
+ * The member PR numbers a group PR body names. Convention (documented here because the group body
+ * writer lives outside this repo): either list lines `- #123` / `* #123 …`, or one line
+ * `Members: #1, #2, #3`. Order kept, duplicates and the group PR itself dropped, capped at
+ * GROUP_MEMBER_CAP. Returns { members: number[], truncated: boolean }.
+ */
+export function parseGroupMembers(body, { self } = {}) {
+  const seen = new Set(self == null ? [] : [Number(self)]);
+  const all = [];
+  const take = (n) => { const v = Number(n); if (Number.isSafeInteger(v) && v > 0 && !seen.has(v)) { seen.add(v); all.push(v); } };
+  for (const line of String(body ?? '').split('\n')) {
+    const item = line.match(/^\s*[-*]\s*#(\d+)\b/);
+    if (item) { take(item[1]); continue; }
+    const list = line.match(/^\s*Members:\s*(.*)$/i);
+    if (list) for (const m of list[1].matchAll(/#(\d+)\b/g)) take(m[1]);
+  }
+  return { members: all.slice(0, GROUP_MEMBER_CAP), truncated: all.length > GROUP_MEMBER_CAP };
+}
+
+/**
  * The order of outcomes when reads may be incomplete (§6).
  * `reads`:
  * - rateLimited: true if any read hit a REST or GraphQL rate limit (including RATE_LIMITED in an HTTP 200);
@@ -315,7 +353,7 @@ export function sanitiseTrailerValue(text) {
  * - measurement: 'measured' | 'unmeasurable' | 'not-required'
  * - challenge: { state: 'none' | 'challenged' | 'unknown', at?, on? }
  */
-export function buildMergeBody({ coAuthoredBy = [], line, rule, verdict, measurement, head, base, challenge = { state: 'none' }, added = [], left = [] } = {}) {
+export function buildMergeBody({ coAuthoredBy = [], line, rule, verdict, measurement, head, base, challenge = { state: 'none' }, added = [], left = [], groupMembers = [] } = {}) {
   const seen = new Set();
   const coAuthors = [];
   for (const raw of coAuthoredBy) {
@@ -338,7 +376,11 @@ export function buildMergeBody({ coAuthoredBy = [], line, rule, verdict, measure
     `Switched-Off-Added: ${keys(added)}`,
     `Switched-Off-Left: ${keys(left)}`,
   ];
-  return [...(coAuthors.length ? [coAuthors.join('\n'), ''] : []), trailers.join('\n')].join('\n');
+  // A group promotion: one plain line per member before the trailer block, so the trailers stay last.
+  const members = (Array.isArray(groupMembers) ? groupMembers : []).slice(0, GROUP_MEMBER_CAP)
+    .filter((m) => Number.isSafeInteger(Number(m?.pr)))
+    .map((m) => `Member #${Number(m.pr)} change class: ${m.verdict === 'ok' && m.declared ? sanitiseTrailerValue(m.declared) : 'owed'}`);
+  return [...(coAuthors.length ? [coAuthors.join('\n'), ''] : []), ...(members.length ? [members.join('\n'), ''] : []), trailers.join('\n')].join('\n');
 }
 
 /**

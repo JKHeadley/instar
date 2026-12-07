@@ -91,6 +91,14 @@ export interface MergeRunResult {
    */
   outcome: string;
   /**
+   * safe-merge's reasons for a refusal as FIXED codes (MergeRunner
+   * classifyResultProblem), never its free text, which can carry error or
+   * configuration text. Absent when the line carried none. Recorded on the
+   * audit row with the head they were judged on, so a refusal such as
+   * `refused:verify-record-unmeasurable` names which check could not be read.
+   */
+  reasons?: string[];
+  /**
    * How a surviving in-flight record from an EARLIER attempt was resolved at
    * the start of this run (e.g. reaped-open, merged-by-other,
    * orphan-presumed-foreign, orphan-reap-incomplete). Absent when there was none.
@@ -243,6 +251,10 @@ export interface GreenPrSnapshotEntry {
   headRefOid: string;
   /** 'mergeable' | 'code-owner-review' — a code-owned PR waits for GitHub's code-owner review. */
   kind: 'mergeable' | 'code-owner-review';
+  /** code-owner-review only: the PR title, so the owner sees what they are asked to approve (github-approval-from-the-app). */
+  title?: string;
+  /** code-owner-review only: every code-owned path the PR changes. */
+  ownerFiles?: string[];
 }
 
 export interface GreenPrState {
@@ -429,6 +441,7 @@ export class GreenPrAutoMerger extends EventEmitter {
   /** The longest a hand-off waits on an attempt in flight (its deadline + kill grace + margin). */
   private handoffWaitMaxMs(): number { return this.cfg.mergeTimeoutMs + this.cfg.mergeKillGraceMs + 60_000; }
   private tickCount = 0;
+  private lastTerminalEpisodeProbe = 0;
   private localVerify: LocalVerifyHook | null = null;
   /** Resolved at boot: does the timeout invariant hold? */
   readonly invariantOk: boolean;
@@ -559,6 +572,14 @@ export class GreenPrAutoMerger extends EventEmitter {
 
   snapshot(): GreenPrState { return this.deps.loadState(); }
 
+  /** The configured repository (`owner/name`): the one every GitHub link and owner approval uses. */
+  get repo(): string { return this.cfg.repo; }
+
+  /** The ownership read `applyHold` uses (author, namespace, not a fork): is this the agent's own PR? */
+  async isOwnPr(pr: number): Promise<boolean> {
+    return (await this.deps.holdEligible(pr)).ok === true;
+  }
+
   configurationView(): {
     ok: boolean;
     issues: string[];
@@ -624,6 +645,21 @@ export class GreenPrAutoMerger extends EventEmitter {
    * mergeability read for the same head before candidate evaluation.
    */
   async tick(opts: { manual?: boolean; handoff?: { pr: number; head: string } } = {}): Promise<{ acted: boolean; reason: string }> {
+    const discovery: { candidates?: PrSummary[]; leaseCurrent?: () => boolean } = {};
+    const result = await this.runTick(opts, (candidates, leaseCurrent) => {
+      discovery.candidates = candidates;
+      discovery.leaseCurrent = leaseCurrent;
+    });
+    if (discovery.candidates && discovery.leaseCurrent) {
+      await this.reconcileGaveUpEpisodes(discovery.candidates, discovery.leaseCurrent);
+    }
+    return result;
+  }
+
+  private async runTick(
+    opts: { manual?: boolean; handoff?: { pr: number; head: string } },
+    onDiscovery: (candidates: PrSummary[], leaseCurrent: () => boolean) => void,
+  ): Promise<{ acted: boolean; reason: string }> {
     this.tickCount += 1;
     let state = this.deps.loadState();
     state.lastTickAt = this.deps.now();
@@ -770,7 +806,10 @@ export class GreenPrAutoMerger extends EventEmitter {
     // attention (mutations here are persisted by the saveState below, whichever
     // branch returns). Placed AFTER the merge-candidate gather so a stuck-red PR
     // is surfaced even on a lease-flap warm-up tenure.
-    if (!exactHandoffRead) this.redPrWatchdogPass(candidates, state);
+    if (!exactHandoffRead) {
+      this.redPrWatchdogPass(candidates, state);
+      onDiscovery(candidates, leaseCurrent);
+    }
 
     if (isWarmup) {
       // Seed hold memory + snapshot + reap any orphan; begin merges next tick.
@@ -934,7 +973,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       }
       if (co.touches && pr.reviewDecision !== 'APPROVED' && co.ownerApproved !== true) {
         // Waits for the code owner's review on GitHub (GitHub enforces it; this only avoids a refused merge).
-        snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'code-owner-review' });
+        snapshotEntries.push({ pr: pr.number, headRefName: pr.headRefName, headRefOid: pr.headRefOid, kind: 'code-owner-review', title: String(pr.title ?? '').slice(0, 256), ownerFiles: co.files.slice(0, 50) });
         this.deps.audit({ kind: 'green-pr-automerge', event: 'waiting', class: 'code-owner-review', pr: pr.number, files: co.files.slice(0, 10) });
         await this.refreshAggregate(state, [`PR #${pr.number} changes ${co.files.slice(0, 3).join(', ')} — it waits for your code-owner review on GitHub`]);
         continue;
@@ -1202,7 +1241,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       const until = typeof result.retryAt === 'number' && result.retryAt > now ? result.retryAt : now + RATE_LIMIT_FALLBACK_MS;
       state.rateLimitedUntil = Math.min(until, now + RATE_LIMIT_CEILING_MS);
     }
-    this.recordOutcome(state, target, outcome, result.armedHead);
+    this.recordOutcome(state, target, outcome, result.armedHead, result.reasons);
     // `act()` returns "did the watcher perform a real, intended terminal action"
     // — NOT "did the PR merge." Both `merged` (immediate) and `armed`
     // (terminal-success-pending; GitHub now owns the merge, the slot is freed,
@@ -1210,7 +1249,9 @@ export class GreenPrAutoMerger extends EventEmitter {
     return { acted: outcome === 'merged' || outcome === 'armed', outcome };
   }
 
-  private recordOutcome(state: GreenPrState, target: PrSummary, outcome: string, armedHead?: string): void {
+  private recordOutcome(state: GreenPrState, target: PrSummary, outcome: string, armedHead?: string, reasons?: string[]): void {
+    // Fixed reason codes only (MergeRunner.classifyResultProblem), bound to the head they were judged on.
+    const why = reasons && reasons.length ? { reasons, reasonsHead: target.headRefOid } : {};
     // A queued CI floor is ordinary backpressure, not a failed merge attempt.
     // The next watcher tick rechecks this immutable head.
     if (outcome === 'deferred:checks-pending') {
@@ -1218,7 +1259,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       ep.lastOutcome = outcome;
       ep.nextEligibleAt = this.deps.now() + 5 * 60_000;
       state.episodes[target.number] = ep;
-      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number });
+      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number, ...why });
       return;
     }
     // An earlier attempt's safe-merge may still be alive and its identity could
@@ -1229,7 +1270,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       const ep: Episode = state.episodes[target.number] ?? { pr: target.number, headRefOid: target.headRefOid, attempts: 0, rearmEpisodes: 0, state: 'active' };
       ep.lastOutcome = outcome;
       state.episodes[target.number] = ep;
-      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number });
+      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number, ...why });
       if (!(state.attentionLines ?? []).includes(ORPHAN_UNRESOLVED_LINE)) {
         void this.refreshAggregate(state, [ORPHAN_UNRESOLVED_LINE]);
       }
@@ -1282,12 +1323,12 @@ export class GreenPrAutoMerger extends EventEmitter {
       ep.lastAttemptAt = now;
       ep.changeClassKey = changeClassKey(target);
       state.episodes[target.number] = ep;
-      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number });
+      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number, ...why });
       return;
     }
     if (outcome === 'deferred:rate-limited') {
       // The account's, not this PR's: no episode change and no backoff (the tick-wide wait is set in afterRun).
-      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number, until: state.rateLimitedUntil });
+      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number, ...why, until: state.rateLimitedUntil });
       return;
     }
 
@@ -1299,7 +1340,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       ep.lastAttemptAt = this.deps.now();
       ep.nextEligibleAt = this.deps.now() + 15 * 60_000;
       state.episodes[target.number] = ep;
-      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number });
+      this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number, ...why });
       return;
     }
 
@@ -1325,7 +1366,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       // Per-PR ladder failures do NOT feed the global breaker directly (that is
       // for tick/deadline/busy classes); they advance the per-PR ladder only.
     }
-    this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number });
+    this.deps.audit({ kind: 'green-pr-automerge', event: outcome, pr: target.number, ...why });
     if (outcome === 'merged') {
       // Reap the episode on success.
       delete state.episodes[target.number];
@@ -1543,6 +1584,44 @@ export class GreenPrAutoMerger extends EventEmitter {
     try {
       await this.deps.postAttentionAggregate(state.attentionLines);
     } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ /* attention delivery failure is non-fatal to the tick */ }
+  }
+
+  /** Discovery is capped and scoped, so only a direct terminal read clears an episode. */
+  private async reconcileGaveUpEpisodes(
+    candidates: PrSummary[],
+    leaseCurrent: () => boolean,
+  ): Promise<void> {
+    if (!leaseCurrent()) return;
+    const state = this.deps.loadState();
+    const listed = new Set(candidates.map((pr) => pr.number));
+    const missing = Object.values(state.episodes)
+      .filter((episode) => episode.state === 'gave-up' && episode.armedAt == null && !listed.has(episode.pr))
+      .sort((a, b) => a.pr - b.pr);
+    // Probe a few episodes per discovery tick so older open PRs cannot starve later entries.
+    const next = missing.findIndex((episode) => episode.pr > this.lastTerminalEpisodeProbe);
+    const start = next < 0 ? 0 : next;
+    const batch = [...missing.slice(start), ...missing.slice(0, start)].slice(0, 4);
+    if (batch.length === 0) return;
+    this.lastTerminalEpisodeProbe = batch[batch.length - 1].pr;
+    const results = await Promise.allSettled(batch.map((episode) => this.deps.refetchPr(episode.pr)));
+    if (!leaseCurrent()) return;
+    // A handoff can finish during the probes. Preserve its newly saved state.
+    const latest = this.deps.loadState();
+    let changed = false;
+    for (const [index, result] of results.entries()) {
+      if (result.status !== 'fulfilled') continue;
+      const terminal = result.value?.state;
+      if (terminal !== 'CLOSED' && terminal !== 'MERGED') continue;
+      const observed = batch[index];
+      const pr = observed.pr;
+      const current = latest.episodes[pr];
+      if (!current || current.state !== 'gave-up' || current.armedAt != null
+        || current.headRefOid !== observed.headRefOid || current.lastAttemptAt !== observed.lastAttemptAt) continue;
+      delete latest.episodes[pr];
+      changed = true;
+      this.deps.audit({ kind: 'green-pr-automerge', event: 'gave-up-episode-cleared', pr, state: terminal });
+    }
+    if (changed) this.deps.saveState(latest);
   }
 
   // ---- red-PR watchdog (red-pr-watchdog) ----------------------------------

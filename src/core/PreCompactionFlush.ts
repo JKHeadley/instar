@@ -45,6 +45,7 @@ import type { IntelligenceProvider } from './types.js';
 import { resolveFrameworkTranscriptPath } from './FrameworkSessionStore.js';
 import { buildBoundedContext, buildStructuredSha256Identity } from './JudgmentProvenanceLog.js';
 import { DP_PRE_COMPACTION_FLUSH } from '../data/provenanceCoverage.js';
+import type { AntigravityCliFramework } from './frameworkFacts.js';
 
 export const PRE_COMPACTION_FLUSH_PROMPT_ID = 'pre-compaction-flush-v1';
 
@@ -98,7 +99,7 @@ export interface PreCompactionFlushDeps {
    * 'claude-code' — the historical behavior, so Claude installs are
    * byte-for-byte unchanged.
    */
-  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build';
+  framework?: 'claude-code' | 'codex-cli' | 'gemini-cli' | 'pi-cli' | 'grok-build' | AntigravityCliFramework;
   /** Optional override for the Codex sessions root (testing). */
   codexSessionsRoot?: string;
   /** Optional override for the Gemini home dir (testing). */

@@ -11,6 +11,7 @@ import type { PushBatch } from './NeverSilentStore.js';
 import { ConversationSilenceJudge, type RefereeRoute } from './ConversationSilenceJudge.js';
 import { ENGINE_LOGIN_READERS } from '../../providers/adapters/engineSessionHooks.js';
 import type { IntelligenceFramework } from '../../core/intelligenceProviderFactory.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK } from '../../core/frameworkFacts.js';
 import { classifyLoginExpired } from '../../core/LoginExpiredSignature.js';
 import { isSystemOrProxyMessage } from '../../messaging/shared/isSystemOrProxyMessage.js';
 import type { IntelligenceProvider } from '../../core/types.js';
@@ -59,6 +60,13 @@ export interface NeverSilentWiringInput {
   readJevKey: () => string | null;
   /** A referee provider for an engine (built once per engine by the caller), or null when that engine has none. */
   refereeFor: (framework: string) => IntelligenceProvider | null;
+  /**
+   * D113: the engines the agent explicitly enabled (config.enabledFrameworks). The
+   * cross-engine mover only offers these, never antigravity-cli (a move target needs a
+   * per-topic pin agy cannot take over mid-conversation) and never an engine the owner did
+   * not enable (so an agy-only agent never moves to Claude). Absent = no enabled list known.
+   */
+  enabledFrameworks?: () => readonly string[] | null | undefined;
   // notices
   sendTelegramNotice: (topicId: number, text: string, inboundMessageId: string, button?: { text: string; data: string }) => Promise<string | null | NoticeUndelivered>;
   sendSlackNotice: (channelId: string, text: string) => Promise<string | null | NoticeUndelivered>;
@@ -87,6 +95,11 @@ export interface NeverSilentWiring {
 
 const isHealthy = (a: PoolAccountLike, loginCheck: string | null): boolean =>
   a.status === 'active' && loginCheck !== 'signed-out';
+
+/** D113: the cross-engine mover's candidates: enabled engines only, never antigravity-cli. */
+export function agyMoverCandidates(engines: readonly string[], enabled: readonly string[] | null): string[] {
+  return engines.filter((fw) => fw !== ANTIGRAVITY_CLI_FRAMEWORK && (enabled === null || enabled.includes(fw)));
+}
 
 export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiring {
   const now = input.now ?? (() => Date.now());
@@ -150,7 +163,8 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     sameEngineHealthy: (fw, exclude) => !!fw && healthy(fw, exclude).length > 0,
     fallbackEngine: (platform, stuck, tried) => {
       if (platform !== 'telegram') return null; // engine moves are keyed on Telegram topics
-      return healthyEngines().find((fw) => fw !== stuck && !tried.includes(fw)) ?? null;
+      return agyMoverCandidates(healthyEngines(), input.enabledFrameworks?.() ?? null)
+        .find((fw) => fw !== stuck && !tried.includes(fw)) ?? null;
     },
     hints: (pane) => {
       const out: string[] = [];

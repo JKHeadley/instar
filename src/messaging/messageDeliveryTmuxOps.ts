@@ -19,6 +19,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs } from '../core/tmuxLiteralSend.js';
 import { sanitizeTypedText } from '../core/terminalControlBytes.js';
 import type { TmuxOperations } from './MessageDelivery.js';
@@ -30,10 +31,12 @@ export interface MessageDeliverySessionManager {
   isSessionAlive(tmuxSession: string): boolean;
   isConfinedWriteRefused(tmuxSession: string): boolean;
   frameworkForSession(tmuxSession: string): string | undefined;
-  sendInput(tmuxSession: string, input: string): boolean;
+  sendInput(tmuxSession: string, input: string, onSubmitted?: () => void): boolean;
   /** Run a short pane write in turn with that pane's in-flight message submits (CMT-2537).
    *  Optional so narrow fakes keep working; without it the write runs directly. */
   runPaneWrite?(tmuxSession: string, label: string, write: () => boolean): boolean;
+  /** True when the last accepted message was queued in the delivery ledger, not typed (CMT-2795). Read once. */
+  consumeQueuedNotTyped?(tmuxSession: string): boolean;
 }
 
 export interface MessageDeliveryTmuxOpsDeps {
@@ -52,19 +55,22 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
       sessionManager.listRunningSessions().some((s) => s.tmuxSession === tmuxSession && s.id === sessionId),
     getForegroundProcess(tmuxSession: string): string {
       try {
-        return exec(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_current_command}'], {
+        return traceStudioSync('tmux-foreground', () => exec(tmuxBin, ['list-panes', '-t', `=${tmuxSession}:`, '-F', '#{pane_current_command}'], {
           encoding: 'utf-8', timeout: 5000,
-        }).trim().split('\n')[0] || 'unknown';
+        })).trim().split('\n')[0] || 'unknown';
       } catch { /* @silent-fallback-ok — tmux query, delivery layer handles unknown */ return 'unknown'; }
     },
     isSessionAlive(tmuxSession: string): boolean {
-      return sessionManager.isSessionAlive(tmuxSession);
+      return traceStudioSync('tmux-session-alive', () => sessionManager.isSessionAlive(tmuxSession));
     },
     hasActiveHumanInput(_tmuxSession: string): boolean {
       // Agent sessions don't have human input — safe to inject
       return false;
     },
-    sendKeys(tmuxSession: string, text: string): boolean {
+    consumeQueuedNotTyped(tmuxSession: string): boolean {
+      return sessionManager.consumeQueuedNotTyped?.(tmuxSession) === true;
+    },
+    sendKeys(tmuxSession: string, text: string, onSubmitted?: () => void): boolean {
       // D3 (docs/specs/confined-spawn-subscription-reroute.md): no Instar writer types into a confined session.
       if (sessionManager.isConfinedWriteRefused(tmuxSession)) return false;
       // SEC-137: peer-authored text is typed key-by-key, so a CR, Ctrl-U or ESC inside it would act
@@ -74,31 +80,43 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
       // framework-aware inject waits longer, presses Enter twice and records the stranded-draft
       // marker StuckInputSentinel rescues. It returns false (never throws) when the send fails.
       if (sessionManager.frameworkForSession(tmuxSession) === CODEX_CLI_FRAMEWORK) {
-        return sessionManager.sendInput(tmuxSession, typed);
+        return onSubmitted ? sessionManager.sendInput(tmuxSession, typed, onSubmitted) : sessionManager.sendInput(tmuxSession, typed);
       }
       const typeAndSubmit = (): boolean => {
+        const span = studioTraceBegin('delivery-effect', () => ({
+          characters: typed.length, multiline: typed.includes('\n') || typed.includes('\t'),
+        }));
         try {
           const target = `=${tmuxSession}:`;
           // Chunked — see src/core/tmuxLiteralSend.ts (`send-keys -l` payload
           // is one argv element and blows ARG_MAX on large text).
           for (const chunk of chunkLiteralForTmux(typed)) {
-            exec(tmuxBin, buildLiteralSendArgs(target, chunk), { encoding: 'utf-8', timeout: 5000 });
+            traceStudioSync('tmux-literal', () => exec(tmuxBin, buildLiteralSendArgs(target, chunk), { encoding: 'utf-8', timeout: 5000 }));
           }
-          exec(tmuxBin, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 });
+          traceStudioSync('tmux-enter', () => exec(tmuxBin, ['send-keys', '-t', target, 'Enter'], { encoding: 'utf-8', timeout: 5000 }));
+          studioTraceEnd(span, 'ok');
           return true;
-        } catch { /* @silent-fallback-ok — send-keys boolean return */ return false; }
+        } catch { /* @silent-fallback-ok — send-keys boolean return */
+          studioTraceEnd(span, 'error');
+          return false;
+        }
+      };
+      const write = (): boolean => {
+        if (sessionManager.isConfinedWriteRefused(tmuxSession) || !typeAndSubmit()) return false;
+        onSubmitted?.();
+        return true;
       };
       // Same keystrokes as before, but never between another message's paste and its Enter:
       // the server thread is free during that wait now, so the write takes its turn (CMT-2537).
       return sessionManager.runPaneWrite
-        ? sessionManager.runPaneWrite(tmuxSession, 'peer message', typeAndSubmit)
-        : typeAndSubmit();
+        ? sessionManager.runPaneWrite(tmuxSession, 'peer message', write)
+        : write();
     },
     getOutputLineCount(tmuxSession: string): number {
       try {
-        const output = exec(tmuxBin, ['capture-pane', '-t', `=${tmuxSession}:`, '-p'], {
+        const output = traceStudioSync('tmux-output-lines', () => exec(tmuxBin, ['capture-pane', '-t', `=${tmuxSession}:`, '-p'], {
           encoding: 'utf-8', timeout: 5000,
-        });
+        }));
         return output.split('\n').length;
       } catch { /* @silent-fallback-ok — capture-pane line count, 0 triggers inline delivery */ return 0; }
     },

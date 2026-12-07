@@ -130,7 +130,7 @@ Measured on the laptop:
 
 | | Mini | Laptop |
 |---|---|---|
-| account | `headley.justin@gmail.com` (`a0faa9de…`) | **`justin@sagemindai.io` (`f5579317…`)** |
+| account | `owner-personal@example.com` (`a0faa9de…`) | **`justin@sagemindai.io` (`f5579317…`)** |
 | last_refresh | 2026-08-03T20:37:37Z | 2026-08-04T00:00:34Z |
 | live call | **401 — refresh token revoked** | **✅ `turn.completed`, 14,884 in / 5 out** |
 

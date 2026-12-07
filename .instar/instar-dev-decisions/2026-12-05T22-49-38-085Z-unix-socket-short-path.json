@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-05T22:49:38.085Z",
+  "slug": "unix-socket-short-path",
+  "headCommit": "1680e43f29810e183b8b9cd6b8876bd53cff66e5",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 147,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/listener.ts",
+      "src/commands/server.ts",
+      "src/core/unixSocketPath.ts",
+      "src/messaging/telegram-origin/OriginNoticeIpc.ts",
+      "src/messaging/telegram-origin/TelegramOriginBoot.ts",
+      "src/server/routes.ts",
+      "src/threadline/WakeSocketServer.ts",
+      "src/threadline/listener-daemon.ts"
+    ],
+    "addedLines": 141,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One pure path helper plus a folder safety check; paths that fit are unchanged and a revert fully undoes it",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-05T22-48-43-214Z-unix-socket-short-path-3cbd4059.json",
+      "hash": "60ef8d5147eb2bf8f8fed3cfe5d5ac1a5d08fd32",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/unix-socket-short-path.md",
+      "hash": "4d2fc76a9611a689740f29fc3e8c8222f5362939",
+      "stagedHash": "4d2fc76a9611a689740f29fc3e8c8222f5362939"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 207
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 191
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 135
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 103
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 554
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 101
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 59
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 147
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/listener.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "338d3882130f868c8928977f599034ba528ecb87",
+        "stagedBlob": "24876c39aa81cd5fa6472c65c0a767c23c00e773"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "d49ff4b26a2c1e63a3d885c8a8274eee542fc3b2",
+        "stagedBlob": "9bc03cc71a5baf74d26a57687d81c9b73dcaacb3"
+      },
+      {
+        "path": "src/core/unixSocketPath.ts",
+        "added": 121,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1c12b6b45b891372288a0729ccbf541f0e0e1104"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginNoticeIpc.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "3cfd4f040878a7a110616d367f8a5779de6a0a6b",
+        "stagedBlob": "9388a17c31bf83b619df8117d2e3167fa204c6e2"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginBoot.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "200b1ae2199a546b9ae3bad651ea5159ee3964f9",
+        "stagedBlob": "755485c9582c5a5bb6e441b8fccf373627726bc5"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "15d0ca4813e2c6cb252e8ff168da6258b494bb83",
+        "stagedBlob": "216783600aa5f6551b17c1bc2ec648982fb09a01"
+      },
+      {
+        "path": "src/threadline/WakeSocketServer.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "ae72610ac397db6c3a5fb4c770777c4ad375793c",
+        "stagedBlob": "29688e018b4929cf356feed5b15233377c907958"
+      },
+      {
+        "path": "src/threadline/listener-daemon.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "1b7eb783f319703dc28c083141bdf98697ab95f3",
+        "stagedBlob": "6faba620ad88b6b0cbea15cee4e9e49b738b623d"
+      }
+    ]
+  }
+}

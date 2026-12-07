@@ -135,6 +135,19 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
   let stateDir: string;
   let spies: Spies;
 
+  it('carries exact forum reader evidence only from a verified lifeline', async () => {
+    const ctx = buildContext(stateDir, async () => ({ disposition: 'route-through', category: 'normal' }), spies);
+    const onTopicMessage = vi.fn();
+    ctx.telegram!.onTopicMessage = onTopicMessage;
+    const app = makeApp(ctx);
+    const person = { id: 9, forwarded: false, verified: true };
+    await forward(app, 'Group privacy fixture', person);
+    await forward(app, 'Private chat fixture', person, new Date().toISOString(), 9);
+    await forward(app, 'Unverified fixture', { ...person, verified: false });
+    expect(onTopicMessage.mock.calls.map(([message]) => message.metadata.verifiedTelegramForumChatId))
+      .toEqual([-1001, undefined, undefined]);
+  });
+
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fwd-sentinel-test-'));
     stateDir = path.join(tmpDir, '.instar');

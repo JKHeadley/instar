@@ -96,7 +96,7 @@ describe('Shipping', () => {
     expect(s.tone).toBe('attn');
     expect(s.tiles.map((t) => [t.key, t.n])).toEqual([['needs', 1], ['testing', 1], ['armed', 1], ['stuck', 0]]);
     expect(s.rows.map((r) => [r.group, r.pr])).toEqual([['needs', 2391], ['testing', 2388], ['armed', 2380], ['held', 2377]]);
-    expect(s.rows[0].sub).toBe('waiting for your code-owner review on GitHub');
+    expect(s.rows[0].sub).toBe('waiting for your approval on GitHub');
     expect(s.rows[0].href).toBe('https://github.com/JKHeadley/instar/pull/2391/files');
     expect(s.rows[1].sub).toBe('1st in line · about 45 min each');
     expect(s.rows[2].stage).toBe('set to merge');
@@ -268,11 +268,19 @@ describe('Feedback', () => {
     expect(feedback({ ...consumerProposal, localAction: undefined }).state).toBe('cant-tell');
   });
   it('the fix worker’s one-time OK and a held secret-shaped fix are plan to-dos with their attempt id', () => {
-    const f = buildFeedback(feedbackOk({ execute: ok({ reason: 'approver-not-independent', live: 0, openPrs: 0, attempts: [{ attemptId: 'at-1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['.env.example'] }] }) }), NOW);
+    const f = buildFeedback(feedbackOk({ execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance: true, live: 0, openPrs: 0, attempts: [{ attemptId: 'at-1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['.env.example'] }] }) }), NOW);
     expect(f.todos.map((t) => [t.kind, t.action])).toEqual([['plan', 'accept-approver-dependence'], ['plan', 'publish-secret-shape'], ['link', undefined]]);
     expect(f.todos[1].attemptId).toBe('at-1');
     expect(f.todos[1].detail).toContain('.env.example');
     expect(f.settings.executor).toContain('waiting for your one-time OK');
+  });
+
+  it.each([false, undefined])('keeps a non-actionable approval hold out of Development (signal: %s)', (needsApproverAcceptance) => {
+    const f = buildFeedback(feedbackOk({
+      execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance, attempts: [] }),
+    }), NOW);
+    expect(f.todos.some((todo) => todo.action === 'accept-approver-dependence')).toBe(false);
+    expect(f.settings.executor).toContain('paused while its approval settings are checked');
   });
   it('any failed read that feeds the to-do list makes the headline "can’t tell", never "Nothing needs you"', () => {
     const f = buildFeedback(feedbackOk({ triageSummary: fail('no answer within 5 seconds') }), NOW);

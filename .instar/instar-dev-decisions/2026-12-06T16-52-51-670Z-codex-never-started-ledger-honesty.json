@@ -1,0 +1,185 @@
+{
+  "ts": "2026-12-06T16:52:51.670Z",
+  "slug": "codex-never-started-ledger-honesty",
+  "headCommit": "22bbc7acd034c6a4d122b16a6d04ed460981fc79",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 11,
+  "loc": 627,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-scrape-fixture-realness.js",
+      "src/commands/server.ts",
+      "src/core/SessionManager.ts",
+      "src/core/codexNeverStartedPolicy.ts",
+      "src/messaging/DeliveryRetryManager.ts",
+      "src/messaging/MessageDelivery.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/earlierSessionCloseout.ts",
+      "src/messaging/messageDeliveryTmuxOps.ts",
+      "src/messaging/types.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 619,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes inbound message dispatch for Codex sessions and closes durable delivery-ledger rows; a revert does not reopen closed rows, so it is not Tier 1.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T16-52-12-241Z-codex-never-started-ledger-honesty-e9b08172.json",
+      "hash": "be7af8b61329777830551e860487703a503abd2c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/codex-never-started-ledger-honesty.md",
+      "hash": "706369642c22170d33fe5cc64cd342ea4afd52fc",
+      "stagedHash": "706369642c22170d33fe5cc64cd342ea4afd52fc"
+    },
+    "spec": {
+      "path": "docs/specs/codex-never-started-ledger-honesty.md",
+      "hash": "3031fea0b570912dfba38f28531013972bb97be6",
+      "stagedHash": "3031fea0b570912dfba38f28531013972bb97be6",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/codex-never-started-ledger-honesty-convergence.md",
+        "stagedHash": "cb213f19039565ef70a38d051aa540fa65b7598d"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 561
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 643
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 317
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 369
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 304
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 823
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 891
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 811
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 317
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 63
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 42
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-scrape-fixture-realness.js",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "15f2f9f9a48cc8a4fa92eb528d2d4580685804d5",
+        "stagedBlob": "b08db1f0b72236c586b151de252d165465114abd"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 66,
+        "deleted": 0,
+        "baseBlob": "d3910a78f2d770edde937cce638fc0756ca0fa9b",
+        "stagedBlob": "adb51515e0032ffde13834a8ba52bd070c114581"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 261,
+        "deleted": 6,
+        "baseBlob": "de31ff24f8171e98512fa2e4efd60005042f5659",
+        "stagedBlob": "4c161a1fcabdc7253d408a71805f9516bf1e06a7"
+      },
+      {
+        "path": "src/core/codexNeverStartedPolicy.ts",
+        "added": 62,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ccf89f356c1417149895279d2b71bf5db6460dd9"
+      },
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "6f6fdca8721b28ce28a87899f440196bc3de1cd1",
+        "stagedBlob": "6544e9736f39c258bef6f6d62ce2a15226a1811f"
+      },
+      {
+        "path": "src/messaging/MessageDelivery.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "502775a34e8f9985dea1ec90e62eb358297e7223",
+        "stagedBlob": "ad8406b58385c9ea529b66d79f4730a302dba031"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "12ec8de956d50cbaf69164cf5b54080ec7e595b2",
+        "stagedBlob": "a250369d2e22f70dce9e18133d4937c4465f14bf"
+      },
+      {
+        "path": "src/messaging/earlierSessionCloseout.ts",
+        "added": 160,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "dfee7729832119cdbde97338fb29836d33752ef4"
+      },
+      {
+        "path": "src/messaging/messageDeliveryTmuxOps.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "ac9403ccbf6be646ecac1deef17df0b100f69482",
+        "stagedBlob": "490aa457412d8e51af8968c9750b187ba324073c"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "d8644dea448cce046e50f0bc502c6921d33ef1f5",
+        "stagedBlob": "af72b84258a00ae03aff202f9b3859082f6fdc40"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": "0db46c97bc31d3b530e6c70071e72488a95d6af5",
+        "stagedBlob": "dc3a881f48de8a770c5204617d2fb803d6b9ea3d"
+      }
+    ]
+  }
+}
