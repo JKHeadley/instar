@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "design-standards-telegram-id-removal",
+  "sessionId": "d8e2dfc9-4fe1-4d6c-95bd-49ecd0a789cb",
+  "timestamp": "2026-12-07T21:09:00.592Z",
+  "artifactPath": "upgrades/side-effects/design-standards-telegram-id-removal.md",
+  "artifactSha256": "149b0a83622456ef4cfcda5de62e97d7d2b38250ae6dbba5b25ffdc151e9b4d7",
+  "coveredFiles": [
+    "docs/DESIGN-STANDARD.md",
+    "docs/design-feedback/DF-0001-accounts-usage-mac-vs-web.md",
+    "docs/design-feedback/DF-0008-agent-detail-shown-to-owner.md",
+    "docs/design-feedback/DF-0009-comment-send-confirmation.md",
+    "docs/design-feedback/DF-0010-projects-shown-ungrouped.md",
+    "docs/design-feedback/DF-0011-projects-group-prominence.md",
+    "docs/design-feedback/DF-0012-approve-does-nothing.md",
+    "docs/design-feedback/DF-0013-highlight-opens-options.md",
+    "docs/design-feedback/DF-0014-docs-modal-fullscreen.md",
+    "docs/design-feedback/DF-0015-message-metadata-parity.md",
+    "upgrades/side-effects/design-standards-telegram-id-removal.eli16.md",
+    "upgrades/side-effects/design-standards-telegram-id-removal.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Documentation only: ten one-line removals of private Telegram source numbers in Design Standards documents; no runtime code.",
+  "eli16Path": "upgrades/side-effects/design-standards-telegram-id-removal.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/design-standards-telegram-id-removal.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

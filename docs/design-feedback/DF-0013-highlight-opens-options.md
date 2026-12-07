@@ -2,7 +2,7 @@
 
 Status: recorded, not yet diagnosed in code. No fix or live deployment is claimed.
 
-Source: Justin, Chief of Staff conversation [source: telegram 141385/4608104405821156 2026-11-28] (2026-11-28T22:40:09Z), verified in the Studio topic history by Project Alignment. Surface: Document page, text selection. Any screenshot stays in the private agent records and is not published here.
+Source: Justin, Chief of Staff conversation (source: Telegram message, 2026-11-28; its message and topic numbers are kept in the agent's private records) (2026-11-28T22:40:09Z), verified in the Studio topic history by Project Alignment. Surface: Document page, text selection. Any screenshot stays in the private agent records and is not published here.
 
 ## Owner's words
 > Also, highlighting text should not auto-create a comment modal. It should auto-show an options menu, which includes (for now) creating a comment and selecting that should bring up the comment modal

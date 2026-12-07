@@ -6,7 +6,7 @@
 | Date of feedback | 2026-11-21, 12:12:47 PST (2026-11-21T20:12:47Z) |
 | Card | `wc_ee8eeb00afe51011` — the request card verified against the original owner message; not yet the server-owned design-feedback family |
 | Original case card | `wc_9274836e974be592` — the older agent-created card, retained as history; not source-bound |
-| Source message | Justin’s original Telegram message `146785` in conversation topic `141385`, recorded 2026-11-21T20:12:47Z; human-authored, not forwarded |
+| Source message | Justin’s original Telegram message (its message and topic numbers are kept in the agent's private records), recorded 2026-11-21T20:12:47Z; human-authored, not forwarded |
 | From | Justin, in the Chief of Staff conversation |
 | Screen | Accounts usage list (Claude and Codex accounts with their usage limits) |
 | Surfaces | Mac app (the worse one), web dashboard (the better one) |
