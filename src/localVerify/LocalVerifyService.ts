@@ -51,6 +51,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { exitSeenPath, MERGE_HANDOFF_RESTART_HOLD_MS, mergeHoldPath, peerEntryHoldBound, peerHoldPath, plannedRestartBypassesHolds, readPlannedRestartVerifyState, VERIFY_RESTART_HOLD_MS } from '../core/PlannedRestartVerifyGuard.js';
 import { carrierScale, isValidDeadlineScale, PEER_IMPORT_GRACE_MS, peerAttemptHoldUntil, sameEffectiveLimits, scaledPeerLimits } from './peerDeadlineScale.js';
+import { LANES } from './inventory.js';
 import { executionKey, recordKey, validateRecord, isValidPr, isValidSha, MAIN_VERIFY_PR, type FlakyRetry, type LocalVerifyRecord } from './record.js';
 import { PreflightReplayStore, replayKey, type PreflightReplay } from './preflightReplay.js';
 import { FailedFileDiagnosisCoordinator } from './FailedFileDiagnosisCoordinator.js';
@@ -73,8 +74,9 @@ import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
+import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSignedImportProof, qualifySignedImport, type SignedImportVerdict } from './signedImportProof.js';
 import { holdingDecision, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, writePeerTrust, type PeerTrustState } from './peerTrust.js';
-import type { MachineKeyLookup, MachineSigner } from '../core/AppRecordSignatures.js';
+import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
 import {
@@ -380,6 +382,8 @@ export interface LocalVerifyServiceSeams {
   clearSignal?(key: string, resolution: string): void;
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string): Promise<CommitInfo | null>;
+  mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
+  readMainForDispatch?(): Promise<string | null>;
   firstPartHistory?(green: string, red: string): Promise<Array<{ head: string; message: string }> | null>;
   now?(): number;
   setTimer?(fn: () => void, ms: number): void;
@@ -1040,6 +1044,8 @@ export class LocalVerifyService {
   /** Coordinator: the live switch for handing `main` verifies to peers (absent or false ⇒ `main` stays here). */
   private mainOnPeersEnabled: (() => boolean) | null = null;
   private peerSigner: MachineSigner | null = null;
+  /** Signed-import provenance: one proof line per verified peer import that reached the journal unchanged. */
+  private readonly signedImportProofs: SignedImportProofStore;
   private peerKeyLookupFactory: (() => MachineKeyLookup) | null = null;
   /** Peers whose last answer failed its signature or request check (an open item to close on the next verified one). */
   private readonly peerResultTampered = new Set<string>();
@@ -1190,6 +1196,7 @@ export class LocalVerifyService {
     this.mainObs.oldestUnverifiedAt = this.health.unverifiedAge().oldestUnverifiedAt;
     this.waiting = new WaitingList(path.join(this.lvStateDir, 'waiting.json'), this.now, (e) => this.audit(e));
     this.likelyFailing = new LikelyFailingStore(path.join(this.lvStateDir, 'likely-failing.json'), this.now, (e) => this.audit(e));
+    this.signedImportProofs = new SignedImportProofStore(path.join(this.lvStateDir, 'signed-import-proofs.jsonl'));
     this.firstPartGroups = new FirstPartGroups(path.join(this.lvStateDir, 'first-part-groups.json'), this.now, (e) => this.audit(e), () => (seams.random ? seams.random() : Math.random()));
     this.firstPartReport = new FirstPartReport(this.cfg.stateDir, this.now, (e) => this.audit(e));
     this.operator = new OperatorQueueStore(path.join(this.lvStateDir, 'operator-queue.json'), this.now, (e) => this.audit(e));
@@ -1742,7 +1749,7 @@ export class LocalVerifyService {
    * The remote `main` head as observed by the reconcile loop. Enqueues a `main`
    * verify whenever it differs from the last enqueued or verified head, debounced.
    */
-  noteMainHead(sha: string | null): void {
+  noteMainHead(sha: string | null, schedule = true): void {
     if (sha === null || !isValidSha(sha)) {
       // One failed read ⇒ the current head is unknown ⇒ no repair admission
       // (the repair exception compares against the CURRENT main head).
@@ -1767,7 +1774,7 @@ export class LocalVerifyService {
     const d = decideMainHeadEnqueue(o, sha, now, MAIN_VERIFY_LIMITS, { healthy: this.health.isHealthy() });
     o.head = d.next.head; o.since = d.next.since; o.firstUnverifiedAt = d.next.firstUnverifiedAt;
     o.handled = d.next.handled; o.immediate = d.next.immediate;
-    if (d.enqueue) {
+    if (d.enqueue && schedule) {
       if (!this.seams.commitInfo) this.enqueueMain(sha, 'head-changed');
       else {
         // A release commit of a head already queued or verified never starts a verify of its own.
@@ -1779,9 +1786,14 @@ export class LocalVerifyService {
         const covered = new Set<string>(trusted);
         for (const pend of this.queue) if (pend.kind === 'main') covered.add(pend.headSha); // pending, or running on a peer
         if (this.inFlight?.entry.kind === 'main' && !this.inFlight.cancelled) covered.add(this.inFlight.entry.headSha);
-        const work = this.seams.commitInfo(sha).catch(() => null).then((info) => {
+        const work = this.seams.commitInfo(sha).catch(() => null).then(async (info) => {
+          if (this.mainObs.head !== sha || this.stopped) return;
           const parent = releaseCollapsesInto(info, covered);
-          if (parent === null) { this.enqueueMain(sha, 'head-changed'); return; }
+          if (parent === null) {
+            if (await this.maybeCreditEqualTreeMain(sha, info)) return;
+            if (this.mainObs.head === sha && !this.stopped) this.enqueueMain(sha, 'head-changed');
+            return;
+          }
           this.releaseAlias.set(sha, parent);
           if (this.releaseAlias.size > 50) this.releaseAlias.delete(this.releaseAlias.keys().next().value as string);
           if (parent === this.health.snapshot().lastGreenHead && this.mainObs.head === sha) { this.health.clearUnverifiedAge(); this.mainObs.oldestUnverifiedAt = null; }
@@ -1791,6 +1803,43 @@ export class LocalVerifyService {
         this.pendingMainWork.push(work);
       }
     }
+  }
+
+  private async maybeCreditEqualTreeMain(sha: string, info: CommitInfo | null): Promise<boolean> {
+    if (this.cfg.peerOnly || !this.health.isHealthy() || !info || !this.seams.mergedPr || !this.seams.baseHead
+      || info.parents.length !== 2 || !isValidSha(info.tree)) return false;
+    const match = /^Merge pull request #(\d+) from /.exec(info.subject);
+    const pr = Number(match?.[1]);
+    const [baseSha, headSha] = info.parents;
+    if (!isValidPr(pr) || !isValidSha(baseSha) || !isValidSha(headSha)) return false;
+
+    const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
+    if (!signed?.verdict.qualifies) return false;
+    const { record } = signed;
+    const gates = record.lanes.filter((lane) => lane.gating);
+    const requiredGates = LANES.filter((lane) => lane.gating);
+    if (record.outcome !== 'success' || record.mergeTree !== info.tree
+      || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
+      || record.nodeVersion !== this.cfg.nodeVersion || record.borrowed
+      || gates.length !== requiredGates.length
+      || !requiredGates.every(({ name }) => gates.some((lane) => lane.name === name))
+      || gates.some((lane) => lane.files <= 0 || lane.passed <= 0 || lane.failed !== 0)) return false;
+
+    if (!await this.seams.mergedPr(pr, sha, headSha).catch(() => false)) return false;
+    const current = await this.seams.baseHead('main').catch(() => null);
+    if (this.stopped || this.mainObs.head !== sha || !this.leaseState().holds || !this.health.isHealthy()) return false;
+    if (current !== sha) {
+      // Invalidate the pending observation. The next protected read owns dispatch.
+      this.mainObs.handled = null;
+      this.noteMainHead(current);
+      return false;
+    }
+
+    // The independent local-verification clock is deliberately not cleared by a peer proof.
+    await this.health.onVerify(sha, 'success', undefined, { oldestUnverifiedAt: null });
+    if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
+    this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree, attemptId: signed.verdict.proof.attemptId });
+    return true;
   }
 
   private noteMainHeadVerified(sha: string): void {
@@ -1912,6 +1961,7 @@ export class LocalVerifyService {
     const capped = [...(ordinaryRoom > 0 ? ordinary.slice(-ordinaryRoom) : []), ...essential]
       .sort((a, b) => (a.writtenAt < b.writtenAt ? -1 : a.writtenAt > b.writtenAt ? 1 : 0));
     this.rewriteJournal(capped);
+    this.compactSignedImportProofs(capped);
     for (const pr of Object.keys(closedSeen)) {
       if (nowMs - closedSeen[Number(pr)] >= LOCAL_VERIFY_LIMITS.retentionAfterCloseMs) delete closedSeen[Number(pr)];
     }
@@ -1922,6 +1972,73 @@ export class LocalVerifyService {
     catch { /* @silent-fallback-ok: the marker's own short bound releases the restart */ }
     return { loaded: this.index.size, skippedVersion, skippedClosed, kept: capped.length };
   }
+
+  // ---- signed-import provenance ----
+
+  /**
+   * Write the durable proof for one signed peer import. Called only after every import check, the
+   * signature check and the journal write passed. A failure is audited; the import stands and the
+   * record simply does not qualify (the safe direction).
+   */
+  private recordSignedImportProof(record: LocalVerifyRecord, res: Extract<PeerResult, { state: 'done' }>, m: RemoteMarker): void {
+    try {
+      const sig = (res.raw?.sig ?? res.sig) as MachineSignature | undefined;
+      const proof = sig && m.requestDigest
+        ? buildSignedImportProof(record, { requestDigest: m.requestDigest, sig, signedRecord: res.raw ? res.raw.record : res.record, coordinatorMachineId: this.cfg.machineId, writtenAt: new Date(this.now()).toISOString() })
+        : null;
+      if (!proof) {
+        this.audit({ event: 'signed-import-proof-unbindable', pr: record.pr, headSha: record.headSha, attemptId: record.attempt?.id ?? null });
+        return;
+      }
+      this.signedImportProofs.append(proof);
+      this.audit({ event: 'signed-import-proof', pr: record.pr, headSha: record.headSha, baseSha: record.baseSha, attemptId: proof.attemptId, peer: proof.peerMachineId });
+      if (this.signedImportProofs.sizeBytes() > SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES) this.compactSignedImportProofs(this.readJournal());
+    } catch (e) {
+      this.audit({ event: 'signed-import-proof-persist-failed', pr: record.pr, headSha: record.headSha, detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** Keep proofs only for the attempts in the given (retained) journal lines. */
+  private compactSignedImportProofs(lines: JournalLine[]): void {
+    try {
+      const keep = new Set<string>();
+      for (const l of lines) if (l.record.attempt) keep.add(l.record.attempt.id);
+      const r = this.signedImportProofs.compact(keep);
+      if (r.dropped !== 0) this.audit({ event: 'signed-import-proofs-compacted', kept: r.kept, dropped: r.dropped });
+    } catch (e) {
+      this.audit({ event: 'signed-import-proofs-compact-failed', detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /**
+   * Reader: whether a journal record is a signed peer import this coordinator verified. Reads the
+   * proof file every call (bounded), so the answer after a restart is the answer before it.
+   */
+  signedImportProvenance(record: LocalVerifyRecord): SignedImportVerdict {
+    return qualifySignedImport(record, this.signedImportProofs.load(), { selfMachineId: this.cfg.machineId, repo: this.cfg.repo });
+  }
+
+  /**
+   * The latest RETAINED journal record for an exact repo, PR, head, base and target branch, whether
+   * or not the active index holds it (a just-merged PR is left out of the index after a restart but
+   * kept in the journal for the retention window). Null when none. Bounded by the journal's own cap.
+   */
+  retainedRecord(q: { repo: string; pr: number; headSha: string; baseSha: string; baseRefName: string }): LocalVerifyRecord | null {
+    let found: LocalVerifyRecord | null = null;
+    for (const l of this.readJournal()) {
+      const r = l.record;
+      if (r.repo === q.repo && r.pr === q.pr && r.headSha === q.headSha && r.baseSha === q.baseSha && r.baseRefName === q.baseRefName) found = r;
+    }
+    return found;
+  }
+
+  /** `retainedRecord` plus its provenance verdict, in one call. */
+  retainedSignedImport(q: { repo: string; pr: number; headSha: string; baseSha: string; baseRefName: string }): { record: LocalVerifyRecord; verdict: SignedImportVerdict } | null {
+    const record = this.retainedRecord(q);
+    return record ? { record, verdict: this.signedImportProvenance(record) } : null;
+  }
+
+  get signedImportProofsPath(): string { return this.signedImportProofs.path; }
 
   /** Repair both crash windows around red-record publication and replay-marker persistence. */
   private async reconcilePreflightReplays(): Promise<void> {
@@ -3394,6 +3511,13 @@ export class LocalVerifyService {
         if (picked === null) return;
         if (picked === 'skip-peer') continue;
         const entry: QueueEntry = picked;
+        let mainAtDispatch: string | null = null;
+        if (entry.kind === 'main' && this.seams.readMainForDispatch) {
+          this.dispatching = entry;
+          try { mainAtDispatch = await this.readQueuedMainTarget(entry); }
+          finally { this.dispatching = null; }
+          if (mainAtDispatch === null) continue;
+        }
         // Today's base first: the same conditional refresh a local start uses.
         if (entry.kind !== 'main' && decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt })) {
           this.dispatching = entry;
@@ -3457,7 +3581,11 @@ export class LocalVerifyService {
         if (trial && (JSON.stringify(this.smallPeerPolicy(peer.machineId)) !== JSON.stringify(trial)
           || !this.peerFitFn?.(peer.machineId, peer).smallPeerHeadroom || entry.kind === 'main')) continue;
         // The head is fixed here, before the snapshot: a reserved entry is never retargeted.
-        if (entry.kind === 'main') this.retargetStaleMain(entry);
+        if (mainAtDispatch !== null) {
+          // A peer only accepts the current protected head. Keep an older second strike local.
+          if (this.isPinnedMainSecondStrike(entry, mainAtDispatch)) continue;
+          this.applyQueuedMainTarget(entry, mainAtDispatch);
+        } else if (entry.kind === 'main') this.retargetStaleMain(entry);
         // Computed ONCE, before the marker exists: the list that is sent is the list the marker remembers.
         const iso = entry.kind === 'main' ? null : this.isolationInput();
         const marker: RemoteMarker = {
@@ -3867,7 +3995,9 @@ export class LocalVerifyService {
           this.completeMain(res.record, entry, res.run, m.sentAt, 'peer');
         } else {
           // SEC-113 D2.1: a peer record is imported, but its flaky list is not taken into flaky history.
-          this.complete(res.record, 'peer');
+          // The signed-import proof is written inside complete(), right after the journal line and
+          // before any listener or merge handoff reads the record.
+          this.complete(res.record, 'peer', null, { res, m });
         }
         this.persistQueue();
         this.writePeerHold(); // the restart this attempt held need not wait for the next tick
@@ -4655,15 +4785,68 @@ export class LocalVerifyService {
       void this.refreshBaseThenPump(next);
       return;
     }
-    // A pending `main` entry starts on main's head as observed NOW, never the head it was queued
-    // for. It can wait up to MAIN_FAIR_SHARE_MS behind PRs, so the queued head is usually stale by
-    // the time it starts, and a green run of a stale head leaves the newer merges uncovered: a
-    // second main run was due at once (2026-11-16: 80 minutes of back-to-back main runs). Healthy
-    // only: while suspect or red the queued head (the re-run of a failed head) runs as queued.
-    // Head unreadable (null) ⇒ as queued. One read is not trusted to move the run BACKWARD: a
-    // head this machine already verified, the last green head, or a head already seen replaced
-    // (a stale read, or main reset to an older head) never becomes the target.
+    if (next.kind === 'main' && this.seams.readMainForDispatch) {
+      this.starting = next;
+      void this.refreshMainThenStart(next);
+      return;
+    }
     if (next.kind === 'main') this.retargetStaleMain(next);
+    this.startQueuedEntry(next);
+  }
+
+  private async readQueuedMainTarget(entry: QueueEntry): Promise<string | null> {
+    const observed = this.mainObs.head;
+    const fresh = await this.seams.readMainForDispatch!().catch(() => null);
+    if (!this.queue.includes(entry)) return null;
+    if (!isValidSha(fresh)
+      || (this.mainObs.head !== observed && this.mainObs.head !== fresh)
+      || this.mainSupersededAt.has(fresh)) {
+      entry.notBefore = this.now() + 60_000;
+      this.audit({ event: 'main-dispatch-deferred', headSha: entry.headSha, reason: 'main-read-unconfirmed' });
+      return null;
+    }
+    return fresh;
+  }
+
+  private isPinnedMainSecondStrike(entry: QueueEntry, fresh: string): boolean {
+    const health = this.health.snapshot();
+    return entry.headSha !== fresh
+      && health.state === 'main-suspect'
+      && health.reason === 'first-failure'
+      && health.redHead === entry.headSha;
+  }
+
+  private applyQueuedMainTarget(entry: QueueEntry, fresh: string): void {
+    if (this.isPinnedMainSecondStrike(entry, fresh)) return;
+    if (entry.headSha !== fresh) {
+      this.audit({ event: 'main-replaced', oldHead: entry.headSha, newHead: fresh, why: 'protected-read-at-start' });
+      entry.headSha = fresh;
+      entry.baseSha = fresh;
+      entry.errorRetries = 0;
+    }
+    if (this.mainObs.head !== fresh) this.noteMainHead(fresh, false);
+    this.mainObs.handled = fresh;
+    this.mainObs.firstUnverifiedAt = null;
+  }
+
+  private async refreshMainThenStart(entry: QueueEntry): Promise<void> {
+    const lease = this.leaseState();
+    let fresh: string | null;
+    try { fresh = await this.readQueuedMainTarget(entry); }
+    finally { this.starting = null; }
+    const currentLease = this.leaseState();
+    if (!currentLease.holds || currentLease.epoch !== lease.epoch) return;
+    if (fresh !== null && this.nextRunnableQueuedEntry() === entry &&
+      this.seams.foreignSuiteHolders().length === 0 &&
+      !this.failedFileDiagnosisPeer?.busy()) {
+      this.applyQueuedMainTarget(entry, fresh);
+      this.startQueuedEntry(entry);
+    } else {
+      this.pump();
+    }
+  }
+
+  private startQueuedEntry(next: QueueEntry): void {
     const [entry] = this.queue.splice(this.queue.indexOf(next), 1);
     this.lastStartWasMain = entry.kind === 'main';
     // SEC-113: a main verify started here while peers could have served it, because D2.3 kept it local.
@@ -5525,7 +5708,9 @@ export class LocalVerifyService {
    * Validates, appends, indexes, then derives records for queued PRs that share
    * the execution key (dedupe by merge-tree inputs).
    */
-  private complete(record: LocalVerifyRecord, source: 'run' | 'derived' | 'peer', startHelper: string | null = null): LocalVerifyRecord | null {
+  private complete(record: LocalVerifyRecord, source: 'run' | 'derived' | 'peer', startHelper: string | null = null,
+    signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker }): LocalVerifyRecord | null {
+    const asSigned = record;
     const v = validateRecord(record);
     if (!v.ok || record.repo !== this.cfg.repo) {
       this.audit({ event: 'record-rejected', pr: record.pr, errors: v.ok ? ['repo'] : v.errors });
@@ -5553,6 +5738,9 @@ export class LocalVerifyService {
     fs.appendFileSync(this.journalPath, JSON.stringify(line) + '\n'); /* state-registry: local-verify-journal */
     const key = recordKey(record.repo, record.pr, record.headSha, record.baseRefName);
     this.index.set(key, record);
+    // Provenance only for a verified peer import whose journal line is the exact signed record
+    // (a rewrite to an error is a new object and gets none). Before every reader below.
+    if (signedImport && source === 'peer' && record === asSigned) this.recordSignedImportProof(record, signedImport.res, signedImport.m);
     if (!enforcedRed) {
       const replay = this.preflightReplays?.get(replayKey(record));
       if (replay?.state === 'running') {

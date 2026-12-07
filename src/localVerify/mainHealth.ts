@@ -244,6 +244,7 @@ export function decideMainHeadEnqueue(
 /** A `main` commit as GitHub describes it (subject, parents, files changed against its parent). */
 export interface CommitInfo {
   subject: string;
+  tree?: string;
   parents: readonly string[];
   /**
    * Files the commit changes against its (only) parent, with GitHub's per-file `patch`
