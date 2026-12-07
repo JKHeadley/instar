@@ -32,6 +32,7 @@ import { DEAD_RECOVERY_MAX_AGE_MS, deadRecoveryDue } from '../monitoring/Session
 import { HUB_REPOST_MAX_ATTEMPTS, hubRepostDecision, noteAccountChangedTopic, heldExpiryReportDue, type HubRepostState } from '../messaging/telegram-origin/TokenlessNoticeBrakes.js';
 import { closeGoneEntries, type HeldDebtEntry } from '../messaging/telegram-origin/TokenlessHeldDebt.js';
 import { reachNoticeDue } from '../users/ReachablePeople.js';
+import { SENT_MAX_ATTEMPTS as ORDER_SENT_MAX_ATTEMPTS } from '../orders/SentLedger.js';
 import { PeerBuildLedger } from '../core/identityBuildFence.js';
 import { nextAuditAfterFailure } from '../core/attribution/AttributionAudit.js';
 import { digestDue, hashPaneOutput } from '../monitoring/SessionActivitySentinel.js';
@@ -2079,6 +2080,62 @@ const checkInReminderPass: SelfActionController = {
         // The worst case: the send FAILS, so no stamp is written and the
         // commitment stays selectable until the attempt bound stops it.
         sink.emit({ verb: 'check-in-notify', target: 'commitment-topic' });
+      },
+    };
+  },
+};
+
+/**
+ * order-follow-through-pass — the order pass (docs/specs/orders-come-back.md).
+ *
+ * Convergence argument: every send and every start is keyed in the durable sent
+ * ledger (state/follow-through/sent.jsonl), written `pending` with an attempt
+ * count BEFORE the send and stamped `sent` after it is accepted. A key is never
+ * sent again once stamped, and a key whose sends keep failing is stamped
+ * `gave-up` after SENT_MAX_ATTEMPTS. Starts are keyed per assignee conversation
+ * per local date and stamped after one attempt whatever its outcome, so a
+ * refused or failed start is listed to the issuer, never retried in a loop.
+ * Under sustained pressure (every send failing, every tick firing) the emit
+ * count per key is bounded by the attempt cap, not by elapsed time.
+ *
+ * Modeled at its worst case: the send always fails, so only the cap stops it.
+ */
+const orderFollowThroughPass: SelfActionController = {
+  id: 'order-follow-through-pass',
+  actionVerb: 'order-notify',
+  models: 'src/orders/FollowThroughPass.ts (pending-before-send ledger + three attempts per key + one start per assignee per day)',
+  modelsPath: 'src/orders/FollowThroughPass.ts',
+  // The attempt count is appended to the ledger file before the send, so a
+  // restart reloads it and a crash loop cannot buy fresh attempts.
+  restartPosture: {
+    pressureSurvives: true,
+    restartUnderPressure(f, sink) {
+      const KEY = 'order-pass-attempts';
+      return {
+        tick() {
+          sink.considered += 1;
+          const attempts = (f.durableState.get(KEY) as number | undefined) ?? 0;
+          if (attempts >= ORDER_SENT_MAX_ATTEMPTS) return;
+          f.durableState.set(KEY, attempts + 1);
+          sink.emit({ verb: 'order-notify', target: 'order-key' });
+        },
+      };
+    },
+  },
+  boundK: ORDER_SENT_MAX_ATTEMPTS,
+  perTargetBoundK: ORDER_SENT_MAX_ATTEMPTS,
+  ticks: 20,
+  tickMs: 5 * 60_000, // followThrough.tickIntervalMs default
+  makeUnderPressure(f, sink) {
+    const KEY = 'order-pass-attempts';
+    return {
+      tick() {
+        sink.considered += 1;
+        const attempts = (f.durableState.get(KEY) as number | undefined) ?? 0;
+        // gave-up after the cap: the brake that stops a never-accepted send.
+        if (attempts >= ORDER_SENT_MAX_ATTEMPTS) return;
+        f.durableState.set(KEY, attempts + 1);
+        sink.emit({ verb: 'order-notify', target: 'order-key' });
       },
     };
   },
@@ -7048,6 +7105,7 @@ const agySwapTargetScreening: SelfActionController = {
 };
 
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
+  orderFollowThroughPass,
   intentStuckRequestRouting,
   roleRestartDeferral,
   browserOutboxRecovery,

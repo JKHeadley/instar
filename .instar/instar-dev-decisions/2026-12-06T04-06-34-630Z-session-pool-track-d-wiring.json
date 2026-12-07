@@ -1,0 +1,70 @@
+{
+  "ts": "2026-12-06T04:06:34.630Z",
+  "slug": "session-pool-track-d-wiring",
+  "headCommit": "124a20dabe74127e251ca5afe631f786f38dd22f",
+  "suggestedTier": 1,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/routes.ts"
+    ],
+    "addedLines": 14,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/session-pool-track-d-wiring.json",
+      "hash": "d82ad77ba48acd566c3b2f6ac5d76079092f9856",
+      "staged": false
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/session-pool-track-d-wiring.md",
+      "hash": "35ab7675bf9408c5d7c2510d8fa0648425698c92",
+      "stagedHash": "35ab7675bf9408c5d7c2510d8fa0648425698c92"
+    },
+    "spec": {
+      "path": "docs/specs/MULTI-MACHINE-SESSION-POOL-SPEC.md",
+      "hash": "63c2dae47d69e5b69697a17e20568bfd4bfbee85",
+      "stagedHash": "63c2dae47d69e5b69697a17e20568bfd4bfbee85",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/multi-machine-session-pool-convergence.md",
+        "stagedHash": "06da480143664325cacdd6d0aace211660115b76"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "unknown",
+    "perFileLines": [
+      {
+        "path": "src/server/routes.ts",
+        "added": 14,
+        "deleted": 1,
+        "baseBlob": "ff40d1e5fa705e26b55d8a5670aab59e48cd5b08",
+        "stagedBlob": "4abff511ec0928e2931c0b7d86ff8769f08756b3"
+      }
+    ]
+  }
+}

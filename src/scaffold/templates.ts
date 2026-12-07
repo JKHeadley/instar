@@ -1425,6 +1425,7 @@ I maintain registries that are the source of truth for specific categories. Thes
 | Is something off that team access needs? / why can't I add someone? | \`GET /team/people\` → \`teamSwitches\` lists each setting that is off and where. Never tell the owner to mark a live machine gone (→ Lookup details) |
 | What does the Chief of Staff need from me? / which projects are stalled, parked or waiting? / is it paused? | \`GET /chief-of-staff\` (503 = not enabled on this agent); NEVER answer this from memory (→ Lookup details) |
 | What is waiting on my person? / what cards are open? / what needs me? | Read \`GET /needs\` or \`GET /work-board\`. Never answer from memory (→ Lookup details) |
+| What orders have I given that are late? / what does this conversation owe? | Read \`GET /follow-through/digest?conversation=KEY\` and \`GET /orders?state=overdue\` (every machine; \`coverage\` names any it could not read). Never answer from memory |
 | What are we working on? / status of a project or initiative? | Read \`GET /initiatives\` and \`GET /projects\`. Never answer from memory (→ Lookup details) |
 | Does compaction recovery work on this machine? / is a context fold stuck? | \`GET /context-budget/sentinel\` (\`503\` = the sentinel is off). NEVER claim recovery works from memory (→ Lookup details) |
 | Is the per-prompt delta saving anything? / would it drop something a session needs? | \`GET /context-budget/delta-shadow\` (503 = \`contextBudget.enabled\` is off). NEVER claim the delta is safe from memory (→ Lookup details) |
