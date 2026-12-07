@@ -6359,6 +6359,10 @@ export async function startServer(options: StartOptions): Promise<void> {
     // whenever native app conversations are on, so a signed record can be checked on any machine).
     const { DEVICE_KEY_LEDGER_KIND_REGISTRATION } = await import('../core/MobileDeviceKeyLedgerReplicatedStore.js');
     replicatedKindRegistry.register(DEVICE_KEY_LEDGER_KIND_REGISTRATION);
+    // docs/specs/level1-everyday-answers.md §1 — the `level1-endorsement` kind (reader release): registered so the
+    // journal and peers accept and read it; the store rides with the device-key ledger. Nothing writes it yet.
+    const { LEVEL1_ENDORSEMENT_KIND_REGISTRATION } = await import('../core/Level1EndorsementReplicatedStore.js');
+    replicatedKindRegistry.register(LEVEL1_ENDORSEMENT_KIND_REGISTRATION);
     // docs/specs/no-data-loss-on-machine-death.md §1.2 — the `owned-repo` kind: each machine's repositories and
     // whether their work exists anywhere else, so a survivor can name a dead machine's single-copy work.
     const { OWNED_REPO_KIND_REGISTRATION } = await import('../core/OwnedRepoReplicatedStore.js');
