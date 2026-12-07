@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
+import { findRolloutFileSync, codexHomeFromConfig } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 import { findGeminiSessionFileSync } from '../providers/adapters/gemini-cli/observability/sessionPaths.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { claudeConfigHomes } from './claudeResumeTranscript.js';
@@ -533,7 +533,9 @@ export class TopicResumeMap {
         // Authoritative only: the CLI reported its own session id via hooks and
         // its transcript exists in the session's own layout and account home. No
         // guess when it is missing — the existing slot is KEPT.
-        if (!claudeSessionId || !this.jsonlExists(claudeSessionId, fw, accountId)) continue;
+        // An untagged session keeps main's existence check across every layout
+        // (its id is still written only to the claude-code slot, as before).
+        if (!claudeSessionId || !this.jsonlExists(claudeSessionId, framework ?? undefined, accountId)) continue;
         const uuid: string = claudeSessionId;
 
         const topicKey = String(topicId);
@@ -661,8 +663,14 @@ export class TopicResumeMap {
     return process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
   }
 
-  private codexHomesFor(accountId?: string): string[] {
-    const homes: string[] = [];
+  /**
+   * Codex homes to check, in order: the recorded account's login home, then the
+   * spawn path's default (CODEX_HOME when set), then the legacy lookup default
+   * (`undefined`: the rollout lookup's own ~/.codex, which ignores CODEX_HOME),
+   * so nothing main found is missed. Never every pool home.
+   */
+  private codexHomesFor(accountId?: string): Array<string | undefined> {
+    const homes: Array<string | undefined> = [];
     if (accountId && this.accountHome) {
       try {
         const h = this.accountHome(accountId, CODEX_CLI_FRAMEWORK);
@@ -671,8 +679,10 @@ export class TopicResumeMap {
         // @silent-fallback-ok: an unresolvable account falls back to the default home, the legacy behaviour.
       }
     }
-    const dflt = TopicResumeMap.defaultCodexHome();
-    if (!homes.includes(dflt)) homes.push(dflt);
+    const envHome = process.env.CODEX_HOME;
+    if (envHome && !homes.includes(envHome)) homes.push(envHome);
+    const legacy = codexHomeFromConfig(undefined);
+    if (!homes.includes(legacy)) homes.push(undefined);
     return homes;
   }
 

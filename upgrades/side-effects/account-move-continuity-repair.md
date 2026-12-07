@@ -143,3 +143,12 @@ A focused run with NODE_ENV=test on the merged head (c6a6f339) found two real de
 - **Five unmarked fail-safe catches** in the new `moveContinuity.ts` (4) and `moveContinuityWiring.ts` (1) raised the no-silent-fallbacks count from 493 to 498. Each one already fails toward the safe side: a vanished source file means unproved; a throwing evidence recheck means no evidence; an unreadable transcript defers to the live predicate; an unreadable launch record means `unknown`; an unparseable line is skipped. Each now carries an in-window `@silent-fallback-ok` comment giving that reason. No behaviour change.
 
 Both checks pass after the fix: 5 files, 197 tests, under NODE_ENV=test.
+
+## Follow-up: Mini screen of 751d43b6 (3 failures) and two stale test pins
+
+- **framework-id ratchet:** the branch removes 4 framework-id literals from `TopicResumeMap.ts` (1103 → 1099). The ratchet requires the checked-in baseline to equal the real count, so the baseline is lowered with `--write`. This moves in the good direction.
+- **Resume heartbeat, default Codex home:** the existence check used `defaultCodexHome()` (`CODEX_HOME || ~/.codex`). The legacy rollout lookup ignores `CODEX_HOME`, and it is what main checked. Where `CODEX_HOME` points somewhere else (the hermetic test setup does this), the branch stopped finding rollouts that main found. The check now tries the account's home, then `CODEX_HOME` when set, then the legacy lookup default (`findRolloutFileSync(uuid)` with no home), so everything main found is still found. It still never checks every pool home.
+- **Resume heartbeat, untagged sessions:** an untagged session again gets main's existence check across every transcript layout. Its id is still written only to the `claude-code` slot, as main did. The branch had narrowed the check to the Claude layout, which changed the bounded-lookup behaviour that `resume-heartbeat-health-concurrency` pins.
+- **ResumeHeartbeat.test pins:** two source and call pins still described the pre-§1 shape (no account argument). They now expect the account argument: the heartbeat existence check and Slack save pass the session's account, and all six save-before-kill `findUuidForSession` calls pass framework then account.
+
+Verified with NODE_ENV=test: the 3 Mini failures, ResumeHeartbeat, the five TopicResumeMap files, moveContinuity, moveContinuityWiring, SessionRefresh-move-continuity, no-silent-fallbacks, MaturationLadder and machine-coherence-episode-manager all pass (14 files), and `tsc --noEmit` is clean.

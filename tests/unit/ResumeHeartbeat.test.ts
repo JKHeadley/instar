@@ -67,10 +67,11 @@ describe('runResumeHeartbeatTick', () => {
   it('writes a Slack channel resume only when the id resolves IN THE SESSION\'S framework layout', () => {
     const d = deps();
     runResumeHeartbeatTick(d);
-    expect(d.exists).toHaveBeenCalledWith('ba7cbe23-6ce3-4eb1-a924-c6b2271bd0d4', 'claude-code');
-    expect(d.exists).toHaveBeenCalledWith('01a0de4a-bc5e-7761-a89d-e44faaeadb00', 'codex-cli');
+    // Account-move continuity §1: the session's account (none in this fixture) rides along for the home lookup.
+    expect(d.exists).toHaveBeenCalledWith('ba7cbe23-6ce3-4eb1-a924-c6b2271bd0d4', 'claude-code', undefined);
+    expect(d.exists).toHaveBeenCalledWith('01a0de4a-bc5e-7761-a89d-e44faaeadb00', 'codex-cli', undefined);
     expect(d.saveSlack).toHaveBeenCalledTimes(1);
-    expect(d.saveSlack).toHaveBeenCalledWith('C111', 'ba7cbe23-6ce3-4eb1-a924-c6b2271bd0d4', 'echo-claude');
+    expect(d.saveSlack).toHaveBeenCalledWith('C111', 'ba7cbe23-6ce3-4eb1-a924-c6b2271bd0d4', 'echo-claude', undefined);
   });
 
   it('a channel whose session has no id never calls the transcript check', () => {
@@ -92,7 +93,8 @@ describe('production wiring (commands/server.ts source pins)', () => {
   });
 
   it('every save-before-kill lookup passes the session\'s framework', () => {
-    const withFramework = (src.match(/findUuidForSession\([^)]*,\s*session\??\.framework\)/g) ?? []).length;
+    // Account-move continuity §1: framework, then the session's account for the existence check.
+    const withFramework = (src.match(/findUuidForSession\([^)]*,\s*session\??\.framework,\s*session\??\.subscriptionAccountId \?\? undefined\)/g) ?? []).length;
     expect(withFramework).toBe(6);
     expect(src).not.toMatch(/findUuidForSession\([^)]*session\??\.claudeSessionId \?\? undefined\)/);
   });
