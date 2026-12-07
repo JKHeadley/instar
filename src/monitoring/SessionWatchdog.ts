@@ -177,6 +177,30 @@ interface EscalationState {
   /** Test-runner class of the stuck command, decided once at detection time
    *  (where the live descendant snapshot is available). */
   stuckCommandKind?: 'test-runner' | 'test-runner-ancestor';
+  /** Set when the stuck process is Git's HTTPS helper; see GitTransportContext. */
+  gitTransport?: GitTransportContext;
+}
+
+/**
+ * What the watchdog knew about a Git HTTPS helper when it chose to interrupt it.
+ * Recorded only, never consulted for a decision: it lets a later reader tell a
+ * helper interrupted beside an idle pre-push hook from one interrupted just
+ * after its hook finished, or from a plain fetch with no hook at all.
+ */
+export interface GitTransportContext {
+  /** The helper's parent is a `git push` (directly or through `git remote-https`). */
+  underPush: boolean;
+  /** A pre-push hook was a live sibling under that push in the process snapshot the helper was selected from. */
+  prePushHook: 'present' | 'absent';
+  /**
+   * The hook's CPU verdict at the most recent sighting of a hook beside this
+   * helper. That sighting can come from the pre-interrupt recheck, a fresher
+   * read than the selection snapshot, so a hook that appeared in between shows
+   * here while `prePushHook` still says 'absent'.
+   */
+  lastHookCpu?: TestRunnerProgress;
+  /** Milliseconds since that sighting; absent when no hook was ever seen beside this helper. */
+  msSinceHookSeen?: number;
 }
 
 export interface InterventionEvent {
@@ -207,6 +231,8 @@ export interface InterventionEvent {
   /** 0 on the first intervention of an episode; >0 on a repeat Ctrl+C. Lets a
    *  notice fire once per episode instead of once per escalation step. */
   stuckRetryCount?: number;
+  /** Present only when the interrupted process was Git's HTTPS helper. */
+  gitTransport?: GitTransportContext;
   operatorInitiated: false;
   /** Outcome tracking — filled in after a delay */
   outcome?: 'session-alive' | 'recovered' | 'died' | 'unknown';
@@ -452,6 +478,17 @@ function prePushHookForTransport(rows: readonly ChildProcessInfo[], transport: C
   const pushPid = parent.pid;
   return rows.find(row => row.parentPid === pushPid &&
     /^(?:(?:\S*\/)?(?:sh|bash|dash|zsh)\s+(?:-[aefux]+\s+)?)?(?:\S*\/)?pre-push(?:\s|$)/.test(row.command.trim()));
+}
+
+/** Whether a Git HTTPS helper belongs to a `git push`, and its live pre-push hook if any. */
+function gitTransportPush(rows: readonly ChildProcessInfo[], transport: ChildProcessInfo): { underPush: boolean; hook?: ChildProcessInfo } {
+  let parent = rows.find(row => row.pid === transport.parentPid);
+  if (parent && isGitHttpsTransport(parent.command)) {
+    const pushPid = parent.parentPid;
+    parent = rows.find(row => row.pid === pushPid);
+  }
+  const underPush = !!parent && /^(?:\S*\/)?git\s+(?:(?:-C|-c)\s+\S+\s+)*push(?:\s|$)/.test(parent.command.trim());
+  return { underPush, hook: prePushHookForTransport(rows, transport) };
 }
 
 /** Commands of every process below `rootPid` in an already-captured snapshot. */
@@ -759,6 +796,12 @@ export class SessionWatchdog extends EventEmitter {
   private undecidedPids = new Set<number>();
   /** PID -> when a timed sleep was last seen below it (poll-loop evidence; pruned when the PID exits). */
   private timedSleepSeenAt = new Map<number, number>();
+  /**
+   * Git HTTPS helper PID -> when a pre-push hook was last seen beside it, and
+   * that hook's CPU verdict. Recording only (GitTransportContext); pruned when
+   * the helper exits.
+   */
+  private transportHookSeen = new Map<number, { at: number; cpu: TestRunnerProgress }>();
   /**
    * CPU-time samples for test-runner subtrees. Only consulted once a run is
    * past its wall-clock floor, so an ordinary suite never touches it.
@@ -1137,6 +1180,7 @@ export class SessionWatchdog extends EventEmitter {
       const stuckCommandKind = classifyTestRunnerProtection(
         stuckChild.command, 0, descendantCommands(children, stuckChild.pid),
       )?.reason;
+      const gitTransport = this.describeGitTransport(children, stuckChild);
       const state: EscalationState = {
         level: EscalationLevel.CtrlC,
         levelEnteredAt: Date.now(),
@@ -1149,6 +1193,7 @@ export class SessionWatchdog extends EventEmitter {
         ...(stuckCommandKind === 'test-runner' || stuckCommandKind === 'test-runner-ancestor'
           ? { stuckCommandKind }
           : {}),
+        ...(gitTransport ? { gitTransport } : {}),
       };
       this.escalationState.set(tmuxSession, state);
 
@@ -1179,6 +1224,9 @@ export class SessionWatchdog extends EventEmitter {
     }
     for (const pid of this.timedSleepSeenAt.keys()) {
       if (!this.isProcessAlive(pid)) this.timedSleepSeenAt.delete(pid);
+    }
+    for (const pid of this.transportHookSeen.keys()) {
+      if (!this.isProcessAlive(pid)) this.transportHookSeen.delete(pid);
     }
 
     // Post-compaction idle detection — catch sessions that compacted and are
@@ -1731,6 +1779,7 @@ export class SessionWatchdog extends EventEmitter {
       if (!hook) continue;
       const progress = samples.get(hook.pid) ?? this.observeTestRunnerProgress(rows, hook);
       samples.set(hook.pid, progress);
+      this.transportHookSeen.set(row.pid, { at: Date.now(), cpu: progress });
       if (progress !== 'baseline' && progress !== 'progressed') continue;
       hookSubtrees.add(hook.pid);
       waiting.add(row.pid);
@@ -1744,6 +1793,18 @@ export class SessionWatchdog extends EventEmitter {
       if (hookSubtrees.has(row.pid)) waiting.add(row.pid);
     }
     return waiting;
+  }
+
+  /** Recording-only context for a Git HTTPS helper chosen for interruption (GitTransportContext). */
+  private describeGitTransport(rows: readonly ChildProcessInfo[], target: ChildProcessInfo): GitTransportContext | undefined {
+    if (!isGitHttpsTransport(target.command)) return undefined;
+    const { underPush, hook } = gitTransportPush(rows, target);
+    const seen = this.transportHookSeen.get(target.pid);
+    return {
+      underPush,
+      prePushHook: hook ? 'present' : 'absent',
+      ...(seen ? { lastHookCpu: seen.cpu, msSinceHookSeen: Math.max(0, Date.now() - seen.at) } : {}),
+    };
   }
 
   private async liveTransportWait(session: string, target: Pick<ChildProcessInfo, 'pid' | 'command'>): Promise<boolean> {
@@ -1988,7 +2049,7 @@ export class SessionWatchdog extends EventEmitter {
     level: EscalationLevel,
     action: string,
     child: { pid: number; parentPid?: number; command: string; elapsedMs: number },
-    state?: Pick<EscalationState, 'sessionId' | 'sessionStartedAt' | 'stuckCommandKind' | 'retryCount'>,
+    state?: Pick<EscalationState, 'sessionId' | 'sessionStartedAt' | 'stuckCommandKind' | 'retryCount' | 'gitTransport'>,
   ): InterventionEvent {
     const event: InterventionEvent = {
       sessionName,
@@ -2010,6 +2071,7 @@ export class SessionWatchdog extends EventEmitter {
       ...(state?.stuckCommandKind ? { stuckCommandKind: state.stuckCommandKind } : {}),
       stuckElapsedMs: child.elapsedMs,
       stuckRetryCount: state?.retryCount ?? 0,
+      ...(state?.gitTransport ? { gitTransport: state.gitTransport } : {}),
       operatorInitiated: false,
     };
     this.interventionHistory.push(event);
