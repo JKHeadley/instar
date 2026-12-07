@@ -29529,7 +29529,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         sessionForTopic: (topicId) => tg.getSessionForTopic(topicId) ?? null,
         isAlive: (s) => sessionManager.isSessionAlive(s),
         claim: (topicId) => (_claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired'),
-        operatorStoppedSince: (topicId, since) => (_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, since) : false),
+        // Fails closed: with the resume queue off or not started, the stop record is not wired,
+        // and an unreadable stop must never be read as "not stopped".
+        operatorStoppedSince: (topicId, since) => (_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, since) : 'unknown'),
         standDown: (topicId) => _cosStandDownFor(topicId),
         // An unbound topic runs in this project; a bound one only in its project or one nested
         // inside it, compared by path components (a sibling like /x/echo-2 is not /x/echo).

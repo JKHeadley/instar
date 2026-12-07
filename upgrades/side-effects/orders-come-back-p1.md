@@ -267,3 +267,20 @@ Tests: `tests/unit/orders-wiring.test.ts` gains direct containment cases (siblin
 **Reviewer:** independent reviewer subagent (Claude), on the Round 3 diff
 **Concur with the review.** Direction matches the old intent (agent directory same as or inside the bound one); bindings still read lazily; the Windows cross-drive case is caught. Non-blocking note taken: a directory literally named `..foo` was wrongly refused; fixed with a `..` or `..` plus separator check and a test. Wording of the symlink and resume-queue lines corrected.
 
+
+---
+
+## Round 4: independent concurrence on the whole PR (2026-12-07)
+
+Pipeline asked for one independent concurrence covering the whole composition at the exact head, since earlier records each covered a part. A fresh independent reviewer subagent read the whole delta at 32a24ad7 (merge-base with main 71e81f62 to head, 44 paths), verifying the earlier fixes rather than trusting them.
+
+First read: concern, one blocking finding. The start path's operator-stop check answered "not stopped" when the stop record was not wired (it is wired only inside the resume-queue block), so on an agent with the resume queue off or failed to start, an operator stop after the order would not stop a restart. The sibling use elsewhere fails closed.
+
+Fix: `operatorStoppedSince` now answers true, false or `'unknown'`; the start path refuses on `'unknown'` with the reason "the operator's stop record could not be read on this machine" and starts nothing; the server wiring answers `'unknown'` when the record is not wired. Two tests added (fail before, pass after); Orders unit files 89 of 89; `tsc` clean. The release note says that such an agent does not restart stopped assignees.
+
+Side effects: an agent with the resume queue off never has stopped assignees restarted by the order pass; the issuer's list carries the reason, once per assignee per day. Fails toward not starting. Rollback: revert.
+
+Non-blocking findings from this read, added to the Orders hardening change (CMT-2872): an `unwired` ownership claim allows a start on a multi-machine agent (the pool listing still blocks a live duplicate); a missing binding loader treats every topic as unbound; `conversationKnown` does not check that a telegram topic exists; orders may appear in the phone's Promises list; `pickupNotes` is unbounded; one pool listing per distinct conversation per pass. <!-- tracked: CMT-2872 -->
+
+**Reviewer (whole PR, re-check):** independent reviewer subagent (Claude)
+**Re-check: concur** on the whole PR as it stands in this commit, with finding 1 fixed and the listed items judged non-blocking.

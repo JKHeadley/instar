@@ -55,8 +55,10 @@ export interface TopicStartDeps {
   sessionForTopic: (topicId: number) => string | null;
   isAlive: (session: string) => boolean;
   claim: (topicId: number) => TopicClaim;
-  /** True when the operator stopped the topic (or all autonomous work) after `sinceIso`. */
-  operatorStoppedSince?: (topicId: number, sinceIso: string) => boolean;
+  /** true when the operator stopped the topic (or all autonomous work) after `sinceIso`; 'unknown'
+   *  when the stop record cannot be read here (then nothing starts: an unreadable stop is never
+   *  read as "not stopped"). */
+  operatorStoppedSince?: (topicId: number, sinceIso: string) => boolean | 'unknown';
   /** A reason when the Chief of Staff stood the topic down, else null. */
   standDown?: (topicId: number) => string | null;
   /** False when the topic is bound to a project this server does not run. */
@@ -82,7 +84,11 @@ export function buildTopicStartPath(d: TopicStartDeps): StartConversation {
     try {
       const live = d.sessionForTopic(topicId);
       if (live && d.isAlive(live)) return { started: false, reason: 'a session is already running for it' };
-      if (opts?.since && d.operatorStoppedSince?.(topicId, opts.since)) return { started: false, reason: 'the operator stopped this conversation after the order was given' };
+      if (opts?.since && d.operatorStoppedSince) {
+        const stopped = d.operatorStoppedSince(topicId, opts.since);
+        if (stopped === 'unknown') return { started: false, reason: "the operator's stop record could not be read on this machine" };
+        if (stopped) return { started: false, reason: 'the operator stopped this conversation after the order was given' };
+      }
       const sd = d.standDown?.(topicId) ?? null;
       if (sd) return { started: false, reason: `the Chief of Staff stood this conversation down (${sd})` };
       if (d.bindingMatches && !d.bindingMatches(topicId)) return { started: false, reason: 'the conversation is bound to another project' };

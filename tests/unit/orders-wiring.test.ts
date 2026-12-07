@@ -259,3 +259,25 @@ describe('project containment for the order start path', () => {
   });
 });
 
+describe('an unreadable operator stop never lets a start through', () => {
+  it('refuses with a plain reason when the stop record is unknown, and starts nothing', async () => {
+    const calls: string[] = [];
+    const start = buildTopicStartPath({
+      sessionForTopic: () => null,
+      isAlive: () => false,
+      claim: () => 'claimed',
+      operatorStoppedSince: () => 'unknown',
+      respawn: async () => { calls.push('respawn'); },
+      spawn: async () => { calls.push('spawn'); },
+    } as unknown as TopicStartDeps);
+    expect(await start('telegram:5', 'b', { since: '2026-12-05T00:00:00Z' })).toEqual({ started: false, reason: "the operator's stop record could not be read on this machine" });
+    expect(calls).toEqual([]);
+  });
+
+  it('the production wiring answers unknown, not false, when the stop record is not wired', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
+    const block = src.slice(src.indexOf('buildTopicStartPath({'), src.indexOf('buildTopicStartPath({') + 2500);
+    expect(block).toContain("operatorStoppedSince: (topicId, since) => (_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, since) : 'unknown'),");
+  });
+});
+

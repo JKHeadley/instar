@@ -25,6 +25,8 @@ Routes:
 - `POST /orders/:id/{deliver,withdraw,reschedule,reassign,confirm,dismiss}`;
 - `GET /follow-through/digest`, `GET /follow-through/summary`, `GET /follow-through/status`, `POST /follow-through/pass`.
 
+A stopped assignee is restarted with the order as a marked internal notice, never as a message from the person, and only when the topic belongs to this project and the operator has not stopped it since the order was given. On an agent where the operator's stop record cannot be read (for example with the resume queue turned off), stopped assignees are not restarted; the issuer's list says why.
+
 The session-start hook shows a conversation what it owes and what it gave. A new mesh verb, `order-write`, carries order writes to the lease holder. Configuration is `followThrough` (on by default; `enabled: false` turns it off).
 
 ## What to Tell Your User
