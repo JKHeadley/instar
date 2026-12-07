@@ -122,6 +122,8 @@ export interface BuildIntelligenceProviderOptions {
    * room, so one walled login no longer takes every background check down with it.
    */
   resolveAccount?: () => import('./CodexCliIntelligenceProvider.js').CodexCallAccount | null;
+  /** codex-cli only: per-call account observation (see CodexCliIntelligenceProviderOptions.onCallObserved). */
+  onCallObserved?: (sample: { accountId: string; latencyMs: number; ok: boolean }) => void;
 }
 
 /**
@@ -202,6 +204,7 @@ export function buildIntelligenceProvider(
           ...(options.workingDirectory ? { workingDirectory: options.workingDirectory } : {}),
           ...(options.resolveExecJson ? { resolveExecJson: options.resolveExecJson } : {}),
           ...(options.resolveAccount ? { resolveAccount: options.resolveAccount } : {}),
+          ...(options.onCallObserved ? { onCallObserved: options.onCallObserved } : {}),
         }),
         options.breaker,
       );
