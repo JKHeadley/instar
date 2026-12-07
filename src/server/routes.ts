@@ -2913,7 +2913,7 @@ const REDACTED_PROVENANCE_FIELDS: readonly string[] = [
   'correlationId', 'promptId', 'contentClass', 'mintedBy', 'grade', 'gradedBy', 'ruleId',
   'producerCorrelationId',
 ];
-function pickRedactedProvenanceFields(row: Record<string, unknown>): Record<string, unknown> {
+export function pickRedactedProvenanceFields(row: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const k of REDACTED_PROVENANCE_FIELDS) {
     if (k in row) out[k] = row[k];

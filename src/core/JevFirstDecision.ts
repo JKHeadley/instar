@@ -121,6 +121,13 @@ export interface JevFirstDeps {
   now?: () => number;
   onJevCall?: (pointId: string, answer: JevAnswer | null) => void;
   onOutcome?: (pointId: string, reason: JevDecisionResult['reason'], source: JevDecisionResult['source'], auditDisagree: boolean | null) => void;
+  /**
+   * Optional producer-side provenance context check (CMT-2880; only the stop
+   * check sets it). Returns the context to record, or null when it does not
+   * match the producer's closed shape; the row is then written with the fixed
+   * fallback context. Never changes the decision, the answer or any metric.
+   */
+  prepareProvenanceContext?: (context: Record<string, unknown>) => Record<string, unknown> | null;
 }
 
 function validPoint(p: JevPoint): boolean {
@@ -168,7 +175,7 @@ export class JevFirstDecision {
      * session it judged (CMT-1677 — inherit the seam identity, never mint a
      * parallel one). Absent → the row is byte-identical to before.
      */
-    link?: () => { producerCorrelationId: string | null; sessionName: string | null };
+    link?: () => { producerCorrelationId: string | null; sessionName: string | null; stopGateEventId?: unknown };
   }): Promise<JevDecisionResult> {
     const { point, state, fallback } = input;
     if (!validPoint(point)) throw new Error(`invalid Jev decision point: ${point.id}`);
@@ -254,13 +261,15 @@ export class JevFirstDecision {
     if (answer === null) throw new Error('Jev decision has neither Jev nor incumbent answer');
     const source: JevDecisionResult['source'] = incumbent ? 'incumbent' : 'jev';
     const auditDisagree = incumbent && selected !== null ? incumbent.answer !== selected : null;
-    let linkFields: { producerCorrelationId: string | null; sessionName: string | null } | null = null;
+    let linkFields: { producerCorrelationId: string | null; sessionName: string | null; stopGateEventId?: unknown } | null = null;
     if (input.link) {
       try {
         const l = input.link();
         linkFields = {
           producerCorrelationId: typeof l?.producerCorrelationId === 'string' && l.producerCorrelationId ? l.producerCorrelationId.slice(0, 128) : null,
           sessionName: typeof l?.sessionName === 'string' && l.sessionName ? l.sessionName.slice(0, 128) : null,
+          // Forwarded RAW: the writer validates the original value, never a truncated or coerced one.
+          ...(l && 'stopGateEventId' in l ? { stopGateEventId: l.stopGateEventId } : {}),
         };
       } catch {
         // @silent-fallback-ok — a missing join key is recorded as null (unjoinable), never invented.
@@ -293,7 +302,18 @@ export class JevFirstDecision {
       tokensOut: incumbent?.tokensOut, latencyMs: incumbent?.ms ?? jev?.ms,
       // Top-level so the served row stays joinable (the context scrub masks ids).
       ...(linkFields?.producerCorrelationId ? { producerCorrelationId: linkFields.producerCorrelationId } : {}),
+      // Typed producer input only; the writer keeps it machine-local (never top-level on the row).
+      ...(linkFields && linkFields.stopGateEventId !== undefined ? { stopGateEventId: linkFields.stopGateEventId } : {}),
     };
+    if (this.deps.prepareProvenanceContext) {
+      let prepared: Record<string, unknown> | null = null;
+      try { prepared = this.deps.prepareProvenanceContext(row.context); } catch {
+        // @silent-fallback-ok — a failed check records the fixed fallback context (counted by the writer).
+        prepared = null;
+      }
+      if (prepared) row.context = prepared;
+      else row.contextShapeRejected = true;
+    }
     let recordId: string | null = null;
     try { recordId = await this.deps.recordDecision(row); } catch {
       /* @silent-fallback-ok — record-error routes a Jev settlement to the incumbent below */
