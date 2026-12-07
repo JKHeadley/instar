@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "design-feedback-doc-settings",
+  "sessionId": "856b77b9-1e78-465d-b946-ce3c7e83ad1d",
+  "timestamp": "2026-12-07T17:17:58.865Z",
+  "artifactPath": "upgrades/side-effects/design-feedback-doc-settings.md",
+  "artifactSha256": "a57aeab0e5562c57d28bd821e892010e5baea05ecc8d0d5976403e96bcea827a",
+  "coveredFiles": [
+    "docs/design/rule-ids.lock.json",
+    "tests/unit/design-standard-parser.test.ts",
+    "upgrades/side-effects/design-feedback-doc-settings.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Docs and test reconciliation after merging current main: issues the already-proposed DS-WORDS-7 in the permanent rule history and moves the parser test's pinned counts by one. No runtime code; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/design-feedback-doc-settings.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/design-feedback-doc-settings.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
