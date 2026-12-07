@@ -35,6 +35,8 @@ export interface MessageDeliverySessionManager {
   /** Run a short pane write in turn with that pane's in-flight message submits (CMT-2537).
    *  Optional so narrow fakes keep working; without it the write runs directly. */
   runPaneWrite?(tmuxSession: string, label: string, write: () => boolean): boolean;
+  /** True when the last accepted message was queued in the delivery ledger, not typed (CMT-2795). Read once. */
+  consumeQueuedNotTyped?(tmuxSession: string): boolean;
 }
 
 export interface MessageDeliveryTmuxOpsDeps {
@@ -64,6 +66,9 @@ export function createMessageDeliveryTmuxOps(deps: MessageDeliveryTmuxOpsDeps): 
     hasActiveHumanInput(_tmuxSession: string): boolean {
       // Agent sessions don't have human input — safe to inject
       return false;
+    },
+    consumeQueuedNotTyped(tmuxSession: string): boolean {
+      return sessionManager.consumeQueuedNotTyped?.(tmuxSession) === true;
     },
     sendKeys(tmuxSession: string, text: string, onSubmitted?: () => void): boolean {
       // D3 (docs/specs/confined-spawn-subscription-reroute.md): no Instar writer types into a confined session.

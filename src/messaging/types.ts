@@ -211,6 +211,9 @@ export const VALID_TRANSITIONS: ReadonlyArray<[DeliveryPhase, DeliveryPhase]> = 
   ['queued', 'delivered'],
   ['delivered', 'queued'],      // Exception: post-injection crash watchdog
   ['delivered', 'read'],
+  // CMT-2795: a message the target's delivery queue accepted but never typed, closed
+  // because it was queued for a session that has since been replaced.
+  ['delivered', 'failed'],
   ['received', 'expired'],
   ['queued', 'expired'],
   ['expired', 'dead-lettered'],
@@ -610,6 +613,8 @@ export interface IMessageStore {
 export interface DeliveryResult {
   /** Physical injection may have occurred; never automatically retry this result. */
   outcomeUnknown?: boolean;
+  /** Accepted into the target's delivery queue but not typed yet; the queue types it in order (CMT-2795). */
+  queuedNotTyped?: boolean;
   /** Whether the delivery attempt succeeded */
   success: boolean;
   /** The phase the message is now in */

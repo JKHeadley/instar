@@ -1,0 +1,42 @@
+{
+  "version": 3,
+  "slug": "local-verify-equal-tree-credit",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-06T23:31:08.486Z",
+  "artifactPath": "upgrades/side-effects/local-verify-equal-tree-credit.md",
+  "artifactSha256": "0d47adc0552010a7d06aa860a8280ebbbea22f485ec1d49bca7375f383c108eb",
+  "specPath": "docs/specs/local-verify-peer-result-trust.md",
+  "coveredFiles": [
+    "src/data/state-coherence-registry.json",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/mainHealth.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/localVerify/signedImportProof.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/fixtures/local-verify-equal-tree/pr4339-4346.json",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/signedImportProof.test.ts",
+    "upgrades/next/local-verify-equal-tree-credit.md",
+    "upgrades/side-effects/local-verify-equal-tree-credit.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Signed peer evidence and main verification ownership affect protected landing and must fail closed.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "build",
+      "version": null,
+      "verified": false
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-codex-reviewer",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}
