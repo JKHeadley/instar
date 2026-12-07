@@ -31,7 +31,8 @@ describe('Slack resume record guards', () => {
     const { adapter } = make();
     adapter.setResumeGuards({ sessionFacts: () => ({ framework: 'claude-code', hookId: 'uuid-h' }), writeGate: () => ({ allowed: true }) });
     adapter.saveChannelResume('C0ABC', 'uuid-h', 'sess');
-    expect(adapter.peekChannelResume('C0ABC')).toEqual({ uuid: 'uuid-h', framework: 'claude-code', provenance: 'hook' });
+    // Account-move continuity §1: the record carries the session's account (none known here).
+    expect(adapter.peekChannelResume('C0ABC')).toEqual({ uuid: 'uuid-h', framework: 'claude-code', provenance: 'hook', accountId: null });
     adapter.saveChannelResume('C0ABC', 'uuid-m', 'sess');
     expect(adapter.peekChannelResume('C0ABC')).toMatchObject({ provenance: 'mtime' });
     // A spawn on another engine never resumes it.

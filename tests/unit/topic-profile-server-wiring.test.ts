@@ -107,8 +107,9 @@ describe('server-boot wiring: Topic Profile orchestrator + carrier (TOPIC-PROFIL
     });
 
     it('claudeResume delegates to the real resume map', () => {
-      expect(depsBlock()).toContain('_topicResumeMap?.getProvenance(n) === \'hook\'');
-      expect(depsBlock()).toContain('_topicResumeMap?.park(n, reason)');
+      // Account-move continuity §1: the read names the claude-code slot explicitly.
+      expect(depsBlock()).toContain('_topicResumeMap?.getProvenance(n, CLAUDE_CODE_FRAMEWORK) === \'hook\'');
+      expect(depsBlock()).toContain('_topicResumeMap?.park(n, reason, CLAUDE_CODE_FRAMEWORK)');
     });
 
     // Regression (second-pass review, topic 60487): killFresh used to call
@@ -177,8 +178,12 @@ describe('server-boot wiring: Topic Profile orchestrator + carrier (TOPIC-PROFIL
 
   describe('orchestrator lifecycle hooks are all wired (none orphaned)', () => {
     it('§8(2) gates EVERY claude resume-map writer at the single chokepoint', () => {
-      expect(src).toContain('_topicResumeMap?.setWriteGate((topicId) =>');
-      expect(src).toContain('_topicProfileOrchestrator!.claudeResumeWriteGate(topicId)');
+      // Account-move continuity §1: one gate per framework slot; a claude-code write still goes
+      // through claudeResumeWriteGate (resumeWriteGateFor delegates to it).
+      expect(src).toContain('_topicResumeMap?.setWriteGate((topicId, framework) =>');
+      expect(src).toContain('_topicProfileOrchestrator!.resumeWriteGateFor(topicId, framework)');
+      const orch = fs.readFileSync(path.join(process.cwd(), 'src/core/TopicProfileOrchestrator.ts'), 'utf8');
+      expect(orch).toContain("if (framework === 'claude-code') return this.claudeResumeWriteGate(topicKey);");
     });
 
     it('§8(4) runs the boot reconcile sweep once at startup', () => {

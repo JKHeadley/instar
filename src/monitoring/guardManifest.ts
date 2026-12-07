@@ -358,7 +358,7 @@ export const GUARD_MANIFEST: readonly GuardManifestEntry[] = [
     expectRuntime: false,
     component: 'SwapWorkGate',
     description:
-      'In-flight work gate for session-killing mutations (proactive swap defers; reactive gets a bounded grace then proceeds WITH F3 mitigations; interactive refresh gets a structured session-busy refusal + force) — a swap never silently kills builders mid-task.',
+      'In-flight work gate for session-killing mutations (proactive swap defers; reactive gets a bounded grace then proceeds WITH F3 mitigations; interactive refresh gets a structured session-busy refusal + force) — a swap never silently kills builders mid-task. Acts where enabled (dryRun defaults false; rollback dryRun: true); fleet enablement by its ladder.',
   },
   // ── Session lifecycle guards ──
   {

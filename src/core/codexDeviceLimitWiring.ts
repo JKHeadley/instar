@@ -15,7 +15,7 @@ import type { QuotaPoller } from './QuotaPoller.js';
 import { selectAccount, type SelectionOptions } from './QuotaAwareScheduler.js';
 import { CodexDeviceLimitJudge, appendDeviceLimitLog, type JevCodexDeviceLimitConfig } from './CodexDeviceLimitJudge.js';
 import { CodexDeviceLimitTripwire, type DeviceLimitNotice, type DeviceLimitJudgeLike } from './CodexDeviceLimitTripwire.js';
-import { DeviceLimitSessionMover, type DeviceLimitMoverSession } from './DeviceLimitSessionMover.js';
+import { DeviceLimitSessionMover, type DeviceLimitMoverSession, type DeviceLimitSessionMoverDeps } from './DeviceLimitSessionMover.js';
 
 export const DEVICE_LIMIT_ATTENTION_CATEGORY = 'subscription-device-limit';
 export const deviceLimitConditionKey = (machineId: string): string => `codex-device-limit:${machineId}`;
@@ -36,8 +36,7 @@ export interface CodexDeviceLimitWiringDeps {
   /** A dedicated Codex provider for the referee (never the shared default-home one). */
   referee: IntelligenceProvider | null;
   listSessions: () => DeviceLimitMoverSession[];
-  swap: (args: { sessionName: string; exhaustedAccountId: string; nowMs: number }) =>
-    Promise<{ swapped: boolean; toAccountId?: string | null; reason?: string }>;
+  swap: DeviceLimitSessionMoverDeps['swap'];
   swapEnabled?: () => boolean;
   /** Late-bound: the sign-in repair runtime is built after the poller. */
   endRepairs: (accountId: string) => Promise<unknown> | void;
@@ -132,6 +131,7 @@ export function buildCodexDeviceLimitWiring(deps: CodexDeviceLimitWiringDeps): C
       const a = deps.pool.get(accountId);
       return !!a && isDeviceLimitBenched(a);
     },
+    benchedSince: (accountId) => deps.pool.get(accountId)?.deviceLimitSince ?? null,
     swap: deps.swap,
     enabled: () => (deps.swapEnabled ? deps.swapEnabled() : true) && deps.config().enabled,
     now,

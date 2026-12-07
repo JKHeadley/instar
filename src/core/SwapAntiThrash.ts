@@ -787,6 +787,7 @@ export class SwapAntiThrashEngine {
     this.lastSwapAtBySession.set(args.session, args.nowMs);
     this.failureStreaks.delete(`proactive:${args.session}`);
     this.failureBackoffUntil.delete(args.session);
+    this.continuityRefusals.delete(args.session);
 
     if (inverted) {
       this.pairLevelDetections += 1;
@@ -871,6 +872,25 @@ export class SwapAntiThrashEngine {
         `Session "${session}" hit its account's rate limit but the refresh rate cap refused another swap this window (${new Date(nowMs).toISOString()}) — no further mechanical rescue exists until the window clears.`,
       );
     }
+  }
+
+  /**
+   * Account-move continuity §3: a proactive move refused BEFORE stopping
+   * (`placement-failed:*`). Sets the same execution-failure backoff so the
+   * monitor does not re-prove every tick, but writes NO ledger row and touches
+   * no failure streak, so none of the ladder metrics move. In-memory only: a
+   * restart forgets it (the next tick re-proves once, then backs off again).
+   */
+  private continuityRefusals = new Map<string, number>();
+  noteContinuityRefusal(session: string, nowMs: number): void {
+    const k = this.getKnobs();
+    const n = (this.continuityRefusals.get(session) ?? 0) + 1;
+    this.continuityRefusals.set(session, n);
+    if (this.continuityRefusals.size > 500) {
+      for (const key of this.continuityRefusals.keys()) { this.continuityRefusals.delete(key); if (this.continuityRefusals.size <= 400) break; }
+    }
+    const backoff = Math.min(k.tickMs * Math.pow(2, n), k.dwellMs);
+    this.failureBackoffUntil.set(session, nowMs + backoff);
   }
 
   /** Record a swap-execution failure (§3.6). errorClass is a CONSTRUCTOR NAME

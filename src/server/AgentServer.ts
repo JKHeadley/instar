@@ -1519,6 +1519,8 @@ export class AgentServer {
     accountFollowMePeerViews?: import('./routes.js').RouteContext['accountFollowMePeerViews'];
     quotaPoller?: import('../core/QuotaPoller.js').QuotaPoller;
     quotaAwareScheduler?: import('../core/QuotaAwareScheduler.js').QuotaAwareScheduler;
+    /** Account-move continuity §4 (GET /subscription-pool/swap-continuity). */
+    swapContinuityStore?: import('../core/SwapContinuityStore.js').SwapContinuityStore;
     proactiveSwapMonitor?: import('../core/ProactiveSwapMonitor.js').ProactiveSwapMonitor;
     usageWallRescue?: import('../core/UsageWallRescue.js').UsageWallRescue;
     internalCallLogin?: import('./routes.js').RouteContext['internalCallLogin'];
@@ -7072,6 +7074,7 @@ export class AgentServer {
       accountFollowMePeerViews: options.accountFollowMePeerViews,
       quotaPoller: options.quotaPoller ?? null,
       quotaAwareScheduler: options.quotaAwareScheduler ?? null,
+      swapContinuityStore: options.swapContinuityStore ?? null,
       manualBalanceForecasts: async () => {
         if (!this.quotaPacingLedger || !options.subscriptionPool || !isQuotaPacingEnabled(options.config)) return null;
         const local = await buildLocalSummaries(this.quotaPacingLedger, options.subscriptionPool,

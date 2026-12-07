@@ -94,9 +94,20 @@ export class CodexResumeMap {
     sessionName: string,
     fence: CodexSpawnFence,
   ): Promise<FenceCaptureResult> {
+    const result = await this.discoverAtKill(fence);
+    if (result.outcome === 'captured' && result.rolloutId) this.save(topicKey, result.rolloutId, sessionName);
+    return result;
+  }
+
+  /**
+   * The fence discovery without saving (account-move continuity §1: the
+   * orchestrator's Codex port now records into TopicResumeMap's codex-cli slot,
+   * and scans the session's OWN account home, passed as `codexHome`).
+   */
+  async discoverAtKill(fence: CodexSpawnFence, codexHome?: string): Promise<FenceCaptureResult> {
     let candidates: Array<{ path: string; mtime: number }>;
     try {
-      const all = await listAllRollouts(this.codexHome, FENCE_SCAN_LIMIT);
+      const all = await listAllRollouts(codexHome ?? this.codexHome, FENCE_SCAN_LIMIT);
       candidates = all.filter((r) => r.mtime >= fence.spawnedAt);
     } catch {
       this.consecutiveValidationFailures += 1;
@@ -128,7 +139,6 @@ export class CodexResumeMap {
 
     if (passing.length === 1) {
       this.consecutiveValidationFailures = 0;
-      this.save(topicKey, passing[0].rolloutId, sessionName);
       return { outcome: 'captured', rolloutId: passing[0].rolloutId, candidateCount: 1 };
     }
     if (passing.length > 1) {
@@ -143,6 +153,13 @@ export class CodexResumeMap {
     }
     // No candidates at all (e.g. session never wrote a rollout). Not drift.
     return { outcome: 'none', candidateCount: 0 };
+  }
+
+  /** Every stored entry (for the one-time import into TopicResumeMap's codex-cli slots). */
+  entriesForImport(): Array<{ topicKey: string; rolloutId: string; sessionName: string; savedAt: string; parked: boolean }> {
+    return Object.entries(this.entries).map(([topicKey, e]) => ({
+      topicKey, rolloutId: e.rolloutId, sessionName: e.sessionName, savedAt: e.savedAt, parked: !!e.parked,
+    }));
   }
 
   /** Persist a fence-validated mapping. */

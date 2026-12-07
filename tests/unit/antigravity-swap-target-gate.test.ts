@@ -98,9 +98,9 @@ describe('QuotaAwareScheduler.onQuotaPressure: Antigravity targets must be admit
       logger: { log: (m) => logs.push(m), warn: () => {} },
     });
     const r = await s.onQuotaPressure({ sessionName: 'agy-s', exhaustedAccountId: 'agy-1', nowMs: NOW });
-    expect(r).toEqual({ swapped: true, toAccountId: 'agy-3', reason: 'swapped-and-resumed', replaced: true, requestedAccountId: 'agy-2' });
+    expect(r).toEqual({ swapped: true, toAccountId: 'agy-3', reason: 'swapped-unknown', continuity: 'unknown', replaced: true, requestedAccountId: 'agy-2' });
     expect(executed).toEqual([{ session: 'agy-s', from: 'agy-1', to: 'agy-3', nowMs: NOW }]);
-    expect(logs.join('\n')).toContain('resumed on agy-3 (asked for agy-2');
+    expect(logs.join('\n')).toContain('moved to agy-3 (asked for agy-2');
   });
 
   it('landing on the requested account reports it plainly (no replaced flag)', async () => {
@@ -110,7 +110,7 @@ describe('QuotaAwareScheduler.onQuotaPressure: Antigravity targets must be admit
       agyTargetAdmitted: (a) => a.id !== 'agy-never-read',
     });
     expect(await s.onQuotaPressure({ sessionName: 'agy-s', exhaustedAccountId: 'agy-1', nowMs: NOW }))
-      .toEqual({ swapped: true, toAccountId: 'agy-2', reason: 'swapped-and-resumed' });
+      .toEqual({ swapped: true, toAccountId: 'agy-2', reason: 'swapped-unknown', continuity: 'unknown' });
   });
 
   it('a Claude swap is untouched by the Antigravity check', async () => {

@@ -404,12 +404,28 @@ function enumerateAsync(root: string, uuid: string, key: string): Promise<string
   return task;
 }
 
+/**
+ * Options for a rollout lookup.
+ *
+ * `hintOnly`: never await, join, or schedule the whole-home async enumeration.
+ * A dated (UUIDv7) id reads only its hinted partitions and records a miss as
+ * absent; an undated id gets the bounded readdir-only sync scan and nothing
+ * more. For callers where a miss is harmless (a target-side existence check
+ * before a copy: a miss just means the copy is made). Without it, behaviour is
+ * unchanged.
+ */
+export interface RolloutLookupOptions {
+  hintOnly?: boolean;
+}
+
 /** Find a rollout JSONL file by Codex thread UUID. Returns null on miss. */
 export async function findRolloutFile(
   threadId: string,
   codexHome?: string,
+  opts?: RolloutLookupOptions,
 ): Promise<string | null> {
   if (!threadId) return null;
+  if (opts?.hintOnly) return findRolloutFileHintOnly(threadId, codexHome);
   const root = sessionsRootFor(codexHome);
   const key = cacheKey(root, threadId);
   const known = await positiveLookupAsync(key);
@@ -448,6 +464,52 @@ export async function findRolloutFile(
 }
 
 /**
+ * The async `hintOnly` lookup: the hinted partitions (async readdir) for a dated
+ * id, the bounded sync scan for an undated one; a miss is recorded and nothing
+ * whole-home is awaited, joined, or scheduled.
+ */
+async function findRolloutFileHintOnly(threadId: string, codexHome?: string): Promise<string | null> {
+  const root = sessionsRootFor(codexHome);
+  try {
+    await fs.stat(root);
+  } catch {
+    return null;
+  }
+  const key = cacheKey(root, threadId);
+  const known = await positiveLookupAsync(key);
+  if (known) return known;
+  if (missIsFresh(key, root)) return null;
+  const hint = rolloutPartitionHint(threadId);
+  if (hint) {
+    for (const rel of hint) {
+      const dir = path.join(root, rel);
+      let names: string[];
+      try {
+        names = await fs.readdir(dir);
+      } catch {
+        continue;
+      }
+      stats.hintedPartitionReads++;
+      stats.asyncNamesScanned += names.length;
+      for (const name of names) {
+        if (!isRolloutName(name, threadId)) continue;
+        const full = path.join(dir, name);
+        try {
+          stats.statCalls++;
+          if ((await fs.stat(full)).isFile()) return recordHit(key, full);
+        } catch {
+          continue;
+        }
+      }
+    }
+    return recordMiss(key, root);
+  }
+  const scan = boundedSyncScan(root, threadId);
+  if (scan.found) return recordHit(key, scan.found);
+  return recordMiss(key, root);
+}
+
+/**
  * Synchronous variant of {@link findRolloutFile} for callers on a sync code
  * path — the resume-map `jsonlExists` guards (ThreadResumeMap, TopicResumeMap)
  * and CodexResumeMap.get. Never walks the archive with per-file stats: it
@@ -456,7 +518,11 @@ export async function findRolloutFile(
  * asynchronously in the background and the call answers an honest miss now. A
  * missing `$CODEX_HOME/sessions` (a pure Claude agent) returns null fast.
  */
-export function findRolloutFileSync(threadId: string, codexHome?: string): string | null {
+export function findRolloutFileSync(
+  threadId: string,
+  codexHome?: string,
+  opts?: RolloutLookupOptions,
+): string | null {
   if (!threadId) return null;
   const root = sessionsRootFor(codexHome);
   try {
@@ -477,13 +543,13 @@ export function findRolloutFileSync(threadId: string, codexHome?: string): strin
     // A dated id that is not in its own partitions is almost certainly absent;
     // let the background enumeration settle the rare clock-skew case.
     recordMiss(key, root);
-    void enumerateAsync(root, threadId, key).catch(() => undefined);
+    if (!opts?.hintOnly) void enumerateAsync(root, threadId, key).catch(() => undefined);
     return null;
   }
   const scan = boundedSyncScan(root, threadId);
   if (scan.found) return recordHit(key, scan.found);
   recordMiss(key, root);
-  if (scan.exhausted) void enumerateAsync(root, threadId, key).catch(() => undefined);
+  if (scan.exhausted && !opts?.hintOnly) void enumerateAsync(root, threadId, key).catch(() => undefined);
   return null;
 }
 

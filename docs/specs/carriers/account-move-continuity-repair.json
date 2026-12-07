@@ -1,0 +1,18 @@
+{
+  "generatedAt": "2026-12-06T12:10:40.000Z",
+  "slug": "account-move-continuity-repair",
+  "carriers": {
+    "CMT-2117": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Fix the account swap so it uses Codex placement across all Codex homes, refuses before stopping the source when the conversation cannot be placed, never reports success after a fresh start, and makes the busy-turn gate real."
+    },
+    "CMT-2119": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Account moves report resumed only after the first-turn confirmation calls confirmContinuity in production."
+    }
+  }
+}

@@ -21,12 +21,15 @@ export interface ResumeHeartbeatSession {
   tmuxSession: string;
   claudeSessionId?: string | null;
   framework?: string;
+  /** Account-move continuity §1: the pool account the session runs on. */
+  subscriptionAccountId?: string | null;
 }
 
 export interface ResumeHeartbeatEntry {
   sessionName: string;
   claudeSessionId?: string;
   framework?: string;
+  accountId?: string;
 }
 
 export interface ResumeHeartbeatDeps {
@@ -37,7 +40,7 @@ export interface ResumeHeartbeatDeps {
   /** Slack channel registry + the channel resume writer (absent when Slack is not configured). */
   slack?: {
     getChannelRegistry: () => Record<string, { sessionName: string }>;
-    saveChannelResume: (channelId: string, uuid: string, sessionName: string) => void;
+    saveChannelResume: (channelId: string, uuid: string, sessionName: string, accountId?: string) => void;
     channelToSyntheticId: (channelId: string) => number;
   };
 }
@@ -55,6 +58,7 @@ export function buildResumeHeartbeatInput(deps: ResumeHeartbeatDeps): Map<number
         sessionName,
         claudeSessionId: session?.claudeSessionId ?? undefined,
         framework: session?.framework,
+        ...(session?.subscriptionAccountId ? { accountId: session.subscriptionAccountId } : {}),
       });
     }
   }
@@ -67,6 +71,7 @@ export function buildResumeHeartbeatInput(deps: ResumeHeartbeatDeps): Map<number
         sessionName: entry.sessionName,
         claudeSessionId: session?.claudeSessionId ?? undefined,
         framework: session?.framework,
+        ...(session?.subscriptionAccountId ? { accountId: session.subscriptionAccountId } : {}),
       });
     }
   }
@@ -92,8 +97,8 @@ export function runResumeHeartbeatTick(deps: ResumeHeartbeatDeps): Map<number, R
     const registry = deps.slack.getChannelRegistry();
     for (const [channelId, entry] of Object.entries(registry)) {
       const info = enriched.get(deps.slack.channelToSyntheticId(channelId));
-      if (info?.claudeSessionId && deps.topicResumeMap.jsonlExistsPublic(info.claudeSessionId, info.framework)) {
-        deps.slack.saveChannelResume(channelId, info.claudeSessionId, entry.sessionName);
+      if (info?.claudeSessionId && deps.topicResumeMap.jsonlExistsPublic(info.claudeSessionId, info.framework, info.accountId)) {
+        deps.slack.saveChannelResume(channelId, info.claudeSessionId, entry.sessionName, info.accountId);
       }
     }
   }
