@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TopicSpawnBriefStore, formatCarriedBriefBlock, MAX_BRIEF_CHARS } from '../../src/core/TopicSpawnBriefStore.js';
+import { TopicSpawnBriefStore, formatCarriedBriefBlock, formatInternalNoticeBlock, MAX_BRIEF_CHARS } from '../../src/core/TopicSpawnBriefStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 describe('TopicSpawnBriefStore', () => {
@@ -88,5 +88,18 @@ describe('TopicSpawnBriefStore', () => {
     expect(block).toContain('Do X then Y.');
     expect(block).toMatch(/NOT in the thread history/);
     expect(block.startsWith('--- Original Task Brief ---')).toBe(true);
+  });
+});
+
+describe('formatInternalNoticeBlock', () => {
+  it('marks the notice as internal and never frames it as the person\'s message', () => {
+    const block = formatInternalNoticeBlock('Order ord_1 is overdue: send the report to echo-x.');
+    expect(block).toContain('Order ord_1 is overdue: send the report to echo-x.');
+    expect(block).toContain('not from the person');
+    expect(block).toContain('Do not acknowledge it or answer it in this conversation');
+    expect(block).toContain('It is work in flight for this session: act on it now');
+    // No telegram tag and no "latest message" framing: those make a session relay into the topic.
+    expect(block).not.toMatch(/\[telegram:/);
+    expect(block).not.toMatch(/latest message/i);
   });
 });

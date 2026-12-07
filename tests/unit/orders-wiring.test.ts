@@ -1,0 +1,283 @@
+/**
+ * Tier 1 — the order wiring (docs/specs/orders-come-back.md, "Where orders live"):
+ * finding a conversation's session in the pool listing, the bounded fan-out
+ * read, the mesh reply reader, the ownership answers that allow a start, and
+ * the order-write verb's fence class.
+ */
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { locateFromPoolListing, buildPeerOrderReader, buildPeerLedgerReader } from '../../src/orders/orderWiring.js';
+import { readOrderWriteReply, claimAllowsStart, buildTopicStartPath, isSameOrInsideDir, buildBindingMatches, type TopicStartDeps } from '../../src/orders/orderBridge.js';
+import { MESH_VERB_FENCE_CLASS } from '../../src/core/meshVerbFenceClass.js';
+import { deriveOrderId } from '../../src/orders/orderModel.js';
+
+describe('locateFromPoolListing', () => {
+  const listing = {
+    sessions: [
+      { tmuxSession: 'echo-a', conversationRef: 'telegram:5', status: 'running' },
+      { tmuxSession: 'echo-b', conversationRef: 'app:abc12345', status: 'running', machineId: 'm_peer', remote: true },
+      { tmuxSession: 'echo-c', conversationRef: 'telegram:6', status: 'completed' },
+    ],
+    pool: { failed: [] },
+  };
+
+  it('finds a local session and a remote one with its machine', () => {
+    expect(locateFromPoolListing(listing, 'telegram:5')).toEqual({ state: 'live', session: 'echo-a', machineId: 'local' });
+    expect(locateFromPoolListing(listing, 'abc12345')).toEqual({ state: 'live', session: 'echo-b', machineId: 'm_peer' });
+  });
+
+  it('a finished session is not live', () => {
+    expect(locateFromPoolListing(listing, 'telegram:6')).toEqual({ state: 'none' });
+  });
+
+  it('an asleep or unanswering registered machine blocks only when it matters', () => {
+    const pool = {
+      sessions: [],
+      pool: {
+        failed: [],
+        asleepOrUnreachable: [{ machineId: 'm_sleep' }],
+        machines: [
+          { machineId: 'm_self', isSelf: true, sessionCount: 0, emptyState: { kind: 'online' } },
+          { machineId: 'm_noaddr', sessionCount: 0, emptyState: { kind: 'unknown' } },
+          { machineId: 'm_ok', sessionCount: 0, emptyState: { kind: 'online' } },
+        ],
+      },
+    };
+    // No known owner: every unread machine is a possible holder of the session.
+    expect(locateFromPoolListing(pool, 'telegram:7').state).toBe('unknown');
+    // The owner is read: an unrelated asleep machine does not block.
+    expect(locateFromPoolListing(pool, 'telegram:7', ['m_ok'])).toEqual({ state: 'none' });
+    expect(locateFromPoolListing(pool, 'telegram:7', ['m_noaddr']).state).toBe('unknown');
+  });
+
+  it('is unknown, never none, when a machine could not be read', () => {
+    const out = locateFromPoolListing({ ...listing, pool: { failed: [{ machineId: 'm_dark' }] } }, 'telegram:7');
+    expect(out.state).toBe('unknown');
+    expect(locateFromPoolListing(null, 'telegram:7').state).toBe('unknown');
+  });
+});
+
+describe('buildPeerOrderReader', () => {
+  const good = { orderId: deriveOrderId('telegram:1', 'x'), history: [] };
+
+  it('treats 404 and 503 as holding no orders and other failures as unreadable', async () => {
+    const reader = buildPeerOrderReader({
+      peers: () => [{ machineId: 'a', url: 'u' }, { machineId: 'b', url: 'u' }, { machineId: 'c', url: 'u' }, { machineId: 'd', url: 'u' }, { machineId: 'e', url: 'u' }],
+      fetchPeer: async (p) => {
+        if (p.machineId === 'a') return { status: 200, json: async () => ({ schemaVersion: 1, orders: [good, { orderId: 'bad' }] }) };
+        if (p.machineId === 'b') return { status: 404, json: async () => ({}) };
+        if (p.machineId === 'c') return { status: 503, json: async () => ({}) };
+        if (p.machineId === 'd') return { status: 500, json: async () => ({}) };
+        return null;
+      },
+    });
+    const out = await reader({});
+    expect(out.copies.map((c) => c.machineId)).toEqual(['a']);
+    expect(out.unreadable).toEqual(['d', 'e']);
+  });
+
+  it('caches for a minute', async () => {
+    let t = 0;
+    const fetchPeer = vi.fn(async () => ({ status: 200, json: async () => ({ schemaVersion: 1, orders: [] }) }));
+    const reader = buildPeerOrderReader({ peers: () => [{ machineId: 'a', url: 'u' }], fetchPeer, now: () => t });
+    await reader({}); await reader({});
+    expect(fetchPeer).toHaveBeenCalledTimes(1);
+    t = 61_000;
+    await reader({});
+    expect(fetchPeer).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('order-write replies', () => {
+  it('reads applied, refused and anything else as unreachable', () => {
+    expect(readOrderWriteReply({ kind: 'applied', block: { orderId: 'o' } }).kind).toBe('applied');
+    expect(readOrderWriteReply({ kind: 'refused', code: 'order-closed', message: 'm', status: 409 })).toEqual({ kind: 'refused', code: 'order-closed', message: 'm', status: 409 });
+    expect(readOrderWriteReply({ kind: 'unreachable', reason: 'disabled' })).toEqual({ kind: 'unreachable', reason: 'disabled' });
+    expect(readOrderWriteReply(null).kind).toBe('unreachable');
+    expect(readOrderWriteReply({ ok: false, reason: 'no-handler' }).kind).toBe('unreachable');
+  });
+
+  it('a start proceeds only on the ownership answers the wake sequence accepts', () => {
+    for (const ok of ['claimed', 'already-owned', 'dark', 'unwired'] as const) expect(claimAllowsStart(ok)).toBe(true);
+    for (const no of ['owned-elsewhere', 'in-flight', 'lost', 'error'] as const) expect(claimAllowsStart(no)).toBe(false);
+  });
+
+  it('order-write is work, so a below-fence peer is never sent it and its writes are still accepted', () => {
+    expect(MESH_VERB_FENCE_CLASS['order-write'].cls).toBe('work');
+  });
+});
+
+describe('buildTopicStartPath', () => {
+  function deps(over: Partial<TopicStartDeps> = {}) {
+    const calls: string[] = [];
+    const d: TopicStartDeps = {
+      sessionForTopic: () => null,
+      isAlive: () => false,
+      claim: () => 'claimed',
+      respawn: async (s, t) => { calls.push(`respawn:${s}:${t}`); },
+      spawn: async (t) => { calls.push(`spawn:${t}`); },
+      ...over,
+    };
+    return { d, calls };
+  }
+
+  it('restarts a dead registered session and spawns a never-started topic', async () => {
+    const a = deps({ sessionForTopic: () => 'echo-x' });
+    expect(await buildTopicStartPath(a.d)('telegram:5', 'brief')).toEqual({ started: true, reason: 'restarted its session' });
+    expect(a.calls).toEqual(['respawn:echo-x:5']);
+    const b = deps();
+    expect((await buildTopicStartPath(b.d)('telegram:6', 'brief')).started).toBe(true);
+    expect(b.calls).toEqual(['spawn:6']);
+  });
+
+  it('refuses, with a reason and without starting, on every reality check', async () => {
+    const cases: Array<[Partial<TopicStartDeps>, string]> = [
+      [{ sessionForTopic: () => 's', isAlive: () => true }, 'already running'],
+      [{ operatorStoppedSince: () => true }, 'operator stopped'],
+      [{ standDown: () => 'cos-intent-open' }, 'stood this conversation down'],
+      [{ bindingMatches: () => false }, 'another project'],
+      [{ claim: () => 'owned-elsewhere' }, 'owned-elsewhere'],
+    ];
+    for (const [over, reason] of cases) {
+      const x = deps(over);
+      const out = await buildTopicStartPath(x.d)('telegram:5', 'b', { since: '2026-12-05T00:00:00Z' });
+      expect(out.started).toBe(false);
+      expect(out.reason).toContain(reason);
+      expect(x.calls).toEqual([]);
+    }
+    expect((await buildTopicStartPath(deps().d)('app:abcdefgh1', 'b')).reason).toContain('no start path');
+  });
+
+  it('a failed start is reported, not thrown', async () => {
+    const x = deps({ spawn: async () => { throw new Error('limit'); } });
+    expect(await buildTopicStartPath(x.d)('telegram:5', 'b')).toEqual({ started: false, reason: 'the start failed: limit' });
+  });
+});
+
+describe('buildPeerLedgerReader', () => {
+  it('collects rows from readable peers and skips the rest', async () => {
+    const reader = buildPeerLedgerReader({
+      peers: () => [{ machineId: 'a', url: 'u' }, { machineId: 'b', url: 'u' }],
+      fetchPeer: async (p) => (p.machineId === 'a'
+        ? { status: 200, json: async () => ({ schemaVersion: 1, rows: [{ key: 'k', state: 'sent', attempts: 1, at: 'x' }] }) }
+        : { status: 500, json: async () => ({}) }),
+    });
+    expect((await reader()).map((r) => r.key)).toEqual(['k']);
+  });
+});
+
+describe('the order start path hands the brief over as an internal notice (server.ts wiring)', () => {
+  const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
+  const block = src.slice(src.indexOf('buildTopicStartPath({'), src.indexOf('buildTopicStartPath({') + 2500);
+
+  it('a restart passes no latest message and the brief as internalNotice, silently', () => {
+    expect(block).toContain('respawnSessionForTopic(sessionManager, tg, session, topicId, undefined, topicMemory, undefined, undefined, { silent: true, internalNotice: brief })');
+  });
+
+  it('a fresh start passes no latest message and the brief as internalNotice', () => {
+    expect(block).toContain('spawnSessionForTopic(sessionManager, tg, name, topicId, undefined, topicMemory, undefined, undefined, undefined, { internalNotice: brief })');
+  });
+
+  it('never passes the brief where a latest message goes', () => {
+    const calls = block.match(/(?:re)?spawnSessionForTopic\(sessionManager, tg, [a-z]+, topicId, [^,]+,/g) ?? [];
+    expect(calls).toHaveLength(2);
+    for (const c of calls) expect(c.endsWith('topicId, undefined,')).toBe(true);
+  });
+
+  it('a fresh session shows the notice block with no telegram tag', () => {
+    expect(src).toContain('newSessionParts.push(internalNoticeBlock ? internalNoticeBlock :');
+  });
+
+  it('a restart with history shows the notice block LAST, after the handoff instruction that can say "wait silently"', () => {
+    const handoff = src.indexOf('parts.push(buildHandoffContinuationInstruction(openCommitments));');
+    const notice = src.indexOf('parts.push(``, internalNoticeBlock);');
+    expect(handoff).toBeGreaterThan(0);
+    expect(notice).toBeGreaterThan(handoff);
+    expect(notice - handoff).toBeLessThan(300);
+  });
+
+  it('respawn threads the notice through and never turns recovery text into a latest message beside it', () => {
+    expect(src).toContain(': options?.internalNotice && !(typeof latestMessage === \'string\' && latestMessage.length > 0)\n      // An internal notice is delivered as its own block; recovery text joins it there, never as a latest message.\n      ? undefined');
+    expect(src).toContain('...(options?.internalNotice ? { internalNotice: recoveryPrompt && !(typeof latestMessage === \'string\' && latestMessage.length > 0) ? `${recoveryPrompt}\\n\\n${options.internalNotice}` : options.internalNotice } : {}),');
+  });
+
+  it('a real latest message still wins over a notice', () => {
+    expect(src).toMatch(/internalNoticeBlock = !silentStart && typeof spawnOpts\?\.internalNotice === 'string'[^;]*&& !\(typeof latestMessage === 'string' && latestMessage\.length > 0\)/);
+  });
+});
+
+describe('project containment for the order start path', () => {
+  it('compares by path component, never by string prefix', () => {
+    expect(isSameOrInsideDir('/x/echo', '/x/echo')).toBe(true);
+    expect(isSameOrInsideDir('/x/echo/', '/x/echo')).toBe(true);
+    expect(isSameOrInsideDir('/x/echo/sub/deeper', '/x/echo')).toBe(true);
+    expect(isSameOrInsideDir('/x/echo-2', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x/echo2', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x/echo-2/sub', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x/echo/../other', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/y/echo', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x/echo/..foo', '/x/echo')).toBe(true);
+  });
+
+  it('a bound topic starts only in its project or a project nested inside it; an unbound one anywhere', () => {
+    const bindings: Record<string, { projectDir?: string }> = {
+      '5': { projectDir: '/x/echo' },
+      '6': {},
+    };
+    const inSibling = buildBindingMatches({ projectDir: '/x/echo-2', loadBindings: () => bindings });
+    expect(inSibling(5)).toBe(false);
+    expect(inSibling(6)).toBe(true);
+    expect(inSibling(7)).toBe(true);
+    expect(buildBindingMatches({ projectDir: '/x/echo', loadBindings: () => bindings })(5)).toBe(true);
+    expect(buildBindingMatches({ projectDir: '/x/echo/nested', loadBindings: () => bindings })(5)).toBe(true);
+    expect(buildBindingMatches({ projectDir: '/x/echo', loadBindings: () => undefined })(5)).toBe(true);
+  });
+
+  it('a sibling-bound topic is refused through the start path itself', async () => {
+    const calls: string[] = [];
+    const start = buildTopicStartPath({
+      sessionForTopic: () => null,
+      isAlive: () => false,
+      claim: () => 'claimed',
+      respawn: async () => { calls.push('respawn'); },
+      spawn: async () => { calls.push('spawn'); },
+      bindingMatches: buildBindingMatches({ projectDir: '/x/echo-2', loadBindings: () => ({ '5': { projectDir: '/x/echo' } }) }),
+    } as unknown as TopicStartDeps);
+    const out = await start('telegram:5', 'b');
+    expect(out).toEqual({ started: false, reason: 'the conversation is bound to another project' });
+    expect(calls).toEqual([]);
+  });
+
+  it('the production wiring uses the component-aware builder with this agent\'s project directory', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
+    const block = src.slice(src.indexOf('buildTopicStartPath({'), src.indexOf('buildTopicStartPath({') + 2500);
+    expect(block).toContain('bindingMatches: _orderBridgeMod.buildBindingMatches({');
+    expect(block).toContain('projectDir: config.projectDir,');
+    expect(block).not.toMatch(/startsWith\(path\.resolve\(binding/);
+  });
+});
+
+describe('an unreadable operator stop never lets a start through', () => {
+  it('refuses with a plain reason when the stop record is unknown, and starts nothing', async () => {
+    const calls: string[] = [];
+    const start = buildTopicStartPath({
+      sessionForTopic: () => null,
+      isAlive: () => false,
+      claim: () => 'claimed',
+      operatorStoppedSince: () => 'unknown',
+      respawn: async () => { calls.push('respawn'); },
+      spawn: async () => { calls.push('spawn'); },
+    } as unknown as TopicStartDeps);
+    expect(await start('telegram:5', 'b', { since: '2026-12-05T00:00:00Z' })).toEqual({ started: false, reason: "the operator's stop record could not be read on this machine" });
+    expect(calls).toEqual([]);
+  });
+
+  it('the production wiring answers unknown, not false, when the stop record is not wired', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
+    const block = src.slice(src.indexOf('buildTopicStartPath({'), src.indexOf('buildTopicStartPath({') + 2500);
+    expect(block).toContain("operatorStoppedSince: (topicId, since) => (_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, since) : 'unknown'),");
+  });
+});
+

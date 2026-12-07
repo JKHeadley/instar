@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "orders-come-back-p1",
+  "sessionId": "567d65c1-fccd-4f61-8585-05589b12309a",
+  "timestamp": "2026-12-07T16:20:45.585Z",
+  "artifactPath": "upgrades/side-effects/orders-come-back-p1.md",
+  "artifactSha256": "84dc7d6807e2144282434ba8d0ab6b32a75c9a318b69d685642aab1ba0895136",
+  "specPath": "docs/specs/orders-come-back.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/orders/orderBridge.ts",
+    "tests/unit/orders-wiring.test.ts",
+    "upgrades/side-effects/orders-come-back-p1.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Tier 2: part of the Orders Come Back change (approved spec); this fix makes the start path's project check compare directories by path component instead of string prefix, about 90 lines in 4 files.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

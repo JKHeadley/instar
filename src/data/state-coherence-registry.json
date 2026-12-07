@@ -3545,6 +3545,41 @@
         "note": "One pending repair at a time (cleared after the post-boot re-check); the attempt log keeps the newest 50 entries. Machine-local justification: physical-credential-locality of the shadow install and the verifier role config bit."
       }
     },
-    {"category": "internal-call-login-readback", "description": "What login each of the fold's three Claude calls last used on this machine (docs/specs/internal-call-pool-login.md section 4): per call kind the last attempt, counts and successes by login source, and the pool accounts whose last managed attempt failed. Account ids only, never a config home. machine-local-justification: physical-credential-locality (a Claude login lives on one disk; the pool scope of GET /subscription-pool/internal-login reads each machine's own copy). Observability only: nothing reads it to act.", "scope": "machine-local", "freshness": "live", "conflictShape": "single-writer", "transport": "none", "paths": ["state/internal-call-login.json"], "grandfathered": false, "retention": {"class": "fixed-cardinality", "maxRecords": 3, "note": "One replace-in-place record per fold call kind (audit, probe, grade) with bounded per-source counters and at most one unresolved entry per pool account; rewritten whole through tmp+rename, no event rows accumulate."}}
+    {"category": "internal-call-login-readback", "description": "What login each of the fold's three Claude calls last used on this machine (docs/specs/internal-call-pool-login.md section 4): per call kind the last attempt, counts and successes by login source, and the pool accounts whose last managed attempt failed. Account ids only, never a config home. machine-local-justification: physical-credential-locality (a Claude login lives on one disk; the pool scope of GET /subscription-pool/internal-login reads each machine's own copy). Observability only: nothing reads it to act.", "scope": "machine-local", "freshness": "live", "conflictShape": "single-writer", "transport": "none", "paths": ["state/internal-call-login.json"], "grandfathered": false, "retention": {"class": "fixed-cardinality", "maxRecords": 3, "note": "One replace-in-place record per fold call kind (audit, probe, grade) with bounded per-source counters and at most one unresolved entry per pool account; rewritten whole through tmp+rename, no event rows accumulate."}},
+    {
+      "category": "order-follow-through-pass",
+      "description": "Order pass bookkeeping (docs/specs/orders-come-back.md, 'Record of sending'): the sent ledger (one row per issuer list per local date, per order notice moment, per assignee start per day: pending before the send, sent after, gave-up after three attempts) and the last time each issuer conversation was seen live. Written only by the writer-lease holder that runs the pass. Each machine serves its ledger rows at GET /follow-through/sent?scope=local and the lease holder absorbs the other machines' rows before each pass, so a new holder does not repeat what the old one sent; an unreachable old holder costs at most one repeated notice per key, bounded by the three-attempt cap. The orders themselves live on the commitment store.",
+      "scope": "coherent-on-demand",
+      "freshness": "live",
+      "conflictShape": "append-only",
+      "transport": "peer-http",
+      "paths": [
+        "state/follow-through/sent.jsonl"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "time-window",
+        "access": "whole-sync",
+        "maxAgeMs": 2592000000,
+        "note": "Rows older than 30 days are dropped when the ledger loads, and the file is rewritten then. Pass bookkeeping only: losing it on a lease move costs at most one repeated notice per key, which the three-attempt cap bounds."
+      }
+    },
+    {
+      "category": "order-follow-through-last-live",
+      "description": "When the order pass last saw each issuer conversation running (docs/specs/orders-come-back.md, issuer lists): used only to note in the morning list how long an issuer has been stopped. Machine-local by design: it is the lease holder's own observation, rebuilt from the live session listing on the next pass after a lease move; losing it only drops that note for a day.",
+      "scope": "machine-local",
+      "freshness": "live",
+      "conflictShape": "single-writer",
+      "transport": "none",
+      "paths": [
+        "state/follow-through/last-live.json"
+      ],
+      "grandfathered": false,
+      "retention": {
+        "class": "bounded-size",
+        "access": "whole-sync",
+        "note": "One timestamp per issuer conversation that has orders; rewritten whole on each pass."
+      }
+    }
 ]
 }

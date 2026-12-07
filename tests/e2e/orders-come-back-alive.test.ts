@@ -1,0 +1,159 @@
+// safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
+
+/**
+ * Tier-3 E2E "feature is alive" test for orders (docs/specs/orders-come-back.md).
+ *
+ * Boots the REAL AgentServer with a REAL CommitmentTracker injected exactly as
+ * src/commands/server.ts does, with no followThrough block in the config (the
+ * shipped default is on) and the check-in reminder off. Proves: the routes are
+ * 200 not 503; the order pass timer is armed by the server itself; a past-due
+ * order produces exactly one morning list through the production send path
+ * (the pool session listing over loopback, then the message router), and a
+ * restart the same day sends none; a stopped assignee gets exactly one start
+ * request through the boot's start seam.
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import request from 'supertest';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import net from 'node:net';
+import { AgentServer } from '../../src/server/AgentServer.js';
+import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
+import { StateManager } from '../../src/core/StateManager.js';
+import type { InstarConfig } from '../../src/core/types.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { OrderStore } from '../../src/orders/OrderStore.js';
+import { OrderService } from '../../src/orders/OrderService.js';
+import { createOrdersBridge } from '../../src/orders/orderBridge.js';
+
+const AUTH = 'test-e2e-orders';
+const auth = () => ({ Authorization: `Bearer ${AUTH}` });
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => resolve(p)); });
+  });
+}
+
+const sessions = [
+  { id: 'sid-cos', name: 'cos', tmuxSession: 'echo-cos', status: 'running', telegramTopicId: 11, startedAt: new Date().toISOString() },
+];
+
+describe('Orders come back E2E lifecycle (feature is alive)', () => {
+  let tmpDir: string;
+  let stateDir: string;
+  let tracker: CommitmentTracker;
+  let config: InstarConfig;
+  const routed: Array<{ to: { session: string }; subject: string; body: string }> = [];
+  const starts: Array<{ key: string; brief: string }> = [];
+
+  const messageRouter = {
+    forceLocalSender: (from: unknown) => from,
+    send: async (_f: unknown, to: { session: string }, _t: string, _p: string, subject: string, body: string) => {
+      routed.push({ to, subject, body });
+      return { messageId: `m${routed.length}`, phase: 'delivered' };
+    },
+  };
+
+  async function bootServer(): Promise<AgentServer> {
+    const bridge = createOrdersBridge();
+    bridge.startConversation = async (key, brief) => { starts.push({ key, brief }); return { started: true, reason: 'started its session' }; };
+    const server = new AgentServer({
+      config,
+      sessionManager: {
+        listRunningSessions: () => sessions,
+        getSession: () => null,
+        getSessionById: (id: string) => sessions.find((s) => s.id === id),
+        on: () => undefined,
+      } as any,
+      state: new StateManager(stateDir),
+      commitmentTracker: tracker,
+      messageRouter: messageRouter as any,
+      ordersBridge: bridge,
+    } as any);
+    await server.start();
+    return server;
+  }
+
+  beforeAll(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orders-e2e-'));
+    stateDir = path.join(tmpDir, '.instar');
+    fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
+    fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ port: 0, projectName: 'e2e', agentName: 'E2E' }));
+    config = {
+      projectName: 'e2e', projectDir: tmpDir, stateDir, port: await freePort(), authToken: AUTH,
+      requestTimeoutMs: 10000, version: '0.0.0',
+      messaging: [{ type: 'telegram', enabled: true, config: {} }],
+      sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
+      scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 },
+      monitoring: {}, updates: {},
+      commitments: { checkInReminder: { enabled: false } },
+    } as unknown as InstarConfig;
+    tracker = new CommitmentTracker({ stateDir, liveConfig: () => config as any });
+    tracker.start();
+    // The pass finds sessions through GET /sessions?scope=pool, which reads the state
+    // registry: register the issuer's running session there, as a real boot would.
+    new StateManager(stateDir).saveSession(sessions[0] as any);
+  });
+
+  afterAll(() => {
+    tracker?.stop();
+    SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/e2e/orders-come-back-alive.test.ts' });
+  });
+
+  it('is alive on the real boot: routes answer 200 and the server armed the pass timer', async () => {
+    const server = await bootServer();
+    try {
+      const app = server.getApp();
+      const list = await request(app).get('/orders').set(auth());
+      expect(list.status).toBe(200);
+      expect(list.body.error).toBeUndefined();
+      const status = await request(app).get('/follow-through/status').set(auth());
+      expect(status.body.enabled).toBe(true);
+      expect(status.body.armed).toBe(true);
+      expect(status.body.intervalMs).toBe(300_000);
+      const caps = await request(app).post('/orders').set(auth()).send({ assignee: 'telegram:22', softDeadlineAt: new Date().toISOString(), expectedResult: 'x', kind: 'routine' });
+      expect(caps.status).toBe(400); // a real refusal from the service, not a 503 stub
+      expect(caps.body.error).toBe('order-unknown-issuer');
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('a past-due order produces one morning list and one start request; a restart the same day sends neither again', async () => {
+    // A verified issuer is a memory-token caller; seed its order through the same store the route uses.
+    const svc = new OrderService({ store: new OrderStore(tracker), selfMachineId: () => 'local', leaseHolder: () => 'local', conversationKnown: () => true });
+    const created = await svc.create(
+      { assignee: 'telegram:22', softDeadlineAt: new Date(Date.now() - 60 * 60_000).toISOString(), expectedResult: 'bench refreshed', kind: 'routine', retryId: 'e2e-1' },
+      { session: 'echo-cos', conversationKey: 'telegram:11', verified: true },
+    );
+    (config as unknown as { followThrough: unknown }).followThrough = { enabled: true, digestHour: 0, timeZone: 'UTC' };
+
+    let server = await bootServer();
+    try {
+      const pass = await request(server.getApp()).post('/follow-through/pass').set(auth()).send({});
+      expect(pass.status).toBe(200);
+      expect(pass.body.skipped).toBeUndefined();
+      const lists = routed.filter((m) => m.subject.includes('morning list'));
+      expect(lists).toHaveLength(1);
+      expect(lists[0].to.session).toBe('echo-cos');
+      expect(lists[0].body).toContain(created.block.orderId);
+      expect(starts).toHaveLength(1);
+      expect(starts[0].key).toBe('telegram:22');
+    } finally {
+      await server.stop();
+    }
+
+    server = await bootServer();
+    try {
+      await request(server.getApp()).post('/follow-through/pass').set(auth()).send({});
+      expect(routed.filter((m) => m.subject.includes('morning list'))).toHaveLength(1);
+      expect(starts).toHaveLength(1);
+    } finally {
+      await server.stop();
+    }
+  });
+});
