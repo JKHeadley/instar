@@ -183,6 +183,7 @@ export async function proveResumable(
     if (!sourceFile) return { kind: 'unproved', why: 'source-file-not-found', detail: `no file for ${id} in the session's own home`, sourceLookup: null };
     let size = 0;
     try { size = fs.statSync(sourceFile).size; } catch { return { kind: 'unproved', why: 'source-file-not-found', detail: 'source file vanished', sourceLookup: null }; }
+    // @silent-fallback-ok: a source file that vanished after the lookup fails the proof (unproved), so the move is refused or waits; nothing is stopped.
     const unproved = (why: PlacementFailedWhy, detail: string): UnprovedMove => ({ kind: 'unproved', why, detail, sourceLookup: sourceFile });
     const bound = proofBoundMs(size, 4);
     const overBound = () => now() - started > bound;
@@ -247,12 +248,14 @@ export async function evidenceHolds(
   if (!ev) return false;
   let predicate = false;
   try { predicate = deps.recheckEvidence(ev, session.sourceAccountId); } catch { predicate = false; }
+  // @silent-fallback-ok: a recheck that throws counts as no evidence, so the move without proof does not happen (fail closed).
   if (!predicate) return false;
   const observedAtMs = Date.parse(ev.observedAt);
   if (!Number.isFinite(observedAtMs)) return false;
   if (!sourceFile) return true; // unreadable file: the live predicate alone decides
   let answered: boolean | null = null;
   try { answered = await deps.answeredSince(session.framework, sourceFile, observedAtMs); } catch { answered = null; }
+  // @silent-fallback-ok: an unreadable transcript leaves the live source-cannot-serve predicate (already true here) to decide, as documented for answeredSince returning null.
   return answered !== true;
 }
 
@@ -270,6 +273,7 @@ export async function continuityAfterRespawn(
 ): Promise<ContinuityState> {
   let launched: string | 'none' | null = null;
   try { launched = await deps.launchedResumeId(newSessionName, framework); } catch { launched = null; }
+  // @silent-fallback-ok: an unreadable launch record yields continuity 'unknown', which is never reported as success.
   if (launched === 'none') return 'fresh';
   if (launched === null) return 'unknown';
   if (!proved) return 'unknown';

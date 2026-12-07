@@ -134,3 +134,12 @@ Commit efbfc628. One code change and two test-fixture fixes.
 ## Follow-up: Slack contract-evidence marker (merge onto main cf2d54d7)
 
 This branch changes `src/messaging/slack/SlackAdapter.ts`, so the pre-push contract-evidence gate applies to it. Before this follow-up, the gate passed only because of `CONTRACT-EVIDENCE: EXEMPT` markers left by earlier, unrelated changes. This follow-up adds a marker of its own at `saveChannelResume`, stating why no live contract run applies: the change adds an optional `accountId` to the local channel-resume store (`saveChannelResume` / `peekChannelResume`) and a boolean return. It calls no Slack API method and adds no parameter or response field. The change is a comment only, with no runtime effect. Over-block, under-block, rollback: none.
+
+## Follow-up: two whole-repo checks the unit blocks did not include (Laptop focused run, 6 Dec 19:02)
+
+A focused run with NODE_ENV=test on the merged head (c6a6f339) found two real defects that the 23-file unit blocks never exercised:
+
+- **Ladder registry unreadable.** The rewritten `tracking.plan` text of the `subscriptionPool.swapContinuity` entry in `src/data/feature-ladders.json` was 432 characters. `parseLadderRegistry` refuses any text over 400, which nulls the whole registry, and `MaturationLadder.test.ts` and `machine-coherence-episode-manager.test.ts` failed (`entries[202].tracking`). The text is shortened to 377 characters with the same meaning. Shipped, this would have stopped every agent's maturation ladder from reading its registry.
+- **Five unmarked fail-safe catches** in the new `moveContinuity.ts` (4) and `moveContinuityWiring.ts` (1) raised the no-silent-fallbacks count from 493 to 498. Each one already fails toward the safe side: a vanished source file means unproved; a throwing evidence recheck means no evidence; an unreadable transcript defers to the live predicate; an unreadable launch record means `unknown`; an unparseable line is skipped. Each now carries an in-window `@silent-fallback-ok` comment giving that reason. No behaviour change.
+
+Both checks pass after the fix: 5 files, 197 tests, under NODE_ENV=test.

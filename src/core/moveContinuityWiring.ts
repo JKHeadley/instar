@@ -158,6 +158,7 @@ export async function answeredSinceFromFile(framework: string, file: string, obs
   const walked = await walkLinesBackwards(file, (raw) => {
     let rec: Record<string, unknown>;
     try { rec = JSON.parse(raw.trim()) as Record<string, unknown>; } catch { return false; }
+    // @silent-fallback-ok: an unparseable transcript line is skipped and the backward walk continues to the next record.
     const ts = Date.parse(String(rec.timestamp ?? ''));
     if (framework === CODEX_CLI_FRAMEWORK) {
       const payload = rec.payload as { type?: string } | undefined;
