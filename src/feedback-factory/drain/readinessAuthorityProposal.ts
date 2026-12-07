@@ -99,8 +99,7 @@ export function envelopeProblems(envelope: ReadinessEnvelope): string[] {
 export function plainSummary(envelope: ReadinessEnvelope): string {
   return `Let the sorting model decide which feedback reports become work items: up to ${envelope.maxBatch} reports per batch, ` +
     `at most $${envelope.maxDailySpendUsd} per day. Anything outside that comes to you. ` +
-    'An answer that fails the checks is set aside and retried; it pauses itself only at the daily cap, ' +
-    'if a different model answers, or after three runs in a row with no usable answer.';
+    'Reports with unusable answers are eligible for retry after 15 minutes. After six consecutive stalled checks, an operator notice is raised and approval stays active. Reaching the daily cap or receiving an answer from a different model pauses processing.';
 }
 
 /** What a recorded brake reason means, in the operator's words. */

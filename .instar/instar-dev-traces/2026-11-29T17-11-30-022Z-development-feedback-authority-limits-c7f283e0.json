@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "development-feedback-authority-limits",
+  "sessionId": "f82d45ef-9abd-4348-bf63-2e6d4f80da04",
+  "timestamp": "2026-11-29T17:11:30.022Z",
+  "artifactPath": "upgrades/side-effects/development-feedback-authority-limits.md",
+  "artifactSha256": "5cb42d76a6f5e2ddfd51c6b9a4d6e6ef3689f72e29eb2452291fc45f97b0e1e7",
+  "specPath": "docs/specs/feedback-triage-and-execution.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-26T07-45-55-000Z-development-feedback-authority-limits.json",
+    ".instar/instar-dev-traces/2026-11-26T07-45-23-534Z-development-feedback-authority-limits-875f28ff.json",
+    "dashboard/console/development-model.js",
+    "dashboard/console/development.js",
+    "docs/specs/development-feedback-authority-limits.eli16.md",
+    "src/feedback-factory/drain/FeedbackDrainService.ts",
+    "src/server/routes.ts",
+    "tests/e2e/feedback-factory-drain-lifecycle.test.ts",
+    "tests/integration/feedback-readiness-authority-routes.test.ts",
+    "tests/integration/feedback-triage-routes.test.ts",
+    "tests/unit/console-development.test.ts",
+    "upgrades/next/development-feedback-authority-limits.md",
+    "upgrades/side-effects/development-feedback-authority-limits.md"
+  ],
+  "phase": "complete",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
