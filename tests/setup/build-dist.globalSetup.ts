@@ -58,6 +58,11 @@ export default function setup(): void {
   // Building here made the pre-push smoke's affected-test listing run a full `tsc`
   // and time out, which skipped the smoke tier on every push.
   if (analyzeVitestArgv(process.argv).isList) return;
+  // The pre-push rule tests (scripts/pre-push-rule-tests.mjs) read the source as text and import
+  // TypeScript source, never dist or the packed registry. They often run in a fresh checkout of the
+  // change merged with main, where this setup would run a whole tsc build on every push (CMT-2925
+  // review). A rule test that did need dist would fail by name, not pass silently.
+  if (process.env.INSTAR_RULE_TESTS_NO_BUILD === '1') return;
   ensureDistBuilt();
   ensureRegistryAsset();
 }

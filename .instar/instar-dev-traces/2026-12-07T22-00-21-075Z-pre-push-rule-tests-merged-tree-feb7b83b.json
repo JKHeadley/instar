@@ -1,0 +1,39 @@
+{
+  "version": 3,
+  "slug": "pre-push-rule-tests-merged-tree",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T22:00:21.075Z",
+  "artifactPath": "upgrades/side-effects/pre-push-rule-tests-merged-tree.md",
+  "artifactSha256": "99584c8d8545749711aa3f930a3e5551f14f3d4dd6fc7b3a9d07ee078243a300",
+  "coveredFiles": [
+    "docs/specs/pre-push-rule-tests.eli16.md",
+    "scripts/lib/rule-tests.mjs",
+    "scripts/pre-push-rule-tests.mjs",
+    "tests/integration/pre-push-rule-tests-merged.test.ts",
+    "tests/setup/build-dist.globalSetup.ts",
+    "tests/unit/pre-push-rule-tests.test.ts",
+    "upgrades/next/pre-push-rule-tests-merged-tree.md",
+    "upgrades/side-effects/pre-push-rule-tests-merged-tree.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: a developer push-time script and its tests; no agent runtime code, route, config default or migration. The only change outside scripts/ is an early return in the test setup when the rule tests ask to skip the dist build. Independent second reader: did not concur in rounds 1 and 2 (7 then 4 findings, all fixed: node_modules from parent folders, canonical main not a fork, no tsc in the throwaway checkout, pushed refs not HEAD, no repository-wide prune, annotated-tag push, relative gitdir), concurred in round 3.",
+  "eli16Path": "upgrades/next/pre-push-rule-tests-merged-tree.md",
+  "sideEffectsPath": "upgrades/side-effects/pre-push-rule-tests-merged-tree.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}
