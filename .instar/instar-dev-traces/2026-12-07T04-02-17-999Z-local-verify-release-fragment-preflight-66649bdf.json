@@ -1,0 +1,45 @@
+{
+  "version": 3,
+  "slug": "local-verify-release-fragment-preflight",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T04:02:17.999Z",
+  "artifactPath": "upgrades/side-effects/local-verify-release-fragment-preflight.md",
+  "artifactSha256": "0b3bd07b08d19e4c0060349e6d8a60feb95db36baf2b1af381e4b3020aa06888",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyRoutes.ts",
+    "src/localVerify/operatorQueue.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/localVerify/waitingList.ts",
+    "tests/integration/local-verify-routes.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/mainRedHoldService.test.ts",
+    "tests/unit/localVerify/operatorFrontService.test.ts",
+    "tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts",
+    "tests/unit/localVerify/waitingList.test.ts",
+    "tests/unit/localVerify/waitingListService.test.ts",
+    "upgrades/next/local-verify-release-fragment-preflight.md",
+    "upgrades/side-effects/local-verify-release-fragment-preflight.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible admission rule in maintainer-only Local Verify, preserving GitHub merge authority. Independent second pass concurred on the exact revised source; refusal cleanup now guarded against stale admission.",
+  "eli16Path": "upgrades/next/local-verify-release-fragment-preflight.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-release-fragment-preflight.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}

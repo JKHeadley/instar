@@ -502,6 +502,18 @@ describe('request + queue', () => {
     expect(s.spawned).toHaveLength(0);
   });
 
+  it('blocks source PRs without a release fragment and accepts the corrected head', async () => {
+    const h = setup({ views: { 1: view({ files: [{ path: 'src/core/Foo.ts' }, { path: 'upgrades/next/old.md', changeType: 'DELETED' }] }) } });
+    expect(await h.svc.request(1, { explicit: true })).toEqual({ ok: false, code: 'release-fragment-missing' });
+    expect(h.svc.snapshot().queue).toHaveLength(0);
+    expect(h.spawned).toHaveLength(0);
+    h.views[1] = view({
+      headRefOid: sha('c'),
+      files: [{ path: 'src/core/Foo.ts' }, { path: 'upgrades/next/foo.md' }],
+    });
+    expect(await h.svc.request(1, { explicit: true })).toMatchObject({ ok: true, status: 'queued' });
+  });
+
   it('reads the trusted operator login live: a config change applies without a restart (2026-11-16)', async () => {
     // Boot-time login is JKHeadley; the live reader says nobody is trusted yet, then JKHeadley.
     let live: string | null = null;
@@ -1324,6 +1336,19 @@ describe('interrupted runs (2026-10-26: restarts killed PR 2350 four times with 
 });
 
 describe('durable queue', () => {
+  it('drops a saved entry whose matching PR view lacks a release fragment', async () => {
+    const views = { 1: view(), 2: view({ headRefOid: sha('c') }) };
+    const s = setup({ views });
+    await s.svc.request(1);
+    await s.svc.request(2);
+    const s2 = setup({
+      stateDir: s.stateDir,
+      views: { ...views, 2: { ...views[2], files: [{ path: 'src/core/Foo.ts' }] } },
+    });
+    await s2.svc.boot();
+    expect(s2.svc.snapshot().queue.map((entry) => entry.pr)).toEqual([1]);
+  });
+
   it('persists every change and restores at boot, dropping closed PRs and moved heads', async () => {
     const views = { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('e') }), 4: view({ headRefOid: sha('f') }) };
     const s = setup({ views });

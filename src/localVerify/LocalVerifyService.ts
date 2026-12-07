@@ -244,10 +244,10 @@ export interface PrView {
   headRefOid: string;
   baseRefName: string;
   baseRefOid: string;
-  /** Title + body + changed files (gh `--json title,body,files`; files = the first 100). Absent on older seams ⇒ unknown. */
+  /** Title + body + changed files (gh `--json title,body,files`; production reads the complete file list). Absent on older seams ⇒ unknown. */
   title?: string | null;
   body?: string | null;
-  files?: ReadonlyArray<{ path: string }> | null;
+  files?: ReadonlyArray<{ path: string; changeType?: string }> | null;
   /** The PR's labels (gh `--json labels`). Absent ⇒ none: ordinary priority. */
   labels?: ReadonlyArray<{ name: string }> | null;
 }
@@ -686,11 +686,19 @@ export interface MainRedHoldInfo {
   detail: string;
 }
 
+interface VerifyRequestOptions {
+  explicit?: boolean; force?: boolean; replay?: boolean; rerunAfterGreen?: boolean;
+  /** Queue controls: an admission made by an operator front or release (its own bounded overflow; ignored while the switch is off). */
+  operator?: 'front' | 'release';
+  /** Queue controls: what a released change carries back (its first refusal, and the time it was held). */
+  carry?: { firstRefusedAt?: number; pausedMs?: number };
+}
+
 export type RequestResult =
   | { ok: true; status: 'queued' | 'already-queued' | 'in-flight'; position?: number; hold?: MainRedHoldInfo; /** Admitted over the cap by an operator front or release. */ operatorOverCap?: true }
   | { ok: true; status: 'recorded'; record: LocalVerifyRecord }
   /** `held`: the operator holds this change (queue controls). `overflow-full`: an operator admission found the queue and its overflow full. */
-  | { ok: false; code: 'invalid-pr' | 'pr-unreadable' | 'pr-closed' | 'untrusted-head' | 'queue-full' | 'pr-invalid-shas' | 'main-unhealthy' | 'stopping' | 'peer-only' | 'held' | 'overflow-full' };
+  | { ok: false; code: 'invalid-pr' | 'pr-unreadable' | 'pr-closed' | 'untrusted-head' | 'queue-full' | 'pr-invalid-shas' | 'main-unhealthy' | 'stopping' | 'peer-only' | 'held' | 'overflow-full' | 'release-fragment-missing' };
 
 // ---- operator queue controls (spec local-verify-queue-controls.md) ----
 
@@ -979,6 +987,7 @@ export class LocalVerifyService {
   private readonly now: () => number;
   private readonly policyHash: string;
   private readonly queue: QueueEntry[] = [];
+  private readonly queueBaseVersions = new WeakMap<QueueEntry, number>();
   private inFlight: InFlight | null = null;
   /** The head of the `main` run in flight, when that head was main's observed head at the run's start; else null. */
   private mainRunOnCurrentHead: string | null = null;
@@ -1612,7 +1621,7 @@ export class LocalVerifyService {
     const saved = this.readQueueFile();
     this.queueRestoredAt = this.now();
     let restored = 0;
-    const drops = { closed: 0, 'head-or-base-moved': 0, 'already-recorded': 0, duplicate: 0, 'queue-full': 0, 'server-restarted': 0, 'replay-managed': 0 };
+    const drops = { closed: 0, 'head-or-base-moved': 0, 'release-fragment-missing': 0, 'already-recorded': 0, duplicate: 0, 'queue-full': 0, 'server-restarted': 0, 'replay-managed': 0 };
     for (const e of saved) {
       if (e.kind === 'main') {
         // A `main` verify reserved for a peer comes back reserved, so polling resumes on the same
@@ -1650,6 +1659,7 @@ export class LocalVerifyService {
       const recorded = this.getRecord(e.pr, e.headSha, e.baseRefName);
       const why = open === false ? 'closed'
         : view && (view.headRefOid !== e.headSha || view.baseRefName !== e.baseRefName) ? 'head-or-base-moved'
+          : view && !e.remote && missingReleaseFragment(view) ? 'release-fragment-missing'
           : recorded?.outcome === 'success' && recorded.baseSha === e.baseSha ? 'already-recorded' : null;
       if (why) {
         drops[why]++;
@@ -1972,35 +1982,40 @@ export class LocalVerifyService {
 
   // ---- the POST path ----
 
-  async request(pr: number, opts: {
-    explicit?: boolean; force?: boolean; replay?: boolean; rerunAfterGreen?: boolean;
-    /** Queue controls: an admission made by an operator front or release (its own bounded overflow; ignored while the switch is off). */
-    operator?: 'front' | 'release';
-    /** Queue controls: what a released change carries back (its first refusal, and the time it was held). */
-    carry?: { firstRefusedAt?: number; pausedMs?: number };
-  } = {}): Promise<RequestResult> {
+  async request(pr: number, opts: VerifyRequestOptions = {}): Promise<RequestResult> {
     const explicit = opts.explicit ?? true;
     if (!isValidPr(pr)) return { ok: false, code: 'invalid-pr' };
     if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
     if (this.stopped) return { ok: false, code: 'stopping' };
     if (this.restoring) await this.restoring.catch(() => undefined);
-    // Queue controls: a held change answers `held` and admits nothing; the hold notes that it was
-    // asked for, so a release admits it. A held change that has closed is dropped instead.
+    return this.waiting.withAdmissionRequest(pr, (isCurrent) => this.requestFromView(pr, opts, explicit, isCurrent));
+  }
+
+  private async requestFromView(
+    pr: number, opts: VerifyRequestOptions, explicit: boolean, isCurrent: () => boolean,
+  ): Promise<RequestResult> {
+    // A hold remembers a request so a later operator release can admit it.
     if (this.operatorHeld(pr)) {
       const stillOpen = await this.seams.isPrOpen(pr).catch(() => null);
+      if (!isCurrent()) return { ok: false, code: 'pr-unreadable' };
       if (stillOpen === false) this.operatorOnClosed(pr);
       else if (this.operatorHeld(pr)) {
         this.noteOperatorWanted(pr, explicit ? 'explicit' : 'watcher');
         return { ok: false, code: 'held' };
       }
     }
-    // While `main` is unhealthy the watcher requests no PR verifies (they fail by
-    // construction); POSTed ones still run, which is how a repair gets its record.
+    // The watcher skips PR verifies while main is unhealthy. An explicit repair can still run.
     if (!explicit && !this.health.isHealthy()) return { ok: false, code: 'main-unhealthy' };
+    // Snapshot the admission before external reads. The fragment result identifies a PR
+    // head and target ref, while the local admission can change as the live base advances.
+    const observedWaiter = this.waiting.get(pr);
+    const observedEntry = this.queue.find((entry) => entry.pr === pr && !entry.remote);
+    const observedBaseVersion = observedEntry && this.queueBaseVersions.get(observedEntry);
     const view = await this.seams.prView(pr).catch(() => null);
     if (!view) return { ok: false, code: 'pr-unreadable' };
     // A merged or closed PR has nothing to verify (an unknown answer queues it: the pre-start check asks again).
     if ((await this.seams.isPrOpen(pr).catch(() => null)) === false) {
+      if (!isCurrent()) return { ok: false, code: 'pr-closed' };
       for (const marker of this.preflightReplays?.list().filter((r) => r.pr === pr) ?? []) this.preflightReplays?.cancel(marker.key);
       this.audit({ event: 'refused', pr, reason: 'pr-closed' });
       this.waiting.remove(pr, 'closed');
@@ -2018,8 +2033,25 @@ export class LocalVerifyService {
     }
     if (!checkEligibility(view, this.logins()).eligible) {
       this.audit({ event: 'refused', pr, reason: 'untrusted-head' });
-      this.waiting.remove(pr, 'untrusted-head');
+      if (isCurrent()) this.waiting.remove(pr, 'untrusted-head');
       return { ok: false, code: 'untrusted-head' };
+    }
+    if (missingReleaseFragment(view)) {
+      this.audit({ event: 'refused', pr, headSha: view.headRefOid, reason: 'release-fragment-missing' });
+      if (!isCurrent()) return { ok: false, code: 'release-fragment-missing' };
+      // Changed-file evidence belongs to the head and target branch in this PR view.
+      const { headRefOid: headSha, baseRefName } = view;
+      this.waiting.removeFragmentRefusal(pr, observedWaiter, headSha, baseRefName);
+      const pending = observedEntry && !observedEntry.remote
+        && observedEntry.headSha === headSha && observedEntry.baseRefName === baseRefName
+        && this.queueBaseVersions.get(observedEntry) === observedBaseVersion
+        ? this.queue.indexOf(observedEntry) : -1;
+      if (pending >= 0) {
+        this.queue.splice(pending, 1);
+        this.persistQueue();
+        this.pump();
+      }
+      return { ok: false, code: 'release-fragment-missing' };
     }
     // Verify against the base branch's current head, never the PR's stale baseRefOid.
     let currentBase: string | null = view.baseRefOid;
@@ -2028,6 +2060,12 @@ export class LocalVerifyService {
       if (!currentBase) return { ok: false, code: 'pr-unreadable' };
     }
     if (!isValidSha(view.headRefOid) || !isValidSha(currentBase)) return { ok: false, code: 'pr-invalid-shas' };
+    // All external reads are complete. Keep stale positives out of every mutation below,
+    // including replay cancellation, queue refresh, record reuse, and capacity refusal.
+    if (!isCurrent()) return { ok: false, code: 'pr-unreadable' };
+    if (observedEntry && this.queue.includes(observedEntry)
+      && this.queueBaseVersions.get(observedEntry) !== observedBaseVersion
+      && observedEntry.baseSha !== currentBase) return { ok: false, code: 'pr-unreadable' };
     const headSha = view.headRefOid;
     const baseSha = currentBase;
     const baseRefName = view.baseRefName;
@@ -2062,7 +2100,7 @@ export class LocalVerifyService {
         // A reserved entry keeps the base it was handed to its peer with (the marker decides import).
         if (e.baseSha !== baseSha && !e.remote) {
           const oldBase = e.baseSha;
-          e.baseSha = baseSha;
+          this.updateQueuedBase(e, baseSha);
           this.audit({ event: 'base-updated', pr, headSha, oldBase, newBase: baseSha, position: pendingIdx, firstQueuedAt: e.firstQueuedAt });
         }
         e.baseResolvedAt = this.now(); // the base was just read: no pre-start re-read needed for a while
@@ -2142,7 +2180,7 @@ export class LocalVerifyService {
         && this.prQueueLength() < capFor(QUEUE_PRIORITY.mergeThroughput, queueCap);
       if (!repair && !throughput) {
         // fb-7fde7f49-8ee: the refusal keeps a place in line (replays keep their own durable admission).
-        const w = replayPriority ? null : this.waiting.refused(pr);
+        const w = replayPriority ? null : this.waiting.refused(pr, { headSha, baseSha, baseRefName });
         this.audit({ event: 'queue-full', pr, ...(hold.active ? { mainRedHold: true } : {}),
           ...(w ? { firstRefusedAt: w.firstRefusedAt, refusals: w.refusals, waitPosition: this.waiting.liveAhead(pr).length + 1 } : {}) });
         return { ok: false, code: 'queue-full' };
@@ -2158,8 +2196,8 @@ export class LocalVerifyService {
       // again); a repair needs a red `main`, when the list reserves nothing.
       const ahead = this.waitingAhead(pr, queueCap);
       if (ahead.length > 0) {
-        const w = this.waiting.refused(pr);
-        this.audit({ event: 'queue-full-waiting', pr, firstRefusedAt: w.firstRefusedAt, refusals: w.refusals,
+        const w = this.waiting.refused(pr, { headSha, baseSha, baseRefName });
+        this.audit({ event: 'queue-full-waiting', pr, ...(w ? { firstRefusedAt: w.firstRefusedAt, refusals: w.refusals } : {}),
           waitPosition: ahead.length + 1, ahead: ahead.slice(0, 5).map((x) => x.pr), freeSlots: queueCap - this.prQueueLength() });
         return { ok: false, code: 'queue-full' };
       }
@@ -3413,7 +3451,7 @@ export class LocalVerifyService {
           }
           if (this.seams.baseHead) {
             if (fresh && isValidSha(fresh)) {
-              if (fresh !== entry.baseSha) { this.audit({ event: 'base-refreshed', pr: entry.pr, headSha: entry.headSha, oldBase: entry.baseSha, newBase: fresh }); entry.baseSha = fresh; }
+              if (fresh !== entry.baseSha) { this.audit({ event: 'base-refreshed', pr: entry.pr, headSha: entry.headSha, oldBase: entry.baseSha, newBase: fresh }); this.updateQueuedBase(entry, fresh); }
             } else {
               this.audit({ event: 'base-refresh-failed', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha });
             }
@@ -4768,6 +4806,11 @@ export class LocalVerifyService {
     }
   }
 
+  private updateQueuedBase(entry: QueueEntry, baseSha: string): void {
+    entry.baseSha = baseSha;
+    this.queueBaseVersions.set(entry, (this.queueBaseVersions.get(entry) ?? 0) + 1);
+  }
+
   /**
    * Re-read the base branch's head for an entry about to start (the entry stays in the
    * queue meanwhile, so a request for the same PR still finds it), and ask whether the PR
@@ -4792,7 +4835,7 @@ export class LocalVerifyService {
         if (fresh && isValidSha(fresh)) {
           if (fresh !== entry.baseSha) {
             this.audit({ event: 'base-refreshed', pr: entry.pr, headSha: entry.headSha, oldBase: entry.baseSha, newBase: fresh });
-            entry.baseSha = fresh;
+            this.updateQueuedBase(entry, fresh);
           }
         } else {
           this.audit({ event: 'base-refresh-failed', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha });
@@ -5736,7 +5779,7 @@ export class LocalVerifyService {
       if (h.entry) saved.firstQueuedAt = Math.min(saved.firstQueuedAt, h.entry.firstQueuedAt);
       h.entry = saved;
     }
-    if (waiter) h.waiter = { firstRefusedAt: waiter.firstRefusedAt, lastOfferedAt: waiter.lastOfferedAt, refusals: waiter.refusals };
+    if (waiter) h.waiter = { firstRefusedAt: waiter.firstRefusedAt, lastOfferedAt: waiter.lastOfferedAt, refusals: waiter.refusals, ...(waiter.identity ? { identity: waiter.identity } : {}) };
     h.takenAt = this.now();
     if (!this.operator.persist()) { this.operator.restore(pr, before); return null; }
     if (idx >= 0) this.queue.splice(idx, 1);
@@ -5897,6 +5940,7 @@ export class LocalVerifyService {
       };
     }
     if (!this.operator.persist()) { this.operator.restore(a.pr, before); return { ok: false, code: 'state-unwritable' }; }
+    this.waiting.invalidateAdmissionRequests(a.pr);
     const running = this.operatorRunning(a.pr);
     this.audit({
       event: 'operator-hold', pr: a.pr, by: a.by, reason: a.reason, running: running ?? false, alreadyHeld,
@@ -5963,9 +6007,8 @@ export class LocalVerifyService {
       const full = this.prQueueLength() >= this.queueCap();
       if (full && this.operatorOverflowUsed() >= OPERATOR_QUEUE_LIMITS.overflow) {
         // The queue and its operator overflow are full: the head of the waiting list, so it takes the next free place.
-        // The waiting list holds only the change number, so what the saved entry carried (a re-test
-        // against a newer base, its attempts) is not kept: the answer and the audit row say so.
-        this.waiting.put(pr, h.entry.firstRefusedAt ?? h.entry.firstQueuedAt, { head: true });
+        // Keep the change identity and its place. The saved re-test and attempts are discarded.
+        this.waiting.put(pr, h.entry.firstRefusedAt ?? h.entry.firstQueuedAt, { head: true, identity: h.entry });
         placed = 'waiting-list';
         savedEntryDropped = true;
         detail = 'placed on the waiting list; the saved re-test was not kept';
@@ -5978,6 +6021,7 @@ export class LocalVerifyService {
           if (full) this.operator.unmarkOverCap(pr);
           return pending('queue-unwritable');
         }
+        this.waiting.invalidateAdmissionRequests(pr);
         placed = 'queue';
         overCap = full;
         if (full) this.audit({ event: 'release-admitted-over-cap', pr, headSha: entry.headSha, used: this.operatorOverflowUsed(), max: OPERATOR_QUEUE_LIMITS.overflow });
@@ -5995,7 +6039,7 @@ export class LocalVerifyService {
       if (r.ok && r.status === 'recorded') detail = 'recorded';
       else if (r.ok) { placed = 'queue'; overCap = r.status === 'queued' && r.operatorOverCap === true; }
       else if (r.code === 'overflow-full') {
-        this.waiting.put(pr, h.waiter?.firstRefusedAt ?? this.now(), { head: true, ...(h.waiter ? { refusals: h.waiter.refusals } : {}) });
+        this.waiting.put(pr, h.waiter?.firstRefusedAt ?? this.now(), { head: true, ...(h.waiter ? { refusals: h.waiter.refusals, identity: h.waiter.identity } : {}) });
         placed = 'waiting-list';
       } else if (r.code === 'pr-unreadable' || r.code === 'pr-invalid-shas' || r.code === 'stopping') return pending(r.code);
       else detail = r.code;
@@ -6299,11 +6343,12 @@ export class LocalVerifyService {
       let placed = 'already-placed';
       if (!this.operatorPresent(r.pr) && !this.waiting.get(r.pr)) {
         if (h.entry && this.prQueueLength() < this.queueCap()) {
+          this.waiting.invalidateAdmissionRequests(r.pr);
           this.queue.push(this.entryFromSaved(r.pr, h.entry, heldMs));
           placed = 'queue';
         } else if (h.entry || h.waiter) {
           // No free place (or it was waiting): the waiting list, with the time it first waited.
-          this.waiting.put(r.pr, h.waiter?.firstRefusedAt ?? h.entry?.firstRefusedAt ?? h.entry?.firstQueuedAt ?? this.now(), h.waiter ? { refusals: h.waiter.refusals } : {});
+          this.waiting.put(r.pr, h.waiter?.firstRefusedAt ?? h.entry?.firstRefusedAt ?? h.entry?.firstQueuedAt ?? this.now(), h.waiter ? { refusals: h.waiter.refusals, identity: h.waiter.identity } : { identity: h.entry });
           placed = 'waiting-list';
         } else if (h.wanted) {
           const res = await this.request(r.pr, { explicit: h.wanted !== 'watcher' });
@@ -6841,6 +6886,14 @@ export class LocalVerifyService {
   private audit(event: Record<string, unknown>): void {
     appendLocalVerifyAudit(this.auditPath, event, this.now());
   }
+}
+
+/** Source changes need a release note before they consume a full test slot. */
+function missingReleaseFragment(view: PrView): boolean {
+  const files = view.files ?? [];
+  return files.some((file) => file.path.startsWith('src/'))
+    && !files.some((file) => /^upgrades\/next\/.+\.md$/.test(file.path)
+      && file.changeType !== 'DELETED' && file.changeType !== 'REMOVED');
 }
 
 /** The PR's changed files from its view (null when the seam did not read them). */

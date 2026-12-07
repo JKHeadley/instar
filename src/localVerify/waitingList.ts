@@ -21,7 +21,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { isValidPr } from './record.js';
+import { isValidBaseRef, isValidPr, isValidSha } from './record.js';
 
 const MIN = 60_000;
 
@@ -39,6 +39,20 @@ export const WAITING_LIST_LIMITS = Object.freeze({
   closedSweepBatch: 5,
 });
 
+export interface WaiterIdentity {
+  readonly headSha: string;
+  readonly baseSha: string;
+  readonly baseRefName: string;
+}
+
+export function readWaiterIdentity(value: unknown): WaiterIdentity | undefined {
+  const identity = value as Partial<WaiterIdentity> | null | undefined;
+  if (isValidSha(identity?.headSha) && isValidSha(identity?.baseSha) && isValidBaseRef(identity?.baseRefName)) {
+    return { headSha: identity.headSha, baseSha: identity.baseSha, baseRefName: identity.baseRefName };
+  }
+  return undefined;
+}
+
 export interface Waiter {
   pr: number;
   /** First queue-full refusal of this PR in this wait. Never reset while it waits. */
@@ -46,6 +60,7 @@ export interface Waiter {
   /** Last time the PR was offered and reached the capacity check (refused or admitted). */
   lastOfferedAt: number;
   refusals: number;
+  identity?: WaiterIdentity;
 }
 
 interface WaitingFile {
@@ -55,7 +70,7 @@ interface WaitingFile {
   waiters: Waiter[];
 }
 
-export type WaiterRemoval = 'admitted' | 'closed' | 'recorded' | 'untrusted-head' | 'idle' | 'over-cap' | 'held';
+export type WaiterRemoval = 'admitted' | 'closed' | 'recorded' | 'untrusted-head' | 'release-fragment-missing' | 'idle' | 'over-cap' | 'held';
 
 /** Oldest first: by firstRefusedAt, then PR number. */
 export function waiterOrder(a: Waiter, b: Waiter): number {
@@ -64,6 +79,11 @@ export function waiterOrder(a: Waiter, b: Waiter): number {
 
 export class WaitingList {
   private readonly waiters = new Map<number, Waiter>();
+  private readonly admissionRequests = new Map<number, {
+    pending: number;
+    generation: number;
+    lastStarted: number;
+  }>();
   /** Set while `main` is unhealthy: the waiting clock is stopped at this time. */
   private pausedSince: number | null = null;
   private lastJson: string | null = null;
@@ -110,17 +130,37 @@ export class WaitingList {
       .sort(waiterOrder);
   }
 
+  /**
+   * Only the latest overlapping request may change the PR's admission state.
+   * Explicit placement or a hold can also supersede pending reads.
+   */
+  async withAdmissionRequest<T>(pr: number, run: (isCurrent: () => boolean) => Promise<T>): Promise<T> {
+    const state = this.admissionRequests.get(pr) ?? { pending: 0, generation: 0, lastStarted: 0 };
+    this.admissionRequests.set(pr, state);
+    state.pending++;
+    const generation = state.generation;
+    const order = ++state.lastStarted;
+    try {
+      return await run(() => generation === state.generation && order === state.lastStarted);
+    } finally {
+      if (--state.pending === 0) this.admissionRequests.delete(pr);
+    }
+  }
+
+  invalidateAdmissionRequests(pr: number): void {
+    const state = this.admissionRequests.get(pr);
+    if (state) state.generation++;
+  }
+
   /** A queue-full refusal: add the PR (keeping its first refusal time) and mark it offered. */
-  refused(pr: number): Waiter {
+  refused(pr: number, identity?: WaiterIdentity): Waiter {
     const now = this.now();
     const w = this.waiters.get(pr);
-    if (w) {
-      w.lastOfferedAt = now;
-      w.refusals++;
-    } else {
-      this.waiters.set(pr, { pr, firstRefusedAt: now, lastOfferedAt: now, refusals: 1 });
-      this.enforceCap();
-    }
+    // Replace the record on every offer so an older request can recognize a newer offer,
+    // even when the identity and clock time are unchanged.
+    this.waiters.set(pr, { pr, firstRefusedAt: w?.firstRefusedAt ?? now, lastOfferedAt: now,
+      refusals: (w?.refusals ?? 0) + 1, identity });
+    if (!w) this.enforceCap();
     this.persist(true);
     return this.waiters.get(pr)!;
   }
@@ -131,16 +171,25 @@ export class WaitingList {
    * already waiting keeps its place and nothing changes. `head` places it before every other
    * waiter, so it takes the next free place; otherwise it gets `firstRefusedAt` as given.
    */
-  put(pr: number, firstRefusedAt: number, opts: { head?: boolean; refusals?: number } = {}): Waiter {
+  put(pr: number, firstRefusedAt: number, opts: { head?: boolean; refusals?: number; identity?: WaiterIdentity } = {}): Waiter {
     const existing = this.waiters.get(pr);
     if (existing) return existing;
+    this.invalidateAdmissionRequests(pr);
     const now = this.now();
     let at = Math.min(firstRefusedAt, now);
     if (opts.head) for (const w of this.waiters.values()) at = Math.min(at, w.firstRefusedAt - 1);
-    this.waiters.set(pr, { pr, firstRefusedAt: at, lastOfferedAt: now, refusals: Math.max(1, opts.refusals ?? 1) });
+    const waiter = { pr, firstRefusedAt: at, lastOfferedAt: now, refusals: Math.max(1, opts.refusals ?? 1), identity: readWaiterIdentity(opts.identity) };
+    this.waiters.set(pr, waiter);
     this.enforceCap();
     this.persist(true);
-    return this.waiters.get(pr) ?? { pr, firstRefusedAt: at, lastOfferedAt: now, refusals: 1 };
+    return this.waiters.get(pr) ?? waiter;
+  }
+
+  removeFragmentRefusal(pr: number, observed: Waiter | null, headSha: string, baseRefName: string): void {
+    if (observed?.identity?.headSha === headSha && observed.identity.baseRefName === baseRefName
+      && this.get(pr) === observed) {
+      this.remove(pr, 'release-fragment-missing');
+    }
   }
 
   remove(pr: number, reason: WaiterRemoval): Waiter | null {
@@ -242,7 +291,7 @@ export class WaitingList {
     this.waiters.clear();
     for (const w of valid) {
       if (this.waiters.has(w.pr)) continue;
-      this.waiters.set(w.pr, { pr: w.pr, firstRefusedAt: w.firstRefusedAt, lastOfferedAt: Math.min(now, w.lastOfferedAt + downtime), refusals: w.refusals });
+      this.waiters.set(w.pr, { pr: w.pr, firstRefusedAt: w.firstRefusedAt, lastOfferedAt: Math.min(now, w.lastOfferedAt + downtime), refusals: w.refusals, identity: readWaiterIdentity(w.identity) });
     }
     this.pausedSince = Number.isFinite(o.pausedSince) ? Math.min(now, (o.pausedSince as number) + downtime) : null;
     this.audit({ event: 'waiting-restored', waiters: this.waiters.size, skipped: o.waiters.length - valid.length, downtimeMs: downtime });
