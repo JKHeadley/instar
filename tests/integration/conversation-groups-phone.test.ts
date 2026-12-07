@@ -39,6 +39,8 @@ import { encodeRouteRef, nodeKey, type ConversationRef, type EffortRef } from '.
 import type { ConversationGraphReadModel } from '../../src/core/conversationGraphRead.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
+import { markApproverForTest } from '../../src/server/mobileApprover.js';
+
 vi.setConfig({ testTimeout: 120_000 });
 
 const HOST = 'graph-groups.example.dev';
@@ -60,7 +62,9 @@ function pairingFor(stateDir: string) {
     const created = pairing.devices.createPending({ deviceName: 'Test phone', label: null, publicKey: dev.publicKey, host: HOST, ...(msp ? { userId: 'support', role: 'msp' as const } : {}) });
     if (!created.ok) throw new Error('pairing-failed');
     pairing.devices.applyConfirm(created.device.id, { ok: true });
-    pairing.devices.setPresenceKey(created.device.id, presence.publicKey);
+    // markApproverForTest keeps the phone as an approver directly. Pairing and the first approver check can land in
+    // the same millisecond, and the one-time approver migration then treats the phone as paired at its cutoff (not kept).
+    markApproverForTest(pairing, created.device.id, presence.publicKey);
     return { dev, presence, id: created.device.id };
   };
   return { config, pairing, phone };
