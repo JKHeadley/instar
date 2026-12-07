@@ -9,6 +9,7 @@
 // requests in a window, and open pull requests' numbers and head commits) and git's own plumbing output through the
 // read-only worktree runner; it infers no agent-framework or provider state, and any non-zero exit or unparseable output
 // is a failed read ("evidence reader failed": the project is couldn't-check), never a state.
+import { safeFailureClass } from '../core/safeErrorDetail.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -209,7 +210,7 @@ export async function meteredAsk(spend: Pick<PurposeSpendLedger, 'runCall'>, mod
           const why = e.code === 'daily-spend-cap' || (e.code === 'component-budget' && e.reason !== 'rate') ? 'budget' as const : 'rate' as const;
           return { result: { ok: false as const, why, detail: e.code }, costCents: 0 };
         }
-        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.model', primary: 'One purpose-review model call', fallback: 'Read the call as a model error (its projects are couldn\'t check)', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'The projects in this call get no verdict this slot.' }, component);
+        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.model', primary: 'One purpose-review model call', fallback: 'Read the call as a model error (its projects are couldn\'t check)', reason: safeFailureClass(e), impact: 'The projects in this call get no verdict this slot.' }, component);
         return { result: { ok: false as const, why: 'error' as const, detail: String((e as Error)?.message ?? e).slice(0, 80) }, costCents: null };
       }
     }, Math.max(10, Math.min(30, estimateCents * 2)));
@@ -241,7 +242,7 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
     try { prev = Number((JSON.parse(fs.readFileSync(f, 'utf8')) as { epoch?: unknown }).epoch) || 0; } catch { prev = 0; } // @silent-fallback-ok: no fence yet starts at epoch 1
     localEpochValue = Math.max(1, prev + 1);
     try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ epoch: localEpochValue, at: Date.now() }), { mode: 0o600 }); } catch (e) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.localEpoch', primary: 'Advance the local epoch fence for a single machine with no lease coordinator', fallback: 'Use the advanced epoch in memory only', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'A restart could reuse this epoch; slots finalized under it stay valid (a pool of one has no other writer).' });
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.localEpoch', primary: 'Advance the local epoch fence for a single machine with no lease coordinator', fallback: 'Use the advanced epoch in memory only', reason: safeFailureClass(e), impact: 'A restart could reuse this epoch; slots finalized under it stay valid (a pool of one has no other writer).' });
     }
     return localEpochValue;
   };
@@ -812,7 +813,7 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
     intake.boot();
     intakeInst = intake;
   } catch (e) {
-    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.intake', primary: 'Open S11\'s own delivery and custody stores', fallback: 'Refuse every brief on this machine (the sender records couldn\'t send)', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'Briefs cannot reach sessions on this machine until the stores open.' });
+    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.intake', primary: 'Open S11\'s own delivery and custody stores', fallback: 'Refuse every brief on this machine (the sender records couldn\'t send)', reason: safeFailureClass(e), impact: 'Briefs cannot reach sessions on this machine until the stores open.' });
     intakeFailedAt = Date.now();
   }
   return intakeInst;
@@ -893,7 +894,7 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
     const dir = prototypeComparison().dir;
     if (!dir) return null;
     const listOf = (d: string): string[] | null => { try { return fs.readdirSync(d); } catch (e) {
-      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.prototypeComparison', primary: 'Read the prototype review\'s verdict folder', fallback: 'Record no comparison this tick; the next tick retries', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'The comparison the cutover waits for is late.' }, 'list');
+      momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.prototypeComparison', primary: 'Read the prototype review\'s verdict folder', fallback: 'Record no comparison this tick; the next tick retries', reason: safeFailureClass(e), impact: 'The comparison the cutover waits for is late.' }, 'list');
       return null;
     } };
     return {
@@ -904,7 +905,7 @@ export function startPurposeReviewRuntime(a: PurposeRuntimeArgs): PurposeRuntime
       read: (folder, file) => {
         try { return fs.readFileSync(path.join(dir, folder, file), 'utf8'); } catch (e) {
           if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
-          momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.prototypeComparison', primary: 'Read a prototype verdict file', fallback: 'Leave the folder uncompared this tick; the next tick retries', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'The comparison the cutover waits for is late.' }, `read:${folder}`);
+          momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.prototypeComparison', primary: 'Read a prototype verdict file', fallback: 'Leave the folder uncompared this tick; the next tick retries', reason: safeFailureClass(e), impact: 'The comparison the cutover waits for is late.' }, `read:${folder}`);
           return { failed: String((e as Error)?.message ?? e).slice(0, 80) };
         }
       },

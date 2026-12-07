@@ -1,0 +1,92 @@
+{
+  "ts": "2026-12-06T18:37:57.869Z",
+  "slug": "promised-time-explicit-tomorrow",
+  "headCommit": "b84595991cc6710522aa50de3ce475f2ece5d33a",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 10,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/promisedUpdateDetector.ts"
+    ],
+    "addedLines": 9,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: one horizon line in a pure deadline reader, a revert fully undoes it, no state or config.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T18-37-33-121Z-promised-time-explicit-tomorrow-82573019.json",
+      "hash": "d84b3af3bb10ae8b7978b94603368f64e7f1f1f1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/promised-time-explicit-tomorrow.md",
+      "hash": "0e266bc6b53097cac9a28a1d87f2aab24533b9ad",
+      "stagedHash": "0e266bc6b53097cac9a28a1d87f2aab24533b9ad"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 139
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 263
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 122
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 162
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 90
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 368
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 149
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 272
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 129
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 29
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/promisedUpdateDetector.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "a06d972a037aeed1f31b72913b28f6d2a9701d0b",
+        "stagedBlob": "42bbf895b37374074d674e348773b5e4fefcf8e2"
+      }
+    ]
+  }
+}

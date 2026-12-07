@@ -40,6 +40,7 @@ import {
   type TopicProfileOrchestratorDeps,
 } from '../../src/core/TopicProfileOrchestrator.js';
 import type { ResolvedTopicProfile } from '../../src/core/TopicProfileResolver.js';
+import { drainAndDispose, trackStoreOperations } from '../helpers/topicProfileOrchestratorDeps.js';
 import type { IdleReading } from '../../src/core/classifyProfileChange.js';
 import type { CodexSpawnFence, FenceCaptureResult } from '../../src/core/CodexResumeMap.js';
 import type { IntelligenceFramework } from '../../src/core/intelligenceProviderFactory.js';
@@ -124,19 +125,7 @@ function makeHarness(cfgOverrides: Partial<OrchestratorConfig> = {}): Harness {
     stateFilePath: path.join(tmpDir, 'topic-profiles.json'),
   });
 
-  const pendingStoreOperations = new Set<Promise<unknown>>();
-  const withTopicLock = store.withTopicLock.bind(store);
-  store.withTopicLock = function <T>(
-    topicKey: number | string,
-    fn: () => Promise<T> | T,
-    timeoutMs?: number,
-  ): Promise<T> {
-    const operation = withTopicLock(topicKey, fn, timeoutMs);
-    pendingStoreOperations.add(operation);
-    const settled = () => pendingStoreOperations.delete(operation);
-    void operation.then(settled, settled);
-    return operation;
-  };
+  const pendingStoreOperations = trackStoreOperations(store);
 
   const cfg: OrchestratorConfig = {
     enabled: true,
@@ -301,14 +290,9 @@ const OP = { updatedBy: 'telegram:111', origin: 'conversational' as const };
 afterEach(async () => {
   vi.useRealTimers();
   for (const h of harnesses.splice(0)) {
-    h.orch.dispose();
     // Breaker updates can outlive the assertion that observes their in-memory state.
     // Let their durable writes and follow-up operations finish before deleting the fixture.
-    while (h.pendingStoreOperations.size > 0) {
-      await Promise.allSettled(h.pendingStoreOperations);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      h.orch.dispose();
-    }
+    await drainAndDispose(h.orch, h.pendingStoreOperations);
     SafeFsExecutor.safeRmSync(h.tmpDir, {
       recursive: true,
       force: true,

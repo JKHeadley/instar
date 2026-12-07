@@ -7,6 +7,7 @@
  * a qualification), that judgment too. Each graded outcome is forwarded to the LLM decision-quality meter through an
  * injected seam. Signal only: an outcome never changes a verdict, a rating or a send.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import type { PurposeExtension, PurposePassContext } from './PurposeReviewService.js';
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
@@ -58,7 +59,7 @@ export function gradeOutcomes(ctx: PurposePassContext, d: OutcomeDeps): number {
     n++;
     if (grade) {
       try { d.grade({ decisionPoint: DP_PURPOSE_REVIEW, subjectRef, outcome: grade }); } catch (e) {
-        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.outcomeGrade', primary: 'Forward a graded purpose-review outcome to the decision-quality meter', fallback: 'Keep the purpose-outcome record only', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'The meter misses this one graded outcome; the record stays in the journal.' }, subjectRef);
+        momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.outcomeGrade', primary: 'Forward a graded purpose-review outcome to the decision-quality meter', fallback: 'Keep the purpose-outcome record only', reason: safeFailureClass(e), impact: 'The meter misses this one graded outcome; the record stays in the journal.' }, subjectRef);
       }
     }
   };

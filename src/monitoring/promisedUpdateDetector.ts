@@ -33,7 +33,10 @@ export interface PromisedUpdate {
 }
 
 export const PROMISE_SENTENCE_MAX = 400;
-/** A resolved time further out than this is not a "next update" promise. */
+/**
+ * A resolved time further out than this is not a "next update" promise. An
+ * explicit "tomorrow" extends it to the end of the next local calendar day.
+ */
 export const MAX_HORIZON_MS = 36 * 60 * 60_000;
 /** With an explicit weekday the horizon is a week. */
 export const MAX_WEEKDAY_HORIZON_MS = 7 * 24 * 60 * 60_000;
@@ -173,6 +176,11 @@ function resolveClock(sentence: string, nowMs: number, timeZone: string): { dueA
   const weekday = sentence.match(WEEKDAY_RE);
   if (/\btomorrow\b/i.test(sentence)) {
     dayOffset = 1;
+    // An explicit "tomorrow" names the whole next local calendar day, so the
+    // horizon runs to its end ("by 11:59 PM tomorrow" said at 3 AM is about
+    // 45 hours out). Measured in the zone, so a daylight-saving change that
+    // makes the day 23 or 25 hours long is counted correctly.
+    maxHorizon = zonedInstant(today.y, today.m, today.d + 2, 0, 0, timeZone) - nowMs;
   } else if (weekday) {
     const target = WEEKDAYS.indexOf(weekday[1].toLowerCase());
     dayOffset = (target - today.dow + 7) % 7;

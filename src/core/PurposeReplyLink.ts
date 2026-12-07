@@ -24,6 +24,7 @@
  * bounded) and `purpose-reply-stamps.jsonl` (one line per stamped outgoing message, keyed by that message's stored id,
  * rotated at a size cap). Both live under `<stateDir>/state/`.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -106,7 +107,7 @@ export class PurposeReplyLinkTracker {
     } catch (err) {
       momentumDegradationReporter.report({
         feature: 'ProjectMomentum.purposeReplyLink.persist', primary: 'Persist the per-session current turn for the purposeReplyOf reply link',
-        fallback: 'Keep the turn in memory only', reason: `turn file write failed: ${err instanceof Error ? err.message : String(err)}`,
+        fallback: 'Keep the turn in memory only', reason: `turn file write failed: ${safeFailureClass(err)}`,
         impact: 'After a restart, a reply may carry no purposeReplyOf; requester coverage reads that reply as unlinked, never as linked.',
       });
     }
@@ -131,7 +132,7 @@ export class PurposeReplyLinkTracker {
     } catch (err) {
       momentumDegradationReporter.report({
         feature: 'ProjectMomentum.purposeReplyLink.delivered', primary: 'Add a delivered message to the session turn',
-        fallback: 'Leave the turn unchanged', reason: err instanceof Error ? err.message : String(err),
+        fallback: 'Leave the turn unchanged', reason: safeFailureClass(err),
         impact: 'A reply to this message may carry no purposeReplyOf; it is read as unlinked, never guessed.',
       }, input?.sessionName ?? '');
     }
@@ -148,7 +149,7 @@ export class PurposeReplyLinkTracker {
     } catch (err) {
       momentumDegradationReporter.report({
         feature: 'ProjectMomentum.purposeReplyLink.turnEnded', primary: 'Start a new turn at the turn-end capture',
-        fallback: 'Keep the old turn', reason: err instanceof Error ? err.message : String(err),
+        fallback: 'Keep the old turn', reason: safeFailureClass(err),
         impact: 'A later reply could see the previous turn\'s deliveries as several, so it is stamped only on a verified caller candidate.',
       }, sessionName);
     }
@@ -181,7 +182,7 @@ export class PurposeReplyLinkTracker {
     } catch (err) {
       momentumDegradationReporter.report({
         feature: 'ProjectMomentum.purposeReplyLink.stamp', primary: 'Work out purposeReplyOf for an outgoing reply',
-        fallback: 'Send the reply with no link', reason: err instanceof Error ? err.message : String(err),
+        fallback: 'Send the reply with no link', reason: safeFailureClass(err),
         impact: 'This reply carries no purposeReplyOf; it is read as unlinked, never guessed.',
       }, input?.path ?? '');
       return null;
@@ -212,7 +213,7 @@ export class PurposeReplyLinkTracker {
     } catch (err) {
       momentumDegradationReporter.report({
         feature: 'ProjectMomentum.purposeReplyLink.attach', primary: 'Store purposeReplyOf on the outgoing message record',
-        fallback: 'The reply stays sent with no stored link', reason: err instanceof Error ? err.message : String(err),
+        fallback: 'The reply stays sent with no stored link', reason: safeFailureClass(err),
         impact: 'The verdict reads this reply as unlinked ("no requester recorded"), never as linked.',
       }, input?.path ?? '');
     }
