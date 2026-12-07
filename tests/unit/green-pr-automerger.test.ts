@@ -637,6 +637,23 @@ describe('GreenPrAutoMerger — disarm reach (Blocker 3)', () => {
   });
 });
 
+describe('GreenPrAutoMerger — a failed hold says why (7 Dec 2026, #3956)', () => {
+  it('returns the failing step and gh error in the 502 detail, still refusing', async () => {
+    const h = harness();
+    (h.deps as { applyHoldMarker: unknown }).applyHoldMarker = async () => ({ applied: false, step: 'edit-title', detail: 'exit 1: HTTP 502: Bad Gateway' });
+    const res = await new GreenPrAutoMerger(h.deps, cfg).applyHold(42, 'wait');
+    expect(res).toMatchObject({ ok: false, status: 502, pr: 42 });
+    expect(res.detail).toBe('gh failed to apply the hold marker (edit-title: exit 1: HTTP 502: Bad Gateway)');
+  });
+
+  it('a plain false keeps the old message', async () => {
+    const h = harness();
+    (h.deps as { applyHoldMarker: unknown }).applyHoldMarker = async () => false;
+    const res = await new GreenPrAutoMerger(h.deps, cfg).applyHold(42, 'wait');
+    expect(res).toMatchObject({ ok: false, status: 502, detail: 'gh failed to apply the hold marker' });
+  });
+});
+
 describe('GreenPrAutoMerger — unconfirmed-arm ceiling (Blocker D)', () => {
   const prime = (h: Harness) => { h.state.lastActingEpoch = 1; };
 

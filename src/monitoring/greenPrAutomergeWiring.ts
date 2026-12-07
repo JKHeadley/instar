@@ -522,9 +522,9 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     applyHoldMarker: async (pr: number, reason: string) => {
       // Read the current title, prefix [HOLD: …] (idempotent if already held).
       const view = await exec(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'title']);
-      if (view.code !== 0) return false;
+      if (view.code !== 0) return holdMarkerFailure('read-title', view);
       let title = '';
-      try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ return false; }
+      try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ return { applied: false as const, step: 'parse-title' as const, detail: `unreadable gh output (${view.stdout.length} bytes)` }; }
       if (title.trim().toLowerCase().startsWith('[hold')) return true; // already held
       const safeReason = reason.replace(/[\]\n\r]/g, ' ').slice(0, 80);
       const newTitle = `[HOLD: ${safeReason || 'held'}] ${title}`.slice(0, 256);
@@ -533,7 +533,7 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       // so every hold failed with 502 (5 Dec 2026, #4288). The REST pull-request
       // update needs only the repo scope. `-f` sends the title as a literal string.
       const edit = await exec(['api', '-X', 'PATCH', `repos/${opts.repo}/pulls/${pr}`, '-f', `title=${newTitle}`]);
-      return edit.code === 0;
+      return edit.code === 0 ? true : holdMarkerFailure('edit-title', edit);
     },
     runner,
     latches,
@@ -543,6 +543,31 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     saveState,
     now,
   };
+}
+
+/**
+ * gh's error for a failed hold step, safe to return to the caller: the first lines of stderr (or
+ * stdout when stderr is empty), with token-shaped values and authorization text removed, whitespace
+ * collapsed, at most 140 characters (the Local Verify queue hold cuts its whole detail at 200).
+ */
+export function sanitizeGhFailure(r: { stdout?: string; stderr?: string; code: number }): string {
+  const raw = (r.stderr && r.stderr.trim()) ? r.stderr : (r.stdout ?? '');
+  const text = raw
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s\/@]+@/gi, '$1[redacted]@')
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,})/g, '[redacted]')
+    // A value after Bearer/Basic is a credential at any realistic length; after the word "token" it
+    // must look like one (20+ characters), so ordinary English ("token required") survives.
+    .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]{8,}/gi, '$1 [redacted]')
+    .replace(/\b(token)\s+[A-Za-z0-9._~+\/=-]{20,}/gi, '$1 [redacted]')
+    .replace(/\b([\w-]*token|authorization|password|secret|cookie)\s*[:=]\s*\S+/gi, '$1: [redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 140);
+  return text ? `exit ${r.code}: ${text}` : `exit ${r.code}, no output`;
+}
+
+function holdMarkerFailure(step: 'read-title' | 'edit-title', r: { stdout?: string; stderr?: string; code: number }) {
+  return { applied: false as const, step, detail: sanitizeGhFailure(r) };
 }
 
 export function mapPr(row: Record<string, unknown>): PrSummary {
