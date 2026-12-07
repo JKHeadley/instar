@@ -1,0 +1,43 @@
+{
+  "version": 3,
+  "slug": "feedback-triage-subcap-fresh-starvation",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T05:42:35.736Z",
+  "artifactPath": "upgrades/side-effects/feedback-triage-subcap-fresh-starvation.md",
+  "artifactSha256": "3ca5db945d132f01222554d02eda5566fe088541ac8fac0d30f92e44b9ea2f4d",
+  "specPath": "docs/specs/feedback-triage-and-execution.md",
+  "coveredFiles": [
+    "src/feedback-factory/triage/FeedbackTriageService.ts",
+    "tests/unit/feedback-factory/triage-service.test.ts",
+    "upgrades/next/feedback-triage-subcap-fresh-starvation.md",
+    "upgrades/side-effects/feedback-triage-subcap-fresh-starvation.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "One production file: skip a retry batch whose own allowance is spent, before any call is reserved; no new authority. Driven by the approved feedback-triage-and-execution spec; an independent reviewer concurred on the composed change.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The registered feedback-triage-tick is unchanged in what it may do: the change skips retry batches whose subcap is already spent before any reservation, so it adds no call, retry or re-queue; both reservation paths still enforce the caps transactionally."
+    }
+  }
+}
