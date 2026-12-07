@@ -8,7 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { locateFromPoolListing, buildPeerOrderReader, buildPeerLedgerReader } from '../../src/orders/orderWiring.js';
-import { readOrderWriteReply, claimAllowsStart, buildTopicStartPath, type TopicStartDeps } from '../../src/orders/orderBridge.js';
+import { readOrderWriteReply, claimAllowsStart, buildTopicStartPath, isSameOrInsideDir, buildBindingMatches, type TopicStartDeps } from '../../src/orders/orderBridge.js';
 import { MESH_VERB_FENCE_CLASS } from '../../src/core/meshVerbFenceClass.js';
 import { deriveOrderId } from '../../src/orders/orderModel.js';
 
@@ -206,3 +206,56 @@ describe('the order start path hands the brief over as an internal notice (serve
     expect(src).toMatch(/internalNoticeBlock = !silentStart && typeof spawnOpts\?\.internalNotice === 'string'[^;]*&& !\(typeof latestMessage === 'string' && latestMessage\.length > 0\)/);
   });
 });
+
+describe('project containment for the order start path', () => {
+  it('compares by path component, never by string prefix', () => {
+    expect(isSameOrInsideDir('/x/echo', '/x/echo')).toBe(true);
+    expect(isSameOrInsideDir('/x/echo/', '/x/echo')).toBe(true);
+    expect(isSameOrInsideDir('/x/echo/sub/deeper', '/x/echo')).toBe(true);
+    expect(isSameOrInsideDir('/x/echo-2', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x/echo2', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x/echo-2/sub', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x/echo/../other', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/y/echo', '/x/echo')).toBe(false);
+    expect(isSameOrInsideDir('/x/echo/..foo', '/x/echo')).toBe(true);
+  });
+
+  it('a bound topic starts only in its project or a project nested inside it; an unbound one anywhere', () => {
+    const bindings: Record<string, { projectDir?: string }> = {
+      '5': { projectDir: '/x/echo' },
+      '6': {},
+    };
+    const inSibling = buildBindingMatches({ projectDir: '/x/echo-2', loadBindings: () => bindings });
+    expect(inSibling(5)).toBe(false);
+    expect(inSibling(6)).toBe(true);
+    expect(inSibling(7)).toBe(true);
+    expect(buildBindingMatches({ projectDir: '/x/echo', loadBindings: () => bindings })(5)).toBe(true);
+    expect(buildBindingMatches({ projectDir: '/x/echo/nested', loadBindings: () => bindings })(5)).toBe(true);
+    expect(buildBindingMatches({ projectDir: '/x/echo', loadBindings: () => undefined })(5)).toBe(true);
+  });
+
+  it('a sibling-bound topic is refused through the start path itself', async () => {
+    const calls: string[] = [];
+    const start = buildTopicStartPath({
+      sessionForTopic: () => null,
+      isAlive: () => false,
+      claim: () => 'claimed',
+      respawn: async () => { calls.push('respawn'); },
+      spawn: async () => { calls.push('spawn'); },
+      bindingMatches: buildBindingMatches({ projectDir: '/x/echo-2', loadBindings: () => ({ '5': { projectDir: '/x/echo' } }) }),
+    } as unknown as TopicStartDeps);
+    const out = await start('telegram:5', 'b');
+    expect(out).toEqual({ started: false, reason: 'the conversation is bound to another project' });
+    expect(calls).toEqual([]);
+  });
+
+  it('the production wiring uses the component-aware builder with this agent\'s project directory', () => {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
+    const block = src.slice(src.indexOf('buildTopicStartPath({'), src.indexOf('buildTopicStartPath({') + 2500);
+    expect(block).toContain('bindingMatches: _orderBridgeMod.buildBindingMatches({');
+    expect(block).toContain('projectDir: config.projectDir,');
+    expect(block).not.toMatch(/startsWith\(path\.resolve\(binding/);
+  });
+});
+

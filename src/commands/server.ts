@@ -29531,13 +29531,12 @@ export async function startServer(options: StartOptions): Promise<void> {
         claim: (topicId) => (_claimOwnershipForAutonomousSpawn ? _claimOwnershipForAutonomousSpawn(topicId) : 'unwired'),
         operatorStoppedSince: (topicId, since) => (_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, since) : false),
         standDown: (topicId) => _cosStandDownFor(topicId),
-        bindingMatches: (topicId) => {
-          // The same rule as the resume queue: an unbound topic runs in this project.
-          const bindings = scopeVerifier?.loadTopicBindings?.() as Record<string, { projectDir?: string }> | undefined;
-          const binding = bindings?.[String(topicId)];
-          if (!binding?.projectDir) return true;
-          return path.resolve(config.projectDir).startsWith(path.resolve(binding.projectDir));
-        },
+        // An unbound topic runs in this project; a bound one only in its project or one nested
+        // inside it, compared by path components (a sibling like /x/echo-2 is not /x/echo).
+        bindingMatches: _orderBridgeMod.buildBindingMatches({
+          projectDir: config.projectDir,
+          loadBindings: () => scopeVerifier?.loadTopicBindings?.() as Record<string, { projectDir?: string }> | undefined,
+        }),
         // Silent: the pass never tells the person a session came back (nothing it sends reaches the person).
         // The brief goes in as an internal notice, never as the person's latest message (a latest
         // message is framed as the user's Telegram message and the session would answer it there).

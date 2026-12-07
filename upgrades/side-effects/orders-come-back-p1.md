@@ -247,3 +247,23 @@ Tests added: `tests/unit/TopicSpawnBriefStore.test.ts` (the notice block), `test
 
 **Reviewer (re-check):** independent reviewer subagent (Claude)
 **Re-check: concur.** Findings 1, 2 and 4 are fixed. The production `locateSession` catches every error and answers `unknown`, so no rejected lookup is cached. Residual, non-blocking: overlapping runs would share the lookup map; the ticker runs one pass at a time, and the guard prevents a wrong clear.
+
+---
+
+## Round 3: project containment in the start path (2026-12-07)
+
+Pipeline's independent reviewer for verification group G withheld concurrence on the start path's project check (`src/commands/server.ts`, `bindingMatches`): it compared directories with a plain string prefix, so an agent running in a sibling project such as `/x/echo-2` would pass the check for a topic bound to `/x/echo` and could start that topic's session.
+
+Fix: `isSameOrInsideDir` and `buildBindingMatches` in `src/orders/orderBridge.ts`. Containment is decided by `path.relative` over resolved paths: the same directory or a directory nested inside the bound one is allowed (intentional nesting kept), a sibling, a parent, an unrelated tree or a `..` escape is refused. An unbound topic still runs in this project. The server wiring now calls the builder with `config.projectDir` and the same binding loader.
+
+Side effects:
+- Over-block: paths are resolved, not followed through symlinks (as before), so an agent reaching the bound directory only through a symlink is refused, as the old check also did. A directory literally named `..foo` inside the bound one is allowed (tested). Refusals fail toward not starting; the issuer's list names the reason.
+- Under-block: none found for the start path. Case-insensitive file systems compare case-sensitively here, as before.
+- Interactions: the resume queue keeps its own copy of the old prefix comparison (`src/commands/server.ts`, resume-queue binding check, already on main). It is not changed here; it was reported to Pipeline on 2026-12-07 (message 258f1436) for the resume-queue owner.
+- Multi-machine and rollback: unchanged; revert restores the prefix check.
+
+Tests: `tests/unit/orders-wiring.test.ts` gains direct containment cases (sibling, nested, parent, trailing slash, `..`), the builder, the start path refusing a sibling-bound topic with no start call, and a production-wiring check that `server.ts` uses the builder with `config.projectDir` and no prefix comparison. All four fail before the fix and pass after; Orders unit files 87 of 87; `tsc --noEmit` clean.
+
+**Reviewer:** independent reviewer subagent (Claude), on the Round 3 diff
+**Concur with the review.** Direction matches the old intent (agent directory same as or inside the bound one); bindings still read lazily; the Windows cross-drive case is caught. Non-blocking note taken: a directory literally named `..foo` was wrongly refused; fixed with a `..` or `..` plus separator check and a test. Wording of the symlink and resume-queue lines corrected.
+
