@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { resolveChromeExecutable } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { PlainChromeReloginBrowser } from '../../src/core/PlainChromeReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useRealBrowserLock } from '../helpers/realBrowserLock.js';
+
+// One real browser per machine at a time (tests/helpers/realBrowserLock.ts).
+useRealBrowserLock('tests/integration/plain-chrome-relogin-browser.test.ts');
 
 // A real, VISIBLE Chrome window opens for this test (a normal browser cannot be headless), so it
 // runs only on macOS when explicitly asked for: PLAIN_CHROME_REAL_TEST=1.

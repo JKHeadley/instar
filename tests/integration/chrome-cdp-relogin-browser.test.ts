@@ -8,6 +8,10 @@ import {
   resolveChromeExecutable,
 } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useRealBrowserLock } from '../helpers/realBrowserLock.js';
+
+// One real browser per machine at a time (tests/helpers/realBrowserLock.ts).
+useRealBrowserLock('tests/integration/chrome-cdp-relogin-browser.test.ts');
 
 const dirs: string[] = [];
 afterEach(async () => {

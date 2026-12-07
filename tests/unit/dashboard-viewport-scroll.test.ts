@@ -19,6 +19,10 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { useRealBrowserLock } from '../helpers/realBrowserLock.js';
+
+// One real browser per machine at a time (tests/helpers/realBrowserLock.ts).
+useRealBrowserLock('tests/unit/dashboard-viewport-scroll.test.ts');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_HTML = path.resolve(__dirname, '..', '..', 'dashboard', 'index.html');
