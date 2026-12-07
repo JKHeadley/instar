@@ -1382,6 +1382,10 @@ export class SlackAdapter implements MessagingAdapter {
    * it was made under and where its id came from, and nothing is saved while the profile
    * orchestrator's write gate refuses (mid-switch). A save the gate allows replaces a parked entry,
    * as Telegram's resume map does: after a switch lands, the new session's id is the one to keep.
+   *
+   * CONTRACT-EVIDENCE: EXEMPT — account-move-continuity-repair only adds an optional accountId to the
+   * local channel-resume store (saveChannelResume / peekChannelResume) and a boolean return; it calls
+   * no Slack API method and adds no parameter or response field, so a live contract run proves nothing here.
    */
   saveChannelResume(channelId: string, uuid: string, sessionName: string, accountId?: string): boolean {
     const facts = this.resumeGuards?.sessionFacts(sessionName) ?? null;

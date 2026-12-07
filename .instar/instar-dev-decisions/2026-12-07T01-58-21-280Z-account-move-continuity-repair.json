@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-07T01:58:21.280Z",
+  "slug": "account-move-continuity-repair",
+  "headCommit": "69228211085dbff44776cae6455211cd9f5285a1",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/slack/SlackAdapter.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "control-loop edge: a refused or deferred account move feeds the next tick's offer; steady-state bound: the account-move-continuity-deferral controller allows at most three proof attempts and one stranded notice per session under permanent pressure, and the changed swap callers keep their registered move budgets (a deferral spends none, so the stranded pause bounds what a deferral repeats); settling brake: after the notice the session is short-circuited before any proof until live evidence holds or a person acts, and no session is stopped without proof or live evidence"
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes session-killing account moves fleet-wide (stop, restart, resume ids), adds durable state and switches an existing gate to acting: per-move consequences are irreversible, so the full chain.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T01-56-24.035Z-account-move-continuity-repair-dd780d91.json",
+      "hash": "b466b95147634f072bc5380b7172d4dc5a61caf0",
+      "staged": false
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/account-move-continuity-repair.md",
+      "hash": "4a5f483c129a97ae3bc26b9ba514be82089ed484",
+      "stagedHash": "4a5f483c129a97ae3bc26b9ba514be82089ed484"
+    },
+    "spec": {
+      "path": "docs/specs/account-move-continuity-repair.md",
+      "hash": "83c88fe9ddba3bc84bfcc3785f814414d52efc69",
+      "stagedHash": "83c88fe9ddba3bc84bfcc3785f814414d52efc69",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/account-move-continuity-repair-convergence.md",
+        "stagedHash": "a05befb4256b765365ea6b70389ee437ec9006cd"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1691
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1328
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 642
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 543
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 323
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2136
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 996
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1125
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 806
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 172
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 694
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/slack/SlackAdapter.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "6e2c84231c5824ef09265b79c035a28c2cc45e71",
+        "stagedBlob": "4f54bc9ba2e9bee7e49bbf715ca278d4c59152bb"
+      }
+    ]
+  }
+}
