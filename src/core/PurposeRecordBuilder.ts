@@ -10,6 +10,7 @@
  * A record is rebuilt only when its inputs change (a new or edited candidate message, or a coverage change), so a quiet
  * project costs no model call. Quote texts beyond the record's bounded references go into `purpose-page` records.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import { momentumDegradationReporter } from './momentumDegradationReporter.js';
 import { canonicalJson, sha256Hex, pageHash, PURPOSE_AGENT_KEY } from './PurposeReviewRecords.js';
 import { quoteMatches, spanShapeOk, attributionLevel, currencyOk, type PasteSigns, type Endorsement } from './PurposeQuote.js';
@@ -112,7 +113,7 @@ export async function buildPurposeRecord(d: RecordBuilderDeps, project: { conver
   const empty = (why: string): PurposeFacts => ({ couldntCheck: why, recordRef: null, revision: 0, direction: [], deliverables: [], access: { kind: 'restricted', sources: [] } });
   let cand: Awaited<ReturnType<RecordBuilderDeps['candidates']>>;
   try { cand = await d.candidates(key, project.title); } catch (e) {
-    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.recordCandidates', primary: 'Read the owner messages about the project from stored history', fallback: 'Record the project as couldn\'t check (history unreadable)', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'The project gets no verdict this slot.' }, key);
+    momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.recordCandidates', primary: 'Read the owner messages about the project from stored history', fallback: 'Record the project as couldn\'t check (history unreadable)', reason: safeFailureClass(e), impact: 'The project gets no verdict this slot.' }, key);
     return empty('history unreadable');
   }
   if (!cand) return empty('history unreadable');

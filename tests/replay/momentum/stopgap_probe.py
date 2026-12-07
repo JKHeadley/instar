@@ -1,16 +1,19 @@
 """Run the stopgap's Momentum decision (project-wall-idle-check.py) on a scripted server, for the replay (§10).
 
 Input (stdin, JSON): {"script": path, "enrolled": {...}|null, "coverage": {...}|null, "post": [status, body],
-"cacheKeys": [...], "pending": [...], "topic": 5, "since": seconds}
+"cacheKeys": [...], "pending": [...], "topic": 5, "since": seconds,
+"session": {...}, "ownership": [status, body]}
 Output (stdout, JSON): {"outcome", "sent": [suffixes], "posts": [bodies], "pending": [rows], "stale": [...]}
 """
-import importlib.util, json, os, sys, tempfile
+import importlib.util, json, os, sys, tempfile, urllib.parse
 
 cfg = json.load(sys.stdin)
 spec = importlib.util.spec_from_file_location("stopgap", cfg["script"])
 m = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
 spec.loader.exec_module(m)
-d = tempfile.mkdtemp()
+tmp = tempfile.TemporaryDirectory()
+d = tmp.name
 m.MOMENTUM_CACHE = d + "/cache.json"
 m.MOMENTUM_PENDING = d + "/pending.jsonl"
 if cfg.get("cacheKeys") is not None:
@@ -18,12 +21,20 @@ if cfg.get("cacheKeys") is not None:
 for row in cfg.get("pending") or []:
     open(m.MOMENTUM_PENDING, "a").write(json.dumps(row) + "\n")
 posts = []
+topic = cfg.get("topic", 5)
 
 def call(method, path, body=None):
+    parsed = urllib.parse.urlsplit(path)
+    if method == "GET" and parsed.path == "/pool/ownership-view":
+        if urllib.parse.parse_qs(parsed.query).get("key") != [str(topic)]:
+            raise AssertionError(f"ownership requested for the wrong topic: {path}")
+        return tuple(cfg.get("ownership", [404, None]))
     if path.endswith("/enrolled"):
         return (200, cfg["enrolled"]) if cfg.get("enrolled") is not None else (0, None)
     if path.endswith("/coverage"):
         return (200, cfg["coverage"]) if cfg.get("coverage") is not None else (0, None)
+    if method != "POST" or not path.endswith("/wake-request"):
+        raise AssertionError(f"unexpected stopgap request: {method} {path}")
     posts.append(body)
     st, b = cfg.get("post") or [0, None]
     return st, b
@@ -40,14 +51,14 @@ if cfg.get("legacyDecision"):
     sys.exit(0)
 
 m._momentum_call = call
-m._MOMENTUM.clear(); m._MOMENTUM.update(loaded=False, enabled=False, keys=[], coverage=None)
+m._MOMENTUM.clear(); m._MOMENTUM.update(loaded=False, enabled=False, keys=[], coverage=None, confirmed=False)
 out = {}
 if cfg.get("flushOnly"):
     m.momentum_flush_pending()
     out["outcome"] = "flushed"
 else:
     sent = []
-    out["outcome"] = m.momentum_dispatch(cfg.get("topic", 5), cfg.get("since", 1_800_000_000), lambda s: sent.append(s))
+    out["outcome"] = m.momentum_dispatch(topic, cfg.get("since", 1_800_000_000), sent.append, cfg["session"])
     out["sent"] = sent
 out["posts"] = posts
 out["pending"] = [json.loads(l) for l in open(m.MOMENTUM_PENDING)] if os.path.exists(m.MOMENTUM_PENDING) else []

@@ -9,6 +9,7 @@
  * owner (the shadow document). The summary goes to the notification feed under the `purpose-review` category; whether it
  * is pushed into a conversation is the category's setting, never this code's.
  */
+import { safeFailureClass } from './safeErrorDetail.js';
 import type { PurposeExtension, PurposePassContext, PurposeProjectResult } from './PurposeReviewService.js';
 import type { SlotPlan } from './PurposeSchedule.js';
 import type { MomentumUnionEntry } from './ProjectMomentumFold.js';
@@ -152,7 +153,7 @@ export function ownerDocumentExtension(d: OwnerDocumentDeps): PurposeExtension {
           const r = d.publishDoc({ owner: shadow ? recipient! : owner, title: shadow ? `${doc.title} (shadow for ${owner})` : doc.title, markdown: doc.markdown });
           if (r.ok) docs++;
         } catch (e) {
-          momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.ownerDocument', primary: 'Publish the daily purpose review document', fallback: 'Skip this reader\'s document for today', reason: String((e as Error)?.message ?? e).slice(0, 200), impact: 'This reader gets no purpose review document today; the records are unchanged.' }, owner);
+          momentumDegradationReporter.report({ feature: 'ProjectMomentum.purposeReview.ownerDocument', primary: 'Publish the daily purpose review document', fallback: 'Skip this reader\'s document for today', reason: safeFailureClass(e), impact: 'This reader gets no purpose review document today; the records are unchanged.' }, owner);
         }
       }
       if (docs && !shadow) {

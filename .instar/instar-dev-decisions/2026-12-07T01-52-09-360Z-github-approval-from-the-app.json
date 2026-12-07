@@ -1,0 +1,105 @@
+{
+  "ts": "2026-12-07T01:52:09.360Z",
+  "slug": "github-approval-from-the-app",
+  "headCommit": "572bd98cc3e8e4bcee5374370970028a33aa4adf",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 5,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/GithubOwnerApproval.ts"
+    ],
+    "addedLines": 5,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Approval-path subprocess: an unguarded EPIPE on the approver's stdin could end the server; the guard absorbs only EPIPE and leaves outcome parsing and the GitHub review readback unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T01-51-52-397Z-github-approval-from-the-app-61f7dd68.json",
+      "hash": "3c7c0c6217d6b89893052f5a3d82b7bfe26859c3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/github-approval-from-the-app.md",
+      "hash": "968180462fa068c18aa8e7877d01db24c50bce1b",
+      "stagedHash": "968180462fa068c18aa8e7877d01db24c50bce1b"
+    },
+    "spec": {
+      "path": "docs/specs/github-approval-from-the-app.md",
+      "hash": "ea58e6af2965a2d48cab34b51b833b718cd39702",
+      "stagedHash": "ea58e6af2965a2d48cab34b51b833b718cd39702",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/github-approval-from-the-app-convergence.md",
+        "stagedHash": "96b9193eb79fa2a783b36cdad87ebe9022cfb62b"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 702
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 580
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 522
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 384
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 272
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 635
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 731
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 785
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 232
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 592
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 895
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/GithubOwnerApproval.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "5174ef726ce196e7c45546baaff885985ced918f",
+        "stagedBlob": "70ac9031bf2029adb6f51d6c97e7904940e84bab"
+      }
+    ]
+  }
+}
