@@ -32,6 +32,16 @@ export function scrubbedEnv(env: NodeJS.ProcessEnv = process.env): Record<string
 /** A full page means the list may be cut short, so it is not used as a complete list. */
 const OPEN_PR_LIST_LIMIT = 1000;
 
+// Inputs to the unit audit ratchet that may read different Git context in PR and main runs.
+const SQUASH_AUDIT_INPUTS = [
+  'docs/audits',
+  'docs/STANDARDS-REGISTRY.md',
+  'scripts/write-audit-convergence.mjs',
+  'scripts/audit-secret-patterns.mjs',
+  'scripts/standards-registry-article-core.mjs',
+  'tests/unit/audit-convergence-reports.test.ts',
+] as const;
+
 export interface DefaultServiceSeamOpts {
   repo: string;
   /** Stable per-agent claim key; absent in isolated tests. */
@@ -63,6 +73,37 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
     const out = await gh(['api', `repos/${opts.repo}/branches/${baseRefName}`, '--jq', '.commit.sha']);
     const sha = out?.trim() ?? '';
     return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+  };
+  const readCommitTreeSha = async (commitSha: string): Promise<string | null> => {
+    if (!/^[0-9a-f]{40}$/.test(commitSha)) return null;
+    const out = await gh(['api', `repos/${opts.repo}/git/commits/${commitSha}`, '--jq', '{sha, tree: .tree.sha}']);
+    if (!out) return null;
+    try {
+      const commit = JSON.parse(out) as { sha?: unknown; tree?: unknown } | null;
+      return commit?.sha === commitSha && typeof commit.tree === 'string' && /^[0-9a-f]{40}$/.test(commit.tree)
+        ? commit.tree : null;
+    } catch { return null; } // @silent-fallback-ok: an unproved commit-to-tree binding requires a real main run
+  };
+  const readAuditInputTree = async (treeSha: string): Promise<string | null> => {
+    // Compare Git objects, including the whole audits subtree. A capped commit
+    // file list cannot establish that the sensitive inputs were unchanged.
+    const scope = SQUASH_AUDIT_INPUTS.map((name) => `.path == ${JSON.stringify(name)}`).join(' or ');
+    const out = await gh(['api', `repos/${opts.repo}/git/trees/${treeSha}?recursive=1`, '--jq',
+      `{sha, truncated, entries: [.tree[] | select(${scope}) | {path, mode, sha}]}`]);
+    if (!out) return null;
+    try {
+      const tree = JSON.parse(out) as { sha?: unknown; truncated?: unknown; entries?: unknown };
+      if (tree.sha !== treeSha || tree.truncated !== false || !Array.isArray(tree.entries)) return null;
+      const entries = new Map<string, string>();
+      for (const entry of tree.entries) {
+        if (!entry || !SQUASH_AUDIT_INPUTS.some((name) => name === entry.path) || entries.has(entry.path)
+          || typeof entry.mode !== 'string' || !/^[0-7]{6}$/.test(entry.mode)
+          || typeof entry.sha !== 'string' || !/^[0-9a-f]{40}$/.test(entry.sha)) return null;
+        entries.set(entry.path, `${entry.mode}:${entry.sha}`);
+      }
+      if (entries.size !== SQUASH_AUDIT_INPUTS.length) return null;
+      return JSON.stringify(SQUASH_AUDIT_INPUTS.map((name) => entries.get(name)));
+    } catch { return null; } // @silent-fallback-ok: unproved audit input equality requires a real main run
   };
   return {
     setSuitePriority(active: boolean): void {
@@ -96,6 +137,32 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
           : null;
         return { subject: o.subject, parents: o.parents as string[], tree: typeof o.tree === 'string' ? o.tree : undefined, files };
       } catch { return null; } // @silent-fallback-ok: unreadable ⇒ verify as usual
+    },
+    async squashLanding(sha) {
+      if (!/^[0-9a-f]{40}$/.test(sha)) return null;
+      // GitHub's associated-pulls route is authoritative for a commit present
+      // on the default branch. Verify the actual landing fields as well.
+      const out = await gh(['api', `repos/${opts.repo}/commits/${sha}/pulls?per_page=100`, '--jq',
+        '[.[] | {pr: .number, mergedAt: .merged_at, merge: .merge_commit_sha, head: .head.sha, base: .base.ref, repo: .base.repo.full_name}]']);
+      if (!out) return null;
+      try {
+        const rows: unknown = JSON.parse(out);
+        // Refuse a full page: another matching association could be omitted.
+        if (!Array.isArray(rows) || rows.length >= 100) return null;
+        const matches = rows.filter((row) => row && typeof row.mergedAt === 'string' && Number.isFinite(Date.parse(row.mergedAt))
+          && row.merge === sha && row.base === 'main' && typeof row.repo === 'string'
+          && row.repo.toLowerCase() === opts.repo.toLowerCase());
+        if (matches.length !== 1) return null;
+        const { pr, head: headSha } = matches[0];
+        return Number.isSafeInteger(pr) && pr > 0 && typeof headSha === 'string' && /^[0-9a-f]{40}$/.test(headSha)
+          ? { pr, headSha } : null;
+      } catch { return null; } // @silent-fallback-ok: an unreadable landing earns no verification credit
+    },
+    async squashAuditInputsUnchanged(baseSha, landedSha) {
+      const [baseTreeSha, landedTreeSha] = await Promise.all([readCommitTreeSha(baseSha), readCommitTreeSha(landedSha)]);
+      if (baseTreeSha === null || landedTreeSha === null) return false;
+      const [base, landed] = await Promise.all([readAuditInputTree(baseTreeSha), readAuditInputTree(landedTreeSha)]);
+      return base !== null && landed !== null && base === landed;
     },
     async mergedPr(pr, sha, headSha) {
       if (!Number.isSafeInteger(pr) || pr < 1) return false;
