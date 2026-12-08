@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { armSessionCreateArgv } from '../../src/core/codexHookArm.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { unixSocketPath, ensureUnixSocketDir } from '../../src/core/unixSocketPath.js';
 
 function which(bin: string): string | null {
   try { return execFileSync('/bin/sh', ['-c', `command -v ${bin}`], { encoding: 'utf-8' }).trim() || null; } catch { return null; }
@@ -32,10 +33,13 @@ d('codex-arm self-destruct — real tmux reproduction (parent dies, session stil
 
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arm-real-'));
-    socket = path.join(dir, 'tmux.sock');
+    socket = unixSocketPath(dir, 'tmux.sock'); // tmux -S has the same 104-byte socket limit
+    ensureUnixSocketDir(socket);
   });
   afterAll(() => {
     try { tmux(['kill-server']); } catch { /* already gone */ }
+    // A long dir puts the socket in the shared short folder, outside `dir`: remove it too.
+    if (socket) SafeFsExecutor.safeRmSync(socket, { force: true, operation: 'tests/integration/codex-arm-self-destruct-real-tmux.test.ts:socket' });
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/integration/codex-arm-self-destruct-real-tmux.test.ts' });
   });
 
