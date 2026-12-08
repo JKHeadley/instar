@@ -13,6 +13,9 @@ import { redactToken } from './sanitize.js';
 import { Agent, fetch as undiciFetch } from 'undici';
 import { notePlatformSendOk } from '../platformSendOk.js';
 
+// CONTRACT-EVIDENCE: EXEMPT — it observes an already-successful chat.postMessage without
+// changing the Slack API request or response contract (notePlatformSendOk, never-silent §2.2).
+
 // RULE 3: EXEMPT — this transport consumes Slack's documented Web API JSON
 // contract; malformed/non-ok responses fail loudly and never establish hidden
 // process state, while callers retain their existing delivery retry/recovery.
