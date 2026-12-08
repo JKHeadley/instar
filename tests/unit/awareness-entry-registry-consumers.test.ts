@@ -281,7 +281,9 @@ describe('buildCanonicalClaudeMd with a fixture entry', () => {
     expect(holding).toHaveLength(1);
     expect(files.get('INDEX.md')).toContain('Zylophone fixture note');
     const core = renderCoreRegion(m.buildCanonicalClaudeMd());
-    expect(core).toContain('Zylophone fixture note');
+    // The capability list is bounded (claude-md-reference-layout amendment (a)): a new entry is
+    // named in the core or counted in a topic's overflow line, and INDEX.md always names it.
+    expect(core.includes('Zylophone fixture note') || /; and \d+ more, listed under /.test(core)).toBe(true);
     expect(core).toContain('Feature notes');
     expect(core).not.toContain('A fixture reply is delivered late.');
   });

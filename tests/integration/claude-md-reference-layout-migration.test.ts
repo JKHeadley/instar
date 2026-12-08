@@ -127,12 +127,15 @@ describe('awareness entry registry — full migrate() with a fixture entry', () 
     SafeFsExecutor.safeRmSync(tmp, { recursive: true, force: true, operation: 'tests/integration/claude-md-reference-layout-migration.test.ts' });
   });
 
-  it('the entry lands in exactly one reference file, is named in the core list, and CLAUDE.md holds no marker line', () => {
+  it('the entry lands in exactly one reference file, is named or counted in the core list, and CLAUDE.md holds no marker line', () => {
     expect(first.errors.filter(e => /CLAUDE|reference|awareness/i.test(e))).toEqual([]);
     const claudeMd = read('CLAUDE.md');
     expect(findCoreRegion(claudeMd)).not.toBeNull();
     expect(claudeMd.length).toBeLessThan(CLAUDE_MD_CORE_BUDGET_CHARS);
-    expect(claudeMd).toContain('Zylophone fixture note');
+    // Bounded capability list (layout amendment (a)): named in the core or counted in an overflow
+    // line; INDEX.md always names it.
+    expect(claudeMd.includes('Zylophone fixture note') || /; and \d+ more, listed under /.test(claudeMd)).toBe(true);
+    expect(referenceFiles().find(([name]) => name === 'INDEX.md')?.[1]).toContain('Zylophone fixture note');
     expect(claudeMd).not.toContain('The first fixture wording');
     expect(claudeMd).not.toContain('instar:awareness-registry');
     expect(claudeMd).toContain('Never ship on Fridays.');
