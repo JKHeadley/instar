@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "fast-review-never-skipped",
+  "sessionId": "08a1cc50-d050-4a68-9ebb-d6f3ca7dea06",
+  "timestamp": "2026-12-08T21:25:58.478Z",
+  "artifactPath": "upgrades/side-effects/fast-review-never-skipped.md",
+  "artifactSha256": "09553e41afa3091f63d5b363331af9237e1890ff9004345e0227bd3bf5c98e82",
+  "coveredFiles": [
+    "docs/specs/fast-review-never-skipped.eli16.md",
+    "docs/specs/fast-review-never-skipped.md",
+    "docs/specs/reports/fast-review-never-skipped-convergence.md",
+    "src/data/awareness/fast-review-never-skipped.md",
+    "upgrades/next/fast-review-never-skipped.md",
+    "upgrades/side-effects/fast-review-never-skipped.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Guidance text only: one awareness entry and its finished design document, no code path, no flag; reversible by deleting one file.",
+  "eli16Path": "docs/specs/fast-review-never-skipped.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/fast-review-never-skipped.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
