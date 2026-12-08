@@ -182,7 +182,7 @@ import { getDefaultJobs, installBuiltinSkills, installBrowserScripts } from '../
 import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
 import { recordInstallProvenanceIfAbsent, hasInstallProvenanceRecord } from './ApprenticeshipStallGate.js';
 import { IdentityManager } from '../threadline/client/IdentityManager.js';
-import { installAutoStart, installBootWrapper, SYSTEMD_KILL_MODE_LINE, SYSTEMD_SUPERVISED_ENV_LINE, systemdUnitNeedsStableStart } from '../commands/setup.js';
+import { installAutoStart, installBootWrapper, installShadowRestoreHelper, SYSTEMD_KILL_MODE_LINE, SYSTEMD_SUPERVISED_ENV_LINE, systemdUnitNeedsStableStart } from '../commands/setup.js';
 import { autoStartRefusalReason, takeLastAutoStartRefusal } from './ThrowawayAgentGuard.js';
 import { installBuiltinJobs } from '../scheduler/InstallBuiltinJobs.js';
 import { jobsMigrate } from '../commands/jobMigrate.js';
@@ -3490,7 +3490,9 @@ export class PostUpdateMigrator {
     this.migrateSystemdKillMode(result);
     this.migrateSystemdSupervised(result);
     this.migrateSystemdStableStart(result);
+    this.migrateShadowRestoreHelper(result);
     this.migrateBootWrapperAbiCheck(result);
+    this.migrateBootWrapperRestoreHelper(result);
     this.migrateStaleLifelineSignal(result);
     this.migrateThreadlineConversationStore(result);
     this.migrateThreadlineAgentInfoIdentity(result);
@@ -5736,6 +5738,54 @@ export class PostUpdateMigrator {
   }
 
   /**
+   * Every agent gets the shadow-restore helper beside its boot wrappers, on every
+   * platform and every update, independent of whether the wrappers themselves are
+   * regenerated (a recovery-bootstrap agent keeps its bound wrappers): the fleet
+   * watchdog and the lifeline preflight call it too, and refuse without it.
+   * Idempotent: writes only when the content differs. docs/specs/watchdog-heal-keeps-version.md.
+   */
+  private migrateShadowRestoreHelper(result: MigrationResult): void {
+    try {
+      if (!fs.existsSync(this.config.stateDir)) { result.skipped.push('shadow-restore helper: no state folder'); return; }
+      const dest = path.join(this.config.stateDir, 'instar-shadow-restore.mjs');
+      const before = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf-8') : null;
+      if (!installShadowRestoreHelper(dest)) { result.errors.push('shadow-restore helper: template not found or not written'); return; }
+      if (before === fs.readFileSync(dest, 'utf-8')) result.skipped.push('shadow-restore helper: already current');
+      else result.upgraded.push('shadow-restore helper: installed instar-shadow-restore.mjs (restores a missing install at its recorded version)');
+    } catch (err) {
+      result.errors.push(`shadow-restore helper: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * Off darwin, migrateBootWrapperAbiCheck does not run, so a Linux or systemd agent's boot wrappers
+   * that predate the shadow-restore helper (they still write {"instar":"latest"}) are regenerated here,
+   * once, through the same owned-recovery branch. Idempotent: wrappers that name the helper are skipped.
+   */
+  private migrateBootWrapperRestoreHelper(result: MigrationResult, platform: NodeJS.Platform = process.platform): void {
+    if (platform === 'darwin') { result.skipped.push('boot-wrapper restore helper: darwin (handled by the ABI-check migration)'); return; }
+    const marker = 'instar-shadow-restore.mjs';
+    const files = ['instar-boot.sh', 'instar-boot.cjs'].map((f) => path.join(this.config.stateDir, f)).filter((f) => fs.existsSync(f));
+    if (files.length === 0) { result.skipped.push('boot-wrapper restore helper: no boot wrapper present'); return; }
+    let stale: boolean;
+    try {
+      stale = files.some((f) => !fs.readFileSync(f, 'utf-8').includes(marker));
+    } catch (err) {
+      result.errors.push(`boot-wrapper restore helper read: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    if (!stale) { result.skipped.push('boot-wrapper restore helper: already current'); return; }
+    try {
+      if (fs.existsSync(path.join(this.config.stateDir, 'recovery', 'host.json'))) {
+        if (!installAutoStart(this.config.projectName, this.config.projectDir, this.config.hasTelegram, { noStart: true })) throw new Error('Owned recovery bootstrap update refused');
+      } else installBootWrapper(this.config.projectDir);
+      result.upgraded.push('boot-wrapper restore helper: regenerated the boot wrappers so a missing install is restored at its recorded version');
+    } catch (err) {
+      result.errors.push(`boot-wrapper restore helper regen: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
    * Regenerate the boot wrapper when it predates the ABI-aware node
    * self-heal (recurring-SQLite-bane fix).
    *
@@ -5776,11 +5826,15 @@ export class PostUpdateMigrator {
     //  - 'npm_config_scripts_prepend_node_path' — the reinstall now puts the resolved
     //    node dir on PATH so native postinstalls (sharp) don't die with "command not
     //    found" under a launchd-spawned boot child. Wrappers lacking it must regenerate.
+    //  - 'instar-shadow-restore.mjs' — a missing install is restored at its RECORDED
+    //    version through the helper, never as "latest" (docs/specs/watchdog-heal-keeps-version.md).
+    //    Older wrappers write {"instar":"latest"}; they must regenerate.
     if (
       content.includes('cannot load better-sqlite3 (ABI drift)') &&
       content.includes('version-managed node candidates') &&
       content.includes('npm_config_scripts_prepend_node_path') &&
-      content.includes('Restored previous install after interrupted update')
+      content.includes('Restored previous install after interrupted update') &&
+      content.includes('instar-shadow-restore.mjs')
     ) {
       result.skipped.push('boot-wrapper ABI-check: already current');
       return;

@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "watchdog-heal-keeps-version",
+  "sessionId": "9d896d3f-f99c-4d29-b8c8-ef3fd3f590c5",
+  "timestamp": "2026-12-08T17:44:51.040Z",
+  "artifactPath": "upgrades/side-effects/watchdog-heal-keeps-version.md",
+  "artifactSha256": "2f3f1fd5268d98d5d8371e8501e2d2d24f361c06eea3cd822ef32f9cf8743f4b",
+  "specPath": "docs/specs/watchdog-heal-keeps-version.md",
+  "coveredFiles": [
+    "docs/specs/watchdog-heal-keeps-version.eli16.md",
+    "docs/specs/watchdog-heal-keeps-version.md",
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "scripts/lint-no-direct-destructive.js",
+    "src/commands/setup.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "src/templates/scripts/instar-shadow-restore.mjs",
+    "src/templates/scripts/instar-watchdog.sh",
+    "tests/integration/watchdog-heal-keeps-version.test.ts",
+    "tests/unit/PostUpdateMigrator-bootWrapperAbiCheck.test.ts",
+    "tests/unit/lifeline-shadow-install-self-heal.test.ts",
+    "tests/unit/shadow-restore-helper.test.ts",
+    "upgrades/next/watchdog-heal-keeps-version.md",
+    "upgrades/side-effects/watchdog-heal-keeps-version.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Changes how every heal path chooses which instar version to install when the install folder is missing (watchdog, both boot wrappers, lifeline), and adds a migration that regenerates boot wrappers on existing agents; that is fleet-wide install behaviour, so it takes the full Tier 2 set.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "gap",
+    "gapItem": "ACT-2733"
+  }
+}

@@ -1,0 +1,153 @@
+{
+  "ts": "2026-12-08T17:49:34.867Z",
+  "slug": "watchdog-heal-keeps-version",
+  "headCommit": "f8df1aea2b626bea81046cff43fb8745252a7349",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 607,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "scripts/lint-no-direct-destructive.js",
+      "src/commands/setup.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/lifeline/ServerSupervisor.ts",
+      "src/templates/scripts/instar-shadow-restore.mjs",
+      "src/templates/scripts/instar-watchdog.sh"
+    ],
+    "addedLines": 473,
+    "deletedLines": 134
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "gap",
+    "gapItem": "ACT-2733"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes how every heal path chooses which instar version to install when the install folder is missing (watchdog, both boot wrappers, lifeline), and adds a migration that regenerates boot wrappers on existing agents; that is fleet-wide install behaviour, so it takes the full Tier 2 set.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T17-44-51-040Z-watchdog-heal-keeps-version-5f13fbcd.json",
+      "hash": "f4d0c0d82c57ded1165d3f0e51aa97bc693ccf2f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/watchdog-heal-keeps-version.md",
+      "hash": "6db31f6725e651c9077c7f0653e8f2791a3aa79d",
+      "stagedHash": "6db31f6725e651c9077c7f0653e8f2791a3aa79d"
+    },
+    "spec": {
+      "path": "docs/specs/watchdog-heal-keeps-version.md",
+      "hash": "7199abb58f255292415bdb4112c5224272a02b5b",
+      "stagedHash": "7199abb58f255292415bdb4112c5224272a02b5b",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 620
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 478
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 272
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 86
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 39
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1450
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 173
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 98
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 109
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 6888
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "dcaddc3c86f82f9f3d289cb7c7733bf1156ac14e",
+        "stagedBlob": "69085c88d28cd3cb758de70935d07ca0af5db41e"
+      },
+      {
+        "path": "scripts/lint-no-direct-destructive.js",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "7300659da97c57adc9c898861ba5aa63bd8937e5",
+        "stagedBlob": "21aab42799c312fbd4b22d0509cdb9a87633792b"
+      },
+      {
+        "path": "src/commands/setup.ts",
+        "added": 68,
+        "deleted": 86,
+        "baseBlob": "a3e26a440379fc95184ea75096d4b20d04a34c94",
+        "stagedBlob": "c4e90805375fe633f8bcd4b35d1f1f6f88495716"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 56,
+        "deleted": 2,
+        "baseBlob": "53fbc990359fa6d6e25852ae8a6f30137a015ffa",
+        "stagedBlob": "f77107c81c6be81b2cff69aba81d562e8b59221a"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 18,
+        "deleted": 10,
+        "baseBlob": "34a56ff84224649ad0e593cdfe4ec3f7e908c9cb",
+        "stagedBlob": "01129ffb580edcf7ac113089c0abedc4aee573f0"
+      },
+      {
+        "path": "src/templates/scripts/instar-shadow-restore.mjs",
+        "added": 292,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ad3d4fda1c6d309ca02fae7903845d9f44554a30"
+      },
+      {
+        "path": "src/templates/scripts/instar-watchdog.sh",
+        "added": 27,
+        "deleted": 34,
+        "baseBlob": "ecd10b5aaf72e477572c94b2c17bf9ad3bebd66d",
+        "stagedBlob": "65132acd62979ab8706197ac4eb52284afe576e6"
+      }
+    ]
+  }
+}

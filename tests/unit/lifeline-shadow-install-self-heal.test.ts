@@ -69,11 +69,11 @@ describe('installBootWrapper — shadow-install self-heal', () => {
     // Absolute-path resolution for node + npm
     expect(body).toContain('/opt/homebrew/bin/node');
     expect(body).toContain('/usr/local/bin/node');
-    expect(body).toContain('npm-cli.js');
-    // Recovery success messaging
-    expect(body).toContain('Reinstall succeeded');
-    // Stays the same on the failure path
-    expect(body).toContain('Reinstall failed');
+    // The restore goes through the helper, which restores the RECORDED version only
+    // (docs/specs/watchdog-heal-keeps-version.md).
+    expect(body).toContain('instar-shadow-restore.mjs');
+    expect(body).toContain('continuing boot');
+    expect(body).toContain('Restore did not complete');
   });
 
   it('bash wrapper contains shadow-install self-heal logic', () => {
@@ -85,9 +85,27 @@ describe('installBootWrapper — shadow-install self-heal', () => {
     // Absolute-path resolution for node + npm
     expect(body).toContain('/opt/homebrew/bin/node');
     expect(body).toContain('/usr/local/bin/node');
-    // Recovery messaging
-    expect(body).toContain('Reinstall succeeded');
-    expect(body).toContain('Reinstall failed');
+    // Restore through the helper, recorded version only
+    expect(body).toContain('instar-shadow-restore.mjs');
+    expect(body).toContain('continuing boot');
+    expect(body).toContain('Restore did not complete');
+  });
+
+  it('neither wrapper ever chooses a version: no "latest", no bare npm install, no unversioned install', () => {
+    const wrappers = installBootWrapper(projectDir);
+    for (const body of [fs.readFileSync(wrappers.sh, 'utf-8'), fs.readFileSync(wrappers.js, 'utf-8')]) {
+      expect(body).not.toMatch(/"instar":\s*"latest"|instar:\s*'latest'/);
+      expect(body).not.toMatch(/npm(-cli\.js)?["']?\s*,?\s*["']?install\b/);
+      expect(body).not.toMatch(/npm install instar\b/);
+    }
+  });
+
+  it('writes the restore helper beside the wrappers, outside the shadow install', () => {
+    installBootWrapper(projectDir);
+    const helper = path.join(projectDir, '.instar', 'instar-shadow-restore.mjs');
+    expect(fs.existsSync(helper)).toBe(true);
+    const shipped = fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'templates', 'scripts', 'instar-shadow-restore.mjs'), 'utf-8');
+    expect(fs.readFileSync(helper, 'utf-8')).toBe(shipped);
   });
 
   it('node wrapper still fails closed (exit 1) if no node/npm found at all', () => {
@@ -139,6 +157,16 @@ describe('fleet watchdog template (src/templates/scripts/instar-watchdog.sh)', (
     // resolve_node / resolve_npm helpers exist
     expect(body).toContain('resolve_node()');
     expect(body).toContain('resolve_npm()');
+  });
+
+  it('heal 1 restores the recorded version through the helper and never chooses one', () => {
+    const body = readTemplate();
+    expect(body).toContain('instar-shadow-restore.mjs');
+    expect(body).toContain('HEAL-REFUSED');
+    expect(body).toContain('INSTAR_SHADOW_RESTORE_NPM_CLI');
+    expect(body).not.toMatch(/"instar":\s*"latest"/);
+    expect(body).not.toMatch(/\binstall --no-audit/);
+    expect(body).not.toMatch(/npm install instar\b/);
   });
 
   it('includes consecutive-fail counter + escalate-after threshold', () => {
