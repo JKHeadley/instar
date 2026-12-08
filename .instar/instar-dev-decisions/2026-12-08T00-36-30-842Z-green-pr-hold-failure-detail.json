@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-08T00:36:30.842Z",
+  "slug": "green-pr-hold-failure-detail",
+  "headCommit": "3c2c5c935831981fb3c95be230b5d7978892a3c3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 55,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts"
+    ],
+    "addedLines": 37,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrows what a fail-closed refusal reports: the detail now carries only locally written labels and never gh output or exception text. The hold decision and its 502 refusal are unchanged. Two independent reviewers concurred on the exact production source (carrier_review on tree 164428e6, and a fresh second reader in round 10), and the Mini screen was green.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T00-36-10-652Z-green-pr-hold-failure-detail-00ecb06a.json",
+      "hash": "b2a30c404c1759ea832b509686c27542140cbce4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/green-pr-hold-failure-detail.md",
+      "hash": "4fd8484e575eead2c621c7af0d679df279aed2c8",
+      "stagedHash": "4fd8484e575eead2c621c7af0d679df279aed2c8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 181
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 108
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 20
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 620
+      },
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 10011
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "4734dc0e241cf476acf354c224a1d55df9e213a7",
+        "stagedBlob": "84b1c3653089a856a47efa2afbcd733731611942"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 33,
+        "deleted": 15,
+        "baseBlob": "c5b1fb987f469c46bb3cf7597d4fb88e188ddba7",
+        "stagedBlob": "848238148003688b08056359045c99257d852eac"
+      }
+    ]
+  }
+}

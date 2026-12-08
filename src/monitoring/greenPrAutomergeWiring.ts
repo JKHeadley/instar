@@ -546,25 +546,43 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
 }
 
 /**
- * gh's error for a failed hold step, safe to return to the caller: the first lines of stderr (or
- * stdout when stderr is empty), with token-shaped values and authorization text removed, whitespace
- * collapsed, at most 140 characters (the Local Verify queue hold cuts its whole detail at 200).
+ * gh's error for a failed hold step, safe to return to the caller. No text from gh's output is ever
+ * returned: the detail is written here, from the exit code, a recognized HTTP status number and a
+ * fixed GraphQL category. gh's output is only read to pick among those labels. Two independent reviews
+ * of #4405 (7 Dec 2026) showed that filtering gh's text never fully converges, so none is kept.
  */
 export function sanitizeGhFailure(r: { stdout?: string; stderr?: string; code: number }): string {
   const raw = (r.stderr && r.stderr.trim()) ? r.stderr : (r.stdout ?? '');
-  const text = raw
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s\/@]+@/gi, '$1[redacted]@')
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,})/g, '[redacted]')
-    // A value after Bearer/Basic is a credential at any realistic length; after the word "token" it
-    // must look like one (20+ characters), so ordinary English ("token required") survives.
-    .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]{8,}/gi, '$1 [redacted]')
-    .replace(/\b(token)\s+[A-Za-z0-9._~+\/=-]{20,}/gi, '$1 [redacted]')
-    .replace(/\b([\w-]*token|authorization|password|secret|cookie)\s*[:=]\s*\S+/gi, '$1: [redacted]')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 140);
-  return text ? `exit ${r.code}: ${text}` : `exit ${r.code}, no output`;
+  if (!raw.trim()) return `exit ${r.code}, no output`;
+  for (const line of raw.split(/\r?\n/)) {
+    const http = /^\s*HTTP ([1-5]\d\d): /.exec(line) ?? /^\s*gh: .* \(HTTP ([1-5]\d\d)\)\s*$/.exec(line);
+    if (http) {
+      const code = Number(http[1]);
+      const label = HTTP_LABELS[code] ?? (code >= 500 ? 'GitHub server error' : undefined);
+      return `exit ${r.code}: HTTP ${code}${label ? ` (${label})` : ''}`;
+    }
+    if (/^\s*GraphQL: /.test(line)) {
+      const cat = GRAPHQL_CATEGORIES.find(([re]) => re.test(line));
+      return `exit ${r.code}: GraphQL error (${cat ? cat[1] : 'other'})`;
+    }
+  }
+  return `exit ${r.code} (gh output not shown)`;
 }
+
+/** Locally written labels for the HTTP statuses gh reports on a pull-request edit. */
+const HTTP_LABELS: Record<number, string> = {
+  400: 'bad request', 401: 'bad credentials', 403: 'forbidden', 404: 'not found',
+  409: 'conflict', 410: 'gone', 422: 'validation failed', 429: 'rate limited',
+};
+
+/** Locally written categories for GraphQL errors, chosen by a fixed phrase in gh's message. */
+const GRAPHQL_CATEGORIES: Array<[RegExp, string]> = [
+  [/not mergeable/i, 'not mergeable'],
+  [/could not resolve/i, 'not found'],
+  [/resource not accessible|must have .*permission|not authorized/i, 'not permitted'],
+  [/rate limit/i, 'rate limited'],
+  [/was submitted too quickly|abuse/i, 'secondary rate limit'],
+];
 
 function holdMarkerFailure(step: 'read-title' | 'edit-title', r: { stdout?: string; stderr?: string; code: number }) {
   return { applied: false as const, step, detail: sanitizeGhFailure(r) };
