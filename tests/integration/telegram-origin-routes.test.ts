@@ -4,7 +4,6 @@ import { NotificationBatcher } from '../../src/messaging/NotificationBatcher.js'
 import { wireTelegramSendSide } from '../../src/messaging/telegramSendSideComposition.js';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
-import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { createRoutes } from '../../src/server/routes.js';
@@ -25,6 +24,7 @@ import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { recordRecoveredSessionDelivery } from '../../src/messaging/telegram-origin/SessionDeliveryReporter.js';
 import { NEEDS_CANARY_FIRST_DELAY_MS } from '../../src/server/needsRoutes.js';
+import { unixSocketPath } from '../../src/core/unixSocketPath.js';
 
 let worker: URL;
 const runtimes: TelegramOriginRuntime[] = [];
@@ -508,7 +508,7 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
   });
   it('paces an uncharged local refusal, then recovers the same operation within its original bounds', async () => {
     const h = await appHarness();
-    const socketPath = path.join(h.runtime.options.storage.stateDir, 'test-capacity.sock');
+    const socketPath = unixSocketPath(h.runtime.options.storage.stateDir, 'test-capacity.sock'); // deep state dir must not exceed the socket limit
     const close = await listenOriginNotices(socketPath, h.runtime.notifier, () => [], h.runtime.capacity);
     h.runtime.service.options.capacity = originCapacityClient(socketPath);
     try {
