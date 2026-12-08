@@ -588,6 +588,23 @@ export class DegradationReporter {
   }
 
   /**
+   * Record a degradation in memory only: no console line, no disk write, no
+   * dispatch. For a caller that may run on the request path while the state
+   * disk itself is the thing failing (the route-start record), where any
+   * synchronous file I/O, including report()'s console line under launchd and
+   * its degradations.json write, could stall the whole server. The event is
+   * served by GET /health/degradations and the dashboard like any other, and
+   * the daily digest raises it as unreported; it is not kept across a restart.
+   */
+  noteInMemory(event: Omit<DegradationEvent, 'timestamp' | 'reported' | 'alerted'>): void {
+    if (this.isIgnored(event.feature)) return;
+    this.events.push({ ...event, timestamp: new Date().toISOString(), reported: false, alerted: false });
+    if (this.events.length > DegradationReporter.MAX_EVENTS) {
+      this.events.splice(0, this.events.length - DegradationReporter.MAX_EVENTS);
+    }
+  }
+
+  /**
    * Report a structured degradation event (F-3 / §A33 go-forward API).
    *
    * Callers that have already produced a NormalizedDegradationEvent (e.g.,

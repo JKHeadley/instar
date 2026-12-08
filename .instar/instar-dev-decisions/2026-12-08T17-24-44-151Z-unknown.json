@@ -1,0 +1,29 @@
+{
+  "ts": "2026-12-08T17:24:44.151Z",
+  "slug": "unknown",
+  "headCommit": "f8df1aea2b626bea81046cff43fb8745252a7349",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 564,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/http-stall-diagnostics.md",
+      "src/data/state-coherence-registry.json",
+      "src/monitoring/DegradationReporter.ts",
+      "src/monitoring/RouteStartRecord.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 562,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}

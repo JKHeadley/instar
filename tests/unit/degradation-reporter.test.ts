@@ -29,6 +29,30 @@ describe('DegradationReporter', () => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/degradation-reporter.test.ts:29' });
   });
 
+  it('noteInMemory records the event with no console line, no file write and no dispatch (for callers on a stalled-disk path)', () => {
+    const reporter = DegradationReporter.getInstance();
+    reporter.configure({ stateDir: tmpDir, agentName: 't', instarVersion: '0.0.0' });
+    const dispatch = vi.fn(async () => undefined);
+    reporter.setRemediator({ dispatch } as unknown as Parameters<typeof reporter.setRemediator>[0]);
+    const spies = [
+      vi.spyOn(fs, 'writeFileSync'), vi.spyOn(fs, 'appendFileSync'), vi.spyOn(fs, 'readFileSync'),
+      vi.spyOn(fs, 'mkdirSync'), vi.spyOn(fs, 'renameSync'), vi.spyOn(fs, 'existsSync'),
+      vi.spyOn(console, 'warn'), vi.spyOn(console, 'error'), vi.spyOn(console, 'log'),
+    ];
+    try {
+      reporter.noteInMemory({ feature: 'RouteStartRecord', primary: 'p', fallback: 'f', reason: 'a write has been outstanding 6000 ms', impact: 'i' });
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+    const ev = reporter.getEvents().find((e) => e.feature === 'RouteStartRecord');
+    expect(ev?.reason).toMatch(/outstanding/);
+    expect(ev?.reported).toBe(false);
+    expect(reporter.getUnreportedEvents().some((e) => e.feature === 'RouteStartRecord')).toBe(true);
+    expect(fs.existsSync(path.join(tmpDir, 'degradations.json'))).toBe(false);
+  });
+
   it('is a singleton', () => {
     const a = DegradationReporter.getInstance();
     const b = DegradationReporter.getInstance();
