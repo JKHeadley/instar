@@ -10327,6 +10327,18 @@ export async function startServer(options: StartOptions): Promise<void> {
     // tokenHash(), or the whole boot dies with ERR_INVALID_ARG_TYPE.
     const rawTelegramToken = telegramConfig ? (telegramConfig.config as { token?: unknown }).token : undefined;
     const telegramBotToken = typeof rawTelegramToken === 'string' && rawTelegramToken ? rawTelegramToken : undefined;
+    // A machine with Telegram enabled but no bot token cannot send a single message if it
+    // takes the lead (a standby's sends go through the lead until then). Say so at boot,
+    // instead of finding out at takeover (M5, 2026-12-08: empty token on a counted standby).
+    if (telegramConfig && (rawTelegramToken === undefined || rawTelegramToken === null || typeof rawTelegramToken !== 'object') && !telegramBotToken) {
+      DegradationReporter.getInstance().report({
+        feature: 'TelegramAdapter.token',
+        primary: 'Send to Telegram from this machine',
+        fallback: 'Sends go through the lead machine while this one is standby',
+        reason: 'no-usable-bot-token',
+        impact: 'If this machine takes the lead it cannot send any Telegram message until its bot token is stored here',
+      });
+    }
     const lifelineOwnsPolling = telegramConfig && telegramBotToken
       ? lifelineOwnsTelegramPoll(config.stateDir, telegramBotToken)
       : false;
@@ -21693,7 +21705,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   // Re-broadcast dashboard URL after tunnel restart (quick tunnels get new URL)
                   if (tunnelUrl) {
                     const tunnelType = config.tunnel?.type || 'quick';
-                    if (telegram) {
+                    // Only the lead pins its link in the group's Dashboard topic.
+                    if (telegram && coordinator.isAwake) { // awake-boot-ingress: live-role-check
                       await telegram.broadcastDashboardUrl(tunnelUrl, tunnelType as 'quick' | 'named').catch(() => {});
                     }
                     if (_slackAdapter) {
@@ -39568,24 +39581,30 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Posts tunnel URL + PIN and pins the message for instant access.
     if (telegram) {
       try {
-        const dashTopicId = await telegram.ensureDashboardTopic();
+        // Only the lead machine owns the group's single Dashboard topic: a standby neither
+        // creates one nor overwrites the lead's pinned link with its own tunnel URL.
+        const dashboardLead = coordinator.isAwake; // awake-boot-ingress: dashboard-topic
+        const dashTopicId = await telegram.ensureDashboardTopic({ leadMachine: dashboardLead });
+        // The tunnel notifier (group notices, owner-DM credentials) keeps the availability it
+        // had before: the lead after ensuring the topic, a standby when it already holds the
+        // shared topic id. Neither creates nor pins anything here on a standby.
+        const notifierTopicId = dashTopicId ?? (dashboardLead ? null : telegram.getDashboardTopicId() ?? null);
+        if (notifierTopicId && tunnel) {
+          tunnel.attachTelegram(telegram, () => {
+            // A vault-backed config holds {secret:true}; resolve it to the real PIN.
+            return pickDashboardPin(liveConfig.get<unknown>('dashboardPin', ''), config.stateDir)
+              ?? pickDashboardPin(config.dashboardPin, config.stateDir) ?? '';
+          });
+        }
         if (dashTopicId) {
           console.log(pc.green(`  Dashboard topic: ${dashTopicId}`));
 
-          // Wire the tunnel's two-channel notifier to telegram now that
-          // both telegram + Dashboard topic exist. Per
+          // The tunnel's two-channel notifier was attached just above. Per
           // specs/dev-infrastructure/tunnel-failure-resilience.md Part 3:
           //   - Group messages (status text only) → Dashboard topic.
           //   - Owner-DM messages (credentials) → telegram.sendToOwnerDM.
           // The credentialProvider supplies the live URL + current PIN
           // at compose time so the notifier never holds stale credentials.
-          if (tunnel) {
-            tunnel.attachTelegram(telegram, () => {
-              // A vault-backed config holds {secret:true}; resolve it to the real PIN.
-              return pickDashboardPin(liveConfig.get<unknown>('dashboardPin', ''), config.stateDir)
-                ?? pickDashboardPin(config.dashboardPin, config.stateDir) ?? '';
-            });
-          }
 
           // Only broadcast if we have a tunnel URL — posting localhost to Telegram
           // is useless noise. The user can't access localhost remotely.

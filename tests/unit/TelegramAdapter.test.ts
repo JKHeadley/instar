@@ -219,7 +219,7 @@ describe('TelegramAdapter', () => {
 
       try { await adapter.createForumTopic('trigger'); } catch {}
 
-      const result = await adapter.ensureDashboardTopic();
+      const result = await adapter.ensureDashboardTopic({ leadMachine: true });
       expect(result).toBeNull();
 
       vi.unstubAllGlobals();

@@ -3029,9 +3029,27 @@ export class TelegramAdapter implements MessagingAdapter {
   /**
    * Ensure the Dashboard topic exists. Creates it on first run, verifies on restart.
    * Same resilience pattern as the lifeline topic.
+   *
+   * Only the machine that holds the lead may create, verify or rename the topic
+   * (docs/specs/standby-dashboard-topic.md). The group has one Dashboard topic: a
+   * standby that created its own made a duplicate, and one with an empty token sent a
+   * tokenless createForumTopic that Telegram answered 404 (M5, 2026-12-08). The caller
+   * states the lead on every call; there is no default. A standby gets null and makes
+   * no Telegram call. Without a usable bot token nothing is called either.
    */
-  async ensureDashboardTopic(): Promise<number | null> {
+  async ensureDashboardTopic(opts: { leadMachine: boolean }): Promise<number | null> {
     if (this.notAForum) return null;
+    if (!opts.leadMachine) return null;
+    if (typeof this.config.token !== 'string' || this.config.token.length === 0) {
+      DegradationReporter.getInstance().report({
+        feature: 'TelegramAdapter.ensureDashboardTopic',
+        primary: 'Create or verify the Dashboard forum topic',
+        fallback: 'Skip the Dashboard topic; no Telegram call is made without a bot token',
+        reason: 'no-usable-bot-token',
+        impact: 'Dashboard status messages and pinned URLs will not be delivered until this machine has its bot token',
+      });
+      return null;
+    }
     const styledName = `${TOPIC_STYLE.INFO.emoji} Dashboard`;
     if (!this.config.dashboardTopicId) {
       try {
