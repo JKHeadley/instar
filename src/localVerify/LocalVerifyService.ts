@@ -5679,7 +5679,8 @@ export class LocalVerifyService {
               && live.holds && started.epoch === live.epoch && started.holder === live.holder
               && !record.borrowed && record.machineId === this.cfg.machineId
               && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
-              && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record)) {
+              && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record)
+              && !record.flakyRetried?.length) {
               t.anchor = {
                 head, finishedAt: record.finishedAt, fullEvidence: true,
                 machineId: record.machineId, verifierVersion: record.verifierVersion,
