@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Session, JobState, ActivityEvent } from './types.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { measureSyncFs } from '../monitoring/SyncCallRecorder.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { WriteRefusedError, type WriteAdmission, type WriteScope } from './WriteAdmission.js';
 
@@ -412,8 +413,8 @@ export class StateManager {
     }
   }
 
-  listSessions(filter?: { status?: Session['status'] }): Session[] {
-    const all = this.readAllSessionsCached();
+  listSessions(filter?: { status?: Session['status'] }, fromMonitor = false): Session[] {
+    const all = this.readAllSessionsCached(fromMonitor);
     const filtered = filter?.status ? all.filter(s => s.status === filter.status) : all;
     // Return shallow copies so a caller mutating a result can't corrupt the shared
     // cache; listSessions output is treated as a read-only snapshot by all consumers.
@@ -439,12 +440,15 @@ export class StateManager {
    * (the systemic ~30%-CPU `readFileUtf8` hot-loop). Writes invalidate the cache, so
    * a freshly spawned or removed session is visible on the very next call.
    */
-  private readAllSessionsCached(): Session[] {
+  private readAllSessionsCached(fromMonitor: boolean): Session[] {
     if (this._sessionsCache && (this._now() - this._sessionsCacheAt) < SESSIONS_CACHE_TTL_MS) {
       return this._sessionsCache;
     }
     const dir = path.join(this.stateDir, 'state', 'sessions');
-    if (!fs.existsSync(dir)) {
+    const exists = fromMonitor
+      ? measureSyncFs('session-monitor', 'session-state', 'existsSync', dir, () => fs.existsSync(dir))
+      : fs.existsSync(dir);
+    if (!exists) {
       this._sessionsCache = [];
       this._sessionsCacheAt = this._now();
       return this._sessionsCache;

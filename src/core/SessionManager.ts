@@ -4725,7 +4725,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
   async #monitorTick(): Promise<void> {
     this.monitoringInProgress = true;
     try {
-      const running = this.state.listSessions({ status: 'running' });
+      const running = this.state.listSessions({ status: 'running' }, true);
       // Sweep the permission-prompt resolver's bounded state once per tick (evict
       // entries for ended sessions + per-entry TTL). The resolver's sweep is internally
       // guarded (it never throws into the monitor loop), so no outer guard is needed.

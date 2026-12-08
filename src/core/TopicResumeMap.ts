@@ -14,15 +14,21 @@ import { isSafeSessionRef } from './claudeResumeTranscript.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
-import { findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
-import { findGeminiSessionFileSync } from '../providers/adapters/gemini-cli/observability/sessionPaths.js';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { findRolloutFile, findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
+import { findGeminiSessionFile, findGeminiSessionFileSync } from '../providers/adapters/gemini-cli/observability/sessionPaths.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { claudeConfigHomes } from './claudeResumeTranscript.js';
+import { measureSyncFs } from '../monitoring/SyncCallRecorder.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 
 /** §8 provenance tag — gates the none-loss claim (TOPIC-PROFILE-SPEC §7/§8). */
 export type ResumeProvenance = 'hook' | 'mtime-fallback';
+
+const CLAUDE_FRAMEWORK = 'claude-code';
+const CODEX_FRAMEWORK = 'codex-cli';
+const GEMINI_FRAMEWORK = 'gemini-cli';
 
 export interface ResumeEntry {
   uuid: string;
@@ -63,6 +69,13 @@ export type ResumeWriteGate = (topicId: number) => { allowed: boolean; reason?: 
 
 /** Entries older than 24 hours are pruned */
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const execFileAsync = promisify(execFile);
+
+interface HeartbeatBinding {
+  sessionName: string;
+  claudeSessionId?: string;
+  framework?: string;
+}
 
 export class TopicResumeMap {
   private filePath: string;
@@ -190,7 +203,7 @@ export class TopicResumeMap {
       uuid,
       savedAt: new Date().toISOString(),
       sessionName,
-      framework: 'claude-code',
+      framework: CLAUDE_FRAMEWORK,
       provenance,
     };
 
@@ -235,7 +248,7 @@ export class TopicResumeMap {
     // entry was recorded for. Untagged legacy entries grandfather as
     // 'claude-code' (this map has only ever captured Claude JSONL UUIDs), so a
     // Claude entry is never sent into the Codex or Gemini archive discovery.
-    if (!this.jsonlExists(entry.uuid, entry.framework ?? 'claude-code')) {
+    if (!this.jsonlExists(entry.uuid, entry.framework ?? CLAUDE_FRAMEWORK)) {
       return null;
     }
 
@@ -250,7 +263,7 @@ export class TopicResumeMap {
   getForFramework(topicId: number, resolvedFramework: string): string | null {
     const entry = this.load()[String(topicId)];
     if (!entry) return null;
-    const tag = entry.framework ?? 'claude-code';
+    const tag = entry.framework ?? CLAUDE_FRAMEWORK;
     if (tag !== resolvedFramework) return null;
     return this.get(topicId);
   }
@@ -348,15 +361,18 @@ export class TopicResumeMap {
    * same direction a failed per-session probe took.
    */
   private readLivePanes(): Set<string> {
-    const live = new Set<string>();
     const probe = withSyncOp(() => spawnSync(this.tmuxPath, ['list-sessions', '-F', '#{session_name}||#{pane_id}||#{pane_dead}'], {
       encoding: 'utf-8',
       timeout: 5000,
     }));
-    if (probe.status !== 0) return live;
+    return probe.status === 0 ? this.parseLivePanes(probe.stdout) : new Set();
+  }
+
+  private parseLivePanes(stdout: string): Set<string> {
+    const live = new Set<string>();
     let lines = 0;
     let parsed = 0;
-    for (const line of String(probe.stdout ?? '').split('\n')) {
+    for (const line of stdout.split('\n')) {
       if (!line.trim()) continue;
       lines++;
       const deadAt = line.lastIndexOf('||');
@@ -372,7 +388,7 @@ export class TopicResumeMap {
       // tmux answered, but in a shape this cannot read: without this line the
       // heartbeat would stop refreshing mappings with nothing to show for it.
       this.warnedUnreadableTmuxList = true;
-      console.warn(`[TopicResumeMap] tmux list-sessions returned ${lines} line(s) in an unreadable shape; no resume mapping will be refreshed. First line: ${JSON.stringify(String(probe.stdout).split('\n')[0].slice(0, 120))}`);
+      console.warn(`[TopicResumeMap] tmux list-sessions returned ${lines} line(s) in an unreadable shape; no resume mapping will be refreshed. First line: ${JSON.stringify(stdout.split('\n')[0].slice(0, 120))}`);
     }
     return live;
   }
@@ -424,7 +440,7 @@ export class TopicResumeMap {
         // to be claude-code looks at Claude transcripts only. Before this, a
         // stale Claude id fell through into the Codex archive walk every minute
         // (2026-10-13 server-loop freeze).
-        if (!claudeSessionId || !this.jsonlExists(claudeSessionId, framework)) continue;
+        if (!claudeSessionId || !this.jsonlExists(claudeSessionId, framework, true)) continue;
         const uuid: string = claudeSessionId;
         const provenance: ResumeProvenance = 'hook';
 
@@ -438,7 +454,7 @@ export class TopicResumeMap {
             uuid,
             savedAt: new Date().toISOString(),
             sessionName,
-            framework: 'claude-code',
+            framework: CLAUDE_FRAMEWORK,
             provenance,
           };
           updated++;
@@ -463,6 +479,107 @@ export class TopicResumeMap {
     } catch (err) {
       console.error('[TopicResumeMap] Resume heartbeat error:', err);
     }
+  }
+
+  /**
+   * Background heartbeat only. Read current bindings and the map again before
+   * writing, since a live save, park or profile change can happen during I/O.
+   */
+  async refreshResumeMappingsAsync(
+    topicSessions: Map<number, HeartbeatBinding>,
+    currentBindings: () => Map<number, HeartbeatBinding>,
+    signal: AbortSignal,
+    exists: (uuid: string, framework?: string) => Promise<boolean>,
+  ): Promise<number> {
+    if (topicSessions.size === 0) return 0;
+    const before = this.load();
+    let output: string;
+    try {
+      const probe = await execFileAsync(this.tmuxPath, ['list-sessions', '-F', '#{session_name}||#{pane_id}||#{pane_dead}'], {
+        encoding: 'utf8', signal, killSignal: 'SIGKILL',
+      });
+      output = probe.stdout;
+    } catch {
+      // @silent-fallback-ok: a failed pane probe leaves existing mappings intact
+      return 0;
+    }
+    signal.throwIfAborted();
+    const panes = this.parseLivePanes(output);
+    let considered = 0;
+    const confirmed = new Map<number, HeartbeatBinding>();
+    for (const [topicId, info] of topicSessions) {
+      if (signal.aborted) break;
+      considered++;
+      if (!panes.has(info.sessionName) || !info.claudeSessionId || !this.gateAllows(topicId)) continue;
+      if (await exists(info.claudeSessionId, info.framework)) confirmed.set(topicId, info);
+    }
+    if (confirmed.size === 0) return considered;
+    const current = currentBindings();
+    const map = this.load();
+    const now = Date.now();
+    let updated = false;
+    for (const [topicId, info] of confirmed) {
+      const binding = current.get(topicId);
+      if (!binding || binding.sessionName !== info.sessionName || binding.claudeSessionId !== info.claudeSessionId
+        || binding.framework !== info.framework || !this.gateAllows(topicId)) continue;
+      const key = String(topicId);
+      const existing = map[key];
+      if (JSON.stringify(existing) !== JSON.stringify(before[key])) continue;
+      if (existing?.uuid === info.claudeSessionId && now - new Date(existing.savedAt).getTime() <= 2 * 60 * 60 * 1000) continue;
+      map[key] = {
+        uuid: info.claudeSessionId!,
+        savedAt: new Date(now).toISOString(),
+        sessionName: info.sessionName,
+        framework: CLAUDE_FRAMEWORK,
+        provenance: 'hook',
+      };
+      updated = true;
+    }
+    if (!updated) return considered;
+    // Preserve active/uncertain bindings, as well as concurrent changes.
+    const activeKeys = new Set([...current]
+      .filter(([, binding]) => panes.has(binding.sessionName) || binding.claudeSessionId)
+      .map(([topicId]) => String(topicId)));
+    for (const [key, entry] of Object.entries(map)) {
+      if (!signal.aborted && !activeKeys.has(key) && JSON.stringify(entry) === JSON.stringify(before[key])
+        && now - new Date(entry.savedAt).getTime() > MAX_AGE_MS) delete map[key];
+    }
+    fs.writeFileSync(this.filePath, JSON.stringify(map, null, 2));
+    return considered;
+  }
+
+  async jsonlExistsAsync(uuid: string, framework: string | undefined, signal: AbortSignal): Promise<boolean> {
+    if (!isSafeSessionRef(uuid)) return false;
+    const known = framework === CLAUDE_FRAMEWORK || framework === CODEX_FRAMEWORK || framework === GEMINI_FRAMEWORK;
+    if (!known || framework === CLAUDE_FRAMEWORK) {
+      const project = this.claudeProjectDirName();
+      const exists = async (home: string): Promise<boolean> => {
+        signal.throwIfAborted();
+        try {
+          await fs.promises.access(path.join(home, 'projects', project, `${uuid}.jsonl`));
+          return true;
+        } catch {
+          // @silent-fallback-ok: stay with the existing mapping if a transcript cannot be confirmed
+          return false;
+        }
+      };
+      const homeDir = os.homedir();
+      const defaultHome = path.join(homeDir, '.claude');
+      if (await exists(defaultHome)) return true;
+      signal.throwIfAborted();
+      const homes = await fs.promises.readdir(homeDir, { withFileTypes: true }).catch(() => []); // @silent-fallback-ok: no pooled candidates available
+      for (const home of homes) {
+        if (home.name.startsWith('.claude-') && home.isDirectory() && await exists(path.join(homeDir, home.name))) return true;
+      }
+      if (framework === CLAUDE_FRAMEWORK) return false;
+    }
+    signal.throwIfAborted();
+    if (!known || framework === CODEX_FRAMEWORK) {
+      if (await findRolloutFile(uuid, undefined, signal)) return true;
+      if (framework === CODEX_FRAMEWORK) return false;
+    }
+    signal.throwIfAborted();
+    return (await findGeminiSessionFile(uuid, signal)) !== null;
   }
 
   private load(): ResumeMap {
@@ -493,14 +610,14 @@ export class TopicResumeMap {
    * A miss is an honest miss: the caller keeps its mapping and never
    * substitutes another transcript.
    */
-  private jsonlExists(uuid: string, framework?: string): boolean {
+  private jsonlExists(uuid: string, framework?: string, syncHeartbeat = false): boolean {
     if (!uuid) return false;
-    const known = framework === 'claude-code' || framework === 'codex-cli' || framework === 'gemini-cli';
-    if (!known || framework === 'claude-code') {
-      if (this.claudeTranscriptExists(uuid)) return true;
-      if (framework === 'claude-code') return false;
+    const known = framework === CLAUDE_FRAMEWORK || framework === CODEX_FRAMEWORK || framework === GEMINI_FRAMEWORK;
+    if (!known || framework === CLAUDE_FRAMEWORK) {
+      if (this.claudeTranscriptExists(uuid, syncHeartbeat)) return true;
+      if (framework === CLAUDE_FRAMEWORK) return false;
     }
-    if (!known || framework === 'codex-cli') {
+    if (!known || framework === CODEX_FRAMEWORK) {
       // Codex: date-partitioned $CODEX_HOME/sessions/.../rollout-<ts>-<uuid>.jsonl.
       // Without this every codex session looks expired/missing and resume breaks
       // fleet-wide for codex agents (codex-compat root).
@@ -509,7 +626,7 @@ export class TopicResumeMap {
       } catch {
         // Can't check the codex layout — treat as not found.
       }
-      if (framework === 'codex-cli') return false;
+      if (framework === CODEX_FRAMEWORK) return false;
     }
     // Gemini: ~/.gemini/tmp/<projectHash>/chats/session-<ts>-<short8>.json[l].
     // Without this every gemini session looks expired/missing and resume breaks
@@ -519,18 +636,21 @@ export class TopicResumeMap {
     try {
       if (findGeminiSessionFileSync(uuid) !== null) return true;
     } catch {
-      // Can't check the gemini layout — treat as not found.
+      // @silent-fallback-ok: without a confirmed Gemini transcript, the caller must not claim or substitute a resume candidate
     }
     return false;
   }
 
   /** Claude layouts only: this project's ~/.claude transcript dir, then every pooled login home. */
-  private claudeTranscriptExists(uuid: string): boolean {
+  private claudeTranscriptExists(uuid: string, syncHeartbeat: boolean): boolean {
+    const exists = (file: string): boolean => syncHeartbeat
+      ? measureSyncFs('resume-heartbeat', 'transcript', 'existsSync', file, () => fs.existsSync(file))
+      : fs.existsSync(file);
     if (!isSafeSessionRef(uuid)) return false;
     // Claude: flat <project-jsonl-dir>/<uuid>.jsonl.
     const jsonlPath = path.join(this.claudeProjectJsonlDir(), `${uuid}.jsonl`);
     try {
-      if (fs.existsSync(jsonlPath)) return true;
+      if (exists(jsonlPath)) return true;
     } catch (err) {
       // Can't check the Claude layout — try the pooled homes, but say so: a
       // transcript that exists yet reads as missing is how a live session's
@@ -545,7 +665,8 @@ export class TopicResumeMap {
     // its id into the Codex archive walk.
     try {
       for (const home of claudeConfigHomes()) {
-        if (fs.existsSync(path.join(home, 'projects', this.claudeProjectDirName(), `${uuid}.jsonl`))) return true;
+        const file = path.join(home, 'projects', this.claudeProjectDirName(), `${uuid}.jsonl`);
+        if (exists(file)) return true;
       }
     } catch (err) {
       // Can't enumerate login folders — not found, and reported (same risk as above).
