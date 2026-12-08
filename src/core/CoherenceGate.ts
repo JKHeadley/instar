@@ -46,6 +46,7 @@ import {
   renderUntrustedConversation,
 } from './untrustedConversationContext.js';
 import { ResponseReviewDecisionLog } from './ResponseReviewDecisionLog.js';
+import { runCombinedObserveReview, isCombinable } from './CombinedObserveReview.js';
 import { scrubString } from './CredentialAuditEmit.js';
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -298,6 +299,8 @@ export class CoherenceGate {
   private stateDir: string;
   private pel: PolicyEnforcementLayer;
   private gateReviewer: GateReviewer;
+  /** For the combined observe-only call (CombinedObserveReview, CMT-3286). */
+  private readonly intelligence: import('./types.js').IntelligenceProvider | undefined;
   private reviewers: Map<string, CoherenceReviewer> = new Map();
   private recipientResolver: RecipientResolver;
   private retrySessions: Map<string, SessionRetryState> = new Map();
@@ -330,6 +333,8 @@ export class CoherenceGate {
 
     // Initialize PEL
     this.pel = new PolicyEnforcementLayer(options.stateDir);
+
+    this.intelligence = options.intelligence;
 
     // Initialize gate reviewer
     this.gateReviewer = new GateReviewer({
@@ -604,19 +609,15 @@ export class CoherenceGate {
 
     // ── Step 8: Specialist reviewers (parallel fan-out) ──────────
     const enabledReviewers = this.getEnabledReviewers(context.channel, recipientType, channelConfig, isExternal);
-    const results = await Promise.allSettled(
-      enabledReviewers.map(r => {
-        // §D3 structural availability (r3, round-2 m2): reviewers in the
-        // resolved opt-in set receive an AUGMENTED shallow copy (base ctx +
-        // the two conversation fields); every other reviewer receives the
-        // base ctx, which never carries conversation — a reviewer not handed
-        // the fields CANNOT render them, no matter what its buildPrompt does.
-        if (injectSet && injectSet.has(r.name) && recentConversation && conversationContextMeta) {
-          return r.review({ ...reviewCtx, recentConversation, conversationContextMeta });
-        }
-        return r.review(reviewCtx);
-      }),
-    );
+    // §D3 structural availability (r3, round-2 m2): reviewers in the resolved opt-in set receive an AUGMENTED
+    // shallow copy (base ctx + the two conversation fields); every other reviewer receives the base ctx, which
+    // never carries conversation — a reviewer not handed the fields CANNOT render them, no matter what its
+    // buildPrompt does.
+    const contextFor = (r: CoherenceReviewer): ReviewContext =>
+      injectSet && injectSet.has(r.name) && recentConversation && conversationContextMeta
+        ? { ...reviewCtx, recentConversation, conversationContextMeta }
+        : reviewCtx;
+    const results = await this.runSpecialists(enabledReviewers, contextFor, observeOnly);
 
     // Collect results
     const settled: ReviewResult[] = [];
@@ -1010,6 +1011,51 @@ export class CoherenceGate {
     } catch {
       // @silent-fallback-ok — custom reviewer loading non-critical
     }
+  }
+
+  /**
+   * Step 8 fan-out. Under enforcement every reviewer makes its own call, exactly as before. While observeOnly is on
+   * (nothing here can block), the reviewers that need a model call and run the base review() share ONE call
+   * (CombinedObserveReview, codex-fanout cheap half CMT-3286), unless `combineObserveOnlyReviewers` is false.
+   * A reviewer given the recent conversation, or one that overrides review(), keeps its own call. A reviewer that
+   * can answer without a call (resultWithoutCall) never makes one. Results stay in reviewer order.
+   */
+  private async runSpecialists(
+    reviewers: CoherenceReviewer[],
+    contextFor: (r: CoherenceReviewer) => ReviewContext,
+    observeOnly: boolean,
+  ): Promise<PromiseSettledResult<ReviewResult>[]> {
+    const combine = observeOnly && this.config.combineObserveOnlyReviewers !== false && !!this.intelligence;
+    if (!combine) return Promise.allSettled(reviewers.map((r) => r.review(contextFor(r))));
+    const results: PromiseSettledResult<ReviewResult>[] = new Array(reviewers.length);
+    const batch: { index: number; reviewer: CoherenceReviewer; context: ReviewContext }[] = [];
+    const single: Promise<void>[] = [];
+    reviewers.forEach((r, index) => {
+      const context = contextFor(r);
+      const settled = isCombinable(r, CoherenceReviewer.prototype.review) ? r.resultWithoutCall(context) : null;
+      if (settled) { results[index] = { status: 'fulfilled', value: settled }; return; }
+      // A reviewer handed the recent conversation (§D3 opt-in) keeps its OWN call, so the conversation never
+      // shares a prompt with reviewers that were not given it.
+      const seesConversation = !!context.recentConversation;
+      if (!seesConversation && isCombinable(r, CoherenceReviewer.prototype.review)) { batch.push({ index, reviewer: r, context }); return; }
+      single.push(r.review(context).then(
+        (value) => { results[index] = { status: 'fulfilled', value }; },
+        (reason) => { results[index] = { status: 'rejected', reason }; },
+      ));
+    });
+    if (batch.length === 1) {
+      const only = batch[0];
+      single.push(only.reviewer.review(only.context).then(
+        (value) => { results[only.index] = { status: 'fulfilled', value }; },
+        (reason) => { results[only.index] = { status: 'rejected', reason }; },
+      ));
+    } else if (batch.length > 1) {
+      single.push(runCombinedObserveReview(batch, this.intelligence!).then((values) => {
+        values.forEach((value, i) => { results[batch[i].index] = { status: 'fulfilled', value }; });
+      }));
+    }
+    await Promise.all(single);
+    return results;
   }
 
   private getEnabledReviewers(
