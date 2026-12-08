@@ -56,7 +56,7 @@ export function withIntentAlignmentStores<T extends object>(resolved: T | undefi
 /** Seams only server.ts holds (journal reader, lease, mesh). Set before AgentServer starts the runtime. */
 export interface IntentServerSeams {
   holdsLease: () => boolean;
-  loadReplicas?: (store: string) => Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number }>;
+  loadReplicas?: (store: string) => Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number; hlcLogical?: number; hlcNode?: string }>;
   meshSend?: (machineId: string, cmd: unknown) => Promise<unknown>;
   peers?: () => string[];
   machines?: () => string[];

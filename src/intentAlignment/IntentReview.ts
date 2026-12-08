@@ -373,7 +373,8 @@ export class IntentReview {
   }
 
   private prevState(requestId: string): StateRecord | null {
-    const r = this.s.store.get(`st-${requestId}`);
+    // Per request inside a review pass that has already refreshed the peers: reuse that read.
+    const r = this.s.store.get(`st-${requestId}`, false);
     return r && r.t === 'state' ? r : null;
   }
 

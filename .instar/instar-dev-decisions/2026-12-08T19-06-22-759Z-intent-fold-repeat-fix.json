@@ -1,0 +1,124 @@
+{
+  "ts": "2026-12-08T19:06:22.759Z",
+  "slug": "intent-fold-repeat-fix",
+  "headCommit": "010ee06c8b0c1e7509774e8da46717c2bacb9c7d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 115,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ReplicatedPeerStreamReader.ts",
+      "src/intentAlignment/IntentReview.ts",
+      "src/intentAlignment/IntentStore.ts",
+      "src/intentAlignment/runtime.ts"
+    ],
+    "addedLines": 84,
+    "deletedLines": 31
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A main-thread performance repair inside one store and its reader: the fold reads fewer records and reuses a cached answer, with no change to what is stored, served or decided, no migration and no new route.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T18-59-10-913Z-intent-fold-repeat-fix-e5a06cd6.json",
+      "hash": "1c6709c5b3e22304cf1ac2d9e085a4735024511c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/intent-fold-repeat-fix.md",
+      "hash": "68e1734a1381eb6a90a5b3f1935292239720d9fb",
+      "stagedHash": "68e1734a1381eb6a90a5b3f1935292239720d9fb"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 21
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 21
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 268
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 41
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 18
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1823
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 94
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 189
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 62
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1258
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "35bb58e768664d80829220228012c27ff10ab684",
+        "stagedBlob": "da667c58f78618b8d95776eaea7c69202c2329e3"
+      },
+      {
+        "path": "src/core/ReplicatedPeerStreamReader.ts",
+        "added": 24,
+        "deleted": 10,
+        "baseBlob": "b8aa7b2ab5fdc73015148b39743d8d84b00845a2",
+        "stagedBlob": "56c6207ad8736894b4bf4551b43fdf6b7f7a3c50"
+      },
+      {
+        "path": "src/intentAlignment/IntentReview.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "1974866370c2dcd1e6055e990dd70b4f2ca2249c",
+        "stagedBlob": "16d1c2ca02b7f0bc21965cd791a11aa7edccba87"
+      },
+      {
+        "path": "src/intentAlignment/IntentStore.ts",
+        "added": 52,
+        "deleted": 18,
+        "baseBlob": "3bcfdd9777ddf0b7b052eb6c6422961ceb31e662",
+        "stagedBlob": "20e2e5e1377dee7efcdff31ce08805c0d4e38aae"
+      },
+      {
+        "path": "src/intentAlignment/runtime.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5e4fe6ef69c62835d61000baef7ee27a56e3b40c",
+        "stagedBlob": "0860617cef7e3f8b3d9a3b9551e943a080b57863"
+      }
+    ]
+  }
+}
