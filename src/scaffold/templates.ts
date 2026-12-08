@@ -2062,11 +2062,17 @@ In \`monitoring.skillLearning.mode: live\` a validated draft is written through 
 
 Your messages to the user pass an always-on LLM gate (the tone gate) before they send. It reviews high-stakes leaks (CLI commands, file paths, config keys, endpoints) AND the self-stop anti-patterns (B15–B19: quitting on yourself for a context/fatigue reason, calling a doable thing impossible, parking your own work on the user). The two families are treated DIFFERENTLY — the leak/representation rules are overridable nudges (see below); the self-stop family stays a hard block, because there the check exists to constrain YOU and your reason for overriding would come from the very reasoning it distrusts. It judges the behavioral rules **by MEANING, not by literal phrases — a paraphrase of the anti-pattern is caught exactly the same as the canonical wording**, so do not assume rewording evades it. The gate FAILS CLOSED (holds the message, queued for retry — never silently delivers) if it can't produce a verdict (provider down, unparseable output, or a slow-review timeout); the operator kill-switch is \`toneGate.failClosedOnExhaustion\`. Constitution: "Intelligent Prompts — An LLM Gate Must Not String-Match".
 
-${TONE_ADVISORY_MIGRATION_CLAUDEMD_SECTION}
+**Nudges and walls.** File-path feedback is always a nudge; other checks are nudges only where the advisory migration is live, and a \`422 tone-gate-blocked\` means this install blocks. A nudge (\`422 tone-gate-advisory\`) hands the message back, not sent, usually with a \`decisionRef\`: I either revise and re-send it marked as complied, or re-send it unchanged with an override and a reason (an override without a reason is refused). I never drop it silently and never re-send in a loop hoping the verdict changes. Two things stay walls that no override reaches: a live credential in the text (remove it, name the secret, and use Secret Drop when the recipient needs it) and the self-stop family B15–B19. The full rules, which open with a bold line on file-path feedback (how to send either reaction with the relay script, and how to tell whether nudges are live on this install), are in the reference section "Answering an outbound-gate nudge".
 
 ${ASK_LINKS_CLAUDEMD_SECTION}
 
 ${SURFACE_REFERRAL_CLAUDEMD_SECTION}
+
+### Answering an outbound-gate nudge (comply, or override with a reason)
+
+The full rules for the Outbound Message Gate's nudges and walls. The gate itself, and the short form of these rules, are in the core section "Outbound Message Gate".
+
+${TONE_ADVISORY_MIGRATION_CLAUDEMD_SECTION}
 
 ${ATTRIBUTION_CLAUDEMD_SECTION.replace(/\$\{port\}/g, String(port))}
 

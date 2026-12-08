@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "claude-md-core-headroom-gate-trim",
+  "sessionId": "fafe34f4-3694-4933-bc3d-285bcba4ff61",
+  "timestamp": "2026-12-08T20:38:32.907Z",
+  "artifactPath": "upgrades/side-effects/claude-md-core-headroom-gate-trim.md",
+  "artifactSha256": "6cbaa94f200077307283957c19f9fcc77ae9bf24624f064365aba1437204deb3",
+  "coveredFiles": [
+    "docs/specs/claude-md-core-headroom-gate-trim.eli16.md",
+    "src/scaffold/templates.ts",
+    "tests/unit/claude-md-outbound-gate-core-split.test.ts",
+    "upgrades/next/claude-md-core-headroom-gate-trim.md",
+    "upgrades/side-effects/claude-md-core-headroom-gate-trim.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A text placement change in the generated agent instructions: one template hunk moves the outbound gate's override mechanics, unchanged, from the always-loaded core into a reference section, leaving the send-time rules in the core. No runtime decision, route, config or hook changes; migrator markers stay unique.",
+  "eli16Path": "docs/specs/claude-md-core-headroom-gate-trim.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/claude-md-core-headroom-gate-trim.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
