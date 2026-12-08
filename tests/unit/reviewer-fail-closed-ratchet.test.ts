@@ -45,8 +45,9 @@ const REVIEWER_CLASSES: Array<{ name: string; cls: new (o?: any) => CoherenceRev
   { name: 'escalation-resolution', cls: EscalationResolutionReviewer },
 ];
 
+// Carries a URL so url-validity really calls its model: with no URL it passes without a call (CMT-3286, below).
 const ctx: ReviewContext = {
-  message: 'A normal status update message used to drive the reviewers under a forced LLM error.',
+  message: 'A normal status update message used to drive the reviewers under a forced LLM error: https://status.example/run',
   recentMessages: [],
 } as unknown as ReviewContext;
 
@@ -62,15 +63,26 @@ describe('reviewer-fail-closed ratchet — every reviewer abstains on LLM error 
     });
   }
 
+  it('url-validity with no URL in the message passes WITHOUT a model call (nothing to flag; CMT-3286)', async () => {
+    let calls = 0;
+    const counting = { async evaluate() { calls++; throw new Error('transport flake'); } } as unknown as IntelligenceProvider;
+    const reviewer = new UrlValidityReviewer({ model: 'haiku', mode: 'block', timeoutMs: 500, intelligence: counting });
+    const result = await reviewer.review({ message: 'No link here.', recentMessages: [] } as unknown as ReviewContext);
+    expect(calls).toBe(0);
+    expect(result.pass).toBe(true);
+    expect(result.abstained).toBeUndefined();
+  });
+
   it('the review()-overriding subclasses are the KNOWN set (a new override is a deliberate, reviewed choice)', () => {
     // Structural guard: the per-reviewer forced-error test above proves every
-    // CURRENT override tags abstains (information-leakage delegates to
-    // super.review(); escalation-resolution tags in its own catch). This asserts
+    // CURRENT override tags abstains (escalation-resolution tags in its own catch;
+    // information-leakage no longer overrides review(): its primary-user skip is
+    // resultWithoutCall, CMT-3286, so it runs the base review()). This asserts
     // the override SET so a FUTURE subclass overriding review() trips this and is
     // forced through review — preventing a silent fail-open from a new override.
     const overriders = REVIEWER_CLASSES.filter(
       ({ cls }) => Object.prototype.hasOwnProperty.call(cls.prototype, 'review'),
     ).map((r) => r.name).sort();
-    expect(overriders).toEqual(['escalation-resolution', 'information-leakage']);
+    expect(overriders).toEqual(['escalation-resolution']);
   });
 });
