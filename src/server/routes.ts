@@ -33518,6 +33518,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
 
+    // Only the lead machine pins its link in the group's Dashboard topic; a standby's own
+    // tunnel URL would overwrite the lead's (docs/specs/standby-dashboard-topic.md).
+    if (ctx.coordinator?.enabled && !ctx.coordinator.isAwake) {
+      res.json({ action: 'skipped', reason: 'standby — the lead machine owns the Dashboard pin', url: tunnelUrl, tunnelType });
+      return;
+    }
+
     try {
       await ctx.telegram.broadcastDashboardUrl(tunnelUrl, tunnelType);
       res.json({ action: 'refreshed', url: tunnelUrl, tunnelType });
