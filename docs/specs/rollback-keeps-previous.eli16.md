@@ -1,0 +1,32 @@
+# Going back a version using the copy already on the machine: plain-English overview
+
+## What this is about
+
+When an Instar agent updates itself, it keeps the version it had before as a backup copy
+in a folder beside the running one. If the new version misbehaves, a "rollback" goes back
+to the older version.
+
+## What was wrong
+
+A rollback started by deleting that backup folder and then downloaded the older version
+again. But the backup is usually exactly the version being restored, and often the only
+copy on the machine. So the rollback threw away a good copy, and if the download failed,
+the agent was stuck on the version it was trying to leave.
+
+## What changes
+
+- A rollback now checks the backup copy first, with the same checks a fresh download must
+  pass. If it is good, the agent switches straight to it, with no download. If it is not
+  good, the agent downloads the older version as before.
+- Anyone looking after a backup can put a small note file beside the folder that says "this
+  copy is being kept". While that note exists, the agent will not update or roll back on
+  that machine, because either would move or delete the folder. It says why, and names who
+  is keeping it. The note sits next to the folder, not inside it, so the folder's contents
+  stay exactly as they were.
+- If the note is damaged, or names a different version from the folder, the folder is
+  still kept and the agent reports the mismatch.
+
+## What does not change
+
+Leftover half-deleted backups and backups of unrelated versions are still cleaned up. If
+the running copy is missing entirely, the agent still restores the backup so it can start.

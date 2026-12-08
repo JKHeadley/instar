@@ -1509,6 +1509,11 @@ export async function wireAgyQuotaGate(d: {
       rollForward: (current) => {
         void autoUpdater.applyExactVersion(current, { reason: 'agy-roll-forward' }).then((r) => {
           if (r.ok) return;
+          if (r.reason === 'custody-hold') {
+            // Deliberate: a kept copy of the previous version holds installs (docs/specs/rollback-keeps-previous.md).
+            _agyOwnerAlert?.('Your agent needs to move back to its earlier version to keep Antigravity working, but updates on this machine are held on purpose while a backup copy is being kept. It stays on the current version until that hold is lifted.', `agy-roll-forward-held:${current}`);
+            return;
+          }
           // A13/P12: the roll-forward failure notice goes to the alerts topic once (keyed by version).
           _agyOwnerAlert?.('Your agent hit a problem after an update and could not move back to the earlier version, because Antigravity is its only engine. It is staying on the current version and will keep trying to fix it.', `agy-roll-forward-failed:${current}`);
           DowngradeReporter.getInstance().report({

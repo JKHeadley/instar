@@ -28493,6 +28493,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               rollback: async () => { const r = await updateChecker.rollback({ reason: 'crash' }); return { ok: r.success, detail: r.message }; },
             },
             selfMemoryHold: () => { const p = _machineLoadSampler?.memoryPressure() ?? null; return !!p && p !== 'normal'; },
+            selfCustodyHold: () => updateChecker.previousCustodyHeld(),
             peerUrl: (machineId) => (_resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId)?.url ?? null,
             send: (session, subject, body) => messageRouter.send(
               { agent: config.projectName, session: 'server', machine: lvMachineId },
