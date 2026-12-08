@@ -328,7 +328,7 @@ import { NativeHookEventIngest } from '../monitoring/NativeHookEvents.js';
 import { NATIVE_HOOK_EVENTS_PATH } from '../data/http-hook-templates.js';
 import { resolveKnownOrigin as resolveProjectAppOrigin, hostOf as projectAppHostOf, type OriginDeps as ProjectAppOriginDeps } from './ProjectAppSandbox.js';
 import { boundedBody, closeUnreadBodyOnError, credentialAwareJsonParser, type BodyBudgetDeps } from './bodyBudget.js';
-import { corsMiddleware, authMiddleware, requestTimeout, buildRequestTimeoutOverrides, errorHandler, dashboardSecurityHeaders, dashboardCacheControl, DASHBOARD_STATIC_OPTIONS, duplicateResponseGuard } from './middleware.js';
+import { corsMiddleware, authMiddleware, requestTimeout, buildRequestTimeoutOverrides, errorHandler, dashboardSecurityHeaders, dashboardCacheControl, DASHBOARD_STATIC_OPTIONS, duplicateResponseGuard, PRE_AUTH_PAGE_PREFIXES } from './middleware.js';
 import { WebSocketManager } from './WebSocketManager.js';
 import { DesktopStreamManager } from './DesktopStreamManager.js';
 import { DirectDesktopAccess } from '../core/DirectDesktopAccess.js';
@@ -473,6 +473,7 @@ import { BurnThrottleRunbook, type BurnThrottleConfig } from '../monitoring/Burn
 import { BurnVerifier } from '../monitoring/BurnVerifier.js';
 import { LlmRateGate } from '../monitoring/LlmRateGate.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { RouteStartRecord, RouteTemplateIndex, buildRouteTemplateIndex } from '../monitoring/RouteStartRecord.js';
 import { PlatformMediaForSession, getPlatformMediaForSession, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
 import { telegramDownloadDirs } from './forwardedInboundMedia.js';
 import { CapabilityRegistryReceiver, setActiveCapabilityRegistryReceiver } from '../core/CapabilityRegistry.js';
@@ -579,6 +580,7 @@ export class AgentServer {
   /** Project apps part 2: the known-address inputs for the frame/wrapper origin (project-apps-sandbox §3.6). */
   private projectAppOriginDeps: ProjectAppOriginDeps = { knownHttpsHosts: () => [] };
   private server: Server | null = null;
+  private routeStartRecord: RouteStartRecord | null = null;
   private wsManager: WebSocketManager | null = null;
   private config: InstarConfig;
   /** Mobile pairing links (docs/specs/mobile-pairing-link.md). */
@@ -2126,6 +2128,58 @@ export class AgentServer {
     // SEC-118-R1: an error answer to a request whose body was never read closes the connection
     // instead of draining the rest (mounted first so every refusal is covered).
     this.app.use(closeUnreadBodyOnError());
+    // Route-start record (CMT-2919): every request's start and finish, one positioned write each into a
+    // fixed-size file readable from outside while the server is stalled and after a restart. Mounted
+    // second, before auth, body parsing and every route, so a stall anywhere after it names its request.
+    // It writes only static route templates from this app's own route table, or ':unknown' (Identity
+    // hold 62ae0d55), and never does synchronous file I/O on the request path (at most two positioned
+    // writes outstanding). On unless monitoring.routeStartRecord is false; a failed write turns it off
+    // for this process, reported once, and a write stuck past five seconds is reported once.
+    if ((options.config as { monitoring?: { routeStartRecord?: boolean } }).monitoring?.routeStartRecord !== false) {
+      // The route table, built once from the app's router stack and rebuilt only if the number of
+      // top-level layers changes (a route mounted after the first request).
+      let routeIndex: RouteTemplateIndex | null = null;
+      let routeIndexLayers = -1;
+      const currentRouteIndex = (): RouteTemplateIndex | null => {
+        const stack = (this.app as unknown as { _router?: { stack?: unknown[] } })._router?.stack;
+        const layers = Array.isArray(stack) ? stack.length : 0;
+        if (layers !== routeIndexLayers) {
+          routeIndex = buildRouteTemplateIndex(this.app as unknown as Parameters<typeof buildRouteTemplateIndex>[0]);
+          routeIndexLayers = layers;
+        }
+        return routeIndex;
+      };
+      // In memory only (Identity hold 8c3aa6b8): these run on the request path or in a write
+      // callback while the state disk may be the thing stalled, so they must do no synchronous
+      // file I/O. report() writes degradations.json and a console line synchronously.
+      const report = (reason: string) => DegradationReporter.getInstance().noteInMemory({
+        feature: 'RouteStartRecord',
+        primary: 'Record each request start and finish in state/route-starts.log',
+        fallback: 'No route-start record until the next restart; the in-memory request trace still runs',
+        reason,
+        impact: 'A stall on this machine cannot be matched to the route that began it from outside the server',
+      });
+      const record = new RouteStartRecord({
+        dir: path.join(options.config.stateDir, 'state'),
+        // Pages whose path segment is the credential: nothing after the prefix is ever written.
+        capabilityPrefixes: [...PRE_AUTH_PAGE_PREFIXES, '/view/'],
+        routeIndex: currentRouteIndex,
+        onFailure: (error) => report(error instanceof Error ? error.message : String(error)),
+        onStall: (info) => report(`a write to state/route-starts.log has been outstanding ${Math.round(info.outstandingMs)} ms (${info.inFlight} in flight, ${info.queued} queued); the state disk may be stalled`),
+      });
+      this.routeStartRecord = record;
+      this.app.use((req, res, next) => {
+        const started = performance.now();
+        // req.path: the parsed path that auth and the router use (an absolute-form URL keeps its host in req.url).
+        const id = record.start(req.method, req.path);
+        if (id) {
+          let done = false;
+          res.once('finish', () => { if (!done) { done = true; record.finish(id, res.statusCode, performance.now() - started); } });
+          res.once('close', () => { if (!done) { done = true; record.finish(id, 'closed', performance.now() - started); } });
+        }
+        next();
+      });
+    }
     // takeover-ready-pool R1 (boot claim safety): Instar's response marker on EVERY response,
     // errors included, so a peer probing this machine can tell "this machine's Instar answered"
     // from a tunnel edge or any other server. A fingerprint bound to the machine id, not the id.
@@ -11097,6 +11151,8 @@ export class AgentServer {
   }
 
   async stop(): Promise<void> {
+    this.routeStartRecord?.close();
+    this.routeStartRecord = null;
     this.conversationGraphCosTreeImport?.stop();
     (await import('../intentAlignment/runtime.js')).getIntentAlignmentRuntime()?.stop();
     await this.historyAcquisitionWorker?.close();

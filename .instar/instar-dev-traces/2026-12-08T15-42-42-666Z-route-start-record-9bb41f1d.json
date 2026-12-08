@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "route-start-record",
+  "sessionId": "9d896d3f-f99c-4d29-b8c8-ef3fd3f590c5",
+  "timestamp": "2026-12-08T15:42:42.666Z",
+  "artifactPath": "upgrades/side-effects/route-start-record.md",
+  "artifactSha256": "76fa8077ff66e5d5c0fbaa4c3ebc3e61712a21eef5796264bc456679234198a3",
+  "coveredFiles": [
+    "src/data/awareness/http-stall-diagnostics.md",
+    "src/data/state-coherence-registry.json",
+    "src/monitoring/DegradationReporter.ts",
+    "src/monitoring/RouteStartRecord.ts",
+    "src/server/AgentServer.ts",
+    "tests/e2e/route-start-record-alive.test.ts",
+    "tests/unit/degradation-reporter.test.ts",
+    "tests/unit/route-start-record.test.ts",
+    "upgrades/next/route-start-record.md",
+    "upgrades/side-effects/route-start-record.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1, declared below the risk floor raised only by 'new exported class': the classes are a diagnostic file writer and a route-template matcher with no decision point, no route, no config default, no migration and no outbound call; revision 2 for Identity holds 62ae0d55 and 8c3aa6b8 writes only code-written templates or :unknown, asynchronously, and reports in memory only.",
+  "eli16Path": "upgrades/next/route-start-record.md",
+  "sideEffectsPath": "upgrades/side-effects/route-start-record.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
