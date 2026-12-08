@@ -12,6 +12,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import {
   INTENT_REQUEST_STORE, INTENT_RECEIPT_STORE, COVERAGE_RETENTION_DAYS, validateIntentRecord, recordKeyOf,
   buildIntentRecordData, isCoverageOnly,
@@ -26,7 +27,7 @@ export interface IntentStoreSeams {
   /** The journal emitter (absent: single machine, local log only). */
   emit?: (store: string, recordKey: string, build: ReturnType<typeof buildIntentRecordData>) => { outcome: string };
   /** Every origin's replicated records for a store (absent: no journal). */
-  loadReplicas?: (store: string) => Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number }>;
+  loadReplicas?: (store: string) => Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number; hlcLogical?: number; hlcNode?: string }>;
 }
 
 interface Row { k: string; at: number; rec: IntentRecord }
@@ -39,8 +40,12 @@ export class IntentStore {
   private coverage = new Map<string, Row>();
   private loaded = false;
   private foldCache: { sig: string; fold: LedgerFold } | null = null;
+  /** The last peer read (null until the first): reused by `fold(false)`, refreshed by `fold(true)`. */
+  private peers: { rows: Array<{ k: string; at: number; rec: IntentRecord }>; sig: string } | null = null;
+  /** Rises on every change to the own or coverage maps, so the fold cache key never serialises records. */
+  private ownGen = 0;
   private writes = 0;
-  readonly stats = { appended: 0, emitted: 0, emitRefused: 0, compactions: 0, invalidLines: 0 };
+  readonly stats = { appended: 0, emitted: 0, emitRefused: 0, compactions: 0, invalidLines: 0, peerReads: 0, folds: 0 };
 
   constructor(private readonly s: IntentStoreSeams) {
     this.dir = path.join(s.stateDir, 'state', 'intent-alignment');
@@ -67,6 +72,7 @@ export class IntentStore {
       }
     }
     this.pruneCoverage();
+    this.ownGen++;
   }
 
   /** Append one own record (validated), then emit it. Returns false when the record is invalid. */
@@ -81,6 +87,7 @@ export class IntentStore {
     fs.appendFileSync(coverageOnly ? this.coveragePath : this.mainPath, `${JSON.stringify(row)}\n`);
     if (coverageOnly) { this.coverage.set(k, row); this.own.delete(k); } else { this.own.set(k, row); this.coverage.delete(k); }
     this.stats.appended++;
+    this.ownGen++;
     this.foldCache = null;
     if (this.s.emit) {
       const out = this.s.emit(coverageOnly ? INTENT_RECEIPT_STORE : INTENT_REQUEST_STORE, k, buildIntentRecordData(valid));
@@ -107,34 +114,61 @@ export class IntentStore {
     for (const [k, r] of this.coverage) if (r.at < floor) this.coverage.delete(k);
   }
 
-  /** Own and replicated records, latest per key. */
-  all(): IntentRecord[] {
-    this.load();
-    const best = new Map<string, { at: number; rec: IntentRecord }>();
-    const offer = (k: string, at: number, rec: IntentRecord) => { const b = best.get(k); if (!b || at >= b.at) best.set(k, { at, rec }); };
-    for (const r of this.own.values()) offer(r.k, r.at, r.rec);
-    for (const r of this.coverage.values()) offer(r.k, r.at, r.rec);
+  /** Read every peer's replicated records (never this machine's own: those are in the local logs). */
+  private readPeers(): NonNullable<IntentStore['peers']> {
+    const rows: Array<{ k: string; at: number; rec: IntentRecord }> = [];
+    const tokens: string[] = [];
     if (this.s.loadReplicas) {
       for (const store of [INTENT_REQUEST_STORE, INTENT_RECEIPT_STORE]) {
-        let reps: Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number }> = [];
+        let reps: Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number; hlcLogical?: number; hlcNode?: string }> = [];
         try { reps = this.s.loadReplicas(store); } catch { reps = []; /* @silent-fallback-ok — an unreadable journal leaves own records; coverage marks peers unknown */ }
         for (const r of reps) {
           if (r.origin === this.s.machineId) continue;
           const rec = validateIntentRecord(r.data.rec);
           if (!rec || r.data.op === 'delete') continue;
-          offer(recordKeyOf(rec), r.hlcPhysical, rec);
+          rows.push({ k: recordKeyOf(rec), at: r.hlcPhysical, rec });
+          // Every write gets a new full HLC (physical, logical, node), but two writes can share the
+          // physical part: same millisecond, or a clock pulled ahead by a faster peer. So the token
+          // carries all three; without the logical counter a rewrite could keep a stale fold.
+          tokens.push(`${r.origin}|${recordKeyOf(rec)}@${r.hlcPhysical}.${r.hlcLogical ?? ''}.${r.hlcNode ?? ''}`);
         }
       }
     }
+    this.stats.peerReads++;
+    const sig = createHash('sha256').update(tokens.join('\n')).digest('hex');
+    return { rows, sig };
+  }
+
+  /**
+   * Own and replicated records, latest per key. `refreshPeers` false reuses the last peer read (read once if there
+   * was none), so a caller that only needs its own latest writes never re-reads the peer journals. Peer rows seen
+   * that way can be as old as the last refreshing call (the runtime's catch-up timer calls fold(true) through
+   * applyRevokes about every 30 s on every enabled machine); own writes are always current.
+   */
+  all(refreshPeers = true): IntentRecord[] {
+    this.load();
+    if (refreshPeers || !this.peers) this.peers = this.readPeers();
+    const best = new Map<string, { at: number; rec: IntentRecord }>();
+    const offer = (k: string, at: number, rec: IntentRecord) => { const b = best.get(k); if (!b || at >= b.at) best.set(k, { at, rec }); };
+    for (const r of this.own.values()) offer(r.k, r.at, r.rec);
+    for (const r of this.coverage.values()) offer(r.k, r.at, r.rec);
+    for (const r of this.peers.rows) offer(r.k, r.at, r.rec);
     return [...best.values()].map((b) => b.rec);
   }
 
-  /** The folded ledger, cached until the next write (peers are re-read every call to `fold(true)`). */
+  /**
+   * The folded ledger, cached until the own logs or the peer set change. `fold(true)` re-reads the peer journals
+   * (cheap when unchanged: the reader caches by file stamp); `fold(false)` reuses the last peer read, so a peer
+   * change is not seen until the next refreshing call. The cache key is the own-write generation plus a digest of
+   * every peer row's key and full HLC (physical, logical, node), never a serialisation of the records.
+   */
   fold(refreshPeers = true): LedgerFold {
-    const recs = this.all();
-    const sig = refreshPeers ? `${recs.length}:${this.stats.appended}:${recs.reduce((n, r) => n + JSON.stringify(r).length, 0)}` : `own:${this.stats.appended}`;
+    this.load();
+    if (refreshPeers || !this.peers) this.peers = this.readPeers();
+    const sig = `${this.ownGen}|${this.peers.sig}`;
     if (this.foldCache && this.foldCache.sig === sig) return this.foldCache.fold;
-    const fold = foldLedger(recs);
+    const fold = foldLedger(this.all(false));
+    this.stats.folds++;
     this.foldCache = { sig, fold };
     return fold;
   }
@@ -145,11 +179,11 @@ export class IntentStore {
     return r && r.rec.t === t ? r.rec as Extract<IntentRecord, { t: T }> : null;
   }
 
-  /** Any machine's record by key (own first). */
-  get(key: string): IntentRecord | null {
+  /** Any machine's record by key (own first). `refreshPeers` false reuses the last peer read, as `all(false)`. */
+  get(key: string, refreshPeers = true): IntentRecord | null {
     this.load();
     const own = this.own.get(key) ?? this.coverage.get(key);
     if (own) return own.rec;
-    return this.all().find((r) => recordKeyOf(r) === key) ?? null;
+    return this.all(refreshPeers).find((r) => recordKeyOf(r) === key) ?? null;
   }
 }

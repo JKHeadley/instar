@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "intent-fold-repeat-fix",
+  "sessionId": "9d896d3f-f99c-4d29-b8c8-ef3fd3f590c5",
+  "timestamp": "2026-12-08T18:59:10.913Z",
+  "artifactPath": "upgrades/side-effects/intent-fold-repeat-fix.md",
+  "artifactSha256": "2a98a058e96e8c988c071cc7aa62112dc89cbff1951966ce420975236e74340b",
+  "coveredFiles": [
+    "docs/specs/intent-fold-repeat-fix.eli16.md",
+    "src/commands/server.ts",
+    "src/core/ReplicatedPeerStreamReader.ts",
+    "src/intentAlignment/IntentReview.ts",
+    "src/intentAlignment/IntentStore.ts",
+    "src/intentAlignment/runtime.ts",
+    "tests/unit/ReplicatedPeerStreamReader.test.ts",
+    "tests/unit/intent-alignment-fold-cost.test.ts",
+    "upgrades/next/intent-fold-repeat-fix.md",
+    "upgrades/side-effects/intent-fold-repeat-fix.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A main-thread performance repair inside one store and its reader: the fold reads fewer records and reuses a cached answer, with no change to what is stored, served or decided, no migration and no new route.",
+  "eli16Path": "docs/specs/intent-fold-repeat-fix.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/intent-fold-repeat-fix.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
