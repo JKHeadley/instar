@@ -1,0 +1,135 @@
+{
+  "ts": "2026-12-08T20:39:26.390Z",
+  "slug": "reaper-archive-untracked-state-files",
+  "headCommit": "010ee06c8b0c1e7509774e8da46717c2bacb9c7d",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/monitoring/AgentWorktreeReaper.ts matches session reaper"
+  ],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 633,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/reaper-archived-state-files.md",
+      "src/monitoring/AgentWorktreeReaper.ts",
+      "src/monitoring/agentWorktreeGit.ts",
+      "src/monitoring/agentWorktreeReclaimMain.ts"
+    ],
+    "addedLines": 574,
+    "deletedLines": 59
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "No new self-triggered loop: the change runs inside the registered worktree-reclaim-run-spawn and worktree-reclaim-attempt controllers (one run per pass, per-run cap, per-path failure breaker). Put-back recovery reads each archive journal once per pass with no retry of its own; a kept journal makes the archive step refuse and isClean reports putback-journal-kept, so the archive-keep-put-back cycle cannot repeat on a path; archive growth is bounded by the cumulative per-checkout cap."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Widens what the worktree reaper may remove (untracked agent-state files, archived and verified first); irreversible-removal surface, so the full spec, convergence and an independent reader apply. Live removal stays behind the existing reaper switch.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T20-21-03-840Z-reaper-archive-untracked-state-files-f22a4ec4.json",
+      "hash": "1e2a797407e10141ae4f97c1e5a8d5d8cbd5363f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/reaper-archive-untracked-state-files.md",
+      "hash": "e00998aa0b7a99609835f353a9b3ea41349122f6",
+      "stagedHash": "e00998aa0b7a99609835f353a9b3ea41349122f6"
+    },
+    "spec": {
+      "path": "docs/specs/reaper-archive-untracked-state-files.md",
+      "hash": "76f5676300e508d11f6f7d54facd40bcde69cac7",
+      "stagedHash": "76f5676300e508d11f6f7d54facd40bcde69cac7",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/reaper-archive-untracked-state-files-convergence.md",
+        "stagedHash": "6a2f6e8150d92e583700dab2ebdf12e4247d1d73"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 283
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 448
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 223
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 389
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 148
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 423
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 326
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 412
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 280
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 4172
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/reaper-archived-state-files.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "e0358e1a53b5a2f6ac5b864cec1b3fd0649be54c"
+      },
+      {
+        "path": "src/monitoring/AgentWorktreeReaper.ts",
+        "added": 35,
+        "deleted": 1,
+        "baseBlob": "526868275b7b031234896c8d3cc9330ed6e877d2",
+        "stagedBlob": "5aabb7073951737973bc3ead8df284bf2c74fdc9"
+      },
+      {
+        "path": "src/monitoring/agentWorktreeGit.ts",
+        "added": 492,
+        "deleted": 48,
+        "baseBlob": "3e87fb67b31e3a0366b221d1b132887bf3e19a5a",
+        "stagedBlob": "1e061013363d6d584bc871c382bbd6d41988dcb2"
+      },
+      {
+        "path": "src/monitoring/agentWorktreeReclaimMain.ts",
+        "added": 43,
+        "deleted": 10,
+        "baseBlob": "a998ffdd9931eb30af89d0f8fa7fd682902cfaff",
+        "stagedBlob": "41ec33cf171488ff0a774a9b2731af06c8a8f5fc"
+      }
+    ]
+  }
+}

@@ -17,7 +17,11 @@
  *      `<worktreesDir>/.trash/<attemptId>` → `renamed` row → `git worktree prune`
  *      → trash delete in a sub-process → outcome row.
  * Every row is appended and fsynced. A kill at any point leaves either the
- * checkout untouched at its path or a folder in `.trash/` only.
+ * checkout at its path or a folder in `.trash/` only. A kill after the archive
+ * step removed untracked state files and before the rename leaves the checkout
+ * at its path without them; the archive step's put-back journal lists them,
+ * and the next run puts them back from their verified archive copies before
+ * any new attempt.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -299,6 +303,17 @@ export async function runReclaimChild(input: ReclaimChildInput, seams: ReclaimCh
     };
     const baseScope = (): WorktreeTrashScope => ({ worktreesDir: input.worktreesDir, trashRoot });
 
+    // ── 0. Put back state files a killed run removed, before anything else ──
+    // (first, so a stop during the trash phase never leaves a kept checkout without them)
+    const deps = seams.deps ?? makeAgentWorktreeReaperDeps({
+      instarRepo: input.projectDir,
+      worktreesDir: input.worktreesDir,
+      githubMergeCheck: input.githubMergeCheck,
+      ...(input.gateRecordArchiveDir ? { gateRecordArchiveDir: input.gateRecordArchiveDir } : {}),
+    });
+    // Put back state files a killed run removed before its rename, before any new attempt.
+    recoverUnfinishedPutBacks(deps, row);
+
     // ── 1. Leftover trash first, bounded ───────────────────────────
     const retries = readTrashRetries(retriesPath);
     const knownAttempts = knownAttemptIds(path.dirname(input.rowsPath));
@@ -345,12 +360,6 @@ export async function runReclaimChild(input: ReclaimChildInput, seams: ReclaimCh
     }
 
     // ── 2. Fresh evaluation ────────────────────────────────────────
-    const deps = seams.deps ?? makeAgentWorktreeReaperDeps({
-      instarRepo: input.projectDir,
-      worktreesDir: input.worktreesDir,
-      githubMergeCheck: input.githubMergeCheck,
-      ...(input.gateRecordArchiveDir ? { gateRecordArchiveDir: input.gateRecordArchiveDir } : {}),
-    });
     const reaper = new AgentWorktreeReaper(deps, { enabled: true, dryRun: false });
     await reaper.prepare();
     const enumeration = deps.listWorktrees();
@@ -409,16 +418,19 @@ export async function runReclaimChild(input: ReclaimChildInput, seams: ReclaimCh
         if (lockBefore !== 'unlocked') { keep(lockBefore === 'locked' ? 'locked' : 'lock-unknown'); continue; }
         // PR 3480's archive + final re-check (fresh process scans). Throws ⇒ error row.
         const manifestSha256 = deps.prepareRemoval(info.path);
-        row({ t: 'archived', attemptId, manifestSha256 });
+        row({ t: 'archived', attemptId, manifestSha256, path: info.path, removedState: deps.preparedRemovedState?.(info.path) ?? [] });
         // The closed-unmerged rule (§5) re-read with a fresh remote ref.
-        if (!deps.isMergedFresh(info)) { keep('raced-now-unmerged'); continue; }
+        if (!deps.isMergedFresh(info)) { deps.restorePrepared?.(info.path); keep('raced-now-unmerged'); continue; }
         const lock = deps.worktreeLockState(info.path);
-        if (lock !== 'unlocked') { keep(lock === 'locked' ? 'locked' : 'lock-unknown'); continue; }
+        if (lock !== 'unlocked') { deps.restorePrepared?.(info.path); keep(lock === 'locked' ? 'locked' : 'lock-unknown'); continue; }
+        // The final re-check again, now that the network read and the lock check are done.
+        deps.recheckPrepared?.(info.path);
         ensureTrashRoot();
         const trash = path.join(trashRoot, attemptId);
         row({ t: 'renaming', attemptId, trash });
         SafeFsExecutor.safeRenameDirSync(info.path, trash, { operation: `${OP}:rename-to-trash`, worktreeTrashScope: scope() });
         row({ t: 'renamed', attemptId });
+        deps.clearPrepared?.(info.path);
         let pruneError: string | null = null;
         try { deps.pruneWorktrees(); }
         catch (err) { pruneError = (err as Error).message.slice(0, 300); } // @silent-fallback-ok — recorded in the removed row; the next run's prune drops the entry
@@ -438,6 +450,8 @@ export async function runReclaimChild(input: ReclaimChildInput, seams: ReclaimCh
         evaln.outcome = 'removed';
         row({ t: 'removed', attemptId, trashDeleted, ...(pruneError ? { pruneError } : {}) });
       } catch (err) {
+        // Kept after all (the folder is still in place): put back any state files the archive step removed.
+        try { deps.restorePrepared?.(info.path); } catch { /* @silent-fallback-ok — verified archive copies remain; the error row below records the keep */ }
         const reason = (err instanceof Error ? err.message : String(err)).slice(0, 300);
         evaln.outcome = 'error'; evaln.outcomeReason = reason;
         result.errors.push({ path: info.path, reason });
@@ -455,6 +469,25 @@ export async function runReclaimChild(input: ReclaimChildInput, seams: ReclaimCh
 
 function isSymlinkAt(p: string): boolean {
   try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; } // @silent-fallback-ok — absent
+}
+
+/**
+ * A run killed after the archive step removed state files and before its rename
+ * leaves the checkout at its path without them. The archive step writes a
+ * put-back journal before its first unlink; this finishes every journal left
+ * behind (files copied back from their verified archive copies, existing files
+ * left alone) and records each with a `kept` row.
+ */
+export function recoverUnfinishedPutBacks(
+  deps: Pick<AgentWorktreeReclaimOps, 'recoverPutBacks'>,
+  row: (r: Omit<ReclaimRow, 'at' | 'runId'>) => void,
+): void {
+  let done: ReturnType<NonNullable<AgentWorktreeReclaimOps['recoverPutBacks']>> = [];
+  try { done = deps.recoverPutBacks?.() ?? []; }
+  catch (err) { row({ t: 'error', reason: `put-back recovery: ${(err as Error).message}`.slice(0, 300) }); return; }
+  for (const d of done) {
+    row({ t: 'kept', path: d.checkout, reason: d.failed.length > 0 ? `recovered-put-back; failed: ${d.failed.join(', ')}`.slice(0, 300) : d.restored ? 'recovered-put-back' : 'put-back-journal-cleared' });
+  }
 }
 
 /** Attempt ids named in any run's rows (to report a trash folder with no rows). Bounded. */
