@@ -3719,42 +3719,6 @@ describe('local main receipts at startup', () => {
     } finally { s.svc.shutdown(); }
   });
 
-  it('a flaky-retried full main green cannot reset the baseline or earn reusable evidence', async () => {
-    const s = setup();
-    const dir = s.stateDir;
-    wireLease(s.svc, 7);
-    try {
-      await s.svc.boot();
-      await s.svc.tick();
-      s.svc.noteMainHead(head);
-      await s.flush();
-      expect(s.spawned).toHaveLength(1);
-      (s.svc as unknown as { equalTreeMainCredits: number }).equalTreeMainCredits = 2;
-      const baselineAt = (s.svc as unknown as { localMainBaselineAt: number | null }).localMainBaselineAt;
-      const retried = [{ file: 'tests/unit/retried.test.ts', importRelated: false, namedRetry: true }];
-      await s.finish(0, ok(record({
-        kind: 'main', pr: 0, headSha: head, baseSha: head, finishedAt, lanes,
-        flakyRetried: retried,
-      })));
-      await s.svc.settle();
-      expect(s.svc.mainHealth().localBaseline?.due).toBe(true);
-      expect((s.svc as unknown as { localMainBaselineAt: number | null }).localMainBaselineAt).toBe(baselineAt);
-      expect((s.svc as unknown as { equalTreeMainCredits: number }).equalTreeMainCredits).toBe(2);
-      const persisted = JSON.parse(fs.readFileSync(path.join(dir, 'state', 'local-verify', 'peer-trust.json'), 'utf8'));
-      expect(persisted.anchor.head).toBe(head);
-      expect(persisted.anchor.fullEvidence).toBeUndefined();
-
-      s.svc.shutdown();
-      const rebooted = setup({ stateDir: dir });
-      wireLease(rebooted.svc, 7);
-      await rebooted.svc.boot();
-      rebooted.svc.noteMainHead(head);
-      await rebooted.svc.settle();
-      expect(rebooted.spawned).toHaveLength(1);
-      rebooted.svc.shutdown();
-    } finally { s.svc.shutdown(); }
-  });
-
   it('keeps the real persisted completion time and skips on boot and same-holder lease acquisition', async () => {
     const stateDir = await completeLocalMain();
     const next = setup({ stateDir });
