@@ -388,23 +388,6 @@
       }
     },
     {
-    "category": "route-start-record",
-    "description": "Route-start record (CMT-2919): every HTTP request's start and finish (method, route pattern with ids and query removed, request number, wall time, pid, status or closed, elapsed ms), one positioned write per event into a pre-sized file opened once at boot, so a stalled or restarted server's last routes can be read from outside it. The previous process's file is kept as route-starts.log.prev. Diagnostic only: nothing reads it to act. Machine-local: it describes this machine's own server process.",
-    "scope": "machine-local",
-    "freshness": "real-time",
-    "conflictShape": "single-writer",
-    "transport": "none",
-    "paths": [
-      "state/route-starts.log",
-      "state/route-starts.log.prev"
-    ],
-    "grandfathered": false,
-    "retention": {
-      "class": "fixed-byte-ceiling",
-      "note": "Two files of 512 x 160 bytes (80 KiB each), written in place and wrapping; the .prev copy is replaced at each boot."
-    }
-  },
-  {
       "category": "worktree-enumeration-failure-history",
       "description": "Restart-surviving failure count and last-failure time for the two local worktree guards; the current pass outcome intentionally remains process-local.",
       "scope": "machine-local",
