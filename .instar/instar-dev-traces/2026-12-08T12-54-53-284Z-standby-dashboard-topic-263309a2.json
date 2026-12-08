@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "standby-dashboard-topic",
+  "sessionId": "9d896d3f-f99c-4d29-b8c8-ef3fd3f590c5",
+  "timestamp": "2026-12-08T12:54:53.284Z",
+  "artifactPath": "upgrades/side-effects/standby-dashboard-topic.md",
+  "artifactSha256": "bab8ad874defcbf848fe6218433e802cff4d3ffaab164918a7ec126b649fdeea",
+  "specPath": "docs/specs/standby-dashboard-topic.md",
+  "coveredFiles": [
+    "docs/specs/standby-dashboard-topic.eli16.md",
+    "docs/specs/standby-dashboard-topic.md",
+    "src/commands/server.ts",
+    "src/core/awakeBootIngress.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/routes.ts",
+    "tests/unit/TelegramAdapter.test.ts",
+    "tests/unit/telegram-dashboard-topic-lead.test.ts",
+    "upgrades/next/standby-dashboard-topic.md",
+    "upgrades/side-effects/standby-dashboard-topic.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Small behaviour change (about 70 lines of source) next to the Telegram adapter safety invariant: only the lead machine creates or pins the Dashboard topic, and no Telegram call is made without a bot token. Reviewed by an independent reviewer over two rounds; no migration, config or state change.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
