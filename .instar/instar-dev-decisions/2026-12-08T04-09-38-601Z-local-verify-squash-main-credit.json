@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-08T04:09:38.601Z",
+  "slug": "local-verify-squash-main-credit",
+  "headCommit": "c49113cc717920f422dcaf6efdbe440aa8a38db4",
+  "suggestedTier": 2,
+  "declaredTier": 3,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 202,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/mainHealth.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 180,
+    "deletedLines": 22
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes when the coordinator can reuse protected main verification evidence and preserves an independent local baseline.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T04-07-53-191Z-local-verify-squash-main-credit-7aae443b.json",
+      "hash": "790fdd1e083fdb283f0868a151258239c606d5ea",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-squash-main-credit.md",
+      "hash": "506b1ba77db833b31ad20608631aa4dc72b54398",
+      "stagedHash": "506b1ba77db833b31ad20608631aa4dc72b54398"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-squash-main-credit.md",
+      "hash": "781b58a962095d223547b2a3a9d842b24dcb03d4",
+      "stagedHash": "781b58a962095d223547b2a3a9d842b24dcb03d4",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-squash-main-credit-convergence.md",
+        "stagedHash": "976b5942f22c22de2bd8202391ad1dac7d372db3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 330
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 349
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 373
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 286
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 244
+      },
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 108,
+        "deleted": 19,
+        "baseBlob": "1282e6c240f9425130a76542b1f6728da34c49aa",
+        "stagedBlob": "e5816729627b7f0d3580c209a895b161ac866abb"
+      },
+      {
+        "path": "src/localVerify/mainHealth.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "99039ef2cda9373750c96444c23bb4bc39652c48",
+        "stagedBlob": "4b212a24f26ba243886b875f21d1a5afe08614e6"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 67,
+        "deleted": 0,
+        "baseBlob": "4cc9aea27dcafa7932f8dd0960cd246fa465c7d6",
+        "stagedBlob": "3160d0c9d0b670b6992528d3cc88876e218f389f"
+      }
+    ]
+  }
+}

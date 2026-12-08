@@ -26,6 +26,46 @@ describe('listOpenPrs default seam', () => {
     expect(calls[0]).toContain('pr list --repo o/r --state open --limit 1000 --json number');
   });
 
+  it('accepts exactly one GitHub squash association with precise repository, ref, and merge SHA', async () => {
+    const sha = 'a'.repeat(40);
+    const row = { pr: 7, mergedAt: '2026-12-07T20:42:12Z', merge: sha, head: 'b'.repeat(40), base: 'main', repo: 'o/r' };
+    const read = (rows: unknown[]) => seamsWithGh(`echo '${JSON.stringify(rows)}'`).squashLanding!(sha);
+    expect(await read([row])).toEqual({ pr: 7, headSha: row.head });
+    expect(await read([row, { ...row, pr: 8 }])).toBeNull();
+    expect(await read([{ ...row, repo: 'o/other' }])).toBeNull();
+    expect(await read([{ ...row, merge: 'c'.repeat(40) }])).toBeNull();
+    expect(await read([{ ...row, mergedAt: null }])).toBeNull();
+  });
+
+  it('compares audit subtree objects and refuses incomplete tree reads', async () => {
+    const base = 'a'.repeat(40);
+    const landed = 'b'.repeat(40);
+    const baseTree = 'e'.repeat(40);
+    const landedTree = 'f'.repeat(40);
+    const entries = [
+      'docs/audits', 'docs/STANDARDS-REGISTRY.md', 'scripts/write-audit-convergence.mjs',
+      'scripts/audit-secret-patterns.mjs', 'scripts/standards-registry-article-core.mjs', 'tests/unit/audit-convergence-reports.test.ts',
+    ].map((name) => ({ path: name, mode: name === 'docs/audits' ? '040000' : '100644', sha: 'c'.repeat(40) }));
+    const source = { sha: baseTree, truncated: false, entries };
+    const result = { ...source, sha: landedTree };
+    const check = (other: typeof result, landedCommit = { sha: landed, tree: landedTree }) => seamsWithGh(
+      `case "$2" in
+        */git/commits/${base}) echo '${JSON.stringify({ sha: base, tree: baseTree })}' ;;
+        */git/commits/${landed}) echo '${JSON.stringify(landedCommit)}' ;;
+        */git/trees/${baseTree}?recursive=1) echo '${JSON.stringify(source)}' ;;
+        */git/trees/${landedTree}?recursive=1) echo '${JSON.stringify(other)}' ;;
+        *) exit 1 ;;
+      esac`,
+    ).squashAuditInputsUnchanged!(base, landed);
+    expect(await check(result)).toBe(true);
+    expect(await check({ ...result, entries: [{ ...source.entries[0], sha: 'd'.repeat(40) }, ...entries.slice(1)] })).toBe(false);
+    expect(await check({ ...result, truncated: true })).toBe(false);
+    expect(await check({ ...result, entries: [] })).toBe(false);
+    expect(await check({ ...result, sha: landed })).toBe(false);
+    expect(await check(result, { sha: base, tree: landedTree })).toBe(false);
+    expect(await check(result, { sha: landed, tree: 'invalid' })).toBe(false);
+  });
+
   it('returns an empty set when nothing is open: a complete answer, not a failure', async () => {
     expect((await seamsWithGh(`echo '[]'`).listOpenPrs!())!.size).toBe(0);
   });

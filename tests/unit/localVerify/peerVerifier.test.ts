@@ -369,6 +369,9 @@ function seedLocalAnchor(stateDir: string, epoch = 7): void {
 function coordinator(opts: { epoch?: number; holds?: boolean; mainOnPeers?: boolean; noAnchor?: boolean; watermark?: Record<string, unknown>; peerIds?: string[]; peerExtra?: Record<string, unknown> } = {}) {
   const h = harness({ watermark: opts.watermark });
   if (!opts.noAnchor) seedLocalAnchor(h.stateDir, opts.epoch ?? 7);
+  // These routing fixtures begin in an established lease with a recent local baseline.
+  // Boot and lease acquisition still reset the runtime budget.
+  (h.svc as unknown as { localMainBaselineAt: number }).localMainBaselineAt = Date.parse('2026-10-21T12:00:00.000Z');
   const peer = fakePeer();
   let epoch = opts.epoch ?? 7;
   let holds = opts.holds ?? true;

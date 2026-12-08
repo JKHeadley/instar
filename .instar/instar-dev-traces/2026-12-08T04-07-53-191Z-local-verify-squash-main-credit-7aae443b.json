@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "local-verify-squash-main-credit",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-08T04:07:53.191Z",
+  "artifactPath": "upgrades/side-effects/local-verify-squash-main-credit.md",
+  "artifactSha256": "9181acfa82886cd371f74069eac8e38464681dcdc144a35860d013183ce8ccbb",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-merge-authority.md",
+    "docs/specs/local-verify-squash-main-credit.eli16.md",
+    "docs/specs/local-verify-squash-main-credit.md",
+    "docs/specs/reports/local-verify-squash-main-credit-convergence.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/mainHealth.ts",
+    "src/localVerify/serviceSeams.ts",
+    "tests/e2e/local-verify-lifecycle.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/mainHealth.test.ts",
+    "tests/unit/localVerify/operatorFrontService.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/peerWorksThroughRestart.test.ts",
+    "tests/unit/localVerify/serviceSeams-listOpenPrs.test.ts",
+    "upgrades/next/local-verify-squash-main-credit.md",
+    "upgrades/side-effects/local-verify-squash-main-credit.md"
+  ],
+  "phase": "complete",
+  "tier": 3,
+  "tierReasoning": "Changes when the coordinator can reuse protected main verification evidence and preserves an independent local baseline.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

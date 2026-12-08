@@ -39,7 +39,7 @@ export interface PeerTrustState {
    * ordinary keep.
    */
   holding: { holder: string | null; epoch: number | null; since?: number | null } | null;
-  anchor: { head: string; finishedAt: string } | null;
+  anchor: { head: string; finishedAt: string; verifierVersion?: string; policyHash?: string; machineId?: string; nodeVersion?: string; fullEvidence?: true } | null;
   notLocallyVerifiedAt: number | null;
   locallyVerified: string[];
   peerMainGreens: PeerMainGreen[];
@@ -88,14 +88,32 @@ export function holdingDecision(stored: PeerTrustState['holding'], read: LeaseRe
   if (read.unreadable) return 'skip';
   if (read.holder !== null && read.holder !== self) return 'other-holder';
   if (!read.holds || read.holder === null && read.epoch !== null) return 'not-held';
+  if (read.epoch !== null && (!Number.isSafeInteger(read.epoch) || read.epoch < 0)) return 'skip';
   if (!stored) return 'keep';
-  if (stored.holder !== null && stored.holder !== self) return 'reset';
+  if (stored.holder !== self || (stored.epoch !== null && (!Number.isSafeInteger(stored.epoch) || stored.epoch < 0))) return 'reset';
   if (stored.epoch === null && read.epoch === null) return 'keep';
   // A null read while a numbered epoch is on record is a lease view that could not say: decide nothing.
   if (read.epoch === null) return 'skip';
   if (stored.epoch === null) return 'reset';
   const gap = read.epoch - stored.epoch;
   return gap === 0 || gap === 1 ? 'keep' : 'reset';
+}
+
+/** Verify a recent local full-run receipt in the same unbroken holding. */
+export function matchingLocalMainReceipt(
+  state: PeerTrustState,
+  expected: { head: string; machineId: string; verifierVersion: string; policyHash: string; nodeVersion: string; now: number },
+  lease: LeaseRead,
+): NonNullable<PeerTrustState['anchor']> | null {
+  const anchor = state.anchor;
+  if (anchor?.fullEvidence !== true || anchor.head !== expected.head || anchor.machineId !== expected.machineId
+    || anchor.verifierVersion !== expected.verifierVersion || anchor.policyHash !== expected.policyHash
+    || anchor.nodeVersion !== expected.nodeVersion
+    || !state.holding || !lease.holds || holdingDecision(state.holding, lease, expected.machineId) !== 'keep') return null;
+  const finishedAt = Date.parse(anchor.finishedAt);
+  if (!Number.isFinite(finishedAt) || finishedAt > expected.now
+    || expected.now - finishedAt >= PEER_TRUST_LIMITS.refreshCapMs) return null;
+  return anchor;
 }
 
 /**
