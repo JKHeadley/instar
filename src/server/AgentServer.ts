@@ -3373,9 +3373,15 @@ export class AgentServer {
         });
       }
     } catch (err) {
+      // @silent-fallback-ok: the token ledger is optional; init failure leaves it null and the server runs
       console.warn('[instar] token-ledger init failed (non-fatal):', err);
       this.tokenLedger = null;
     }
+
+    options.scheduler?.setTokenLedger?.(this.tokenLedger);
+    const bindJobTranscript = (session: import('../core/types.js').Session, nativeId: string) =>
+      options.scheduler?.bindTokenLedgerJobSession?.(session, nativeId);
+    if (this.tokenLedger && options.scheduler) options.sessionManager.setClaudeSessionBoundSink?.(bindJobTranscript);
 
     // ── Unified Usage Ledger (docs/specs/unified-usage-ledger.md) ─────
     // Dev-gated (live on a development agent, dark on the fleet). Read-only against
@@ -3425,6 +3431,7 @@ export class AgentServer {
         ledger.addClaudeRoot(path.join(os.homedir(), '.claude'), 'default');
         const sm = options.sessionManager as SessionManager;
         sm.setClaudeSessionBoundSink?.((session, claudeSessionId) => {
+          bindJobTranscript(session, claudeSessionId);
           const configHome = typeof sm.configHomeForSession === 'function' ? sm.configHomeForSession(session.tmuxSession) : null;
           if (configHome) ledger.addClaudeRoot(configHome, 'session');
           ledger.recordBinding({
