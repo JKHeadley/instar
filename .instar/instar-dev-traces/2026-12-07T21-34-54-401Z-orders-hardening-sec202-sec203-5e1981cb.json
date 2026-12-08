@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "orders-hardening-sec202-sec203",
+  "sessionId": "567d65c1-fccd-4f61-8585-05589b12309a",
+  "timestamp": "2026-12-07T21:34:54.401Z",
+  "artifactPath": "upgrades/side-effects/orders-hardening-sec202-sec203.md",
+  "artifactSha256": "ffb2da616b3a79e9b928b1c9baac956917db3ab3740f38abad54cac315238cb9",
+  "coveredFiles": [
+    "src/orders/OrderService.ts",
+    "src/orders/orderModel.ts",
+    "src/orders/orderWiring.ts",
+    "tests/unit/orders-model.test.ts",
+    "tests/unit/orders-store-service.test.ts",
+    "tests/unit/orders-wiring.test.ts",
+    "upgrades/eli16/orders-hardening-sec202-sec203.md",
+    "upgrades/next/orders-hardening-sec202-sec203.md",
+    "upgrades/side-effects/orders-hardening-sec202-sec203.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: small, reversible input-validation hardening in Orders (untrusted text fence and records from the agent's other machines); no state, config or migration.",
+  "eli16Path": "upgrades/eli16/orders-hardening-sec202-sec203.md",
+  "sideEffectsPath": "upgrades/side-effects/orders-hardening-sec202-sec203.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

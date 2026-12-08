@@ -23,7 +23,9 @@ A short named list of rule tests that the quick check now always runs, whatever 
 
 ## The safeguards
 
-**It cannot block a push by malfunctioning.** The push is stopped only when a listed test really ran and reported a failure. If the list is unreadable, or the test runner stops without a result, it says so in capital letters and lets the push through. The full test run on the test machines is still what decides whether a change may merge.
+**It checks what the full run will check (changed 7 Dec 2026, CMT-2925).** The first version read the list from the author's own branch and ran it on the author's own copy. From 3 to 5 December, 25 full runs still failed a listed rule: in 20 the branch was older than the rule's place on the list, so the rule never ran, and in 4 of the other 5 the branch was 1 to 88 changes behind main, so the rule passed alone and failed once combined. Now the list is main's list together with the branch's, the tests run on the change combined with the newest main, and a branch that no longer combines cleanly is stopped with "rebase first".
+
+**It does not wave a push through without an answer.** The first version let the push go when the list was unreadable or the runner stopped without a result, and the 25th of those runs was one of these. Now every way of not reaching an answer stops the push and says why, in plain words. The skip switch below is the deliberate way past it.
 
 **It cannot silently run nothing.** A bad entry in the list is reported by name, and a test checks that every listed file exists and is not on the quick check's own exclusion list.
 
@@ -35,7 +37,7 @@ A short named list of rule tests that the quick check now always runs, whatever 
 
 All of it in one small change. Nothing in the running agent changes: this affects only what happens on a developer machine at push time.
 
-One known limit: a rule can also be broken only when a change is combined with a newer main (two changes that are each fine alone). A check on the author's own copy cannot see that. Running the same list at the start of the full test run would, and that is proposed separately to the session that owns the test line.
+The earlier known limit (a rule broken only when a change is combined with a newer main) is closed by the combined check above. A change pushed with every check skipped is still caught only by the full run.
 
 ## What you actually need to decide
 

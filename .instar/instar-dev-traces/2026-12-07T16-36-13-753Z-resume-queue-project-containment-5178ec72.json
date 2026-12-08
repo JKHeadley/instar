@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "resume-queue-project-containment",
+  "sessionId": "567d65c1-fccd-4f61-8585-05589b12309a",
+  "timestamp": "2026-12-07T16:36:13.753Z",
+  "artifactPath": "upgrades/side-effects/resume-queue-project-containment.md",
+  "artifactSha256": "d4652124d2a64f483488466d06778f9220ac6c7df34792a2b9c842a9c38eb61c",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/pathContainment.ts",
+    "src/monitoring/ResumeQueueDrainer.ts",
+    "src/orders/orderBridge.ts",
+    "tests/unit/path-containment.test.ts",
+    "tests/unit/resume-queue-drainer.test.ts",
+    "upgrades/eli16/resume-queue-project-containment.md",
+    "upgrades/next/resume-queue-project-containment.md",
+    "upgrades/side-effects/resume-queue-project-containment.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: small, fully reversible correction of two existing folder guards in the resume queue (string prefix to path component) plus one shared helper; no state, config or migration.",
+  "eli16Path": "upgrades/eli16/resume-queue-project-containment.md",
+  "sideEffectsPath": "upgrades/side-effects/resume-queue-project-containment.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

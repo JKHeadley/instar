@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseRuleTestList, rankFailedTestFiles } from '../../scripts/lib/rule-tests.mjs';
+import { parseRuleTestList, pickCanonicalRemote, rankFailedTestFiles, unionRuleTestLists } from '../../scripts/lib/rule-tests.mjs';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf-8');
@@ -88,6 +88,27 @@ describe('rankFailedTestFiles', () => {
   });
 });
 
+describe('unionRuleTestLists', () => {
+  it('runs main\'s rules even when the branch predates their enrollment', () => {
+    const r = unionRuleTestLists({ baseText: list([entry('tests/unit/rule-a.test.ts'), entry('tests/unit/rule-b.test.ts')]), headText: list([entry('tests/unit/rule-a.test.ts')]) });
+    expect(r).toEqual({ files: ['tests/unit/rule-a.test.ts', 'tests/unit/rule-b.test.ts'], problems: [], usable: true });
+  });
+
+  it('keeps a rule only the branch adds, and names each side\'s problems', () => {
+    const r = unionRuleTestLists({ baseText: null, headText: list([entry('tests/unit/new-rule.test.ts')]) });
+    expect(r.files).toEqual(['tests/unit/new-rule.test.ts']);
+    expect(r.usable).toBe(true);
+    expect(r.problems).toEqual(['main: no tests/rule-tests.json']);
+  });
+
+  it('is unusable only when neither side parses, and checks existence against the merged tree', () => {
+    expect(unionRuleTestLists({ baseText: '{bad', headText: null }).usable).toBe(false);
+    const r = unionRuleTestLists({ baseText: list([entry('tests/unit/gone.test.ts')]), headText: null, exists: () => false });
+    expect(r.files).toEqual([]);
+    expect(r.problems[0]).toMatch(/^main: entry 0: .*does not exist/);
+  });
+});
+
 describe('the shipped rule-test list and its wiring', () => {
   it('lists only real files, with no problems', () => {
     const r = parseRuleTestList(read('tests/rule-tests.json'), { exists: (f) => fs.existsSync(path.join(ROOT, f)) });
@@ -117,17 +138,45 @@ describe('the shipped rule-test list and its wiring', () => {
     expect(call).toBeGreaterThan(hook.indexOf('INSTAR_PRE_PUSH_SKIP=1 — skipping pre-push tests'));
   });
 
-  it('the runner blocks only on a reported failure and says so when it could not run', () => {
+  it('the runner checks the merged tree with main\'s list and refuses when it cannot reach a result (CMT-2925)', () => {
     const runner = read('scripts/pre-push-rule-tests.mjs');
     expect(runner).toContain("'--config', 'vitest.push.config.ts'");
     expect(runner).toContain('INSTAR_PRE_PUSH_RULES_SKIP');
-    expect(runner).toContain('RULE TESTS NOT RUN');
-    expect(runner).toContain('PRE_PUSH_RULE_TESTS_RESULT=VERIFY');
-    // the only failing result is after a non-empty list of failed files, and the temp folder is
-    // removed before the process exits (process.exit inside try would skip the finally)
-    expect(runner.match(/return 1;/g)).toHaveLength(1);
+    expect(runner).toContain("'merge-tree', '--write-tree'");
+    expect(runner).toContain('unionRuleTestLists');
+    // fail closed: the only passes are a passing run, all commits passing, and a deletion-only push
+    expect(runner).not.toContain('PRE_PUSH_RULE_TESTS_RESULT=VERIFY');
+    expect(runner.match(/return 0;/g)).toHaveLength(3);
+    expect(runner).toContain('if (result.status === 0) return 0;');
+    expect(runner).toContain("only deletions are being pushed");
     expect(runner).not.toMatch(/process\.exit\(1\)/);
-    expect(runner.indexOf('fs.rmSync(reportDir')).toBeLessThan(runner.indexOf('process.exit(code)'));
     expect(runner).toContain('timeout: RUN_TIMEOUT_MS');
+    // an exception while preparing the checkout refuses with a reason instead of a stack trace
+    expect(runner).toContain('the merged checkout could not be prepared');
+    // its own temp folder and only its own worktree registration are removed in a finally;
+    // `git worktree prune` would touch every worktree of a shared repository
+    expect(runner.indexOf('fs.rmSync(tmp')).toBeGreaterThan(runner.indexOf('} finally {'));
+    expect(runner).toContain('unregister(commonDir, checkout)');
+    expect(runner).not.toContain("'worktree', 'prune'");
+    // the merge target is the canonical main, and the rule tests skip the dist build
+    expect(runner).toContain('pickCanonicalRemote');
+    expect(runner).toContain("INSTAR_RULE_TESTS_NO_BUILD: '1'");
+    expect(read('tests/setup/build-dist.globalSetup.ts')).toContain("process.env.INSTAR_RULE_TESTS_NO_BUILD === '1'");
+  });
+});
+
+describe('pickCanonicalRemote (CMT-2925 review: a fork main can be months old)', () => {
+  const v = (rows: string[]) => rows.map((r) => `${r} (fetch)\n${r} (push)`).join('\n');
+  it('picks the remote that points at JKHeadley/instar, never a fork', () => {
+    expect(pickCanonicalRemote(v(['fork\thttps://github.com/EchoOfDawn/instar.git', 'JKHeadley\thttps://github.com/JKHeadley/instar.git']))).toBe('JKHeadley');
+    expect(pickCanonicalRemote(v(['fork\thttps://github.com/EchoOfDawn/instar.git']))).toBeNull();
+  });
+  it('accepts ssh and https forms and prefers JKHeadley, then origin', () => {
+    expect(pickCanonicalRemote(v(['x\tgit@github.com:JKHeadley/instar.git']))).toBe('x');
+    expect(pickCanonicalRemote(v(['z\thttps://github.com/JKHeadley/instar', 'origin\thttps://github.com/JKHeadley/instar.git']))).toBe('origin');
+    expect(pickCanonicalRemote(v(['origin\thttps://github.com/JKHeadley/instar.git', 'JKHeadley\tgit@github.com:JKHeadley/instar.git']))).toBe('JKHeadley');
+  });
+  it('does not match a look-alike repository name', () => {
+    expect(pickCanonicalRemote(v(['o\thttps://github.com/JKHeadley/instar-extras.git']))).toBeNull();
   });
 });

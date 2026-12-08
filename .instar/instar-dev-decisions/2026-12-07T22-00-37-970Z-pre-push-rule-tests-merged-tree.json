@@ -1,0 +1,108 @@
+{
+  "ts": "2026-12-07T22:00:37.970Z",
+  "slug": "pre-push-rule-tests-merged-tree",
+  "headCommit": "d68d1ae15a7114e456869747b1a021e04768bb74",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 265,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/rule-tests.mjs",
+      "scripts/pre-push-rule-tests.mjs"
+    ],
+    "addedLines": 216,
+    "deletedLines": 49
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: a developer push-time script and its tests; no agent runtime code, route, config default or migration. The only change outside scripts/ is an early return in the test setup when the rule tests ask to skip the dist build. Independent second reader: did not concur in rounds 1 and 2 (7 then 4 findings, all fixed: node_modules from parent folders, canonical main not a fork, no tsc in the throwaway checkout, pushed refs not HEAD, no repository-wide prune, annotated-tag push, relative gitdir), concurred in round 3.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T22-00-21-075Z-pre-push-rule-tests-merged-tree-feb7b83b.json",
+      "hash": "d79b1bd1387406d528e0707b624be32222df68c4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pre-push-rule-tests-merged-tree.md",
+      "hash": "d2c149b5b87eeb415f40b0085492bf926514fe87",
+      "stagedHash": "d2c149b5b87eeb415f40b0085492bf926514fe87"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 929
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 826
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 128
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 198
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 42
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 867
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 93
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 116
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 83
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 112
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 128
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1953
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/rule-tests.mjs",
+        "added": 39,
+        "deleted": 0,
+        "baseBlob": "194b6736b167ef0403a75f8036a6478a5828f0fe",
+        "stagedBlob": "1631641b20f349ebb4a943c48692e128a7fca1c6"
+      },
+      {
+        "path": "scripts/pre-push-rule-tests.mjs",
+        "added": 177,
+        "deleted": 49,
+        "baseBlob": "383532ca84d23d1e148463a0588051d6908e18c3",
+        "stagedBlob": "ce0d881f435fec0174dc1be919620f30bbd271bc"
+      }
+    ]
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-07T19:28:06.398Z",
+  "slug": "observe-empty-development-review-repairs",
+  "headCommit": "95ce1fbdfa154aead311f4c7532a7e056c3799ef",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/development-review-observation.md",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two-file repair, +2/-1 lines: a reviewed-fallback comment marker and a shorter awareness entry; no runtime behaviour change; a revert fully undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T19-18-31-849Z-observe-empty-development-review-repairs-98bbd262.json",
+      "hash": "f9dc30c2edb9bfba530bf915405c70a2814e2ea5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/observe-empty-development-review-repairs.md",
+      "hash": "2ddcc2551df7a498ee0636557ed20b36ddb150b0",
+      "stagedHash": "2ddcc2551df7a498ee0636557ed20b36ddb150b0"
+    },
+    "spec": null,
+    "template": "a33b7e354c2b936bb350305efddc4de1f6e1d658",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 67
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 246
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 211
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 50
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 51
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 190
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 254
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 133
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 75
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 718
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/development-review-observation.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "a46805bbb5fa61bbe0e006edbafc1c2a09bcae3f",
+        "stagedBlob": "f9eb4776b979afa2de53bf0ad33085d4755ef18e"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "f8c1d2977e65fdab67a31747908a5ba3b6bff66e",
+        "stagedBlob": "1609ee21d825fadeda212196f325dae222c520ba"
+      }
+    ]
+  }
+}

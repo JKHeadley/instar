@@ -179,6 +179,7 @@ const ALLOWLIST: Record<string, string> = {
   'core/storageMachineName.ts': 'isStorageError/isStorageFailure — recognizes local OS/SQLite error signatures only to name the originating machine; cosmetic diagnostic formatting, no user-intent or admission decision.',
   'core/crossModelReviewer.ts': 'classifyReviewFailure — classifies an error message (rate-limited/timeout); TIER_WORDS is a structured-output enum (survivor #3).',
   'threadline/requiredAck.ts': 'refusalReason — maps this server\'s own spawn-refusal error text to a closed display reason, like classifyReviewFailure; decides nothing and never reads user or peer text (spec a2a-required-acknowledgment).',
+  'messaging/topicGone.ts': 'classifyTopicSendError/isTopicGoneText — classifies Telegram/Slack send-error text (thread not found, topic closed, chat not found) to decide where a notice can be delivered; an error-signature matcher like classifyReviewFailure, shared by BurnAlertDelivery and sentinelConsolidatedSend; never reads user or peer message text (spec never-silent-notice-delivery §2.2).',
   'core/CliLoginStatus.ts': 'classifyCodexLoginStatus — classifies the `codex login status` CLI process output ("Logged in" / "Not logged in"), a process-signature matcher like classifyReviewFailure; never reads user text (spec skill-driven-signin-repair).',
   // Structured LLM-output field parsing (parses the model\'s own response, never gates prose).
   'core/LLMConflictResolver.ts': 'content.match(/^Machine A intent:/m) — parses structured LLM output fields, not keyword-gating user intent.',

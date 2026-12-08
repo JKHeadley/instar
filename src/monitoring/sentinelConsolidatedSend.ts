@@ -1,5 +1,6 @@
 import { isQuietReceipt, type QuietReceipt } from '../messaging/NotificationSelectivityGate.js';
 import { notificationStamper, withNotificationEnvelope } from '../messaging/notificationStampers.js';
+import { isTopicGoneText } from '../messaging/topicGone.js';
 const stampNotification = notificationStamper('src/monitoring/sentinelConsolidatedSend.ts');
 /**
  * Robust consolidated-escalation send for SentinelNotifier.
@@ -40,7 +41,7 @@ function errMsg(err: unknown): string {
  * content-dedup). A transient failure is recovered by the sentinel's next sweep.
  */
 function isTopicGone(msg: string): boolean {
-  return /message thread not found|thread not found|topic[ _-]?deleted|topic[ _-]?closed|chat not found/i.test(msg);
+  return isTopicGoneText(msg);
 }
 
 export async function sendConsolidatedWithSelfHeal(

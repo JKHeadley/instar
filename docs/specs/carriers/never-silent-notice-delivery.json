@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-11-30T20:34:49.887Z",
+  "slug": "never-silent-notice-delivery",
+  "carriers": {
+    "CMT-2078": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "external",
+      "excerpt": "Filed to the fix pipeline as fb-c986f344-ad3; Both reviewers (Claude Opus 5.5 and GPT-6 Astra) chose improve. Opus: Count and retry each incident once with backoff, not every 30s. After N failed deliveries of the 'waiting-for-machine' notice, fall back to another channel or a dashboard card. Measure error-rate per incident. GPT: Deduplicate notices by incident, bound retries with backoff, and prov"
+    }
+  }
+}

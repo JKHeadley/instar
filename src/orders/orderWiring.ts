@@ -14,7 +14,7 @@ import { OrderService, type OrderServiceDeps, type OrderWritePayload, type Forwa
 import { SentLedger, type SentRow } from './SentLedger.js';
 import { FollowThroughPass, type FollowThroughDeps, type PoolOrderCopy, type SessionLocation } from './FollowThroughPass.js';
 import { FollowThroughTicker, resolveFollowThroughIntervalMs } from './FollowThroughTicker.js';
-import { normalizeConversationKey, type OrderBlock } from './orderModel.js';
+import { normalizeConversationKey, validatePeerBlock, type OrderBlock } from './orderModel.js';
 
 export { normalizeConversationKey };
 import type { CommitmentTracker } from '../monitoring/CommitmentTracker.js';
@@ -102,10 +102,17 @@ export function buildPeerOrderReader(d: PeerOrderReaderDeps): (opts: { ref?: str
         if (r.status !== 200) { unreadable.push(p.machineId); return; }
         const body = await r.json() as { schemaVersion?: unknown; orders?: unknown };
         if (body.schemaVersion !== 1 || !Array.isArray(body.orders)) { unreadable.push(p.machineId); return; }
+        let skipped = 0;
         for (const b of body.orders.slice(0, 2000)) {
-          const block = b as OrderBlock;
-          if (!block || typeof block.orderId !== 'string' || !/^ord_[0-9a-f]{20}$/.test(block.orderId) || !Array.isArray(block.history)) continue;
-          copies.push({ block, machineId: p.machineId, local: false });
+          // SEC-203: a peer's copy gets the same shape checks as a locally built block; a malformed one is skipped.
+          const checked = validatePeerBlock(b, now());
+          if (!checked.ok) { skipped++; continue; }
+          copies.push({ block: checked.value, machineId: p.machineId, local: false });
+        }
+        // A skipped copy is named in the coverage line like any other unreadable data, never silently lost.
+        if (skipped > 0) {
+          unreadable.push(p.machineId);
+          console.warn(`[orders] ${skipped} order copy(ies) from ${p.machineId} failed the shape checks and were skipped`);
         }
       } catch {
         // @silent-fallback-ok — named in the coverage line, never treated as "no orders"

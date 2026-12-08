@@ -2904,6 +2904,15 @@ export class AgentServer {
         // An approval notice reaches an Android phone only when it can approve: active owner phone with a presence key.
         canApprove: (deviceId) => mayApprove(mp, deviceId), // identity-security piece 3a: the one approver reader
         fanOut: (t) => fanOutPushTrigger(mp.pushPoolCtx, t),
+        // Counted fan-out for an information push (never-silent-notice-delivery §2.3): peers whose POST came back ok.
+        fanOutCounted: (t) => new Promise<number>((resolve) => {
+          const peers = (mp.pushPoolCtx?.resolvePeerUrls?.() ?? []).slice(0, 16).length;
+          if (!mp.pushPoolCtx || peers === 0) { resolve(0); return; }
+          let ok = 0; let left = peers; let done = false;
+          const finish = () => { if (!done) { done = true; resolve(ok); } };
+          const timer = setTimeout(finish, 15_000); timer.unref?.();
+          fanOutPushTrigger(mp.pushPoolCtx, t, (_m, good) => { if (good) ok++; left--; if (left <= 0) { clearTimeout(timer); finish(); } });
+        }),
         reportDegradation: (what, err) => DegradationReporter.getInstance().report({
           feature: what, primary: 'send a push notification to a paired phone', fallback: "no push for this event; the item is still in the app and the agent's other channels",
           reason: err instanceof Error ? err.message : String(err), impact: 'A phone notification was not sent.',
@@ -3373,9 +3382,15 @@ export class AgentServer {
         });
       }
     } catch (err) {
+      // @silent-fallback-ok: the token ledger is optional; init failure leaves it null and the server runs
       console.warn('[instar] token-ledger init failed (non-fatal):', err);
       this.tokenLedger = null;
     }
+
+    options.scheduler?.setTokenLedger?.(this.tokenLedger);
+    const bindJobTranscript = (session: import('../core/types.js').Session, nativeId: string) =>
+      options.scheduler?.bindTokenLedgerJobSession?.(session, nativeId);
+    if (this.tokenLedger && options.scheduler) options.sessionManager.setClaudeSessionBoundSink?.(bindJobTranscript);
 
     // ── Unified Usage Ledger (docs/specs/unified-usage-ledger.md) ─────
     // Dev-gated (live on a development agent, dark on the fleet). Read-only against
@@ -3425,6 +3440,7 @@ export class AgentServer {
         ledger.addClaudeRoot(path.join(os.homedir(), '.claude'), 'default');
         const sm = options.sessionManager as SessionManager;
         sm.setClaudeSessionBoundSink?.((session, claudeSessionId) => {
+          bindJobTranscript(session, claudeSessionId);
           const configHome = typeof sm.configHomeForSession === 'function' ? sm.configHomeForSession(session.tmuxSession) : null;
           if (configHome) ledger.addClaudeRoot(configHome, 'session');
           ledger.recordBinding({
