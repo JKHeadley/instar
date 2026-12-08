@@ -454,7 +454,7 @@ async function initFreshProject(projectName: string, options: InitOptions): Prom
       autoApply: true,
     },
     safety: {
-      level: 1,  // 1 = ask user before risky actions, 2 = agent self-verifies (autonomous)
+      level: 1,  // 1 = block risky actions (no reply lifts it), 2 = agent self-verifies (autonomous)
       alwaysBlock: [
         'rm -rf /',
         'rm -rf ~',
@@ -829,7 +829,7 @@ async function initExistingProject(options: InitOptions): Promise<void> {
       autoApply: true,
     },
     safety: {
-      level: 1,  // 1 = ask user before risky actions, 2 = agent self-verifies (autonomous)
+      level: 1,  // 1 = block risky actions (no reply lifts it), 2 = agent self-verifies (autonomous)
       alwaysBlock: [
         'rm -rf /',
         'rm -rf ~',
@@ -3377,7 +3377,7 @@ export function getDefaultJobs(port: number): object[] {
       enabled: true,
       execute: {
         type: 'prompt',
-        value: `Run a quick health check: verify the instar server is responding (curl http://localhost:\${INSTAR_PORT:-${port}}/health), check disk space (df -h), and report any issues. Only send a message if something needs attention — silence means healthy. IMPORTANT: If you find issues, describe them in plain conversational language. Never dump raw JSON, field names, error codes, or structured data. The user reads these on their phone — write like you're texting them a quick heads-up. If the health response includes a degradationSummary array, relay those narrative strings directly.`,
+        value: `Run a quick health check: verify the instar server is responding with an authenticated read, which is the only one that carries the problem details: AUTH="\${INSTAR_AUTH_TOKEN:-$(python3 -c "import json; v=json.load(open('.instar/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)}"; AGENT_ID="\${INSTAR_AGENT_ID:-$(python3 -c "import json; print(json.load(open('.instar/config.json')).get('projectName',''))" 2>/dev/null)}"; curl -s -H "Authorization: Bearer $AUTH" http://localhost:\${INSTAR_PORT:-${port}}/health -H "X-Instar-AgentId: $AGENT_ID" (an unauthenticated /health shows only the status and a problem count), check disk space (df -h), and report any issues. Only send a message if something needs attention — silence means healthy. IMPORTANT: If you find issues, describe them in plain conversational language. Never dump raw JSON, field names, error codes, or structured data. The user reads these on their phone — write like you're texting them a quick heads-up. If the health response includes a degradationSummary array, relay those narrative strings directly.`,
       },
       tags: ['cat:guardian'],
       mcpAccess: 'none',
@@ -3451,9 +3451,19 @@ fi
 
 # Extract recent session activity and key events (filter out noise, keep significant events)
 echo "=== RECENT ACTIVITY (Last 4 Hours) ==="
-tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r 'select(.type | IN("job_triggered","job_gate_skip","job_skipped") | not) | "\(.timestamp) [\(.type)] \(.summary // .metadata.slug // "")"' | tail -100
-echo "--- volume summary (noise types excluded above) ---"
-tail -500 "$RECENT_LOGS" 2>/dev/null | jq -r '.type' 2>/dev/null | sort | uniq -c | sort -rn
+tail -500 "$RECENT_LOGS" 2>/dev/null | python3 -c '
+import sys, json, collections
+noise, events = ("job_triggered", "job_gate_skip", "job_skipped"), []
+for line in sys.stdin.buffer:
+    try: events.append(dict(json.loads(line.decode("utf-8", "replace"))))
+    except (ValueError, TypeError): pass
+for e in [e for e in events if e.get("type") not in noise][-100:]:
+    meta = e.get("metadata") if isinstance(e.get("metadata"), dict) else {}
+    print(e.get("timestamp"), "[%s]" % e.get("type"), e.get("summary") or meta.get("slug") or "")
+print("--- volume summary (noise types excluded above) ---")
+for t, n in collections.Counter(str(e.get("type")) for e in events).most_common(): print(n, t)
+if not events: sys.exit("no activity events parsed")
+' || echo "WARNING: activity log could not be read; do not treat this as a quiet period"
 
 echo ""
 echo "=== YOUR TASK ==="
@@ -4493,11 +4503,11 @@ function installHooks(stateDir: string): void {
   // new agents have parity with updated ones (migration-parity-hooks guard).
   fs.writeFileSync(path.join(hooksDir, 'mcp-health-autorefresh.sh'), migrator.getHookContent('mcp-health-autorefresh'), { mode: 0o755 });
 
-  // Dangerous command guard — supports safety levels 1 (ask user) and 2 (self-verify)
+  // Dangerous command guard — supports safety levels 1 (block; no reply lifts it) and 2 (self-verify)
   fs.writeFileSync(path.join(hooksDir, 'dangerous-command-guard.sh'), `#!/bin/bash
 # Dangerous command guard — safety infrastructure for autonomous agents.
 # Supports safety.level in .instar/config.json:
-#   Level 1 (default): Block and ask user. Level 2: Agent self-verifies.
+#   Level 1 (default): Block; no reply lifts it. Level 2: Agent self-verifies.
 # Input: Claude passes the command as arg \$1; Codex (stdin-only) delivers the
 # hook event as JSON on stdin. Claude uses tool_input.command; Codex's exec_command
 # tool uses tool_input.cmd — accept either (verified live 2026-05-24).
@@ -4561,7 +4571,8 @@ for pattern in "rm -rf \\." "git push --force" "git push -f" "git reset --hard" 
     fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
-      echo "Ask the user for explicit confirmation before running this command." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
@@ -4594,7 +4605,8 @@ for sql_spec in \\
     if [ "\$SQL_LITERAL_DATA" = "1" ]; then continue; fi
     if [ "\$SAFETY_LEVEL" -eq 1 ]; then
       echo "BLOCKED: Potentially destructive command detected: \$pattern" >&2
-      echo "Ask the user for explicit confirmation before running this command." >&2
+      echo "No reply lifts this block: a yes from the user will not let this command run." >&2
+      echo "Do not reach the same effect another way (a different command, a script or file, splitting it up, changing the safety level, or editing this guard). Use only a route that destroys nothing; if there is none, stop and tell the user plainly what is blocked and why — never ask them to run it themselves." >&2
       exit 2
     else
       IDENTITY=""
@@ -4606,7 +4618,7 @@ for sql_spec in \\
     fi
   fi
 done
-+
+
 # 'gh pr merge' watch-exit-merge gate — closes the PR #539 class.
 # 'gh run watch' returns 0 on workflow COMPLETION regardless of conclusion;
 # branch-protection checks can still be RED. Refuse 'gh pr merge' if any

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "level1-reader-release",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-06T09:37:57.979Z",
+  "artifactPath": "upgrades/side-effects/level1-reader-release.md",
+  "artifactSha256": "965979a8d72bffe55cc95ee18d2a7833f9874e8382530aeebe7b9161ecbc5b82",
+  "coveredFiles": [
+    "src/core/WorkBoardService.ts",
+    "tests/e2e/level1-reader-release-alive.test.ts",
+    "upgrades/side-effects/level1-reader-release.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A compile-time type equality guard and its e2e check, keeping Work Board writers on pin or presence, with no runtime change",
+  "eli16Path": "docs/specs/level1-everyday-answers.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/level1-reader-release.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

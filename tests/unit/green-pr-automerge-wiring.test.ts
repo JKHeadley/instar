@@ -156,6 +156,28 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
     expect(prs[1].autoMergeArmed).toBe(false);
   });
 
+  it('applyHoldMarker sets the title through the REST pull-request update, not gh pr edit (read:org scope)', async () => {
+    const { ghExec, calls } = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: 'Fix the thing' }) } });
+    const latches = buildGuardLatchStore(baseOpts({ ghExec }));
+    const deps = buildGreenPrDeps(baseOpts({ ghExec }), latches);
+    expect(await deps.applyHoldMarker(42, 'waiting on review')).toBe(true);
+    expect(calls.some((c) => c[0] === 'pr' && c[1] === 'edit')).toBe(false);
+    const patch = calls.find((c) => c[0] === 'api' && c.includes('PATCH'))!;
+    expect(patch).toBeDefined();
+    expect(patch).toContain(`repos/${baseOpts({ ghExec }).repo}/pulls/42`);
+    expect(patch[patch.indexOf('-f') + 1]).toBe('title=[HOLD: waiting on review] Fix the thing');
+  });
+
+  it('applyHoldMarker reports failure when the REST update fails, and does not write an already-held title', async () => {
+    const failing = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: 'Fix' }) }, 'api -X': { stdout: '', code: 1 } });
+    const deps1 = buildGreenPrDeps(baseOpts({ ghExec: failing.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: failing.ghExec })));
+    expect(await deps1.applyHoldMarker(7, 'r')).toBe(false);
+    const held = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: '[HOLD: x] Fix' }) } });
+    const deps2 = buildGreenPrDeps(baseOpts({ ghExec: held.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: held.ghExec })));
+    expect(await deps2.applyHoldMarker(7, 'r')).toBe(true);
+    expect(held.calls.some((c) => c[0] === 'api')).toBe(false);
+  });
+
   it('refetchPr returns the widened shape (state + mergeCommitOid + autoMergeRequest), mapping gh\'s mergeCommit.oid', async () => {
     // gh's PR JSON has `mergeCommit: { oid }` — there is NO `mergeCommitOid` field.
     const view = JSON.stringify({ title: 't', labels: [], isDraft: false, headRefOid: 'h1', state: 'MERGED', mergeCommit: { oid: 'squashBase' }, autoMergeRequest: { expectedHeadOid: 'h1' } });

@@ -1,0 +1,37 @@
+{
+  "version": 3,
+  "slug": "studio-worktree-dependency-provider",
+  "sessionId": "6b71eb73-90e4-42fd-944d-71069fc40833",
+  "timestamp": "2026-12-06T09:04:25.826Z",
+  "artifactPath": "upgrades/side-effects/studio-worktree-dependency-provider.md",
+  "artifactSha256": "66f0901d5ecee682eedd4867a87aa342c80b92c3609bbefefc2f247e7e0b997c",
+  "specPath": "docs/specs/studio-worktree-dependency-provider.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-25T14-14-22-786Z-studio-worktree-dependency-provider.json",
+    ".instar/instar-dev-decisions/2026-11-25T14-15-17-352Z-studio-worktree-dependency-provider.json",
+    "docs/specs/reports/studio-worktree-dependency-provider-convergence.md",
+    "docs/specs/studio-worktree-dependency-provider.eli16.md",
+    "docs/specs/studio-worktree-dependency-provider.md",
+    "scripts/verified-worktree-dependencies.py",
+    "src/commands/worktree.ts",
+    "src/core/InstarWorktreeManager.ts",
+    "src/core/VerifiedWorktreeDependencies.ts",
+    "src/data/awareness/studio-verified-worktree-dependencies.md",
+    "tests/integration/instar-worktree-create.test.ts",
+    "tests/unit/VerifiedWorktreeDependencies.test.ts",
+    "upgrades/next/studio-worktree-dependency-provider.md",
+    "upgrades/side-effects/studio-worktree-dependency-provider.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Adds a disabled-by-default provider with isolated APFS and real Git fixture verification; follow-up records the whole-PR change class and an independent second-pass review of the two test files.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/studio-worktree-dependency-provider-convergence.md",
+      "iterations": 3,
+      "verified": true
+    }
+  }
+}

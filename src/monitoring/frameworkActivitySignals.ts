@@ -28,6 +28,7 @@ import {
   AGY_ESCAPE_TO_INTERRUPT_RE,
   AGY_RUNNING_INDICATOR_RE,
   AGY_PROMPT_SIGNATURES_LINE,
+  agyPaneIsPositivelyIdle,
 } from '../providers/adapters/antigravity-cli/control/agyPatterns.js';
 
 export interface FrameworkActivitySignal {
@@ -55,6 +56,14 @@ export interface FrameworkActivitySignal {
    * want "is this a tool-using framework" keep using toolCallOrSpinner.
    */
   readonly liveActivity: RegExp;
+  /**
+   * Optional POSITIVE idle proof: true only when the pane shows the framework's
+   * own idle input state with no live activity. A framework whose idle screen
+   * differs from Claude Code's prompt (`❯`) declares this so "has the session
+   * finished?" checks read its own screen instead of Claude's patterns.
+   * Absent: callers keep their existing behaviour.
+   */
+  readonly isPositivelyIdle?: (pane: string) => boolean;
   /**
    * Matches text the framework shows when it wants the user to interrupt
    * a long-running tool call (e.g., Claude's "esc to interrupt").
@@ -213,6 +222,8 @@ const ANTIGRAVITY_CLI_SIGNAL: FrameworkActivitySignal = {
   displayName: 'Antigravity',
   toolCallOrSpinner: AGY_TOOL_CALL_OR_SPINNER_RE,
   liveActivity: AGY_LIVE_ACTIVITY_RE,
+  // Idle = agy's ready input state ("? for shortcuts" footer) with no live activity.
+  isPositivelyIdle: agyPaneIsPositivelyIdle,
   escapeToInterrupt: AGY_ESCAPE_TO_INTERRUPT_RE,
   runningIndicator: AGY_RUNNING_INDICATOR_RE,
   promptSignaturesLine: AGY_PROMPT_SIGNATURES_LINE,

@@ -58,6 +58,9 @@ function answer(registration: Registration, key: string, options: Options): stri
   const value = fs.readFileSync(registration.envFile, 'utf8').replace(/\n+$/, '');
   if (value === '!missing') throw new TerminalExit(1, encode('unknown variable: CODEX_HOME\n', options), encode('', options));
   if (value === '!error') throw new TerminalExit(2, encode('server unavailable\n', options), encode('', options));
+  if (value === '!timeout') {
+    throw Object.assign(new Error('tmux query timed out'), { code: 'ETIMEDOUT', status: null });
+  }
   return encode(`${value}\n`, options);
 }
 

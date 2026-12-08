@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "collector-drop-detection",
+  "sessionId": "3fd1ec6f-c3b4-4de2-85aa-a2bf88e3eef9",
+  "timestamp": "2026-12-03T03:40:11.738Z",
+  "artifactPath": "upgrades/side-effects/collector-drop-detection.md",
+  "artifactSha256": "3b7b5c91f6b2fbb76db89c8e544004251abe97e9e3c51b1be67164c51c89ff91",
+  "coveredFiles": [
+    "scripts/collect-metrics.py",
+    "scripts/tests/test_collect_metrics_changes.py"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "maintainer-only telemetry script + tests; signal only; revert fully undoes it",
+  "eli16Path": "docs/specs/collector-drop-detection.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/collector-drop-detection.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

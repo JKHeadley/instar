@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "orders-come-back-p1",
+  "sessionId": "6c5c616a-b560-4cd7-a563-9c2daa69b549",
+  "timestamp": "2026-12-06T00:49:32.173Z",
+  "artifactPath": "upgrades/side-effects/orders-come-back-p1.md",
+  "artifactSha256": "5f09796ceee07e926353991012005fcc753889c9612f5ef0a0d43849c67c5c3c",
+  "specPath": "docs/specs/orders-come-back.md",
+  "coveredFiles": [
+    "upgrades/side-effects/orders-come-back-p1.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Tier 2 follow-up to the proposal 1 commit: punctuation in the artifact's Change class line only, so the change-class parser reads one route; no source change.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The order pass is registered as order-follow-through-pass in src/testing/selfActionRegistry.ts. The ratchet drives its model under sustained send failure and fails if the per-key cap (SENT_MAX_ATTEMPTS = 3, counted in a ledger written before each send and reloaded on restart) or the one start per assignee conversation per day is removed."
+    },
+    "component": "FollowThroughPass"
+  }
+}

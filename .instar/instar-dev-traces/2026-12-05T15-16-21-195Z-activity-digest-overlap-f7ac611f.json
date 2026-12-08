@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "activity-digest-overlap",
+  "sessionId": "2bd7d5e9-ee4c-4ede-abb3-ebc989f878a4",
+  "timestamp": "2026-12-05T15:16:21.195Z",
+  "artifactPath": "upgrades/side-effects/activity-digest-overlap.md",
+  "artifactSha256": "0fd86bb41f823a7162e27432fbc273063efbc5728cd2f4f55c14ae06d77dff7d",
+  "coveredFiles": [
+    "src/memory/ActivityPartitioner.ts",
+    "src/memory/EpisodicMemory.ts",
+    "src/monitoring/SessionActivitySentinel.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/unit/activity-partitioner.test.ts",
+    "tests/unit/session-activity-sentinel-cost.test.ts",
+    "upgrades/eli16/activity-digest-overlap.md",
+    "upgrades/next/activity-digest-overlap.md",
+    "upgrades/reviews/activity-digest-overlap-independent.md",
+    "upgrades/side-effects/activity-digest-overlap.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible fix to a background summariser's scheduling and windowing; a revert restores prior behaviour; no state migration.",
+  "eli16Path": "upgrades/eli16/activity-digest-overlap.md",
+  "sideEffectsPath": "upgrades/side-effects/activity-digest-overlap.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

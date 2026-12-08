@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "docs-audience-unknown",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T15:19:41.729Z",
+  "artifactPath": "upgrades/side-effects/docs-audience-unknown.md",
+  "artifactSha256": "d8318a41f4301daede882e571d78408510475f8c6399cef9e7c36a3a62700b76",
+  "coveredFiles": [
+    "src/documents/teamAdapter.ts",
+    "src/server/AgentServer.ts",
+    "tests/unit/documents-audience-unknown.test.ts",
+    "upgrades/side-effects/docs-audience-unknown.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Follow-up to the same correction, from full verification: the verified never-used team log of a fresh agent counts as complete history when the team is off, so production-init creates work again; every unprovable state stays refused. No stored data, config or schema changes; a revert restores the previous commit at once.",
+  "eli16Path": "upgrades/docs-audience-unknown.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/docs-audience-unknown.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

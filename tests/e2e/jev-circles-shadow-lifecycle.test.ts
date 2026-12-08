@@ -93,6 +93,27 @@ describe('jev-circles-shadow — migration parity', () => {
     expect(generateClaudeMd('p', 'a', 4040, false)).toContain('http://localhost:4040/jev-circles/summary');
   });
 
+  it('an existing agent with the old card (Claude-only, content-free) gets the current card once (CMT-2299)', () => {
+    const e = setup({});
+    const oldCard = '### Jev Circles Shadow (log-only "going in circles" measurement)\n\nA dark research instrument (spec: jev-circles-shadow.md). Every 5 tool actions in a Claude Code session, the server reads the last 15 actions from that session\'s own transcript. It only writes a content-free row to `logs/jev-circles-shadow.jsonl`.';
+    fs.writeFileSync(path.join(e.root, 'CLAUDE.md'), `# CLAUDE.md — e2e\n\n## Before\n\ntext\n\n${oldCard}\n\n## After\n\nmore\n`);
+    const r = e.result();
+    e.migrator.migrateClaudeMd(r);
+    expect(r.upgraded).toContain('CLAUDE.md: updated Jev circles card for Codex sessions and would-nudge excerpts');
+    const md = fs.readFileSync(path.join(e.root, 'CLAUDE.md'), 'utf8');
+    expect(md).not.toContain('It only writes a content-free row');
+    expect(md).toContain('Claude Code or Codex session');
+    expect(md).toContain('.instar/logs/jev-circles-excerpts.jsonl');
+    expect(md.split('### Jev Circles Shadow').length - 1).toBe(1);
+    expect(md).toContain('## Before\n\ntext');
+    expect(md).toContain('## After\n\nmore');
+    const r2 = e.result();
+    e.migrator.migrateClaudeMd(r2);
+    expect(r2.upgraded.filter((u) => u.includes('Jev circles'))).toEqual([]);
+    expect(fs.readFileSync(path.join(e.root, 'CLAUDE.md'), 'utf8')).toBe(md);
+    expect(generateClaudeMd('p', 'a', 4040, false)).toContain('Claude Code or Codex session');
+  });
+
   it('is registered as a dev-gated feature', () => {
     expect(DEV_GATED_FEATURES.filter((f) => f.configPath === 'intelligence.jevCirclesShadow.enabled')).toHaveLength(1);
   });

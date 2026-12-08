@@ -171,6 +171,85 @@ describe('SessionWatchdog safe-wait pipeline', () => {
     expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 13 }), 'SIGINT');
   });
 
+  // CMT-2810: helper interruptions record what the watchdog knew, so a later
+  // reader can tell an idle hook from a finished hook from a plain fetch.
+  // Recording only: these cases keep exactly the verdicts asserted above.
+  describe('Git HTTPS helper interruptions record their push context', () => {
+    const lastEvent = (wd: SessionWatchdog) => (wd as any).interventionHistory.at(-1);
+    // The fixture PIDs are not real processes. Count them as alive so the
+    // per-poll cleanup does not drop a sighting between two polls.
+    const keepFixturePidsAlive = (wd: SessionWatchdog) => { (wd as any).isProcessAlive = vi.fn(() => true); };
+
+    it('beside an idle pre-push hook: under a push, hook present, last hook CPU idle', async () => {
+      const { wd, signal } = testRunnerWatchdog({ command: 'git push', elapsedMs: 758_000 });
+      fastProgress(wd);
+      (wd as any).getChildProcesses = vi.fn(async () => incidentPush);
+      await (wd as any).checkSession('echo-test-runner');
+      await delay(5);
+      await (wd as any).checkSession('echo-test-runner');
+      expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 13 }), 'SIGINT');
+      const event = lastEvent(wd);
+      expect(event.stuckPid).toBe(13);
+      expect(event.gitTransport).toMatchObject({ underPush: true, prePushHook: 'present', lastHookCpu: 'idle' });
+      expect(event.gitTransport.msSinceHookSeen).toBeGreaterThanOrEqual(0);
+    });
+
+    it('just after its hook finished: under a push, hook absent, the earlier hook sighting kept', async () => {
+      const { wd, signal } = testRunnerWatchdog({ command: 'git push', elapsedMs: 758_000 });
+      fastProgress(wd);
+      keepFixturePidsAlive(wd);
+      let runnerCpu = incidentPush.at(-1)!.cpuMs;
+      (wd as any).getChildProcesses = vi.fn(async () => incidentPush.map(row =>
+        row.pid === 17 ? { ...row, cpuMs: runnerCpu } : row));
+      await (wd as any).checkSession('echo-test-runner');
+      await delay(5);
+      runnerCpu += 2000;
+      await (wd as any).checkSession('echo-test-runner');
+      expect(signal).not.toHaveBeenCalled();
+      expect((wd as any).transportHookSeen.get(13)).toMatchObject({ cpu: 'progressed' });
+      // The hook exits. A previous poll judged the push itself legitimate, so
+      // the helper is what the search reaches next.
+      (wd as any).temporaryExclusions.add(12);
+      (wd as any).getChildProcesses = vi.fn(async () => incidentPush.slice(0, 3));
+      await (wd as any).checkSession('echo-test-runner');
+      expect(signal).toHaveBeenCalledTimes(1);
+      const event = lastEvent(wd);
+      expect(event.stuckPid).toBe(13);
+      expect(event.gitTransport).toMatchObject({ underPush: true, prePushHook: 'absent', lastHookCpu: 'progressed' });
+      expect(event.gitTransport.msSinceHookSeen).toBeGreaterThanOrEqual(0);
+    });
+
+    it('a helper outside any push (a fetch or ls-remote): not under a push, hook absent, never seen with one', async () => {
+      const { wd, signal } = testRunnerWatchdog({ command: 'git push', elapsedMs: 758_000 });
+      // The parent fetch was already judged legitimate on an earlier poll, so
+      // the search reaches its helper (the 5 Dec 15:35 shape).
+      (wd as any).temporaryExclusions.add(30);
+      (wd as any).getChildProcesses = vi.fn(async () => [
+        { pid: 30, parentPid: 10, command: 'git fetch origin main', elapsedMs: 240_000, cpuMs: 5 },
+        { pid: 31, parentPid: 30, command: '/opt/homebrew/opt/git/libexec/git-core/git-remote-https origin https://github.com/JKHeadley/instar.git', elapsedMs: 238_000, cpuMs: 5 },
+      ]);
+      await (wd as any).checkSession('echo-test-runner');
+      expect(signal).toHaveBeenCalledWith(expect.objectContaining({ pid: 31 }), 'SIGINT');
+      const event = lastEvent(wd);
+      expect(event.gitTransport).toEqual({ underPush: false, prePushHook: 'absent' });
+    });
+
+    it('a stuck command that is not a Git helper carries no transport context', async () => {
+      const { wd, signal } = testRunnerWatchdog({ command: 'python3 /tmp/poll.py', elapsedMs: 300_000 });
+      await (wd as any).checkSession('echo-test-runner');
+      expect(signal).toHaveBeenCalledTimes(1);
+      expect(lastEvent(wd).gitTransport).toBeUndefined();
+    });
+
+    it('forgets a helper sighting once the helper process has exited', async () => {
+      const { wd } = testRunnerWatchdog({ command: 'python3 /tmp/poll.py', elapsedMs: 10_000 });
+      (wd as any).transportHookSeen.set(999_991, { at: Date.now(), cpu: 'progressed' });
+      (wd as any).isProcessAlive = vi.fn((pid: number) => pid !== 999_991);
+      await (wd as any).checkSession('echo-test-runner');
+      expect((wd as any).transportHookSeen.has(999_991)).toBe(false);
+    });
+  });
+
   it('rechecks the transport before SIGINT when the pre-push hook starts during judgment', async () => {
     const { wd, evaluate, signal } = testRunnerWatchdog({ command: 'git push', elapsedMs: 758_000 });
     let rows = incidentPush.slice(0, 3);

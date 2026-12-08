@@ -49,10 +49,20 @@ afterAll(() => {
   SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/bounded-new-session.test.ts' });
 });
 
+// Generous bounds by default: a fake that answers at once must never be mistaken for a timeout on a
+// loaded machine (the M5 screen, 5 Dec 2026: starting /bin/sh took over 400 ms, so a quick 'ok' read as
+// unconfirmed and a quick 'fail' fell into the timeout path). Only a case that means to hit a bound
+// shortens it (hangCreate / hangLookup), and the hang fakes sleep 30 s, so a bound always fires first.
+const GENEROUS_MS = 5_000;
+const SHORT_CREATE_MS = 400;
+const SHORT_LOOKUP_MS = 300;
+const HANG_MS = 30_000;
 beforeEach(() => {
-  SessionManager.NEW_SESSION_TIMEOUT_MS = 400;
-  SessionManager.NEW_SESSION_LOOKUP_TIMEOUT_MS = 300;
+  SessionManager.NEW_SESSION_TIMEOUT_MS = GENEROUS_MS;
+  SessionManager.NEW_SESSION_LOOKUP_TIMEOUT_MS = GENEROUS_MS;
 });
+function hangCreate(): void { SessionManager.NEW_SESSION_TIMEOUT_MS = SHORT_CREATE_MS; }
+function hangLookup(): void { SessionManager.NEW_SESSION_LOOKUP_TIMEOUT_MS = SHORT_LOOKUP_MS; }
 
 function run(newSession: string, showEnv: string, attempt = 'attempt-1'): () => void {
   process.env.FAKE_NEW_SESSION = newSession;
@@ -71,28 +81,35 @@ describe('runBoundedNewSession', () => {
   });
 
   it('a timed-out create whose session carries this attempt\'s id continues as a success', () => {
+    hangCreate();
     expect(run('hang', 'attempt-1')).not.toThrow();
   });
 
   it('a timed-out create with a same-name session from another attempt is unconfirmed, never mistaken for this one', () => {
+    hangCreate();
     expect(run('hang', 'attempt-OTHER')).toThrow('tmux session creation unconfirmed after 0 s');
   });
 
   it('a timed-out create with no session is unconfirmed', () => {
+    hangCreate();
     expect(run('hang', 'none')).toThrow(/unconfirmed/);
   });
 
   it('a client that ignores SIGTERM still returns control within the bound (SIGKILL-enforced)', () => {
+    hangCreate();
     const t0 = Date.now();
     expect(run('hang-term-ignored', 'none')).toThrow(/unconfirmed/);
     const elapsed = Date.now() - t0;
-    expect(elapsed).toBeLessThan(400 + 300 + 1500);
+    // Without SIGKILL the client would hold for the fake's full 30 s sleep.
+    expect(elapsed).toBeLessThan(HANG_MS / 3);
   });
 
   it('a stalled identity lookup is bounded too, and reads as unconfirmed', () => {
+    hangCreate();
+    hangLookup();
     const t0 = Date.now();
     expect(run('hang', 'hang')).toThrow(/unconfirmed/);
-    expect(Date.now() - t0).toBeLessThan(400 + 300 + 1500);
+    expect(Date.now() - t0).toBeLessThan(HANG_MS / 3);
   });
 });
 

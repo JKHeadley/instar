@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect, beforeAll } from 'vitest';
-import { execFileSync } from 'node:child_process';
+import { npmPackJson } from '../helpers/npmPackJson.js';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -50,13 +50,7 @@ describe('npm pack templates smoke test', () => {
   beforeAll(() => {
     // `npm pack --dry-run --json` lists the tarball contents without
     // actually writing a .tgz file. Fast and side-effect-free.
-    const raw = execFileSync('npm', ['pack', '--dry-run', '--json'], {
-      cwd: REPO_ROOT,
-      encoding: 'utf-8',
-      maxBuffer: 16 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    const parsed = JSON.parse(raw);
+    const parsed = npmPackJson<PackOutput | PackOutput[]>(REPO_ROOT, ['--dry-run']);
     packed = Array.isArray(parsed) ? parsed[0] : parsed;
     filePaths = new Set(packed.files.map((f) => f.path));
   }, 120_000);

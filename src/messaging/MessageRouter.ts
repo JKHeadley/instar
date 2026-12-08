@@ -64,6 +64,13 @@ import { localRouteSignatureCounters, logSafe, type LocalEnvelopeSigner } from '
 import { describeHolderRefusal, isHolderPendingRefusal } from './sessionAddressResolver.js';
 import type { PeerMessageGeneration } from './peerMessageTarget.js';
 
+/** Check the destination before routing or persisting a new outbound message. */
+export function assertMessageDestinationMachine(machine: unknown): void {
+  if (typeof machine !== 'string' || machine.trim() === '') {
+    throw new Error('to.machine is required: use "local" for this machine, "*" for any, or the destination machine ID');
+  }
+}
+
 export interface MessageRouterConfig {
   localAgent: string;
   localMachine: string;
@@ -428,6 +435,7 @@ export class MessageRouter implements IMessageRouter {
     from: AgentMessage['from'], to: AgentMessage['to'], type: MessageType,
     priority: MessagePriority, subject: string, body: string, options?: SendMessageOptions,
   ): Promise<SendResult> {
+    assertMessageDestinationMachine(to.machine);
     const { sessionId: _untrustedId, sessionGenerationRequired: _untrustedRequired, ...cleanAddress } = to;
     to = cleanAddress;
     const namedPeer = to.agent === this.config.localAgent && to.machine !== '*' && to.machine !== 'local'
@@ -600,10 +608,11 @@ export class MessageRouter implements IMessageRouter {
     }
     // Broadcast ('*') and an unresolved 'best' stay saved locally as before.
 
+    const delivery = (await this.store.get(messageId))?.delivery;
     const result: SendResult = {
       messageId,
       threadId,
-      phase: (await this.store.get(messageId))?.delivery.phase ?? 'failed',
+      phase: delivery?.phase ?? 'failed',
     };
     if (!isLocalMachine) {
       result.delivered = ['received', 'delivered', 'read'].includes(envelope.delivery.phase);
@@ -612,6 +621,9 @@ export class MessageRouter implements IMessageRouter {
         result.notice = this.lastFailureNotice.get(messageId) ?? `The message was not delivered: ${result.failureReason}.`;
         this.lastFailureNotice.delete(messageId);
       }
+    } else if (isLocalAgent && delivery?.phase === 'failed' && delivery.failureReason === 'no-session-holds-this-role') {
+      result.failureReason = delivery.failureReason;
+      result.notice = 'No session holds this role on this machine. If the recipient is on another machine, set to.machine to the destination machine ID.';
     }
     return result;
   }
@@ -933,6 +945,7 @@ export class MessageRouter implements IMessageRouter {
     let target = requested;
     let success = false;
     let outcomeUnknown = false;
+    let queuedNotTyped = false;
     let reason = '';
     let owned = true;
     let holderPending = false;
@@ -1019,6 +1032,7 @@ export class MessageRouter implements IMessageRouter {
       try {
         const result = await this.delivery.deliverToSession(target, envelope);
         success = result.success;
+        queuedNotTyped = result.success && result.queuedNotTyped === true;
         outcomeUnknown = result.outcomeUnknown === true;
         reason = result.failureReason ?? '';
         if (!result.success && !result.shouldRetry) owned = false;
@@ -1032,8 +1046,14 @@ export class MessageRouter implements IMessageRouter {
     // phase by name, so a downgrade cannot deliver to a reused session name.
     const to = success ? 'delivered' : holderPending ? 'received' : owned ? 'queued' : 'failed';
     const from = envelope.delivery.phase;
+    // A message the session's delivery queue accepted but has not typed yet says
+    // so (CMT-2795): "injected" was recorded for 46 messages on 5 Dec 2026 that
+    // were never typed. Custody is still handed over, so the phase stays
+    // delivered and no retry lane types it a second time.
     const transitionReason = success
-      ? `injected into session ${target}${resolvedNote}`
+      ? queuedNotTyped
+        ? `queued for session ${target}${resolvedNote}: accepted by its delivery queue, not typed yet; it is typed after the messages ahead of it`
+        : `injected into session ${target}${resolvedNote}`
       : holderPending
         ? `same-agent delivery waiting for a holder: ${refusalDetail ?? reason}`
         : `same-agent delivery deferred: ${refusalDetail ?? reason}`;

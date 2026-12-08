@@ -57,7 +57,7 @@ describe('buildReadinessAuthorityProposal', () => {
       promptVersion: FEEDBACK_READINESS_PROMPT_ID, schemaVersion: FEEDBACK_READINESS_SCHEMA_ID,
       decisionPointId: FEEDBACK_READINESS_DECISION_POINT, maxBatch: 50, maxTokens: 1200, maxDailySpendUsd: 5,
     });
-    expect(p.summary).toBe('Let the sorting model decide which feedback reports become work items: up to 50 reports per batch, at most $5 per day. Anything outside that comes to you. An answer that fails the checks is set aside and retried; it pauses itself only at the daily cap, if a different model answers, or after three runs in a row with no usable answer.');
+    expect(p.summary).toBe('Let the sorting model decide which feedback reports become work items: up to 50 reports per batch, at most $5 per day. Anything outside that comes to you. Reports with unusable answers are eligible for retry after 15 minutes. After six consecutive stalled checks, an operator notice is raised and approval stays active. Reaching the daily cap or receiving an answer from a different model pauses processing.');
   });
 
   it('no operated host configured → blocked, no action', () => {

@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "group-verification-20261204-combined-eight",
+  "sessionId": "echo-increasing-throughput",
+  "timestamp": "2026-12-05T06:58:54.977931+00:00",
+  "artifactPath": "upgrades/side-effects/group-verification-20261204-combined-eight.md",
+  "artifactSha256": "5464d0c1c6998a69fb59b0de11b5ccb67189207b4e3de704417e259bb16f9a07",
+  "coveredFiles": [
+    "tests/unit/DirectDesktopAccess.test.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "tests/unit/SyncCallRecorder.test.ts",
+    "tests/unit/maturation-board.test.ts",
+    "tests/unit/native-capture-admission.test.ts",
+    "tests/unit/native-capture-receiver.test.ts",
+    "tests/unit/notification-digest-cycle-evidence.test.ts",
+    "tests/unit/reflection-trigger-activity-digest.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test integrity review of the composed group, including the Darwin-only test suite.",
+  "sideEffectsPath": "upgrades/side-effects/group-verification-20261204-combined-eight.md",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

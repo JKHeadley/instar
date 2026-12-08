@@ -23,7 +23,7 @@ const minsAgo = (m: number) => NOW - m * 60000;
 
 // A real readiness proposal shape (src/feedback-factory/drain/readinessAuthorityProposal.ts).
 const proposal = (over: Record<string, unknown> = {}) => ({
-  status: 'none', current: null,
+  status: 'none', current: null, limits: { route: 'metered-api' },
   proposal: { authorityId: 'feedback-readiness-default', agentId: 'echo', ownerMachineId: 'studio', ownerEpoch: 7, provider: 'codex-cli', modelFamily: 'gpt-6-luna', promptVersion: 'p3', schemaVersion: 's2', decisionPointId: 'feedback-readiness', maxBatch: 50, maxTokens: 1200, maxDailySpendUsd: 5 },
   blockers: [], approveAction: 'create',
   summary: 'Let GPT-6 Luna (via Codex) decide which of up to 50 incoming reports a batch become work items, spending at most $5 a day.',
@@ -96,7 +96,7 @@ describe('Shipping', () => {
     expect(s.tone).toBe('attn');
     expect(s.tiles.map((t) => [t.key, t.n])).toEqual([['needs', 1], ['testing', 1], ['armed', 1], ['stuck', 0]]);
     expect(s.rows.map((r) => [r.group, r.pr])).toEqual([['needs', 2391], ['testing', 2388], ['armed', 2380], ['held', 2377]]);
-    expect(s.rows[0].sub).toBe('waiting for your code-owner review on GitHub');
+    expect(s.rows[0].sub).toBe('waiting for your approval on GitHub');
     expect(s.rows[0].href).toBe('https://github.com/JKHeadley/instar/pull/2391/files');
     expect(s.rows[1].sub).toBe('1st in line · about 45 min each');
     expect(s.rows[2].stage).toBe('set to merge');
@@ -234,6 +234,20 @@ describe('Feedback', () => {
     expect(f.todos[1]).toMatchObject({ kind: 'link', href: 'https://github.com/JKHeadley/instar/pull/2400' });
     expect(f.sub).toContain('After that, 1 more thing here needs you.');
   });
+  it('distinguishes a subscription account pause threshold from an assigned allowance share', () => {
+    const triage = proposal({ limits: { route: 'subscription', callsPerDay: 150, accountPausePercent: 75 } });
+    expect(authorityCard('triage', triage)).toMatchObject({ metered: false, envelope: { maxDailySpendUsd: 5 } });
+    expect(authorityCard('triage', triage).summary).toContain('Up to 150 calls per day. It pauses when the account reaches 75% of its allowance.');
+    const readiness = proposal({ limits: { route: 'subscription', callsPerDay: 500, callsEstimated: true } });
+    expect(authorityCard('readiness', readiness).summary).toContain('Up to about 500 calls per day. The model shares');
+    expect(authorityCard('readiness', readiness).summary).not.toContain('$');
+    const unknown = proposal({ limits: undefined });
+    expect(authorityCard('readiness', unknown).summary).toContain('Serving route could not be confirmed.');
+    expect(authorityCard('readiness', unknown).summary).not.toContain('$');
+    for (const route of [readiness, unknown]) {
+      expect(authorityCard('readiness', route).summary).toContain('After six consecutive stalled checks, an operator notice is raised and approval stays active.');
+    }
+  });
   it('paused, revoked and restore are told apart; "version" is never said', () => {
     const paused = proposal({ status: 'proposal-only', approveAction: 'replace', pausedBecause: 'the daily spend cap was reached.', current: { generation: 4, maxBatch: 50, maxDailySpendUsd: 5, matchesProposal: true } });
     expect(operatorTodos({ readiness: ok(paused) })[0].detail).toContain('It was paused: the daily spend cap was reached.');
@@ -268,11 +282,19 @@ describe('Feedback', () => {
     expect(feedback({ ...consumerProposal, localAction: undefined }).state).toBe('cant-tell');
   });
   it('the fix worker’s one-time OK and a held secret-shaped fix are plan to-dos with their attempt id', () => {
-    const f = buildFeedback(feedbackOk({ execute: ok({ reason: 'approver-not-independent', live: 0, openPrs: 0, attempts: [{ attemptId: 'at-1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['.env.example'] }] }) }), NOW);
+    const f = buildFeedback(feedbackOk({ execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance: true, live: 0, openPrs: 0, attempts: [{ attemptId: 'at-1', state: 'held', reason: 'needs-review-secret-shape', secretFiles: ['.env.example'] }] }) }), NOW);
     expect(f.todos.map((t) => [t.kind, t.action])).toEqual([['plan', 'accept-approver-dependence'], ['plan', 'publish-secret-shape'], ['link', undefined]]);
     expect(f.todos[1].attemptId).toBe('at-1');
     expect(f.todos[1].detail).toContain('.env.example');
     expect(f.settings.executor).toContain('waiting for your one-time OK');
+  });
+
+  it.each([false, undefined])('keeps a non-actionable approval hold out of Development (signal: %s)', (needsApproverAcceptance) => {
+    const f = buildFeedback(feedbackOk({
+      execute: ok({ reason: 'approver-not-independent', needsApproverAcceptance, attempts: [] }),
+    }), NOW);
+    expect(f.todos.some((todo) => todo.action === 'accept-approver-dependence')).toBe(false);
+    expect(f.settings.executor).toContain('paused while its approval settings are checked');
   });
   it('any failed read that feeds the to-do list makes the headline "can’t tell", never "Nothing needs you"', () => {
     const f = buildFeedback(feedbackOk({ triageSummary: fail('no answer within 5 seconds') }), NOW);

@@ -1,0 +1,4 @@
+---
+title: Local Verify rule tests first
+---
+A pull-request verify can run the repository-wide rule tests first, before the long test lanes, so a broken whole-codebase rule shows up in about a minute instead of after the full run. It is off unless `monitoring.localVerify.ruleTestsFirst` is `observe` or `enforce` (anything else reads as off). It runs the merged tree's `tests/rule-tests.json` list (at most 12 files, a 60-second bound) after build and lint; `main` verifies never use it. For now it only records: the result goes into a `ruleTests` field on the verify record and a `rule-tests-first` row in `logs/local-verify.jsonl`, the full lanes always run, and it can never pass a change (`enforce` also only records until the early stop lands). When the user asks why a rule-test failure was or was not caught early, read that field on the PR's record with `curl http://localhost:{{port}}/local-verify/record?pr=&head=&base=` instead of guessing.

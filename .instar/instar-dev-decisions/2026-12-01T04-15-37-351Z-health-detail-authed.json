@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-01T04:15:37.351Z",
+  "slug": "health-detail-authed",
+  "headCommit": "bfbdd49c975e25294b05812c2da9cb5f09be590f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/data/awareness/llm-error-classes.md",
+      "src/scaffold/templates/jobs/instar/health-check.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 8,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Prompt-text and awareness-text edits so the health-check job and an awareness example send the bearer token, plus the public health route keeps problem detail behind auth (SEC-130); re-land on current main with a whole-PR trace.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-01T04-15-25-874Z-health-detail-authed-2ad4f7ae.json",
+      "hash": "33519e301495de6d9905f020aab9feb9031484d6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/health-detail-authed.md",
+      "hash": "aea6d86e513150efc8cb87d420a1f979f5f34908",
+      "stagedHash": "aea6d86e513150efc8cb87d420a1f979f5f34908"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 762
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5276e13025beab1a46f9ff6ea73eb585300773c9",
+        "stagedBlob": "9641cd0450ca1f4b6a09fd675cce102a864d0979"
+      },
+      {
+        "path": "src/data/awareness/llm-error-classes.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "76261c6dee9e51cf3f09a9baba91740dff5a58fe",
+        "stagedBlob": "4817edb2e5098d88caa6128cd3df7f5b8b9f9a50"
+      },
+      {
+        "path": "src/scaffold/templates/jobs/instar/health-check.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "e355e1d432019377cdba6bdcb3c8e19d2155401e",
+        "stagedBlob": "09e1489d824b66a703730d7c75b1792d063a32ae"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 4,
+        "baseBlob": "9bc36d4b6e7db5cff7b37b932608d94907d58765",
+        "stagedBlob": "788e84c03adcdc71f0cc5766e88553433b0b5c03"
+      }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "replay-recut-ten-494cf559",
+  "sessionId": "76dc6f01-1520-49a6-a50e-e76a2f7a3aa1",
+  "timestamp": "2026-12-06T02:24:30.496Z",
+  "artifactPath": "upgrades/side-effects/replay-recut-ten-494cf559.md",
+  "artifactSha256": "8e0fcf248c84633d47107d1350fa4e78630ea660be611adb3a17d253a092a169",
+  "specPath": "docs/specs/local-verify-merge-authority.md",
+  "coveredFiles": [
+    ".github/workflows/required-audits-cadence.yml",
+    "docs/audits/required-audits.json",
+    "package.json",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/MergeRunner.ts",
+    "tests/vitest-setup.ts",
+    "upgrades/side-effects/replay-recut-ten-494cf559.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

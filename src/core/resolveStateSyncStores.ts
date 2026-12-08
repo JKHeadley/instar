@@ -59,6 +59,9 @@ export function resolveFinalStateSyncStores(input: FinalStateSyncStoresInput): S
   // The email outbox rides the same condition: a live row must reach a successor (backup-email-sending).
   if (_recommendedServicesOn && _stateSyncStoresBase?.emailOutbox?.enabled !== false) s = { ...s, emailOutbox: { enabled: true } };
   if (_appNativeOn) s = { ...s, appConversations: { enabled: true }, mobileDeviceKeyLedger: { enabled: true }, ...(_appUnreadOn ? { readMarkers: { enabled: true } } : {}), listPins: { enabled: true } };
+  // Level 1 endorsements (docs/specs/level1-everyday-answers.md §1): a reader verifies each one against the device-key
+  // ledger, so the store rides with the ledger; `level1Endorsement.enabled: false` is the kill switch. Nothing writes it yet.
+  if (_appNativeOn) s = { ...s, level1Endorsement: { enabled: _stateSyncStoresBase?.level1Endorsement?.enabled !== false } };
   if (resolveDevAgentGate(config.ecosystemIdeas?.enabled, config)) s = { ...s, ecosystemIdeas: { enabled: true } };
   if (_accountFollowMeEnabled) s = { ...s, subscriptionAccountMeta: { enabled: true } };
   if (_pinReplicateEnabled) s = { ...s, topicPins: { enabled: true } };

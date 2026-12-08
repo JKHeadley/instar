@@ -67,7 +67,8 @@ export function maintainerMode({ localVerify, greenPr } = {}, override = null) {
 
 // ── Shipping (legacy pr-pipeline; reads the three live systems) ──────────────
 const STAGES = ['queued', 'verifying', 'passed', 'set to merge', 'merged'];
-function prHref(repo, pr) { return repo ? `https://github.com/${repo}/pull/${pr}/files` : null; }
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+export function prHref(repo, pr) { return typeof repo === 'string' && REPO_RE.test(repo) && Number.isInteger(pr) && pr > 0 ? `https://github.com/${repo}/pull/${pr}/files` : null; }
 
 function shippingRow(group, pr, sub, end, tone, record, repo, stage) {
   return { key: `${group}:${pr}`, pr, group, main: `#${pr}`, sub, end: end || '', tone, record, href: prHref(repo, pr), stage, stages: STAGES };
@@ -126,6 +127,8 @@ export function buildShipping({ watcher, verify, release } = {}, now = Date.now(
   }
   const w = ws === 'ok' ? (watcher.data || {}) : null;
   const v = vs === 'ok' ? (verify.data || {}) : null;
+  // The merge watcher's own repository first (github-approval-from-the-app): links never wait on the slow Pace read.
+  repo = (w && typeof w.repo === 'string' && REPO_RE.test(w.repo) ? w.repo : null) || repo;
   const rows = [];
   const tile = (key, label, n, tone, reason) => ({ key, label, n, tone, reason: reason || null });
   const tiles = [];
@@ -135,7 +138,7 @@ export function buildShipping({ watcher, verify, release } = {}, now = Date.now(
     const entries = Array.isArray(w.snapshot && w.snapshot.entries) ? w.snapshot.entries : [];
     const episodes = Array.isArray(w.episodes) ? w.episodes : [];
     const seen = new Set();
-    for (const e of entries) if (e && e.kind === 'code-owner-review' && !seen.has(e.pr)) { seen.add(e.pr); rows.push(shippingRow('needs', e.pr, 'waiting for your code-owner review on GitHub', w.snapshot.at ? ago(w.snapshot.at, now) : '', 'attn', e, repo, 'passed')); }
+    for (const e of entries) if (e && e.kind === 'code-owner-review' && !seen.has(e.pr)) { seen.add(e.pr); rows.push(shippingRow('needs', e.pr, typeof e.title === 'string' && e.title.trim() ? `waiting for your approval on GitHub: ${e.title.trim()}` : 'waiting for your approval on GitHub', w.snapshot.at ? ago(w.snapshot.at, now) : '', 'attn', e, repo, 'passed')); }
     for (const ep of episodes) if (ep && ep.lastOutcome === 'refused:approval-required' && !seen.has(ep.pr)) { seen.add(ep.pr); rows.push(shippingRow('needs', ep.pr, 'waiting for your approval on GitHub', ep.lastAttemptAt ? ago(ep.lastAttemptAt, now) : '', 'attn', ep, repo, 'passed')); }
     tiles.push(tile('needs', 'Needs you', seen.size, seen.size ? 'attn' : null));
     // Stuck: stuck-red PRs + episodes that gave up.
@@ -364,7 +367,7 @@ const EXECUTOR_WORDS = {
   ok: 'ready to work on the top items', 'dry-run': 'in practice mode: it picks what it would work on but starts nothing', disabled: 'turned off',
   'no-source-repo': 'not available here (no copy of the source code on this machine)', 'github-unavailable': 'waiting: GitHub could not be reached',
   'auto-merge-disabled': 'waiting: the repository does not allow auto-merge', 'approver-unset': 'waiting: no approver is set for this organization repository',
-  'approver-not-independent': 'waiting for your one-time OK: this agent could approve its own fixes as the repository owner',
+  'approver-not-independent': 'paused while its approval settings are checked',
   'profile-unenforceable': 'stopped: the sandbox check did not hold, so no attempts start (retried daily)', 'deps-unavailable': 'waiting: installing the code dependencies failed (retrying)',
   'publish-fork-unset': 'waiting: no fork is set to publish fixes from, so no new attempts start', 'not-canonical-owner': 'runs on another machine', 'not-checked-yet': 'not checked yet',
 };
@@ -385,6 +388,30 @@ export function fixesAwaitingReview(queue) {
   return items.filter((i) => openFix(i) && githubLink(i.prLink));
 }
 
+/** Only the serving route may identify the billing mode and its enforced limits. */
+function authorityLimits(p) {
+  const limits = p?.limits;
+  if (limits?.route === 'metered-api') return { metered: true, text: '' };
+  if (limits?.route !== 'subscription') return { metered: false, text: 'Serving route could not be confirmed.' };
+  const { callsPerDay: calls, accountPausePercent: pause, allowancePercent: share } = limits;
+  const daily = Number.isSafeInteger(calls) && calls >= 0
+    ? `Up to ${limits.callsEstimated ? 'about ' : ''}${plural(calls, 'call')} per day.`
+    : 'Daily call limit could not be confirmed.';
+  const allowance = Number.isFinite(share) && share >= 0 && share <= 100
+    ? `Up to ${share}% of the account’s allowance.`
+    : 'The model shares the account’s allowance with other work.';
+  const threshold = Number.isFinite(pause) && pause > 0 && pause <= 100
+    ? `It pauses when the account reaches ${pause}% of its allowance.` : '';
+  return { metered: false, text: `Uses a subscription. ${daily} ${threshold || allowance}` };
+}
+
+function authorityPauseReason(p) {
+  const reason = p?.pausedBecause;
+  return !authorityLimits(p).metered && reason?.toLowerCase() === 'the daily spend cap was reached.'
+    ? 'The daily processing limit was reached.'
+    : reason || 'a safety brake fired.';
+}
+
 /** Where an authority stands, in plain words (an authority "generation" is said as such, never "version"). */
 export function authorityStatusLine(kind, p) {
   const what = kind === 'readiness' ? 'sorting model' : 'triage model';
@@ -392,18 +419,23 @@ export function authorityStatusLine(kind, p) {
   const cur = (p && p.current) || null;
   if (s === 'none') return `No ${what} is approved yet; ${kind === 'readiness' ? 'incoming reports are not being sorted' : 'work items are not being decided'} until you approve one.`;
   if (s === 'revoked') return `The ${what} was revoked (generation ${cur ? cur.generation : '?'}); nothing is being ${kind === 'readiness' ? 'sorted' : 'decided'}.`;
-  if (s === 'proposal-only') return `The ${what} is paused: ${(p && p.pausedBecause) || 'a safety brake fired.'} Only your approval restarts it.`;
+  if (s === 'proposal-only') return `The ${what} is paused: ${authorityPauseReason(p)} Only your approval restarts it.`;
   if (cur && cur.matchesProposal === false) return `The ${what} is approved (generation ${cur.generation}) but out of date for this machine; approve to update it.`;
-  return `The ${what} is approved (generation ${cur ? cur.generation : '?'}): up to ${cur ? cur.maxBatch : '?'} ${kind === 'readiness' ? 'reports' : 'items'} a batch${kind === 'readiness' && cur ? `, $${cur.maxDailySpendUsd} a day` : ''}.`;
+  return `The ${what} is approved (generation ${cur ? cur.generation : '?'}): up to ${cur ? cur.maxBatch : '?'} ${kind === 'readiness' ? 'reports' : 'items'} a batch${authorityLimits(p).metered && cur ? `, $${cur.maxDailySpendUsd} a day` : ''}.`;
 }
 
 /** The card for one authority approval: everything the page shows above the Approve button. */
 export function authorityCard(kind, p) {
   const title = kind === 'readiness' ? 'Approve which model sorts incoming reports' : 'Approve which model decides which reports get fixed';
   const env = (p && p.proposal) || (kind === 'readiness' ? { maxBatch: 50, maxTokens: 1200, maxDailySpendUsd: 5 } : { maxBatch: 50, maxTokens: 1200, maxDailySpendUsd: 5 });
-  const why = p && p.status === 'proposal-only' ? `It was paused: ${p.pausedBecause || 'a safety brake fired.'}` : p && p.status === 'revoked' ? 'You turned it off earlier.' : '';
+  const limits = authorityLimits(p);
+  const summary = limits.metered ? p.summary || ''
+    : kind === 'readiness'
+      ? `Let the sorting model decide which feedback reports become work items, up to ${env.maxBatch} reports per batch. ${limits.text} Reports with unusable answers are eligible for retry after 15 minutes. After six consecutive stalled checks, an operator notice is raised and approval stays active. Reaching the daily cap or receiving an answer from a different model pauses processing.`
+      : `Let the triage model decide which items to work on, hold or ignore, up to ${env.maxBatch} items per batch. ${limits.text} Ignore decisions stay in practice mode until enabled separately. Unusable answers leave items untouched. A different model answering pauses triage for your approval.`;
+  const why = p && p.status === 'proposal-only' ? `It was paused: ${authorityPauseReason(p)}` : p && p.status === 'revoked' ? 'You turned it off earlier.' : '';
   return {
-    kind, title, summary: (p && p.summary) || '', why, blockers: (p && p.blockers) || [], statusLine: authorityStatusLine(kind, p),
+    kind, title, summary, metered: limits.metered, why, blockers: (p && p.blockers) || [], statusLine: authorityStatusLine(kind, p),
     envelope: { maxBatch: env.maxBatch, maxTokens: env.maxTokens, maxDailySpendUsd: env.maxDailySpendUsd },
     boundTo: p && p.proposal ? `agent ${p.proposal.agentId} · machine ${p.proposal.ownerMachineId} (epoch ${p.proposal.ownerEpoch}) · model ${p.proposal.modelFamily} via ${p.proposal.provider}` : '',
     approveAction: (p && p.approveAction) || null,
@@ -453,7 +485,7 @@ const PROMOTION_NOTES = {
 export function operatorTodos({ readiness, triageProposal, execute, queue, consumerPromotion } = {}) {
   const todos = [];
   const r = sourceState(readiness) === 'ok' ? readiness.data : null;
-  if (pending(r)) todos.push({ kind: 'readiness-authority', action: r.approveAction, sentence: 'Feedback is waiting on one approval from you.', detail: `Approve which model sorts incoming reports.${r.status === 'proposal-only' ? ` It was paused: ${r.pausedBecause || 'a safety brake fired.'}` : r.status === 'revoked' ? ' You turned it off earlier.' : ''}`, button: r.approveAction === 'restore' ? 'Approve (restore)' : 'Approve', proposal: r });
+  if (pending(r)) todos.push({ kind: 'readiness-authority', action: r.approveAction, sentence: 'Feedback is waiting on one approval from you.', detail: `Approve which model sorts incoming reports.${r.status === 'proposal-only' ? ` It was paused: ${authorityPauseReason(r)}` : r.status === 'revoked' ? ' You turned it off earlier.' : ''}`, button: r.approveAction === 'restore' ? 'Approve (restore)' : 'Approve', proposal: r });
   const t = sourceState(triageProposal) === 'ok' ? triageProposal.data : null;
   if (pending(t)) todos.push({ kind: 'triage-authority', action: t.approveAction, sentence: 'Feedback is waiting on one approval from you.', detail: 'Approve which model decides which reports get fixed.', button: t.approveAction === 'restore' ? 'Approve (restore)' : 'Approve', proposal: t });
   const promotion = pendingConsumerPromotion(consumerPromotion);
@@ -465,7 +497,7 @@ export function operatorTodos({ readiness, triageProposal, execute, queue, consu
     proposal: promotion,
   });
   const x = sourceState(execute) === 'ok' ? execute.data : null;
-  if (x && x.reason === 'approver-not-independent') todos.push({ kind: 'plan', action: 'accept-approver-dependence', sentence: 'The fix worker needs your one-time OK to run.', detail: 'This agent could approve its own fixes on GitHub, so it waits for you. Every fix still needs your GitHub approval to merge.', button: 'Let it run anyway…' });
+  if (x?.needsApproverAcceptance === true) todos.push({ kind: 'plan', action: 'accept-approver-dependence', sentence: 'The fix worker needs your one-time OK to run.', detail: 'This agent could approve its own fixes on GitHub, so it waits for you. Every fix still needs your GitHub approval to merge.', button: 'Let it run anyway…' });
   const held = ((x && x.attempts) || []).filter((a) => a.state === 'held' && a.reason === 'needs-review-secret-shape');
   for (const a of held) todos.push({ kind: 'plan', action: 'publish-secret-shape', attemptId: a.attemptId, sentence: `${held.length === 1 ? 'A fix needs' : `${held.length} fixes need`} your look before publishing.`, detail: `It touched files that look like they hold a secret (${(a.secretFiles || []).slice(0, 5).join(', ') || 'names withheld'}), so it is on hold.`, button: 'Review and publish…' });
   const prs = sourceState(queue) === 'ok' ? fixesAwaitingReview(queue.data) : [];
@@ -481,7 +513,7 @@ export function progressLine(drain, readiness, now = Date.now()) {
   const d = drain.data || {};
   const r = sourceState(readiness) === 'ok' ? readiness.data : null;
   // warning-path: askLink
-  if (r && r.status === 'proposal-only') return { tone: 'attn', text: `Sorting is paused: ${r.pausedBecause || 'a safety brake fired.'} Only your approval restarts it.`, n: 'paused' };
+  if (r && r.status === 'proposal-only') return { tone: 'attn', text: `Sorting is paused: ${authorityPauseReason(r)} Only your approval restarts it.`, n: 'paused' };
   const p = d.readinessProgress;
   if (!p) return { tone: 'unknown', text: 'No sorting model is approved yet, so there is no progress to measure.', n: 'not set up' };
   // warning-path: askLink
@@ -581,13 +613,16 @@ export function buildFeedback(res = {}, now = Date.now()) {
 
   const rd = states.readiness === 'ok' ? res.readiness.data : null;
   const td = states.triageProposal === 'ok' ? res.triageProposal.data : null;
+  const executorWords = exec?.needsApproverAcceptance === true
+    ? 'waiting for your one-time OK: this agent could approve its own fixes as the repository owner'
+    : EXECUTOR_WORDS[exec?.reason] || exec?.reason || 'in an unknown state';
   const settings = {
     readiness: { state: states.readiness, line: rd ? authorityStatusLine('readiness', rd) : states.readiness === 'off' ? 'The feedback drain is off on this agent.' : `Can’t tell: ${reasonOf(res.readiness)}`, card: rd ? authorityCard('readiness', rd) : null },
     triage: { state: states.triageProposal, line: td ? authorityStatusLine('triage', td) : states.triageProposal === 'off' ? 'Triage is off on this agent.' : `Can’t tell: ${reasonOf(res.triageProposal)}`, card: td ? authorityCard('triage', td) : null,
       authorityWords: summary ? `Triage is ${AUTHORITY_WORDS[summary.authority] || summary.authority || 'in an unknown state'}.` : null,
       calls: summary ? `${summary.callsUsedToday || 0} of ${summary.maxCallsPerDay || 0} model calls used today.` : null },
     ignoreLive: summary ? Boolean(summary.ignoreLive) : null, ignoreLiveRecommended: Boolean(summary && summary.ignoreLiveRecommended && !summary.ignoreLive),
-    executor: exec ? `The fix worker is ${EXECUTOR_WORDS[exec.reason] || exec.reason || 'in an unknown state'}.` : states.execute === 'off' ? 'The fix worker is off on this agent.' : `Can’t tell: ${reasonOf(res.execute)}`,
+    executor: exec ? `The fix worker is ${executorWords}.` : states.execute === 'off' ? 'The fix worker is off on this agent.' : `Can’t tell: ${reasonOf(res.execute)}`,
   };
   const dd = states.drain === 'ok' ? (res.drain.data || {}) : null;
   const technical = dd ? {

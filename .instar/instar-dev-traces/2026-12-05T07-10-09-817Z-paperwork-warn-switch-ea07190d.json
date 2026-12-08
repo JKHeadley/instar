@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "paperwork-warn-switch",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-05T07:10:09.817Z",
+  "artifactPath": "upgrades/side-effects/paperwork-warn-switch.md",
+  "artifactSha256": "20884d51349ed2d56bf999b190760d38934b715b9ca48909b77126d7d05932d4",
+  "coveredFiles": [
+    "docs/specs/paperwork-warn-switch.eli16.md",
+    "docs/specs/paperwork-warn-switch.md",
+    "scripts/instar-dev-precommit.js",
+    "scripts/lib/paperwork-mode.mjs",
+    "scripts/pre-push-gate.js",
+    "tests/unit/instar-dev-precommit-sha-error.test.ts",
+    "tests/unit/paperwork-mode.test.ts",
+    "tests/unit/pre-push-gate.test.ts",
+    "upgrades/next/paperwork-warn-switch.md",
+    "upgrades/side-effects/paperwork-warn-switch.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Off by default; with the switch off every refusal is byte-identical; the switch is machine-local (environment or home file), so a revert or deleting the file undoes it; engineering checks keep refusing.",
+  "eli16Path": "docs/specs/paperwork-warn-switch.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/paperwork-warn-switch.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

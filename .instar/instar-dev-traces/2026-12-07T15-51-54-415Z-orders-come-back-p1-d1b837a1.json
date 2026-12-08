@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "orders-come-back-p1",
+  "sessionId": "567d65c1-fccd-4f61-8585-05589b12309a",
+  "timestamp": "2026-12-07T15:51:54.415Z",
+  "artifactPath": "upgrades/side-effects/orders-come-back-p1.md",
+  "artifactSha256": "f6693723400ff5351ebdaa4e3a975ea6babc0bf2b31f81d2c22e7383bdd2203f",
+  "specPath": "docs/specs/orders-come-back.md",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/TopicSpawnBriefStore.ts",
+    "src/orders/FollowThroughPass.ts",
+    "tests/unit/TopicSpawnBriefStore.test.ts",
+    "tests/unit/orders-pass.test.ts",
+    "tests/unit/orders-wiring.test.ts",
+    "upgrades/side-effects/orders-come-back-p1.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Tier 2: part of the Orders Come Back change (approved spec); this fix changes how a session is started for an order (session start-up framing) plus two pass fixes, about 200 lines in 7 files.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

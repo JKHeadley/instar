@@ -148,7 +148,7 @@ function fake(sim: Sim) {
     fs: {
       exists: (p) => files.has(p) || dirs.has(p),
       mkdirp: (p) => { dirs.add(p); },
-      writeFile: (p, d) => { files.set(p, d); },
+      writeFile: (p, d) => { files.set(p, typeof d === 'string' ? d : Buffer.from(d).toString('utf-8')); },
       readFile: (p) => files.get(p) ?? (p.includes('/runs/') && p.endsWith('/package.json') ? PKG : null),
       size: (p) => (files.has(p) ? Buffer.byteLength(files.get(p)!) : null),
       mkdtemp: (prefix) => { const d = `/tmp/${prefix}${dirs.size}`; dirs.add(d); return d; },

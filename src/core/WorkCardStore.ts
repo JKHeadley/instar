@@ -169,7 +169,21 @@ export function vQuestionWriter(v: unknown): QuestionWriter | null {
  * `isOwner` on a person write is stamped by the SERVER from the team record (agent-work-cards-default §3
  * "Gate-only fields"), never accepted from a body; absent on records older than this field.
  */
-export type By = { kind: 'person'; personKey: string; proof: 'pin' | 'presence'; isOwner?: boolean } | { kind: 'agent' } | { kind: 'system' };
+export type By = { kind: 'person'; personKey: string; proof: ByProof; isOwner?: boolean } | { kind: 'agent' } | { kind: 'system' };
+/**
+ * How a person's write was proven. `device` (the approver phone's pairing key, one tap) and `telegram` (a signed
+ * Telegram tap) are READ here a release before anything writes them (docs/specs/level1-everyday-answers.md,
+ * Multi-machine posture rule 1: an older reader rejects an unknown proof and stalls the stream). Nothing grants
+ * authority from them: approval validity does not read `proof`, and every check that needs Face ID asks for
+ * `presence` by name (ProjectAppCustomFold, the internal-key ask).
+ */
+export type ByProof = 'pin' | 'presence' | 'device' | 'telegram';
+export const BY_PROOFS: ReadonlyArray<ByProof> = ['pin', 'presence', 'device', 'telegram'];
+/**
+ * What a person write is proven with today: the console PIN and the app's Face ID tap. Every writer stays on these two
+ * (WorkBoardService's `WorkPrincipal`); `ByProof` above is only the wider READ vocabulary for a later release's writers.
+ */
+export type PersonWriteBy = { kind: 'person'; personKey: string; proof: 'pin' | 'presence'; isOwner: boolean };
 /** Who asked for a gate-written card, read from the durable message row (§3); gate-only. */
 export interface CardRequester { personKey: string; isOwner: boolean }
 /** Why a gate-written card's pickup is held (§3 "Pickup hold"). */
@@ -250,8 +264,8 @@ function vBy(v: unknown): By | null {
   const b = v as Record<string, unknown>;
   if (b.kind === 'agent') return { kind: 'agent' };
   if (b.kind === 'system') return { kind: 'system' };
-  if (b.kind === 'person' && typeof b.personKey === 'string' && PERSON_KEY_RE.test(b.personKey) && (b.proof === 'pin' || b.proof === 'presence')) {
-    return { kind: 'person', personKey: b.personKey, proof: b.proof, ...(typeof b.isOwner === 'boolean' ? { isOwner: b.isOwner } : {}) };
+  if (b.kind === 'person' && typeof b.personKey === 'string' && PERSON_KEY_RE.test(b.personKey) && typeof b.proof === 'string' && (BY_PROOFS as ReadonlyArray<string>).includes(b.proof)) {
+    return { kind: 'person', personKey: b.personKey, proof: b.proof as ByProof, ...(typeof b.isOwner === 'boolean' ? { isOwner: b.isOwner } : {}) };
   }
   return null;
 }
@@ -367,6 +381,92 @@ function vFields(raw: Record<string, unknown>, requireAll: boolean): Record<stri
   return out;
 }
 
+// ── bound board-policy approval (docs/specs/bound-board-policy-approval.md) ───
+
+/** At most this many cards in one bound approval; the byte bound at proposal is the real limit (row 1). */
+export const BOUND_COHORT_MAX = 900;
+const COHORT_ENTRY_RE = /^wc_[0-9a-f]{16}:[0-9a-f]{64}$/;
+/** A bound record's key: derived from the consumption id, which exists only after the owner's tap (rows 4-5). */
+export const BOUND_KEY_PREFIX = 'wb-policy:bound:';
+const BOUND_KEY_RE = /^wb-policy:bound:[A-Za-z0-9:_.-]{1,180}$/;
+export interface BoundFields { requestId: string; consumptionId: string; basePolicyRecordId: string; cohortDigest: string; cohort: string[]; pausedIds: string[] }
+
+function vBound(v: unknown): BoundFields | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const b = v as Record<string, unknown>;
+  if (!isStr(b.requestId, 200) || !isStr(b.consumptionId, 200) || !isStr(b.basePolicyRecordId, 200)) return null;
+  if (typeof b.cohortDigest !== 'string' || !SHA256_RE.test(b.cohortDigest)) return null;
+  if (!Array.isArray(b.cohort) || b.cohort.length > BOUND_COHORT_MAX || !b.cohort.every((e) => typeof e === 'string' && COHORT_ENTRY_RE.test(e))) return null;
+  if (!Array.isArray(b.pausedIds) || b.pausedIds.length > BOUND_COHORT_MAX || !b.pausedIds.every((e) => isCardId(e))) return null;
+  return { requestId: b.requestId as string, consumptionId: b.consumptionId as string, basePolicyRecordId: b.basePolicyRecordId as string,
+    cohortDigest: b.cohortDigest as string, cohort: [...(b.cohort as string[])], pausedIds: [...(b.pausedIds as string[])] };
+}
+
+/** The canonical cohort digest: sha256 of the sorted entries joined by newlines (row 1). */
+export function cohortDigestOf(cohort: string[]): string { return sha256Hex([...cohort].sort().join('\n')); }
+
+/** The bound approval in force, as the fold reads it. */
+export interface BoundInForce { key: string; requestId: string; consumptionId: string; at: string; by: By; cohort: Map<string, string>; pausedIds: Set<string> }
+const boundCache = new WeakMap<FoldRecord, { cohort: Map<string, string>; pausedIds: Set<string> }>();
+
+/** Consumption ids cancelled by a void record anywhere in the policy history. */
+export function voidedConsumptions(policies: FoldRecord[]): Set<string> {
+  const out = new Set<string>();
+  for (const r of policies) if (typeof r.d.voids === 'string') out.add(r.d.voids);
+  return out;
+}
+
+/** A policy record that may be a bound approval's base: strict-valued, and either no approval or a voided one. */
+export function isPlainStrictBase(r: FoldRecord, voided: Set<string>): boolean {
+  if (r.d.policy !== 'every-agent-card' || r.d.voids !== undefined) return false;
+  const b = r.d.bound as BoundFields | undefined;
+  return b === undefined || voided.has(b.consumptionId);
+}
+
+/**
+ * Row 6 fold rule. A bound record is in force only while (a) it is the newest policy record, (b) the policy
+ * record immediately before it is its `basePolicyRecordId` (or there is none and the base is `none`), and
+ * (c) no policy record voids its consumption. Anything else reads as plain strict. Two bound records from a
+ * split-lease double consumption therefore leave neither in force once both are seen.
+ */
+export function boundPolicyAt(policies: FoldRecord[], upTo?: HlcTimestamp): BoundInForce | null {
+  const seen = upTo ? policies.filter((r) => compareHlc(r.hlc, upTo) <= 0) : policies;
+  const voided = voidedConsumptions(policies);
+  // A void record cancels only its own consumption, everywhere it is seen; it is not a setting in its own right,
+  // so it never takes a newer approval out of force by landing after it (second-pass review, 2026-12-03).
+  const settings = seen.filter((r) => r.d.voids === undefined);
+  if (!settings.length) return null;
+  const last = settings[settings.length - 1];
+  const b = last.d.bound as BoundFields | undefined;
+  if (!b || last.d.policy !== 'every-agent-card' || !last.id.startsWith(BOUND_KEY_PREFIX)) return null;
+  const prev = settings.length > 1 ? settings[settings.length - 2] : null;
+  if (prev ? prev.id !== b.basePolicyRecordId : b.basePolicyRecordId !== 'none') return null;
+  // The base is plain strict: no approval, or one whose consumption was voided (which reads as strict).
+  if (prev && !isPlainStrictBase(prev, voided)) return null;
+  if (voided.has(b.consumptionId)) return null;
+  let c = boundCache.get(last);
+  if (!c) {
+    const cohort = new Map<string, string>();
+    for (const e of b.cohort) { const i = e.indexOf(':'); cohort.set(e.slice(0, i), e.slice(i + 1)); }
+    c = { cohort, pausedIds: new Set(b.pausedIds) };
+    boundCache.set(last, c);
+  }
+  return { key: last.id, requestId: b.requestId, consumptionId: b.consumptionId, at: String(last.d.at ?? ''), by: last.d.by as By, cohort: c.cohort, pausedIds: c.pausedIds };
+}
+
+/**
+ * Row 6: does a bound approval in force release this card without its own tap? Only an inward,
+ * agent-carried card: one in the signed cohort whose live content hash is the signed one, or one the
+ * server marked with this approval's key at creation. A card paused at proposal never qualifies.
+ */
+export function boundReleases(b: BoundInForce, cardId: string, f: Pick<CardFold, 'materialHash' | 'seenPolicy' | 'outward' | 'carrier'>): boolean {
+  if (f.outward || f.carrier !== 'agent') return false;
+  if (b.pausedIds.has(cardId)) return false;
+  const signed = b.cohort.get(cardId);
+  if (signed !== undefined) return signed === f.materialHash;
+  return f.seenPolicy === b.key;
+}
+
 // ── schema ──────────────────────────────────────────────────────────────────
 
 const KNOWN_FIELDS = [
@@ -382,6 +482,8 @@ const KNOWN_FIELDS = [
   'refs', 'requester', 'requestTextHash', 'recordedAsHash', 'pickupHold', 'eventId', 'eventIds', 'writerBinding', 'teamKey', 'newestAgentRecordId',
   // needs-you-owner-source-adapters §6: the stamped question writer and the wait episode it is bound to.
   'writer', 'waitRef', 'leaseEpoch',
+  // bound-board-policy-approval: the owner's Face-ID-bound approval of an exact cohort (rows 4-5, 9).
+  'bound', 'voids', 'seenPolicy',
 ] as const;
 
 export const workCardRecordStoreSchema: StoreFieldSchema = {
@@ -397,6 +499,15 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
     if (type === 'policy') {
       if (by.kind !== 'person') return null;
       if (typeof r.policy !== 'string' || !(POLICIES as ReadonlyArray<string>).includes(r.policy)) return null;
+      // bound-board-policy-approval rows 4, 7, 9: a bound approval and a void are carried on a STRICT record,
+      // so a machine without this reader keeps the strict setting and keeps replicating (it drops the fields).
+      if (r.bound !== undefined || r.voids !== undefined) {
+        if (r.policy !== 'every-agent-card') return null;
+        if (r.bound !== undefined && r.voids !== undefined) return null;
+        if (r.bound !== undefined) { const b = vBound(r.bound); if (!b) return null; return { recordType: type, by, at: r.at, policy: r.policy, bound: b }; }
+        if (!isStr(r.voids, 200)) return null;
+        return { recordType: type, by, at: r.at, policy: r.policy, voids: r.voids };
+      }
       return { recordType: type, by, at: r.at, policy: r.policy };
     }
     if (type === 'graduation') {
@@ -431,6 +542,8 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
         if (r.requestTextHash !== undefined) { if (typeof r.requestTextHash !== 'string' || !SHA256_RE.test(r.requestTextHash)) return null; gate.requestTextHash = r.requestTextHash; }
         if (r.recordedAsHash !== undefined) { if (typeof r.recordedAsHash !== 'string' || !SHA256_RE.test(r.recordedAsHash)) return null; gate.recordedAsHash = r.recordedAsHash; }
         if (r.pickupHold !== undefined) { const h = vPickupHold(r.pickupHold); if (!h) return null; gate.pickupHold = h; }
+        // Server-set only (bound-board-policy-approval row 5): the key of the bound approval in force when the card was made.
+        if (r.seenPolicy !== undefined) { if (!isStr(r.seenPolicy, 200) || !BOUND_KEY_RE.test(r.seenPolicy)) return null; gate.seenPolicy = r.seenPolicy; }
         return { ...base, ...f, ...(source ? { source } : {}), ...gate };
       }
       case 'note': {
@@ -682,7 +795,7 @@ export interface CardFold {
    * (`source: 'requester-message'`, agent-work-cards-default §1 "The owner's own request is the yes"), whose
    * `by` names the requester with `proof: 'message'`.
    */
-  approvedBy: { by: By | { kind: 'person'; personKey: string; proof: 'message' }; at: string; id: string; source: 'tap' | 'requester-message'; conversationKey?: string; messageId?: string } | null;
+  approvedBy: { by: By | { kind: 'person'; personKey: string; proof: 'message' }; at: string; id: string; source: 'tap' | 'requester-message' | 'bound-policy'; requestId?: string; conversationKey?: string; messageId?: string } | null;
   withdrawn: boolean;
   currentClaim: ClaimState | null;
   needsConfirm: boolean;
@@ -701,6 +814,8 @@ export interface CardFold {
   lastMaterialIdx: number;
   workable: boolean;
   policy: ApprovalPolicy;
+  /** The server-set marker on `created` (bound-board-policy-approval row 5). */
+  seenPolicy: string | null;
   // ── agent-work-cards-default ──
   /** Internal references (non-material, §3): the commitment this card tracks, a Blocker Ledger entry, a parent card. */
   refs: CardRef[];
@@ -756,6 +871,8 @@ export function policyAt(policies: FoldRecord[], upTo?: HlcTimestamp): ApprovalP
   let p: ApprovalPolicy = 'every-agent-card';
   for (const r of policies) {
     if (upTo && compareHlc(r.hlc, upTo) > 0) break;
+    // A void record cancels one bound consumption; it is not a setting (matches boundPolicyAt and policyBase).
+    if (r.d.voids !== undefined) continue;
     const v = r.d.policy;
     p = v === 'outward-only' ? 'outward-only' : 'every-agent-card';
   }
@@ -779,6 +896,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
     unknown: [], newestRecordAt: 0, newestAgentRecordAt: 0, newestAgentRecordId: null, newestHlc: null, lastMaterialChangeFields: [], lastMaterialIdx: -1, workable: false, policy: 'every-agent-card',
     refs: [], requester: null, requestTextHash: null, recordedAsHash: null, pickupHold: null, pickupHeld: false, needLockedToRequest: false, requestApproved: false, requestApprovedAtCreation: false,
     recordedInAgentWords: false, changedSinceAsked: false, agentWork: false, notes: [], quietRepickups: [], holdLifted: null,
+    seenPolicy: null,
   };
   const validate = workCardRecordStoreSchema.validate;
   const ctx: StoreValidateContext = { countDroppedField: () => { /* counted by the envelope layer */ } } as unknown as StoreValidateContext;
@@ -829,6 +947,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
         if (typeof v.requestTextHash === 'string') f.requestTextHash = v.requestTextHash;
         if (typeof v.recordedAsHash === 'string') f.recordedAsHash = v.recordedAsHash;
         if (v.pickupHold) f.pickupHold = v.pickupHold as PickupHold;
+        if (typeof v.seenPolicy === 'string') f.seenPolicy = v.seenPolicy;
         // The owner's yes is anchored to the row's whole text: `need` is then immutable (§1).
         f.needLockedToRequest = !!(f.requester?.isOwner && f.requestTextHash);
         f.requestApprovedAtCreation = f.needLockedToRequest && f.carrier === 'agent' && !f.outward;
@@ -991,6 +1110,9 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
   f.materialHash = f.created ? materialHashOf(f) : '';
   // The caller passes the policy records that apply (all of them for a read; the prefix seen so far when deriving causes).
   f.policy = opts?.policyOverride ?? policyAt(policies);
+  // Row 6: a bound approval in force releases exactly its signed cohort (same content) and server-marked later cards.
+  const bound = opts?.policyOverride ? null : boundPolicyAt(policies);
+  let releasedByBound = false;
   if (!f.created) f.unknown.push(`wc:${cardId}:created`);
 
   // ── approval (§4) ──
@@ -1004,6 +1126,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
   // brings the rule below back before any agent work.
   else if (typeof f.carrier === 'object') f.approvalRequired = false;
   else if (f.policy === 'outward-only') f.approvalRequired = false;
+  else if (bound && boundReleases(bound, cardId, f)) { f.approvalRequired = false; releasedByBound = true; }
   else f.approvalRequired = !allPerson;
   // A tap counts only when it covers the card as folded now (the hash). The owner's own sender-verified request
   // (agent-work-cards-default §1) counts while the card stays inward and agent-carried with no withdrawal: it
@@ -1015,6 +1138,8 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
   else if (f.approvalValid && f.requestApproved && f.requester) {
     f.approvedBy = { by: { kind: 'person', personKey: f.requester.personKey, proof: 'message' }, at: f.createdAt ?? '', id: `wc:${cardId}:created`, source: 'requester-message', ...(f.source ? { conversationKey: f.source.conversationKey, messageId: f.source.messageId } : {}) };
   }
+  // A card released by the owner's bound approval shows that approval as its source (spec, Display and other readers).
+  if (!f.approvedBy && releasedByBound && bound) f.approvedBy = { by: bound.by, at: bound.at, id: bound.key, source: 'bound-policy', requestId: bound.requestId };
   f.recordedInAgentWords = !!(f.requestTextHash && f.recordedAsHash && f.requestTextHash !== f.recordedAsHash);
   f.agentWork = f.createdBy?.kind === 'agent' && f.carrier === 'agent' && !f.outward && f.recommendation === null;
   f.pickupHeld = !!f.pickupHold && !f.holdLifted;

@@ -18,6 +18,7 @@ import os from 'node:os';
 import net from 'node:net';
 import { WakeSocketServer } from '../../src/threadline/WakeSocketServer.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ensureUnixSocketDir, unixSocketPath } from '../../src/core/unixSocketPath.js';
 
 describe('server-boot wiring: wake socket has a graceful error handler', () => {
   const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf-8');
@@ -47,7 +48,8 @@ describe('WakeSocketServer — live-peer EADDRINUSE surfaces as a catchable erro
   });
 
   it('emits an EADDRINUSE error event (not an uncaught throw) when a live peer holds the socket', async () => {
-    const socketPath = path.join(dir, 'listener.sock');
+    const socketPath = unixSocketPath(dir, 'listener.sock');
+    ensureUnixSocketDir(socketPath);
     // Stand up a LIVE peer already listening on the socket.
     await new Promise<void>((resolve) => {
       livePeer = net.createServer();

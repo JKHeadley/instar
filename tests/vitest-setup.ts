@@ -7,6 +7,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { setOriginStageDeadlineProcessDefaults, setOriginStoreRequestTimeoutProcessDefault } from '../src/messaging/telegram-origin/OriginStageDeadlines.js';
 import { setMacDesktopHelperBudgetScale } from '../src/core/MacDesktopHelperBudget.js';
+import { setPerItemRoutingClockForTests } from '../src/messaging/attentionRoutingMode.js';
+
+// The legacy per-item attention routing mode stops working on its removal date (2027-03-01,
+// src/messaging/attentionRoutingMode.ts). Six test files exercise that legacy path on purpose; the
+// resolver's clock is pinned to a day well before the date so they do not turn red on a calendar
+// date. The removal itself (deleting the mode and those tests) is a tracked commitment, and the
+// resolver's own tests pass explicit dates.
+setPerItemRoutingClockForTests(() => Date.parse('2026-12-01T00:00:00Z'));
 
 // Telegram-origin recording budgets: lifted for every test file.
 //
@@ -100,6 +108,13 @@ const INSTAR_ENV_ALLOWLIST = new Set([
   // (hub-intent-discrimination.test.ts) and the real wedge-canary tests.
   'INSTAR_LIVE_HUB_INTENT',
   'INSTAR_REAL_WEDGE_CANARY_TESTS',
+  // Where the pinned real embedding test model lives (tests/setup/real-embedding-cache.mjs).
+  // The model-prep globalSetup runs BEFORE this file and prepares the model at this path;
+  // the hybrid-search workers then read it. Stripped, the workers fell back to
+  // ~/.cache/instar/... while the model sat at the configured path, so every host that set
+  // it got 16 skipped tests and a red suite (found 5 Dec 2026 replaying #4306 on the Mini).
+  // It steers the test runner's fixture location only; product code never reads it.
+  'INSTAR_TEST_EMBEDDING_CACHE',
 ]);
 for (const key of Object.keys(process.env)) {
   if (key.startsWith('INSTAR_') && !INSTAR_ENV_ALLOWLIST.has(key)) {
@@ -112,6 +127,22 @@ for (const key of Object.keys(process.env)) {
 // loudly. Callers of certifiedUnion often degrade errors to held/partial, so a divergence is also counted on
 // globalThis and asserted zero after every test. Set after the strip loop above, which would delete it.
 process.env.INSTAR_GRAPH_VERDICT_MEMO_CHECK = '1';
+
+// Codex version probe: ten times longer for every test file.
+//
+// codexModelForCliAsync reads `<codex> --version` with a 2 s deadline (versionProbeTimeoutMs in
+// src/core/codexCapabilities.ts). Tests stand a shell script in for codex. When the script
+// answers after the deadline, the probe caches the version as unreadable, and a session launch
+// falls back to the older-CLI model (gpt-6.2-sol becomes gpt-6-sol), so a model assertion fails
+// on a change that never touched codex. Observed: ProjectRoundExecution failed that way in the
+// 2026-12-06 group-08 screen, inside a 26-file batch, and passed 31/31 alone. Demonstrated: with
+// the fixture's --version answer delayed 3 s, a traced run read a 2000 ms deadline, a cached
+// null and gpt-6-sol. Five files already set the scale for themselves; this sets it once for
+// every file. It is set after the INSTAR_* strip loop above, which would delete it. A file that
+// sets the variable keeps its value, and a test that asserts the timeout itself sets the scale
+// back to 1 for its own run (see codexCapabilities.test.ts). A fake that really hangs still
+// fails, ten times later.
+if (process.env.INSTAR_CODEX_VERSION_PROBE_SCALE === undefined) process.env.INSTAR_CODEX_VERSION_PROBE_SCALE = '10';
 const assertNoGraphVerdictMemoDivergence = (where: string) => {
   const divergences = Number((globalThis as Record<string, unknown>).__instarGraphVerdictMemoDivergences ?? 0);
   if (divergences !== 0) {

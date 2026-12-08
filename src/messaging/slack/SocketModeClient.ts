@@ -40,6 +40,7 @@ const MAX_OUTBOUND_QUEUE = 100;
 const HEARTBEAT_INTERVAL_MS = 30_000;   // Check connection health every 30s
 const DEAD_SILENCE_MS = 300_000;        // 5 min with no events → rotate the connection
 const MAX_BACKOFF_MS = 60_000;
+const SOCKET_DIAL_TIMEOUT_MS = 20_000;  // apps.connections.open request limit (CMT-2842)
 const TOO_MANY_WS_DELAY_MS = 30_000;
 
 export class SocketModeClient {
@@ -169,7 +170,8 @@ export class SocketModeClient {
       const response = await this.apiClient.call(
         'apps.connections.open',
         {},
-        { useAppToken: true },
+        // A hung dial on a poor link must fail into the backoff, never wait forever (CMT-2842).
+        { useAppToken: true, timeoutMs: SOCKET_DIAL_TIMEOUT_MS },
       ) as unknown as SocketModeConnectionInfo;
 
       if (myEpoch !== this.epoch) return; // superseded while awaiting the API

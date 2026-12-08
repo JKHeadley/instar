@@ -1,0 +1,88 @@
+{
+  "description": "Shared vectors for the level1-endorsement record (docs/specs/level1-everyday-answers.md §1). The presence key signs the UTF-8 bytes of `message` with ECDSA P-256 / SHA-256, low-S DER, base64url (the same scheme as the presence key's Face ID signatures). keyFingerprint is the pairing key's fingerprint (first 16 hex of sha256 over the raw key, upper case, groups of four); presenceKeyHash is sha256 hex over the raw presence key. Keys are uncompressed X9.63 P-256 points, base64url. Generated once with node:crypto; signatures are randomized, so regenerate only by replacing the whole file.",
+  "domain": "instar-level1-endorse-v1",
+  "valid": [
+    {
+      "name": "valid-millis",
+      "agentId": "55d25aba89d4f05edc1fedf55dcc2a9f8d0c031ee2b9f3a9a2e19b6fc048625c",
+      "deviceId": "23484f4c-1f44-47fd-8c64-795dc7122c0e",
+      "pairingPublicKey": "BPBFJ4FrZxe0VTJSfHp-tqf7-05irIuIPkbCzsuFXUoUAeKqhXIaIMg0LicfhKH6nEMMywaZSS_ZLHF8M7aCa6c",
+      "keyFingerprint": "6983-C7A9-8387-D347",
+      "activationRowId": "activation:6983c7a98387d347c6def59bd1948710c50c92cb2dcfc6a97507b374775a2303:23484f4c-1f44-47fd-8c64-795dc7122c0e:m_vector",
+      "endorsedAt": "2026-12-03T22:14:05.123Z",
+      "presenceKey": "BNEH1EC7YtwjH5RbkvVKoU-GciGOGfCYS74_sQyy18LxxPPqXl-r6iW0FW9EN2COvZiDhQmMai3P9lFsQ69bAtU",
+      "presenceKeyHash": "2d94ad7fa46dbe2088a936941a89a10a0da88f1b38769805d80993e149a34dc6",
+      "message": "instar-level1-endorse-v1\n55d25aba89d4f05edc1fedf55dcc2a9f8d0c031ee2b9f3a9a2e19b6fc048625c\n23484f4c-1f44-47fd-8c64-795dc7122c0e\n6983-C7A9-8387-D347\nactivation:6983c7a98387d347c6def59bd1948710c50c92cb2dcfc6a97507b374775a2303:23484f4c-1f44-47fd-8c64-795dc7122c0e:m_vector\n2026-12-03T22:14:05.123Z",
+      "messageUtf8Hex": "696e737461722d6c6576656c312d656e646f7273652d76310a353564323561626138396434663035656463316665646635356463633261396638643063303331656532623966336139613265313962366663303438363235630a32333438346634632d316634342d343766642d386336342d3739356463373132326330650a363938332d433741392d383338372d443334370a61637469766174696f6e3a363938336337613938333837643334376336646566353962643139343837313063353063393263623264636663366139373530376233373437373561323330333a32333438346634632d316634342d343766642d386336342d3739356463373132326330653a6d5f766563746f720a323032362d31322d30335432323a31343a30352e3132335a",
+      "endorsementSignature": "MEUCIQDvLgSMhutSgiICWxhz0ZPn8IydssBuS2S2VVb1aRrhqgIgIygy66sXu03xjkX4dlGqHfG71dJUJmPOHEAvtp6QMSk"
+    },
+    {
+      "name": "valid-offset",
+      "agentId": "feb18f8a208a84bffce495d0f0c44c48d44f3ccc1400beb8928a25a3c8629449",
+      "deviceId": "e7f139b0-ea0e-4ecf-b55b-f434e5739b50",
+      "pairingPublicKey": "BNMN1sGNFY_YhAjhnBm0uKzm_Ntz4b7rfDxqVo_C7Jx6M99fPFsifbd3CCZzZx4n8Dhrg62oF66HKTgoduLS2IA",
+      "keyFingerprint": "6566-3D14-A883-0455",
+      "activationRowId": "activation:65663d14a88304550414e7745363bbb9ce9801cfc96f6d3f1750d25dc11ba28f:e7f139b0-ea0e-4ecf-b55b-f434e5739b50:m_vector",
+      "endorsedAt": "2026-12-03T14:14:05-08:00",
+      "presenceKey": "BH_rAacl9GSOLe3XRpfBFVvxSGvTeWdPXlwpyIeXtDPW_x0LoirExWuFRt0nFXqnnCuA_21-2WghixgXBtsBfO8",
+      "presenceKeyHash": "e356cb9d3ac724a687f21dc44e76841254172e8f1c0d3c0a84867df89c586c0f",
+      "message": "instar-level1-endorse-v1\nfeb18f8a208a84bffce495d0f0c44c48d44f3ccc1400beb8928a25a3c8629449\ne7f139b0-ea0e-4ecf-b55b-f434e5739b50\n6566-3D14-A883-0455\nactivation:65663d14a88304550414e7745363bbb9ce9801cfc96f6d3f1750d25dc11ba28f:e7f139b0-ea0e-4ecf-b55b-f434e5739b50:m_vector\n2026-12-03T14:14:05-08:00",
+      "messageUtf8Hex": "696e737461722d6c6576656c312d656e646f7273652d76310a666562313866386132303861383462666663653439356430663063343463343864343466336363633134303062656238393238613235613363383632393434390a65376631333962302d656130652d346563662d623535622d6634333465353733396235300a363536362d334431342d413838332d303435350a61637469766174696f6e3a363536363364313461383833303435353034313465373734353336336262623963653938303163666339366636643366313735306432356463313162613238663a65376631333962302d656130652d346563662d623535622d6634333465353733396235303a6d5f766563746f720a323032362d31322d30335431343a31343a30352d30383a3030",
+      "endorsementSignature": "MEUCIQDNXEXq5-z-qp-9QWqFgKg6idm1K3VechsCwWGA2tI5fwIgElLtnV5qvwaX5aVJtQemDQzvRa-0xG4vbkykkfmNkBo"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "tampered-endorsedAt",
+      "agentId": "55d25aba89d4f05edc1fedf55dcc2a9f8d0c031ee2b9f3a9a2e19b6fc048625c",
+      "deviceId": "23484f4c-1f44-47fd-8c64-795dc7122c0e",
+      "pairingPublicKey": "BPBFJ4FrZxe0VTJSfHp-tqf7-05irIuIPkbCzsuFXUoUAeKqhXIaIMg0LicfhKH6nEMMywaZSS_ZLHF8M7aCa6c",
+      "keyFingerprint": "6983-C7A9-8387-D347",
+      "activationRowId": "activation:6983c7a98387d347c6def59bd1948710c50c92cb2dcfc6a97507b374775a2303:23484f4c-1f44-47fd-8c64-795dc7122c0e:m_vector",
+      "endorsedAt": "2026-12-03T22:14:06.123Z",
+      "presenceKey": "BNEH1EC7YtwjH5RbkvVKoU-GciGOGfCYS74_sQyy18LxxPPqXl-r6iW0FW9EN2COvZiDhQmMai3P9lFsQ69bAtU",
+      "presenceKeyHash": "2d94ad7fa46dbe2088a936941a89a10a0da88f1b38769805d80993e149a34dc6",
+      "endorsementSignature": "MEUCIQDvLgSMhutSgiICWxhz0ZPn8IydssBuS2S2VVb1aRrhqgIgIygy66sXu03xjkX4dlGqHfG71dJUJmPOHEAvtp6QMSk",
+      "reason": "bad-signature"
+    },
+    {
+      "name": "high-s-signature",
+      "agentId": "55d25aba89d4f05edc1fedf55dcc2a9f8d0c031ee2b9f3a9a2e19b6fc048625c",
+      "deviceId": "23484f4c-1f44-47fd-8c64-795dc7122c0e",
+      "pairingPublicKey": "BPBFJ4FrZxe0VTJSfHp-tqf7-05irIuIPkbCzsuFXUoUAeKqhXIaIMg0LicfhKH6nEMMywaZSS_ZLHF8M7aCa6c",
+      "keyFingerprint": "6983-C7A9-8387-D347",
+      "activationRowId": "activation:6983c7a98387d347c6def59bd1948710c50c92cb2dcfc6a97507b374775a2303:23484f4c-1f44-47fd-8c64-795dc7122c0e:m_vector",
+      "endorsedAt": "2026-12-03T22:14:05.123Z",
+      "presenceKey": "BNEH1EC7YtwjH5RbkvVKoU-GciGOGfCYS74_sQyy18LxxPPqXl-r6iW0FW9EN2COvZiDhQmMai3P9lFsQ69bAtU",
+      "presenceKeyHash": "2d94ad7fa46dbe2088a936941a89a10a0da88f1b38769805d80993e149a34dc6",
+      "endorsementSignature": "MEUCIGypyw0fRM79X-qrbYXi6KRVGy3QIA_zGba0-CCVmcrdAiEAwQbrs-SBKMtvhDjU2exc5powUzPtHVWfgdT98b3PC-0",
+      "reason": "bad-signature"
+    },
+    {
+      "name": "signed-by-other-key",
+      "agentId": "55d25aba89d4f05edc1fedf55dcc2a9f8d0c031ee2b9f3a9a2e19b6fc048625c",
+      "deviceId": "23484f4c-1f44-47fd-8c64-795dc7122c0e",
+      "pairingPublicKey": "BPBFJ4FrZxe0VTJSfHp-tqf7-05irIuIPkbCzsuFXUoUAeKqhXIaIMg0LicfhKH6nEMMywaZSS_ZLHF8M7aCa6c",
+      "keyFingerprint": "6983-C7A9-8387-D347",
+      "activationRowId": "activation:6983c7a98387d347c6def59bd1948710c50c92cb2dcfc6a97507b374775a2303:23484f4c-1f44-47fd-8c64-795dc7122c0e:m_vector",
+      "endorsedAt": "2026-12-03T22:14:05.123Z",
+      "presenceKey": "BNEH1EC7YtwjH5RbkvVKoU-GciGOGfCYS74_sQyy18LxxPPqXl-r6iW0FW9EN2COvZiDhQmMai3P9lFsQ69bAtU",
+      "presenceKeyHash": "2d94ad7fa46dbe2088a936941a89a10a0da88f1b38769805d80993e149a34dc6",
+      "endorsementSignature": "MEQCIETRKNge2huIzp8TatLTh9-e4iwt00i-GYGhnYawbwirAiBsVSQMN_6iifIUa9daUZeKrcZeCHH-XWQYVu5wYXuB4g",
+      "reason": "bad-signature"
+    },
+    {
+      "name": "presence-key-hash-mismatch",
+      "agentId": "55d25aba89d4f05edc1fedf55dcc2a9f8d0c031ee2b9f3a9a2e19b6fc048625c",
+      "deviceId": "23484f4c-1f44-47fd-8c64-795dc7122c0e",
+      "pairingPublicKey": "BPBFJ4FrZxe0VTJSfHp-tqf7-05irIuIPkbCzsuFXUoUAeKqhXIaIMg0LicfhKH6nEMMywaZSS_ZLHF8M7aCa6c",
+      "keyFingerprint": "6983-C7A9-8387-D347",
+      "activationRowId": "activation:6983c7a98387d347c6def59bd1948710c50c92cb2dcfc6a97507b374775a2303:23484f4c-1f44-47fd-8c64-795dc7122c0e:m_vector",
+      "endorsedAt": "2026-12-03T22:14:05.123Z",
+      "presenceKey": "BNEH1EC7YtwjH5RbkvVKoU-GciGOGfCYS74_sQyy18LxxPPqXl-r6iW0FW9EN2COvZiDhQmMai3P9lFsQ69bAtU",
+      "presenceKeyHash": "e356cb9d3ac724a687f21dc44e76841254172e8f1c0d3c0a84867df89c586c0f",
+      "endorsementSignature": "MEUCIQDvLgSMhutSgiICWxhz0ZPn8IydssBuS2S2VVb1aRrhqgIgIygy66sXu03xjkX4dlGqHfG71dJUJmPOHEAvtp6QMSk",
+      "reason": "presence-key-hash-mismatch"
+    }
+  ]
+}

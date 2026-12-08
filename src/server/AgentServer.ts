@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { purposeReviewHub } from './purposeReviewRuntime.js';
 import { RingBuffer } from '../messaging/slack/RingBuffer.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile, replaceRestartRequestFile, withRestartRequestFileAsync } from '../core/restartRequestFile.js';
 import { workBoardEnabled } from '../core/WorkCardStore.js';
@@ -261,7 +262,7 @@ import { setDocumentScopedSend, deviceRouteTakesBody } from './mobilePairingRout
 import { DocumentPuller, applySyncPage, buildSyncPage } from '../documents/sync.js';
 import { DocumentStore } from '../documents/store.js';
 import { DocumentService } from '../documents/service.js';
-import { standingCheck, teamStateAt, teamView, type TeamDeps } from '../documents/teamAdapter.js';
+import { resolveAudience, standingCheck, teamStateAt, teamView, type Audience, type AudienceFacts, type TeamDeps } from '../documents/teamAdapter.js';
 import { tierOfRole } from '../permissions/TeamAccess.js';
 import { createQueuePaceRoutes } from './queuePaceRoutes.js';
 import { createQuotaPacingRoutes } from './quotaPacingRoutes.js';
@@ -1006,6 +1007,7 @@ export class AgentServer {
     senderBotId: string;
   }) => Promise<{ ok: boolean; agentMessage?: boolean; reason?: string }>;
   private routeContext: {
+    orderRuntime?: { ticker: { close(): Promise<void> } } | null;
     jobCoverageStop?: (() => void) | null;
     telegramOrigin?: import('../messaging/telegram-origin/TelegramOriginRuntime.js').TelegramOriginRuntime | null;
     wsManager: import('./WebSocketManager.js').WebSocketManager | null;
@@ -1130,6 +1132,7 @@ export class AgentServer {
   private jobTriageBackupTimer: ReturnType<typeof setInterval> | null = null;
   private jobAnomalyTimer: ReturnType<typeof setInterval> | null = null;
   private checkInReminderTimer: ReturnType<typeof setInterval> | null = null;
+  private followThroughTimer: ReturnType<typeof setInterval> | null = null;
   private scriptCanaryTimer: ReturnType<typeof setInterval> | null = null;
   private jobSupervisionReconcileTimer: ReturnType<typeof setInterval> | null = null;
   private jobSupervisionWorkerTimer: ReturnType<typeof setInterval> | null = null;
@@ -1520,6 +1523,7 @@ export class AgentServer {
     quotaAwareScheduler?: import('../core/QuotaAwareScheduler.js').QuotaAwareScheduler;
     proactiveSwapMonitor?: import('../core/ProactiveSwapMonitor.js').ProactiveSwapMonitor;
     usageWallRescue?: import('../core/UsageWallRescue.js').UsageWallRescue;
+    internalCallLogin?: import('./routes.js').RouteContext['internalCallLogin'];
     inUseAccountResolver?: import('../core/InUseAccountResolver.js').InUseAccountResolver;
     enrollmentWizard?: import('../core/EnrollmentWizard.js').EnrollmentWizard;
     accountFollowMeRevocation?: import('../core/AccountFollowMeRevocation.js').AccountFollowMeRevocation;
@@ -1631,6 +1635,8 @@ export class AgentServer {
     preferencesUnionReader?: import('../core/ReplicatedStoreReader.js').ReplicatedStoreReader;
     /** Jev memory picker (docs/specs/jev-memory-picker.md). Absent ⇒ its route 503s. */
     jevMemoryPicker?: import('../core/JevMemoryPicker.js').JevMemoryPicker;
+    /** Orders come back: late-bound mesh sender, topic start path and handler slot. */
+    ordersBridge?: import('../orders/orderBridge.js').OrdersBridge;
     /** P1.5b owner-routed mutation forward (§3.4). Absent while dark. */
     forwardCommitmentMutate?: (ownerMachineId: string, payload: import('../core/CommitmentMutation.js').CommitmentMutatePayload) => Promise<
       { kind: 'verdict'; outcome: import('../core/CommitmentMutation.js').MutateOutcome } | { kind: 'queued'; reason: string }
@@ -7078,6 +7084,7 @@ export class AgentServer {
       },
       proactiveSwapMonitor: options.proactiveSwapMonitor,
       usageWallRescue: options.usageWallRescue,
+      internalCallLogin: options.internalCallLogin,
       inUseAccountResolver: options.inUseAccountResolver,
       enrollmentWizard: options.enrollmentWizard ?? null,
       accountFollowMeRevocation: options.accountFollowMeRevocation ?? null,
@@ -7494,6 +7501,7 @@ export class AgentServer {
       preferencesUnionReader: options.preferencesUnionReader ?? null,
       jevMemoryPicker: options.jevMemoryPicker ?? null,
       forwardCommitmentMutate: options.forwardCommitmentMutate ?? null,
+      ordersBridge: options.ordersBridge ?? null,
       sessionOwnershipRegistry: options.sessionOwnershipRegistry ?? null,
       topicPinStore: options.topicPinStore ?? null,
       // Durable conversation identity: the bootstrap's fully-wired instance
@@ -7848,6 +7856,7 @@ export class AgentServer {
     }
     const routes = createRoutes(routeCtx);
     this.attachWorkBoardRequestGate(options);
+    this.attachIntentAlignment(options);
     // sibling-machine-reach: the background holdings cache's timers stop with the server.
     this.siblingHoldingsStop = () => (routes as unknown as { siblingHoldings?: { stop(): void } }).siblingHoldings?.stop();
     this.attribution?.start();
@@ -7858,6 +7867,14 @@ export class AgentServer {
       this.checkInReminderTimer = setInterval(() => { void checkInReminderTicker.tick(); }, checkInReminderTicker.status().intervalMs);
       this.checkInReminderTimer.unref?.();
       checkInReminderTicker.setArmed(true);
+    }
+    // Orders come back: the order pass runs on the server timer, with no session.
+    // Each tick re-reads followThrough.enabled; only the lease holder sends.
+    const followThroughTicker = routeCtx.orderRuntime?.ticker;
+    if (followThroughTicker) {
+      this.followThroughTimer = setInterval(() => { void followThroughTicker.tick(); }, followThroughTicker.status().intervalMs);
+      this.followThroughTimer.unref?.();
+      followThroughTicker.setArmed(true);
     }
     // The native session screen (docs/specs/mobile-native-session-screen.md): owner-phone requests
     // for GET /sessions/:name/output and POST /sessions/:name/input. Mounted BEFORE the main routes;
@@ -10270,6 +10287,75 @@ export class AgentServer {
    * reads is a recorded fact on THIS machine; absent pieces leave the gate inert (a commitment then reads
    * `cardPending` with a retryable reason, never a silent nothing).
    */
+  /**
+   * User Intent Alignment (docs/specs/user-intent-alignment.md): on for an agent with an owner channel through the
+   * development-agent gate. Builds the runtime from this server's pieces; the routes read it from its module holder.
+   */
+  private attachIntentAlignment(options: ConstructorParameters<typeof AgentServer>[0]): void {
+    void (async () => {
+      const rt = await import('../intentAlignment/runtime.js');
+      if (rt.getIntentAlignmentRuntime()) return;
+      const cfg = this.config as unknown as Parameters<typeof rt.hasOwnerChannel>[0] & { userIntentAlignment?: { enabled?: boolean }; developmentAgent?: boolean };
+      if (!rt.hasOwnerChannel(cfg)) return;
+      const pairing = this.mobilePairing;
+      const telegram = options.telegram ?? null;
+      const appStore = options.appConversations?.store ?? null;
+      const teamPeople = () => pairing?.teamLog()?.state().people ?? new Map<string, { personKey: string; links: Record<string, string | number> }>();
+      const live = options.liveConfig?.get ? { get: <T,>(k: string, d: T) => options.liveConfig!.get!<T>(k, d) } : undefined;
+      const selfId = options.meshSelfId ?? 'local';
+      const ownerCaller = () => ({ principal: { kind: 'bearer' as const }, actor: { type: 'agent' as const, placeKey: 'owner-reach' }, access: pairing?.teamLog()?.vector() ?? {}, reader: { kind: 'owner' as const } });
+      const docLink = (id: string): string | null => { const o = pairing?.pairingOrigin()?.origin; return o ? `${o}/docs/${id}` : null; };
+      const cosTopic = (): number | null => { try { const n = Number(options.state.get<number | string>('chief-of-staff-topic')); return Number.isSafeInteger(n) && n > 1 ? n : null; } catch { return null; /* @silent-fallback-ok — no Chief of Staff topic yet */ } };
+      const sessions = () => options.sessionManager.listRunningSessions() as never;
+      const sessionForKey = (ck: string): string | null => {
+        const tg = /^telegram:(-?\d+)$/.exec(ck);
+        const hit = (options.sessionManager.listRunningSessions() as Array<{ tmuxSession: string; telegramTopicId?: number }>).find((x) => tg && x.telegramTopicId === Number(tg[1]));
+        return hit?.tmuxSession ?? null;
+      };
+      rt.startUserIntentAlignment({
+        config: cfg as never, liveConfig: live, machineId: selfId,
+        telegram: telegram as never,
+        telegramLogPath: () => telegram?.getLogStats().logPath ?? null,
+        slack: (options.slack ?? null) as never,
+        appStore: appStore as never,
+        identity: {
+          machineId: selfId,
+          ownerPersonKey: () => pairing?.teamLog()?.state().ownerPersonKey ?? null,
+          deviceRecord: (deviceId) => { const d = pairing?.devices.get(deviceId); return d ? { status: String(d.status), ...(d.revokedAt ? { revokedAt: d.revokedAt } : {}), ...(d.userId ? { userId: d.userId } : {}), ...(d.role ? { role: d.role } : {}) } : null; },
+          telegramOwnerId: () => pairing?.ownerIdentity().telegramOwnerId ?? telegram?.getOwnerUserId() ?? null,
+          teamPersonForTelegramId: (id) => { for (const p of teamPeople().values()) for (const [k, v] of Object.entries(p.links ?? {})) if (/telegram/i.test(k) && String(v) === String(id)) return p.personKey; return null; },
+          slackOwnerId: () => pairing?.ownerIdentity().slackOwnerUserId ?? null,
+          teamPersonForSlackId: (id) => { for (const p of teamPeople().values()) for (const [k, v] of Object.entries(p.links ?? {})) if (/slack/i.test(k) && String(v) === id) return p.personKey; return null; },
+        },
+        isConfined: (ck) => pairing?.teamLog()?.isConfined(ck.startsWith('app:') ? ck.slice(4) : ck) ?? false,
+        intelligence: options.intelligence ?? null,
+        sendMessage: options.messageRouter ? async (to, subject, body, episodeId) => {
+          const r = await options.messageRouter!.send({ agent: this.config.projectName, session: 'server', machine: selfId }, { agent: this.config.projectName, session: to, machine: 'local' }, 'handoff', 'medium', subject, `${body}\n\n(episode ${episodeId})`);
+          return r.phase !== 'failed';
+        } : undefined,
+        upsertDocument: async (docId, title, markdown) => {
+          const docs = this.openDocuments(this.config.stateDir); if (!docs) return null;
+          const caller = ownerCaller() as never;
+          try {
+            if (docId) { docs.service.revise(docId, caller, { markdown }); return { id: docId, url: docLink(docId) }; }
+            const t = telegram?.getLifelineTopicId?.();
+            const primary = typeof t === 'number' && t > 0 ? `telegram:${t}` : null;
+            if (!primary) return null;
+            const r = docs.service.create(caller, { title, markdown, primary });
+            return { id: r.id, url: docLink(r.id) };
+          } catch (e) { console.warn(`[intent] summary document not written: ${e instanceof Error ? e.message : String(e)}`); return null; }
+        },
+        documentsIn: (ck, since) => {
+          const docs = this.openDocuments(this.config.stateDir); if (!docs) throw new Error('documents-off');
+          return rt.documentsSince(this.config.stateDir, docs.service.listForConversation(ck, ownerCaller() as never), ck, since);
+        },
+        devicesOf: (personKey) => (pairing?.devices.list() ?? []).filter((d) => d.status === 'active' && (d.userId ?? 'owner') === personKey).map((d) => ({ deviceId: d.id, appBuild: (d as { appBuild?: string }).appBuild ?? null })),
+        sessions,
+        chiefOfStaffSession: () => { const t = cosTopic(); return t ? sessionForKey(`telegram:${t}`) : null; },
+      });
+    })().catch((e) => console.warn(`[intent] User Intent Alignment not started: ${e instanceof Error ? e.message : String(e)}`));
+  }
+
   private attachWorkBoardRequestGate(options: ConstructorParameters<typeof AgentServer>[0]): void {
     const runtime = options.workBoard?.() ?? null;
     const tracker = options.commitmentTracker ?? null;
@@ -10999,6 +11085,7 @@ export class AgentServer {
 
   async stop(): Promise<void> {
     this.conversationGraphCosTreeImport?.stop();
+    (await import('../intentAlignment/runtime.js')).getIntentAlignmentRuntime()?.stop();
     await this.historyAcquisitionWorker?.close();
     await this.stopGraphSourceInventory();
     this.siblingHoldingsStop?.();
@@ -11054,6 +11141,12 @@ export class AgentServer {
       clearInterval(this.checkInReminderTimer);
       this.checkInReminderTimer = null;
     }
+    if (this.followThroughTimer) {
+      clearInterval(this.followThroughTimer);
+      this.followThroughTimer = null;
+    }
+    // A pass requested after an order was recorded must not run after the server stopped.
+    try { await this.routeContext?.orderRuntime?.ticker.close(); } catch { /* @silent-fallback-ok — shutdown continues */ }
     if (this.scriptCanaryTimer) {
       clearInterval(this.scriptCanaryTimer);
       this.scriptCanaryTimer = null;
@@ -11477,6 +11570,7 @@ export class AgentServer {
   private documentTeamDeps(): TeamDeps {
     const teamRef = (ref: string): string => (ref.startsWith('app:') ? ref.slice(4) : ref);
     const svc = () => this.mobilePairing;
+    const audience = (ref: string): Audience => resolveAudience(this.documentAudienceFacts(ref));
     return {
       rows: () => svc()?.teamLog()?.allRows() ?? null,
       verify: (row) => {
@@ -11500,17 +11594,49 @@ export class AgentServer {
         const own = p.appConversationOwner?.(teamRef(ref));
         return !!own && own.userId === personKey;
       },
-      ownerOnly: (ref) => {
-        const p = svc();
-        if (!p || !p.teamOn()) return true;
-        const log = p.teamLog();
-        if (!log) return true;
-        if (log.ownerOf(teamRef(ref))) return false;
-        if (log.isConfined(teamRef(ref))) return false;
-        const own = p.appConversationOwner?.(teamRef(ref));
-        return !own;
-      },
+      // Owner-only only on proof (CMT-2752): a missing, unhealthy, gapped or unreadable team log while the
+      // team is in use answers 'unknown', which every documents decision treats as not owner-only.
+      ownerOnly: (ref) => audience(ref) === 'owner-only',
+      audience: (ref) => audience(ref),
     };
+  }
+
+  /** The facts resolveAudience() decides a document conversation's audience from (CMT-2752). */
+  private documentAudienceFacts(ref: string): AudienceFacts {
+    const p = this.mobilePairing;
+    const r = ref.startsWith('app:') ? ref.slice(4) : ref;
+    const none: AudienceFacts = { teamOn: false, logOpen: false, health: 'absent', gaps: 0, pullerRefusing: false, ownedByPerson: false, confined: false, appOwned: false };
+    // No pairing service: no team can exist on this agent.
+    if (!p) return none;
+    let teamOn: boolean | 'error';
+    try { teamOn = p.teamOn(); } catch { teamOn = 'error'; }
+    if (teamOn === 'error') return { ...none, teamOn };
+    // The same reads whether the team is on or off: with the team off, a log that is open still holds
+    // sharing history (confined.json and the owned map survive team-off), and a gapped or unhealthy one
+    // cannot prove that history absent, so resolveAudience answers unknown for it.
+    const facts: AudienceFacts = { ...none, teamOn };
+    try {
+      const log = p.teamLog();
+      facts.appOwned = !!p.appConversationOwner?.(r);
+      facts.pullerRefusing = p.teamPuller?.refusing() === true;
+      if (!log) {
+        // No log can open: confined.json is still read on its own (it survives team-off and a lost log).
+        // null (unreadable, or missing where there are signs of team use) proves nothing: unknown.
+        const entries = new TeamConfinement(this.config.stateDir).entries();
+        facts.confined = entries === null ? null : entries.has(r);
+        return facts;
+      }
+      facts.logOpen = true;
+      facts.health = log.healthState();
+      facts.gaps = log.gaps().length;
+      facts.ownedByPerson = !!log.ownerOf(r);
+      facts.confined = log.isConfined(r);
+    } catch {
+      // @silent-fallback-ok — not a fallback to a weaker answer: a read that throws proves nothing, so the
+      // audience becomes 'unknown', which every documents decision refuses (CMT-2752).
+      return { ...facts, teamOn: 'error', logOpen: false, health: 'unreadable', confined: null };
+    }
+    return facts;
   }
 
   private openDocuments(stateDir: string): { store: DocumentStore; service: DocumentService } | null {
@@ -11533,6 +11659,16 @@ export class AgentServer {
       onApplied: (row) => { if (row.eventKind === 'decision') this.documentDecisionApplied(row); },
     });
     this.documents = { store, service: new DocumentService(store, teamView(deps)) };
+    // Project Momentum S11 §10: the daily purpose review's owner and shadow documents go through this same service, as
+    // the bearer (owner reach) would create them, into the owner's own conversation. Informational only, never an ask.
+    {
+      const docs = this.documents;
+      purposeReviewHub.register({ publishDoc: (input) => {
+        const caller = { principal: { kind: 'bearer' as const }, actor: { type: 'agent' as const, placeKey: 'owner-reach' }, access: this.mobilePairing?.teamLog()?.vector() ?? {}, reader: { kind: 'owner' as const } };
+        const r = docs.service.create(caller as never, { title: input.title, markdown: input.markdown, primary: input.primary });
+        return { ok: true, id: r.id };
+      } });
+    }
     // Rows waiting for a device binding or a team row are re-checked on a timer, so this works on a
     // one-machine agent too (the puller re-checks after each page on a pool).
     if (!this.documentRecheckTimer) {

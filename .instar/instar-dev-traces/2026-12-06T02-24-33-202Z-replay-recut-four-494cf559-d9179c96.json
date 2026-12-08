@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "replay-recut-four-494cf559",
+  "sessionId": "76dc6f01-1520-49a6-a50e-e76a2f7a3aa1",
+  "timestamp": "2026-12-06T02:24:33.202Z",
+  "artifactPath": "upgrades/side-effects/replay-recut-four-494cf559.md",
+  "artifactSha256": "f19d7b8190280e5868b42aa0cb8716b914f2ebeae51e9b9201b71db9a9097338",
+  "specPath": "docs/specs/local-verify-merge-authority.md",
+  "coveredFiles": [
+    "src/localVerify/failureEvidence.ts",
+    "src/localVerify/laneReport.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/orchestratorSeams.ts",
+    "upgrades/side-effects/replay-recut-four-494cf559.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -14,6 +14,9 @@ import path from 'node:path';
 import {
   DefaultMergeRunner,
   parseResultLine,
+  parseResultReasons,
+  classifyResultProblem,
+  RESULT_REASONS_MAX,
   type SpawnArgs,
   type SpawnOutcome,
   type InFlightRecord,
@@ -63,6 +66,63 @@ describe('parseResultLine', () => {
   });
   it('returns null when no result line is present', () => {
     expect(parseResultLine('just some output')).toBeNull();
+  });
+});
+
+describe('parseResultReasons', () => {
+  const line = (problems: unknown[]) => `safe-merge-result: ${JSON.stringify({ result: 'refused:verify-record-unmeasurable', problems })}`;
+
+  it('returns fixed reason codes from the result line', () => {
+    const out = `noise\n${line(['main health unreadable', 'GET /local-verify/record answered 503'])}\n`;
+    expect(parseResultReasons(out)).toEqual(['main-health-unreadable', 'record-read-answered:503']);
+  });
+  it('is null when the line has no reasons, an empty list, or is unparseable', () => {
+    expect(parseResultReasons('safe-merge-result: {"result":"merged"}')).toBeNull();
+    expect(parseResultReasons('safe-merge-result: {"result":"refused:x","problems":[]}')).toBeNull();
+    expect(parseResultReasons('safe-merge-result: {not json}')).toBeNull();
+    expect(parseResultReasons('just some output')).toBeNull();
+  });
+  it('drops non-string reasons and bounds the count', () => {
+    const many = Array.from({ length: RESULT_REASONS_MAX + 3 }, () => 'server floor unreadable');
+    const got = parseResultReasons(line([7, null, ...many]))!;
+    expect(got).toHaveLength(RESULT_REASONS_MAX);
+    expect(got.every(x => x === 'server-floor-unreadable')).toBe(true);
+  });
+  it('never stores free text: error messages, config, paths, tokens and context names are all dropped', () => {
+    const secret = 'ghp_' + 'A'.repeat(36);
+    const problems = [
+      `server unreachable: connect ECONNREFUSED 127.0.0.1:4042 Authorization: Bearer ${secret}`,
+      `agent config unreadable: Unexpected token in /Users/someone/.instar/config.json authToken=${secret}`,
+      `PR re-read failed: gh: HTTP 401 token ${secret}`,
+      `no record, and the verify request failed: fetch failed ${secret}`,
+      'GET /local-verify/status answered <html>' + secret,
+      'required status "private-ctx-name" is "failure" on the head (want "success")',
+      `something new safe-merge says ${secret}`,
+    ];
+    const got = parseResultReasons(line(problems))!;
+    expect(got).toEqual([
+      'server-unreachable', 'agent-config-unreadable', 'pr-reread-failed', 'verify-request-failed', 'status-read-answered',
+    ]);
+    const all = parseResultReasons(line(problems.slice(5)))!;
+    expect(all).toEqual(['required-status-not-success', 'unrecognized']);
+    const text = JSON.stringify([got, all]);
+    for (const marker of [secret, 'Bearer', 'ECONNREFUSED', '/Users/', 'config.json', 'private-ctx-name', '<html>', '401']) {
+      expect(text).not.toContain(marker);
+    }
+  });
+  it('classifies every unmeasurable message safe-merge emits today', () => {
+    const cases: Array<[string, string]> = [
+      ['no local-verify record in the server index for this (pr, head, base)', 'record-absent'],
+      ['merge-time body checks did not run', 'body-checks-missing'],
+      ['record flag(s) not boolean: x, y', 'record-flags-not-boolean'],
+      ['server floor unreadable', 'server-floor-unreadable'],
+      ['PR re-read returned no valid head/base', 'pr-reread-invalid'],
+      ['record read failed: boom', 'record-read-failed'],
+      ['GET /local-verify/record answered nothing', 'record-read-answered'],
+      ['no record, and the verify request answered 409', 'verify-request-answered:409'],
+      ['changed-file read failed: boom', 'changed-files-read-failed'],
+    ];
+    for (const [text, code] of cases) expect(classifyResultProblem(text)).toBe(code);
   });
 });
 

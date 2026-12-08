@@ -68,11 +68,12 @@ it.each(['!missing', '-CODEX_HOME', 'CODEX_HOME='])('uses the normal Codex home 
   expect(seam.codexRolloutPathForSession(fixture.session)).toBe(decoy);
 });
 
-it.each(['!error', 'OTHER_KEY=/wrong', 'CODEX_HOME=/one\nCODEX_HOME=/two'])('does not fall back after an uncertain environment result %s', (value) => {
+it.each(['!error', '!timeout', 'OTHER_KEY=/wrong', 'CODEX_HOME=/one\nCODEX_HOME=/two'])('does not fall back after an uncertain environment result %s', (value) => {
   fixture = codexFollowupFixture();
-  const { manager, paste } = fixture.boot();
+  const { manager, paste, seam } = fixture.boot();
   fs.writeFileSync(fixture.envFile, `${value}\n`);
   defaultDecoy();
+  expect(seam.codexRolloutPathForSession(fixture.session)).toBeNull();
   expect(manager.injectTelegramMessage('pooled-session', 42, 'Please continue.', 'Fixture', 'Owner', 123, 3)).toBe(false);
   expect(paste).not.toHaveBeenCalled();
 });

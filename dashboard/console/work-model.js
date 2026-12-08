@@ -149,7 +149,7 @@ export function principalWords(p) {
 export function byWords(by) {
   if (!isObj(by)) return 'someone unknown';
   if (by.kind === 'person') {
-    const proof = { phone: 'their phone', 'console PIN': 'the console PIN', 'their own request': 'their own request' }[by.proof];
+    const proof = { phone: 'their phone', 'your phone (one tap)': 'their phone (one tap)', 'a Telegram button': 'a Telegram button', 'console PIN': 'the console PIN', 'their own request': 'their own request' }[by.proof];
     return `${by.name || 'a person'}${typeof proof === 'string' ? `, proved by ${proof}` : ''}`;
   }
   if (by.kind === 'session') return 'the agent (in the card’s conversation)';
@@ -287,7 +287,7 @@ export function phoneOnlyLine(card) {
   if (!card || !card.phoneOnly || card.removed || card.status === 'removed') return null;
   // A stopped app's card has nothing to approve (its need line says it was stopped).
   if (card.appStopped) return null;
-  return card.approved ? null : 'Approve this on your phone';
+  return card.approved ? null : 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode';
 }
 
 /**
@@ -440,7 +440,7 @@ const REFUSAL_WORDS = {
   'settings-not-saved': 'The settings could not be saved.',
   'unknown-policy': 'That approval choice is not one the board knows.',
   'over-limit': 'That is longer than a card allows.',
-  'phone-only-card': 'Approve this on your phone.',
+  'phone-only-card': 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode.',
   'server-owned-card': 'Instar writes this card itself; it cannot be changed here.',
   'note-required': CLOSE_WORDS['close-done'].missing,
   'reason-required': CLOSE_WORDS['close-not-important'].missing,
