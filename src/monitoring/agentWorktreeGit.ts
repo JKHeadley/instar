@@ -18,6 +18,7 @@ import { classifyPorcelain } from '../core/worktreeDirtyCheck.js';
 import type { AgentWorktreeReaperDeps, WorktreeInfo } from './AgentWorktreeReaper.js';
 import { type WorktreeEnumeration, summarizeEnumerationError } from './worktreeEnumeration.js';
 import { GENERATED_STANDARDS_REGISTRY_OUTPUTS } from '../core/standardsRegistryPath.js';
+import { KEY_MATERIAL_PATHS, KEY_MATERIAL_FILES, KEY_MATERIAL_ROOT_NAME_PREFIXES } from '../core/keyMaterialPaths.js';
 
 /**
  * Reaper-specific residue denylist (spec: worktree-reaper-untracked-blindspot).
@@ -360,12 +361,125 @@ export async function buildInboundLinkIndex(agentHome: string, worktreesDir: str
 }
 
 /**
- * Untracked only. A staged record is someone's in-progress commit, and a locally
- * edited tracked record cannot be put back here (the source-tree guard refuses
- * `git restore`, deliberately), so both keep the checkout.
+ * Untracked files under the agent state folder (spec
+ * docs/specs/reaper-archive-untracked-state-files.md). Tools and sessions leave
+ * logs, run reports and scratch notes there; until now each one kept its whole
+ * checkout forever. Such a file is archived (copied and verified, like a gate
+ * record) and then removed, so a non-forced `git worktree remove` can proceed.
+ * It qualifies only when:
+ *   - git reports it as untracked (`?? `), never a tracked edit, deletion or rename;
+ *   - it is a regular file, with every folder on its way a real folder (no link);
+ *   - no file tracked at HEAD shares its first folder under `.instar/` (so a new,
+ *     uncommitted file beside tracked source such as `.instar/hooks/` stays work).
  */
-function isUntrackedGateRecord(line: string): boolean {
-  return line.startsWith('?? ') && isGateRecordPath(line.slice(3));
+export const STATE_FOLDER = '.instar';
+
+/** Above this many bytes of untracked state files, the checkout is kept (bounded archive growth). */
+export const UNTRACKED_STATE_ARCHIVE_MAX_BYTES = 256 * 1024 * 1024;
+
+/**
+ * The cumulative cap check for one checkout's archive folder. Bytes already
+ * archived with identical content at the same place (an earlier attempt that was
+ * kept and put back) are reused by archiveFile, so they do not count twice.
+ * Returns the folder's current size, the bytes this attempt would add, and
+ * whether the sum passes the cap; `prior: null` (unmeasurable) never passes.
+ */
+export function stateArchiveCapCheck(p: string, archiveRoot: string, statePaths: string[]): { prior: number | null; add: number; over: boolean } {
+  const folder = path.join(archiveRoot, path.basename(p));
+  const prior = fs.existsSync(folder) ? apparentBytes(folder) : 0;
+  let add = 0;
+  for (const relPath of statePaths) {
+    const src = path.join(p, relPath);
+    const size = fs.lstatSync(src).size;
+    const dest = path.join(folder, relPath);
+    let reused = false;
+    try {
+      const d = fs.lstatSync(dest);
+      if (d.isFile() && d.size === size) reused = hashFile(dest).sha256 === hashFile(src).sha256;
+    } catch { /* @silent-fallback-ok — no earlier copy: the bytes are new */ }
+    if (!reused) add += size;
+  }
+  return { prior, add, over: prior === null || add > UNTRACKED_STATE_ARCHIVE_MAX_BYTES || (add > 0 && prior + add > UNTRACKED_STATE_ARCHIVE_MAX_BYTES) };
+}
+
+/**
+ * A state file changed this recently may still have a writer (one the process
+ * scans cannot see, such as a detached logger): it counts as work, so the
+ * checkout is kept and looked at again on a later pass.
+ */
+export const UNTRACKED_STATE_QUIET_MS = 30 * 60 * 1000;
+
+/** Credential-shaped names: a secret is never copied into the permanent archive, so it keeps the checkout. */
+const SECRET_BASENAME_RE = /^(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.pgpass|.*\.(?:key|pem|p8|p12|pfx|age|enc|keystore|jks|kdbx|ppk|secret)|.*-secret|auth(?:[._-].*)?|id_(?:rsa|ed25519|ecdsa|dsa)(?:[._-].*)?|.*(?:token|secret|credential|password|passwd|cookie|storage-?state|authkey).*)$/i;
+
+/** True when a path under the state folder names key material or a credential-shaped file. */
+export function isSecretShapedStatePath(segments: string[]): boolean {
+  const stateRel = segments.slice(1).join('/');
+  const lower = stateRel.toLowerCase();
+  if (KEY_MATERIAL_FILES.some((k) => lower === k.toLowerCase())) return true;
+  if (KEY_MATERIAL_PATHS.some((k) => lower.startsWith(k.toLowerCase()))) return true;
+  if (KEY_MATERIAL_ROOT_NAME_PREFIXES.some((k) => segments.length === 2 && lower.startsWith(k.toLowerCase()))) return true;
+  if (segments.slice(1, -1).some((seg) => /^(?:secrets?|machine|credentials?)$/i.test(seg))) return true;
+  return SECRET_BASENAME_RE.test(segments[segments.length - 1]);
+}
+
+/** The first-level names under `.instar/` that hold a file tracked at HEAD; null when unreadable. */
+function trackedStateTops(p: string, readGit: ReadGit): Set<string> | null {
+  try {
+    const out = readGit(['-C', p, 'ls-tree', '-z', '--name-only', 'HEAD', '--', `${STATE_FOLDER}/`], p);
+    const tops = new Set<string>();
+    for (const rel of out.split('\0').filter(Boolean)) {
+      const segs = rel.split('/');
+      if (segs[0] === STATE_FOLDER && segs[1]) tops.add(segs[1]);
+    }
+    return tops;
+  } catch {
+    return null; // @silent-fallback-ok — unknown tracked layout ⇒ no state file qualifies ⇒ work (KEEP)
+  }
+}
+
+export function isUntrackedStateResidue(relPath: string, checkout: string, trackedTops: ReadonlySet<string> | null): boolean {
+  if (!trackedTops || relPath.startsWith('"') || relPath.endsWith('/')) return false;
+  const segments = relPath.split('/');
+  if (segments[0] !== STATE_FOLDER || segments.length < 2) return false;
+  if (segments.some((s) => s === '' || s === '.' || s === '..')) return false;
+  // Case-folded: on a case-insensitive disk `.instar/Hooks/x` is the tracked `hooks/` folder.
+  const top = segments[1].toLowerCase();
+  for (const t of trackedTops) if (t.toLowerCase() === top) return false;
+  if (isSecretShapedStatePath(segments)) return false;
+  if (!isPlainFileInCheckout(checkout, segments)) return false;
+  try {
+    // ctime too: a copy tool can set an old mtime, but not the change time.
+    const st = fs.lstatSync(path.join(checkout, ...segments));
+    if (Date.now() - Math.max(st.mtimeMs, st.ctimeMs) < UNTRACKED_STATE_QUIET_MS) return false;
+  } catch {
+    return false; // @silent-fallback-ok — unreadable ⇒ not proven quiet ⇒ work (KEEP)
+  }
+  return true;
+}
+
+/**
+ * An untracked status line the archive step may copy and then remove: a gate
+ * record or a state-folder residue file. Untracked only. A staged record is
+ * someone's in-progress commit, and a locally edited tracked file cannot be put
+ * back here (the source-tree guard refuses `git restore`, deliberately), so both
+ * keep the checkout.
+ */
+function untrackedArchivable(line: string, p: string, tops: () => ReadonlySet<string> | null): boolean {
+  if (!line.startsWith('?? ')) return false;
+  const rel = line.slice(3);
+  // The prefix test first: no tracked-folder read for a line outside the state folder.
+  return isGateRecordPath(rel) || (rel.startsWith(`${STATE_FOLDER}/`) && isUntrackedStateResidue(rel, p, tops()));
+}
+
+/** Memoised tracked-tops reader for one checkout evaluation. */
+function lazyTops(p: string, readGit: ReadGit): () => ReadonlySet<string> | null {
+  let done = false;
+  let tops: Set<string> | null = null;
+  return () => {
+    if (!done) { tops = trackedStateTops(p, readGit); done = true; }
+    return tops;
+  };
 }
 
 function statusLines(porcelain: string): string[] {
@@ -385,13 +499,17 @@ export interface ResidueManifest {
   entries: ResidueManifestEntry[];
   /** How many files were archived (gate records + residue). */
   archived: number;
-  /** Untracked gate records the archive step deleted (their folders may now collapse into one ignored entry). */
+  /** Untracked gate records and state files the archive step deleted (their folders may now collapse into one ignored entry). */
   removedUntracked: string[];
+  /** Untracked state files the archive step deleted, with their verified archive copy, so a later failure can put them back. */
+  removedState?: Array<{ relPath: string; archived: string; size: number; sha256: string; mode?: number }>;
 }
 
 interface ArchivableListing {
-  /** Untracked gate records (deleted after archiving, so a non-forced remove succeeds). */
+  /** Untracked gate records and state-folder files (deleted after archiving, so a non-forced remove succeeds). */
   untracked: string[];
+  /** The subset of `untracked` that is state-folder residue (not gate records), for the size cap. */
+  untrackedState: string[];
   /** Ignored gate records. */
   ignoredRecords: string[];
   /** Archived residue files (folder entries expanded one level). */
@@ -405,9 +523,12 @@ interface ArchivableListing {
  */
 function listArchivable(p: string, readGit: ReadGit, expandable: ReadonlySet<string> = new Set()): ArchivableListing {
   const untracked: string[] = [];
+  const untrackedState: string[] = [];
+  const tops = lazyTops(p, readGit);
   for (const line of statusLines(readGit(statusArgs(p), p))) {
-    if (!isUntrackedGateRecord(line)) throw new Error(`not gate-records-only: ${line}`);
+    if (!untrackedArchivable(line, p, tops)) throw new Error(`not gate-records-only: ${line}`);
     untracked.push(line.slice(3));
+    if (!isGateRecordPath(line.slice(3))) untrackedState.push(line.slice(3));
   }
   const ignoredRecords: string[] = [];
   const residue: string[] = [];
@@ -443,7 +564,7 @@ function listArchivable(p: string, readGit: ReadGit, expandable: ReadonlySet<str
     }
     throw new Error(`not gate-records-only: ${relPath}`);
   }
-  return { untracked, ignoredRecords: [...new Set(ignoredRecords)], residue: [...new Set(residue)] };
+  return { untracked, untrackedState, ignoredRecords: [...new Set(ignoredRecords)], residue: [...new Set(residue)] };
 }
 
 const COPY_CHUNK_BYTES = 1024 * 1024;
@@ -468,21 +589,27 @@ function hashFile(file: string): { size: number; sha256: string } {
 /**
  * Copy one file into the archive in bounded memory: stream to a temporary name
  * in the destination folder while hashing the bytes read, fsync, re-hash the
- * copy, then rename into place. A failed or mismatched copy is unlinked, so no
- * partial file is ever left looking archived. Identical bytes already archived
- * are overwritten; different bytes get a hash suffix. Returns the source's hash
- * and size (taken from the same read that wrote the copy).
+ * copy, then link into place without overwriting. A failed or mismatched copy
+ * is unlinked, so no partial file is ever left looking archived. The source is
+ * opened without following a link; the copy is owner-only (0600) and new
+ * archive folders are owner-only (0700), so a private file never becomes
+ * readable by others in the archive. Identical bytes already archived are kept
+ * as they are; different bytes get a hash suffix, then a counter, and an
+ * existing archived file is never replaced. With `exact`, the copy must land at
+ * `dest` itself (put-back): any file already there refuses. Returns the
+ * source's hash and size (taken from the same read that wrote the copy).
  */
-function archiveFile(src: string, dest: string): { size: number; sha256: string } {
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
+function archiveFile(src: string, dest: string, opts: { exact?: boolean } = {}): { size: number; sha256: string; target: string } {
+  fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
   const tmp = path.join(path.dirname(dest), `.${path.basename(dest)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   const h = crypto.createHash('sha256');
   const buf = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
   let size = 0;
   try {
-    const inFd = fs.openSync(src, 'r');
+    const inFd = fs.openSync(src, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
-      const outFd = fs.openSync(tmp, 'wx');
+      if (!fs.fstatSync(inFd).isFile()) throw new Error(`not a plain file: ${src}`);
+      const outFd = fs.openSync(tmp, 'wx', 0o600);
       try {
         for (;;) {
           const n = fs.readSync(inFd, buf, 0, buf.length, null);
@@ -498,10 +625,40 @@ function archiveFile(src: string, dest: string): { size: number; sha256: string 
     const sha256 = h.digest('hex');
     const copy = hashFile(tmp);
     if (copy.sha256 !== sha256 || copy.size !== size) throw new Error(`archive verification failed: ${src}`);
-    let target = dest;
-    if (fs.existsSync(target) && hashFile(target).sha256 !== sha256) target = `${dest}.${sha256.slice(0, 8)}`;
-    fs.renameSync(tmp, target);
-    return { size, sha256 };
+    const candidates = opts.exact
+      ? [dest]
+      : [dest, `${dest}.${sha256.slice(0, 8)}`, ...Array.from({ length: 50 }, (_, i) => `${dest}.${sha256.slice(0, 8)}.${i + 1}`)];
+    let target: string | null = null;
+    for (const c of candidates) {
+      try {
+        try {
+          fs.linkSync(tmp, c); // fails with EEXIST instead of replacing an archived file
+        } catch (le) {
+          const code = (le as NodeJS.ErrnoException).code;
+          if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'EOPNOTSUPP') throw le;
+          // A volume without hard links: an exclusive copy, verified, never replacing.
+          fs.copyFileSync(tmp, c, fs.constants.COPYFILE_EXCL);
+          fs.chmodSync(c, 0o600);
+          const placed = hashFile(c);
+          if (placed.sha256 !== sha256 || placed.size !== size) throw new Error(`archive verification failed after copy: ${src}`);
+        }
+        target = c;
+        break;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+        if (!opts.exact) {
+          const st = fs.lstatSync(c);
+          if (st.isFile() && hashFile(c).sha256 === sha256) {
+            if ((st.mode & 0o077) !== 0) fs.chmodSync(c, 0o600); // an older copy made before owner-only archiving
+            target = c;
+            break;
+          } // identical bytes already archived
+        }
+      }
+    }
+    if (!target) throw new Error(`no free archive name for ${dest}`);
+    SafeFsExecutor.safeUnlinkSync(tmp, { operation: 'src/monitoring/agentWorktreeGit.ts:archiveFile' });
+    return { size, sha256, target };
   } catch (err) {
     try { if (fs.existsSync(tmp)) SafeFsExecutor.safeUnlinkSync(tmp, { operation: 'src/monitoring/agentWorktreeGit.ts:archiveFile' }); }
     catch { /* @silent-fallback-ok — a stray temp name never reads as archived (it is dot-prefixed + .tmp); the throw below keeps the checkout */ }
@@ -544,14 +701,30 @@ function freeBytesAt(dir: string): number | null {
  * re-check compares against.
  */
 export function preserveGateRecords(p: string, archiveRoot: string, readGit: ReadGit): ResidueManifest {
-  const { untracked, ignoredRecords, residue } = listArchivable(p, readGit);
+  const { untracked, untrackedState, ignoredRecords, residue } = listArchivable(p, readGit);
   const records = [...untracked, ...ignoredRecords];
   const all = [...records, ...residue];
+  const stateSet = new Set(untrackedState);
   let totalBytes = 0;
+  let stateBytes = 0;
   for (const relPath of all) {
     const st = fs.lstatSync(path.join(p, relPath));
     if (!st.isFile()) throw new Error(`not a regular file: ${relPath}`);
     totalBytes += st.size;
+    if (stateSet.has(relPath)) stateBytes += st.size;
+  }
+  // Bounded archive growth: a checkout holding more untracked state than this is kept.
+  if (stateBytes > UNTRACKED_STATE_ARCHIVE_MAX_BYTES) {
+    throw new Error(`untracked state files exceed the archive cap (${stateBytes} > ${UNTRACKED_STATE_ARCHIVE_MAX_BYTES} bytes)`);
+  }
+  // Cumulative: a checkout kept after an earlier archive (and archived again) must not
+  // grow its never-pruned archive folder past the cap across attempts.
+  // Identical copies an earlier kept attempt left are reused, so they do not count twice.
+  if (stateBytes > 0) {
+    const cap = stateArchiveCapCheck(p, archiveRoot, untrackedState);
+    if (cap.over) {
+      throw new Error(`archive folder for this checkout would exceed the cap (${cap.prior ?? 'unknown'} + ${cap.add} > ${UNTRACKED_STATE_ARCHIVE_MAX_BYTES} bytes)`);
+    }
   }
   // A locked checkout will refuse removal, so leave its records where they are.
   if (fs.existsSync(path.join(readGit(['-C', p, 'rev-parse', '--absolute-git-dir'], p).trim(), 'locked'))) {
@@ -569,6 +742,11 @@ export function preserveGateRecords(p: string, archiveRoot: string, readGit: Rea
     if (free === null || free <= totalBytes) throw new Error(`archive volume has too little free space (${free ?? 'unknown'} <= ${totalBytes} bytes)`);
   }
   const worktreeArchive = path.join(archiveRoot, path.basename(p));
+  // A journal kept from an earlier put-back that could not finish still names files
+  // to put back: a new pass must not write over it (second-pass review, 2026-12-08).
+  if (untrackedState.length > 0 && fs.existsSync(path.join(worktreeArchive, PUTBACK_JOURNAL))) {
+    throw new Error('an earlier put-back journal for this checkout is still kept');
+  }
   const ensureIgnoreFile = (): void => {
     // Machine-local, like the ignored traces it holds: state sync must not pick it up.
     fs.mkdirSync(archiveRoot, { recursive: true });
@@ -579,18 +757,192 @@ export function preserveGateRecords(p: string, archiveRoot: string, readGit: Rea
   // 1) Gate records: archived (on disk, verified) before the untracked originals are deleted.
   // Keep each record's hash from the same read that wrote its archive copy: a record
   // rewritten after the copy must fail the final re-check (second-pass review, 2026-11-18).
-  const recordHashes = new Map<string, { size: number; sha256: string }>();
+  const recordHashes = new Map<string, { size: number; sha256: string; target: string }>();
   for (const relPath of records) recordHashes.set(relPath, archiveFile(path.join(p, relPath), path.join(worktreeArchive, relPath)));
-  for (const relPath of untracked) {
-    SafeFsExecutor.safeUnlinkSync(path.join(p, relPath), { operation: 'src/monitoring/agentWorktreeGit.ts:preserveGateRecords' });
-  }
+  // Each untracked file is re-hashed immediately before its own unlink: a log
+  // appended to after its copy must never lose the appended bytes (second-pass
+  // review, 2026-12-08). On any failure, state files already removed are put back.
+  const removedState: NonNullable<ResidueManifest['removedState']> = [];
+  // The whole planned list goes to the durable put-back journal before the first unlink.
+  const planned: NonNullable<ResidueManifest['removedState']> = untracked.filter((r) => stateSet.has(r)).map((relPath) => {
+    const c = recordHashes.get(relPath)!;
+    return { relPath, archived: c.target, size: c.size, sha256: c.sha256, mode: fs.lstatSync(path.join(p, relPath)).mode & 0o777 };
+  });
+  if (planned.length > 0) writePutBackJournal(worktreeArchive, { checkout: p, ino: fs.lstatSync(p).ino, at: Date.now(), removedState: planned });
+  const putBack = (err: unknown): never => {
+    const failed = restoreRemovedState(p, { entries: [], archived: 0, removedUntracked: [], removedState });
+    if (failed.length === 0) clearPutBackJournal(archiveRoot, p);
+    else if (err instanceof Error) err.message += ` (put-back failed, archive copies kept: ${failed.join(', ')})`;
+    throw err;
+  };
+  const plannedMode = new Map(planned.map((f) => [f.relPath, f.mode]));
+  try {
+    for (const relPath of untracked) {
+      const copied = recordHashes.get(relPath);
+      const mode = plannedMode.get(relPath) ?? (fs.lstatSync(path.join(p, relPath)).mode & 0o777);
+      // No link may have appeared on the path since listing (a swapped folder would
+      // send the unlink outside the checkout).
+      if (!isPlainFileInCheckout(p, relPath.split('/'))) throw new Error(`path changed since listing: ${relPath}`);
+      const now = hashFile(path.join(p, relPath));
+      if (!copied || now.sha256 !== copied.sha256 || now.size !== copied.size) {
+        throw new Error(`residue changed since archive: ${relPath}`);
+      }
+      // The archive copy on disk must still hold these bytes (nothing replaced it since).
+      const kept = hashFile(copied.target);
+      if (kept.sha256 !== copied.sha256 || kept.size !== copied.size) throw new Error(`archive copy changed: ${relPath}`);
+      SafeFsExecutor.safeUnlinkSync(path.join(p, relPath), { operation: 'src/monitoring/agentWorktreeGit.ts:preserveGateRecords' });
+      if (stateSet.has(relPath)) removedState.push({ relPath, archived: copied.target, size: copied.size, sha256: copied.sha256, mode });
+    }
+  } catch (err) { putBack(err); }
   // 2) Residue: archived last; the final re-check compares against these hashes.
   const entries: ResidueManifestEntry[] = [];
-  for (const relPath of ignoredRecords) entries.push({ relPath, ...(recordHashes.get(relPath) ?? hashFile(path.join(p, relPath))) });
-  for (const relPath of residue) entries.push({ relPath, ...archiveFile(path.join(p, relPath), path.join(worktreeArchive, relPath)) });
+  for (const relPath of ignoredRecords) {
+    const h = recordHashes.get(relPath) ?? hashFile(path.join(p, relPath));
+    entries.push({ relPath, size: h.size, sha256: h.sha256 });
+  }
+  try {
+    for (const relPath of residue) {
+      const h = archiveFile(path.join(p, relPath), path.join(worktreeArchive, relPath));
+      entries.push({ relPath, size: h.size, sha256: h.sha256 });
+    }
+  } catch (err) { putBack(err); }
   entries.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
   // Ignored records and residue are archived above; `git worktree remove` takes them with the checkout.
-  return { entries, archived: all.length, removedUntracked: untracked };
+  return { entries, archived: all.length, removedUntracked: untracked, removedState };
+}
+
+/** The put-back journal's name inside a checkout's archive folder. */
+export const PUTBACK_JOURNAL = '.reaper-pending-putback.json';
+
+interface PutBackJournal { checkout: string; ino: number; at: number; removedState: NonNullable<ResidueManifest['removedState']> }
+
+/**
+ * Written (and fsynced) into the checkout's archive folder BEFORE the first state
+ * file is unlinked, so a process killed at any point after that can be put right:
+ * the next reclaim run reads it and puts the files back if the checkout still
+ * sits at its path. Cleared once the checkout is removed or its files are back.
+ */
+function writePutBackJournal(worktreeArchive: string, journal: PutBackJournal): void {
+  fs.mkdirSync(worktreeArchive, { recursive: true, mode: 0o700 });
+  const file = path.join(worktreeArchive, PUTBACK_JOURNAL);
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const fd = fs.openSync(tmp, 'wx', 0o600); // never through a planted link
+  try { fs.writeSync(fd, JSON.stringify(journal)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, file);
+  // The rename itself must survive a power loss too.
+  const dfd = fs.openSync(worktreeArchive, 'r');
+  try { fs.fsyncSync(dfd); } finally { fs.closeSync(dfd); }
+}
+
+/**
+ * A journal is acted on only when every field matches what this code itself
+ * would have written: its folder names its checkout; the checkout sits directly
+ * under the worktrees folder (never in trash) and is the same folder (inode) the
+ * journal was written for; every path is a state path; every archive copy is a
+ * plain file inside this checkout's own archive folder; modes carry no special
+ * bits; sizes are within the cap. Anything else is reported and never acted on.
+ */
+function validatePutBackJournal(j: unknown, name: string, archiveRoot: string, worktreesDir: string): string | null {
+  if (!j || typeof j !== 'object') return 'not an object';
+  const o = j as Partial<PutBackJournal>;
+  if (typeof o.checkout !== 'string' || !path.isAbsolute(o.checkout)) return 'checkout not an absolute path';
+  if (path.basename(o.checkout) !== name) return 'folder does not name its checkout';
+  // A gone path resolves through its parent, so a checkout already renamed away still compares truly.
+  const real = (x: string): string => {
+    try { return fs.realpathSync(x); } catch { /* @silent-fallback-ok — resolved through the parent below */ }
+    try { return path.join(fs.realpathSync(path.dirname(x)), path.basename(x)); } catch { return path.resolve(x); } // @silent-fallback-ok — compared literally (stricter)
+  };
+  if (path.dirname(real(o.checkout)) !== real(worktreesDir)) return 'checkout not directly under the worktrees folder';
+  if (typeof o.ino !== 'number') return 'no folder identity';
+  if (!Array.isArray(o.removedState)) return 'no file list';
+  const own = real(path.join(archiveRoot, name)) + path.sep;
+  for (const f of o.removedState) {
+    if (!f || typeof f.relPath !== 'string' || typeof f.archived !== 'string' || typeof f.sha256 !== 'string' || typeof f.size !== 'number') return 'malformed entry';
+    const segs = f.relPath.split('/');
+    if (segs[0] !== STATE_FOLDER || segs.length < 2 || segs.some((s) => s === '' || s === '.' || s === '..')) return `not a state path: ${f.relPath}`;
+    if (isSecretShapedStatePath(segs)) return `credential-shaped path: ${f.relPath}`;
+    if (!real(f.archived).startsWith(own)) return `archive copy outside this checkout's archive folder: ${f.relPath}`;
+    try { if (!fs.lstatSync(f.archived).isFile()) return `archive copy not a plain file: ${f.relPath}`; }
+    catch { return `archive copy missing: ${f.relPath}`; } // @silent-fallback-ok — reported, never acted on
+    if (f.size < 0 || f.size > UNTRACKED_STATE_ARCHIVE_MAX_BYTES) return `size out of range: ${f.relPath}`;
+    if (f.mode !== undefined && (typeof f.mode !== 'number' || (f.mode & ~0o777) !== 0)) return `mode carries special bits: ${f.relPath}`;
+  }
+  return null;
+}
+
+/** Remove a checkout's put-back journal (its files are back, or the checkout is gone). */
+export function clearPutBackJournal(archiveRoot: string, checkout: string): void {
+  const file = path.join(archiveRoot, path.basename(checkout), PUTBACK_JOURNAL);
+  try { if (fs.existsSync(file)) SafeFsExecutor.safeUnlinkSync(file, { operation: 'src/monitoring/agentWorktreeGit.ts:clearPutBackJournal' }); }
+  catch { /* @silent-fallback-ok — a stale journal only makes the next run re-check files that already exist (put-back skips them) */ }
+}
+
+/**
+ * Finish every put-back a killed run left behind. For each journal under the
+ * archive root: if its checkout still sits at its path, copy the files back from
+ * their verified archive copies (existing files are left alone); then clear the
+ * journal. Returns what was done, for the caller's durable record.
+ */
+export function recoverPutBackJournals(archiveRoot: string, worktreesDir: string): Array<{ checkout: string; restored: boolean; failed: string[] }> {
+  const done: Array<{ checkout: string; restored: boolean; failed: string[] }> = [];
+  let names: string[] = [];
+  try { names = fs.readdirSync(archiveRoot); } catch { return done; } // @silent-fallback-ok — no archive yet
+  for (const name of names) {
+    const file = path.join(archiveRoot, name, PUTBACK_JOURNAL);
+    if (!fs.existsSync(file)) continue;
+    let raw: unknown;
+    try { raw = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch { done.push({ checkout: name, restored: false, failed: ['(unreadable journal kept, not acted on)'] }); continue; } // @silent-fallback-ok — reported to the caller
+    const invalid = validatePutBackJournal(raw, name, archiveRoot, worktreesDir);
+    if (invalid) { done.push({ checkout: name, restored: false, failed: [`(journal refused, kept: ${invalid})`] }); continue; }
+    const j = raw as PutBackJournal;
+    let st: fs.Stats | null = null;
+    try { st = fs.lstatSync(j.checkout); } catch { st = null; } // @silent-fallback-ok — gone ⇒ nothing to put back
+    if (!st) { clearPutBackJournal(archiveRoot, j.checkout); done.push({ checkout: j.checkout, restored: false, failed: [] }); continue; }
+    // A different folder now at that path (removed by hand, re-created) never receives old files.
+    if (!st.isDirectory() || st.ino !== j.ino) {
+      // Retired, not left in place: a kept journal would block the new folder on every
+      // pass. The retired file and the archive copies stay (second-pass review, round 3).
+      try { fs.renameSync(file, path.join(archiveRoot, name, `.reaper-retired-putback.${Date.now()}.json`)); }
+      catch { /* @silent-fallback-ok — reported below; the journal stays and the checkout is kept */ }
+      done.push({ checkout: j.checkout, restored: false, failed: ['(journal retired: a different folder now sits at the checkout path; archive copies kept)'] });
+      continue;
+    }
+    const failed = restoreRemovedState(j.checkout, { entries: [], archived: 0, removedUntracked: [], removedState: j.removedState });
+    if (failed.length === 0) clearPutBackJournal(archiveRoot, j.checkout);
+    done.push({ checkout: j.checkout, restored: true, failed });
+  }
+  return done;
+}
+
+/**
+ * Put back the untracked state files the archive step removed, from their
+ * verified archive copies, when a later step keeps the checkout. A file that
+ * reappeared meanwhile is left as it is. Best effort: each copy is verified, and
+ * the archive copy stays in place either way.
+ */
+export function restoreRemovedState(p: string, manifest: ResidueManifest): string[] {
+  const failed: string[] = [];
+  for (const f of manifest.removedState ?? []) {
+    const dest = path.join(p, f.relPath);
+    try {
+      try { fs.lstatSync(dest); continue; } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+      // Never write through a link: every existing folder above the file must be a plain folder.
+      const segs = f.relPath.split('/');
+      for (let i = 1; i < segs.length; i++) {
+        const dir = path.join(p, ...segs.slice(0, i));
+        let ds: fs.Stats | null = null;
+        try { ds = fs.lstatSync(dir); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+        if (ds && !ds.isDirectory()) throw new Error('link on the put-back path');
+      }
+      const back = archiveFile(f.archived, dest, { exact: true });
+      if (back.sha256 !== f.sha256 || back.size !== f.size) throw new Error('restored copy differs');
+      if (f.mode !== undefined) fs.chmodSync(back.target, f.mode & 0o777);
+    } catch {
+      failed.push(f.relPath); // @silent-fallback-ok — the verified archive copy remains; the caller reports the list
+    }
+  }
+  return failed;
 }
 
 /**
@@ -859,6 +1211,16 @@ export function closedUnmergedPrPreserves(headSha: string, prs: readonly ClosedP
 export interface AgentWorktreeReclaimOps {
   /** PR 3480's archive + final re-check (fresh process scans). Throws ⇒ keep. Returns the archived manifest's sha256. */
   prepareRemoval: (path: string) => string;
+  /** After prepareRemoval, when the checkout is kept after all: put its removed state files back from the archive. */
+  restorePrepared?: (path: string) => void;
+  /** After prepareRemoval: the state files it removed, written into the durable `archived` row so a killed run can be put right. */
+  preparedRemovedState?: (path: string) => NonNullable<ResidueManifest['removedState']>;
+  /** After prepareRemoval and the fresh merged + lock checks, immediately before the rename: the same final re-check again. Throws ⇒ keep. */
+  recheckPrepared?: (path: string) => void;
+  /** After the rename into trash: the put-back journal for this checkout is done. */
+  clearPrepared?: (path: string) => void;
+  /** Finish every put-back a killed run left behind (journals in the archive). */
+  recoverPutBacks?: () => Array<{ checkout: string; restored: boolean; failed: string[] }>;
   /** The merged check with a fresh remote read, for the final re-check. */
   isMergedFresh: (info: WorktreeInfo) => boolean;
   /** True unless `git rev-parse --git-common-dir` resolves to `<projectDir>/.git`. Unknown ⇒ true (KEEP). */
@@ -1044,15 +1406,11 @@ export function makeAgentWorktreeReaperDeps(opts: {
   const realOrSelf = (p: string): string => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } }; // @silent-fallback-ok — unresolvable ⇒ compare the resolved literal
 
   /** PR 3480's archive + final re-check, shared by removeWorktree and the reclaim child. */
-  const prepareRemoval = (p: string): string => {
-    // Gate records go to the archive first; if that fails this throws and the
-    // reaper keeps the checkout.
-    const manifest = preserveGateRecords(p, gateRecordArchiveDir, readGit);
-    // FINAL RE-CHECK (spec reaper-generated-files-regenerable §4), right before
-    // the irreversible step: the residue must be exactly what was archived, and
-    // no process may have started in the checkout. The process lists are read
-    // FRESH here (never the 10 s memo isInUse uses). A throw keeps the checkout.
-    recheckResidueManifest(p, manifest, readGit);
+  // The last archive manifest per checkout, so a later keep can put state files back.
+  const preparedManifests = new Map<string, ResidueManifest>();
+  // Fresh process scans (never the 10 s memo isInUse uses). Run BEFORE the
+  // archive step removes anything, and again right before the irreversible step.
+  const processCheckFor = (p: string): void => {
     const real = (() => { try { return fs.realpathSync(p); } catch { return p; } })(); // @silent-fallback-ok — unresolvable ⇒ compare the literal path
     const cwds = cwdRootsFn();
     if (cwds === null) throw new Error('final re-check: working-folder scan failed');
@@ -1060,8 +1418,33 @@ export function makeAgentWorktreeReaperDeps(opts: {
     const commands = commandLinesFn();
     if (commands === null) throw new Error('final re-check: process list unreadable');
     if (commandsName(commands, p, real)) throw new Error('final re-check: a running process names the checkout');
-    return crypto.createHash('sha256').update(JSON.stringify(manifest.entries)).digest('hex');
   };
+  const overStateCap = new Set<string>();
+  const putBackKept = new Set<string>();
+  const prepareRemovalWithManifest = (p: string): { hash: string; manifest: ResidueManifest } => {
+    preparedManifests.delete(p);
+    const processCheck = (): void => processCheckFor(p);
+    processCheck();
+    // Gate records and state files go to the archive first; if that fails this
+    // throws and the reaper keeps the checkout.
+    const manifest = preserveGateRecords(p, gateRecordArchiveDir, readGit);
+    try {
+      // FINAL RE-CHECK (spec reaper-generated-files-regenerable §4), right before
+      // the irreversible step: the residue must be exactly what was archived, and
+      // no process may have started in the checkout. A throw keeps the checkout.
+      recheckResidueManifest(p, manifest, readGit);
+      processCheck();
+    } catch (err) {
+      // The checkout is kept: put its state files back from their verified copies.
+      const failed = restoreRemovedState(p, manifest);
+      if (failed.length === 0) clearPutBackJournal(gateRecordArchiveDir, p);
+      else if (err instanceof Error) err.message += ` (put-back failed, archive copies kept: ${failed.join(', ')})`;
+      throw err;
+    }
+    preparedManifests.set(p, manifest);
+    return { hash: crypto.createHash('sha256').update(JSON.stringify(manifest.entries)).digest('hex'), manifest };
+  };
+  const prepareRemoval = (p: string): string => prepareRemovalWithManifest(p).hash;
 
   return {
     preparePass: async (): Promise<void> => {
@@ -1122,20 +1505,44 @@ export function makeAgentWorktreeReaperDeps(opts: {
 
     isClean: (p: string): boolean => {
       // ANY change — tracked, untracked, or ignored — is dirty, because even a
-      // marker name may hold unique bytes. The one exception is the commit gate's
-      // own records: removeWorktree archives those before anything is deleted.
+      // marker name may hold unique bytes. The exceptions are the commit gate's
+      // own records and untracked state-folder files (isUntrackedStateResidue):
+      // removeWorktree archives and verifies those before anything is deleted.
       // FAIL-CLOSED on any error: cannot determine cleanliness → treat as dirty
       // (KEEP). This is the deletion-safe direction (spec
       // worktree-reaper-untracked-blindspot, convergence BLOCKER): a transient
       // `git status` failure must never make a worktree look reapable.
+      overStateCap.delete(p);
+      putBackKept.delete(p);
       try {
-        const work = statusLines(readGit(statusArgs(p), p)).filter((line) => !isUntrackedGateRecord(line));
+        const tops = lazyTops(p, readGit);
+        const lines = statusLines(readGit(statusArgs(p), p));
+        // Fast path: an untracked file outside the state folder that is not a gate record is
+        // work under the empty denylist, so the checkout is dirty with no further reads.
+        if (REAPER_RESIDUE_DENYLIST.length === 0 && lines.some((l) => l.startsWith('?? ') && !isGateRecordPath(l.slice(3)) && !l.slice(3).startsWith(`${STATE_FOLDER}/`))) return false;
+        const work = lines.filter((line) => !untrackedArchivable(line, p, tops));
+        const workSet = new Set(work);
+        // Over the archive cap the archive step refuses, so the checkout is kept: say so here too.
+        const statePaths: string[] = [];
+        for (const line of lines) {
+          if (workSet.has(line) || isGateRecordPath(line.slice(3))) continue;
+          statePaths.push(line.slice(3));
+        }
         if (classifyPorcelain(work.join('\n'), REAPER_RESIDUE_DENYLIST)) return false;
+        // The same cumulative check the archive step makes, so an over-cap checkout is
+        // reported and kept here rather than failing the removal on every pass.
+        if (statePaths.length > 0 && stateArchiveCapCheck(p, gateRecordArchiveDir, statePaths).over) { overStateCap.add(p); return false; }
+        // A kept put-back journal makes the archive step refuse: report it, do not retry it.
+        if (statePaths.length > 0 && fs.existsSync(path.join(gateRecordArchiveDir, path.basename(p), PUTBACK_JOURNAL))) { putBackKept.add(p); return false; }
         // Archived residue is like a gate record: removeWorktree archives it first.
         return readGit(ignoredArgs(p), p).split('\0').filter(Boolean).every((rel) => classifyIgnoredEntry(rel, p, readGit) !== 'work');
       }
       catch { return false; }
     },
+
+    stateOverArchiveCap: (p: string): boolean => overStateCap.has(p),
+
+    putBackJournalKept: (p: string): boolean => putBackKept.has(p),
 
     isMerged: (info: WorktreeInfo): boolean => isMergedWith(info, lsRemoteCached),
 
@@ -1205,16 +1612,53 @@ export function makeAgentWorktreeReaperDeps(opts: {
       // with uncommitted changes or a lock, so it can never destroy in-flight work.
       // The SourceTreeGuard mirrors this — it allows `worktree remove` against the
       // source tree only without --force (see isAllowedWorktreeManagerSubcommand).
-      prepareRemoval(p);
-      SafeGitExecutor.execSync(['-C', repo, 'worktree', 'remove', p], {
-        timeout: 60_000,
-        operation: 'src/monitoring/agentWorktreeGit.ts:removeWorktree',
-        sourceTreeWorktreeManagerOk: true,
-      });
+      const { manifest } = prepareRemovalWithManifest(p);
+      try {
+        SafeGitExecutor.execSync(['-C', repo, 'worktree', 'remove', p], {
+          timeout: 60_000,
+          operation: 'src/monitoring/agentWorktreeGit.ts:removeWorktree',
+          sourceTreeWorktreeManagerOk: true,
+        });
+        preparedManifests.delete(p);
+        clearPutBackJournal(gateRecordArchiveDir, p);
+      } catch (err) {
+        // Kept after all: put its state files back from their verified copies.
+        preparedManifests.delete(p);
+        const failed = fs.existsSync(p) ? restoreRemovedState(p, manifest) : [];
+        if (failed.length === 0) clearPutBackJournal(gateRecordArchiveDir, p);
+        else if (err instanceof Error) err.message += ` (put-back failed, archive copies kept: ${failed.join(', ')})`;
+        throw err;
+      }
     },
 
     // Out-of-process reclaim (spec reaper-removal-out-of-process §1-2, §5).
     prepareRemoval,
+    preparedRemovedState: (p: string) => preparedManifests.get(p)?.removedState ?? [],
+    // The re-check repeated immediately before the rename, after the fresh merged
+    // read and the lock check: a log appended in that window keeps the checkout.
+    recheckPrepared: (p: string): void => {
+      const m = preparedManifests.get(p);
+      if (!m) throw new Error('final re-check: no prepared manifest');
+      recheckResidueManifest(p, m, readGit);
+      processCheckFor(p);
+    },
+    restorePrepared: (p: string): void => {
+      const m = preparedManifests.get(p);
+      preparedManifests.delete(p);
+      // The journal is cleared only when this put-back is known complete: a manifest
+      // existed and every file came back, or the checkout is gone. A prepare that
+      // failed and could not put its files back keeps its journal for the next run.
+      if (!fs.existsSync(p)) { clearPutBackJournal(gateRecordArchiveDir, p); return; }
+      if (!m) return;
+      if (restoreRemovedState(p, m).length === 0) clearPutBackJournal(gateRecordArchiveDir, p);
+    },
+    // After the rename into trash: the checkout is gone, so its put-back journal is done.
+    clearPrepared: (p: string): void => {
+      preparedManifests.delete(p);
+      clearPutBackJournal(gateRecordArchiveDir, p);
+    },
+    // Before any new attempt: finish every put-back a killed run left behind.
+    recoverPutBacks: () => recoverPutBackJournals(gateRecordArchiveDir, opts.worktreesDir),
     isMergedFresh: (info: WorktreeInfo): boolean => isMergedWith(info, lsRemoteFn),
     isOtherRepo: (p: string): boolean => {
       try {
