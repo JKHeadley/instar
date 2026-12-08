@@ -222,6 +222,24 @@ export interface AgentWorktreeReaperDeps {
   listWorktrees: () => WorktreeEnumeration<WorktreeInfo>;
   /** True when the worktree has NO uncommitted or untracked changes. */
   isClean: (path: string) => boolean;
+  /**
+   * Optional: true when the last `isClean` of this path was dirty only because its
+   * untracked state files exceed the archive cap, so the report can say so rather
+   * than show it as real uncommitted work.
+   */
+  stateOverArchiveCap?: (path: string) => boolean;
+  /**
+   * Optional: true when the last `isClean` of this path was dirty only because a
+   * put-back journal for it is still kept in the archive, so the archive step would
+   * refuse; reported as its own reason instead of retried as reclaimable.
+   */
+  putBackJournalKept?: (path: string) => boolean;
+  /**
+   * Finish every state-file put-back a killed removal left behind (journals in the
+   * archive). Called at the start of every in-process pass, dry run included, so a
+   * machine switched back to dry run after a kill still gets its files back.
+   */
+  recoverPutBacks?: () => Array<{ checkout: string; restored: boolean; failed: string[] }>;
   /** True when the branch's content is already in the default branch. */
   isMerged: (info: WorktreeInfo) => boolean;
   /** True when the worktree is in use: a live session/index lock OR a running
@@ -377,7 +395,10 @@ export class AgentWorktreeReaper extends EventEmitter {
 
     if (this.deps.isInUse(info.path)) return keep('in-use');
     if (!info.branch) return keep('detached-or-unknown-branch');
-    if (!this.deps.isClean(info.path)) return keep('uncommitted-changes');
+    if (!this.deps.isClean(info.path)) {
+      if (this.deps.putBackJournalKept?.(info.path)) return keep('putback-journal-kept');
+      return keep(this.deps.stateOverArchiveCap?.(info.path) ? 'state-over-archive-cap' : 'uncommitted-changes');
+    }
     if (!this.deps.isMerged(info)) return keep('unmerged');
     return { path: info.path, branch: info.branch, verdict: 'reap-eligible', reason: 'merged-clean-idle' };
   }
@@ -407,6 +428,18 @@ export class AgentWorktreeReaper extends EventEmitter {
   }
 
   /** One reap pass. Returns the per-worktree evaluations + what was reaped. */
+  /** Put back state files a killed removal left out of a kept checkout; failures are recorded, never thrown. */
+  private recoverPutBacks(): void {
+    let done: Array<{ checkout: string; restored: boolean; failed: string[] }> = [];
+    try { done = this.deps.recoverPutBacks?.() ?? []; }
+    catch (err) { done = [{ checkout: '(archive)', restored: false, failed: [(err as Error).message.slice(0, 200)] }]; } // @silent-fallback-ok — recorded below
+    for (const d of done) {
+      featureEvidence.record('monitoring.agentWorktreeReaper', d.failed.length > 0
+        ? { kind: 'error', reason: 'state-file put-back after a killed removal did not finish', context: { checkout: d.checkout, failedCount: d.failed.length, failed: d.failed.slice(0, 5).join('; ') } }
+        : { kind: 'held', reason: d.restored ? 'state files put back after a killed removal' : 'put-back journal cleared (checkout gone)', context: { checkout: d.checkout } });
+    }
+  }
+
   async reap(): Promise<{ ts: number; evaluations: WorktreeEvaluation[]; reaped: string[]; dryRun: boolean }> {
     if (this.running) return { ts: this.now(), evaluations: [], reaped: [], dryRun: !this.killsEnabled };
     if (this.deps.reclaimRunner && this.killsEnabled) return this.reapOutOfProcess(this.deps.reclaimRunner);
@@ -414,6 +447,7 @@ export class AgentWorktreeReaper extends EventEmitter {
     const reaped: string[] = [];
     const evaluations: WorktreeEvaluation[] = [];
     try {
+      this.recoverPutBacks();
       if (this.deps.evaluateAllOffThread && !this.killsEnabled) {
         // A pass that removes nothing only classifies: do it in a worker, never on the event loop.
         const result = await this.deps.evaluateAllOffThread();
