@@ -66,3 +66,42 @@ export function rankFailedTestFiles(records, opts) {
     .sort((a, b) => b.pullRequests - a.pullRequests || b.runs - a.runs || a.file.localeCompare(b.file));
   return { rows, failedRunsConsidered: considered };
 }
+
+/**
+ * The rule list a push is checked against: the merge target's list united with the branch's own.
+ * A branch cut before a rule was enrolled does not carry it (20 of 25 runs that failed a listed rule
+ * in verify, 3 to 5 Dec 2026), and the full verify runs the change merged with main, so main's list
+ * decides. Usable when either side parses; existence is checked against the merged tree.
+ * @param {{ baseText: string | null, headText: string | null, exists?: (file: string) => boolean }} input
+ */
+export function unionRuleTestLists({ baseText, headText, exists }) {
+  const sides = [['main', baseText], ['branch', headText]];
+  const files = [];
+  const problems = [];
+  let usable = false;
+  for (const [side, text] of sides) {
+    if (text == null) { problems.push(`${side}: no tests/rule-tests.json`); continue; }
+    const r = parseRuleTestList(text, { exists });
+    for (const p of r.problems) problems.push(`${side}: ${p}`);
+    if (!r.usable) continue;
+    usable = true;
+    for (const f of r.files) if (!files.includes(f)) files.push(f);
+  }
+  return { files, problems, usable };
+}
+
+/**
+ * The remote that holds the repository's real main, from `git remote -v` output: the one whose fetch
+ * URL is github.com/JKHeadley/instar. A fork's main can be months old, and testing against it is the
+ * leak this check exists to close (CMT-2925 review). Prefers a remote named JKHeadley, then origin,
+ * then upstream, then the first match. Returns null when no remote points at the canonical repository.
+ */
+export function pickCanonicalRemote(remoteVerboseText) {
+  const names = [];
+  for (const line of String(remoteVerboseText ?? '').split('\n')) {
+    const m = line.match(/^(\S+)\s+(\S+)\s+\(fetch\)\s*$/);
+    if (m && /github\.com[:/]JKHeadley\/instar(?:\.git)?\/?$/i.test(m[2]) && !names.includes(m[1])) names.push(m[1]);
+  }
+  for (const preferred of ['JKHeadley', 'origin', 'upstream']) if (names.includes(preferred)) return preferred;
+  return names[0] ?? null;
+}
