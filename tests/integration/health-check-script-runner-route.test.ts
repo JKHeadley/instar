@@ -72,6 +72,11 @@ describe('GET /jobs — health-check runner (integration)', () => {
       developmentAgent: true,
       jobs: { scriptRunners: { disabledSlugs: SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS.filter(s => s !== 'health-check') } },
     };
+    // The scheduler started while health-check was still excluded, so no startup census ran. The script route is
+    // reported only after the supervision census has loaded (a job fire would load it first); load it here, and
+    // check it loaded, instead of depending on timing.
+    await scheduler.prepareSupervisionCensus('health-check');
+    expect(scheduler.scriptCensusUnavailable()).toBe(false);
     expect(await runnerOf('health-check')).toBe('script');
     // A later-wave slug the operator also removed still runs its session.
     agentConfig = { developmentAgent: true, jobs: { scriptRunners: { disabledSlugs: [] } } };
