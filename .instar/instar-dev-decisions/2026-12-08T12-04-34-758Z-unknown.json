@@ -1,0 +1,26 @@
+{
+  "ts": "2026-12-08T12:04:34.758Z",
+  "slug": "unknown",
+  "headCommit": "f8df1aea2b626bea81046cff43fb8745252a7349",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 297,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/mainHealth.ts",
+      "src/localVerify/peerTrust.ts",
+      "src/localVerify/serviceSeams.ts"
+    ],
+    "addedLines": 267,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass"
+}

@@ -101,15 +101,17 @@ const MIN = 60_000;
 export const MAIN_VERIFY_LIMITS = Object.freeze({
   priority: 100,
   /** Starts once `main`'s head has been unchanged this long… */
-  debounceMs: 10 * MIN,
+  debounceMs: 2 * MIN,
   /** …but no later than this after the first unverified head. */
   debounceCapMs: 30 * MIN,
+  maxEqualTreeCredits: 5,
+  independentBaselineMs: 24 * 60 * MIN,
   /**
    * While `main` is suspect or red the wait is short: merging is closed until a green
    * `main` verify, so waiting only keeps it closed. Two minutes = the head read the same
    * on its first sight and two further reconcile passes (reads spanning 2 minutes), which absorbs one stale read of the previous
    * (failed) head. So while unhealthy the floor between head-changed verifies is 2 minutes
-   * (a head that settles, then moves), not the healthy 10; a head that changes on every
+   * (a head that settles, then moves), and a head that changes on every
    * read is paced by the 10-minute cap. Each verify still needs the one slot, one entry is
    * pending at most, and merging is closed for the whole time.
    */
@@ -206,7 +208,7 @@ export function supersededAtFor(head: string, map: ReadonlyMap<string, number>, 
 
 /**
  * A valid `main` head was observed at `now`: the next debounce state, and whether a
- * `main` verify is enqueued for it now. Enqueued once per head (`handled`), after 10
+ * `main` verify is enqueued for it now. Enqueued once per head (`handled`), after 2
  * minutes of an unchanged head, or 30 minutes after the first unverified head, or at
  * once after boot / lease acquisition (`immediate`).
  *

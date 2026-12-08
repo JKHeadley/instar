@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "local-verify-compatible-boot-receipt",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-08T06:39:35.399Z",
+  "artifactPath": "upgrades/side-effects/local-verify-compatible-boot-receipt.md",
+  "artifactSha256": "7500729302e360cc99ddc3e21948be7e8b9dc34e648845930424946dbf560bba",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-squash-main-credit.eli16.md",
+    "docs/specs/local-verify-squash-main-credit.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peerTrust.ts",
+    "tests/unit/local-verify-peer-trust.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/next/local-verify-squash-main-credit.md",
+    "upgrades/side-effects/local-verify-compatible-boot-receipt.md"
+  ],
+  "phase": "complete",
+  "tier": 3,
+  "tierReasoning": "Changes protected main scheduling and the conditions for reusing local full verification evidence across a restart.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
