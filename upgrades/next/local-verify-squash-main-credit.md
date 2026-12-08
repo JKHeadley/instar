@@ -8,7 +8,7 @@ Local Verify can reuse a qualifying signed test result for a squash landing when
 
 ## What to Tell Your User
 
-When an eligible change lands exactly as tested, the Studio can move to the next change sooner. The Studio still runs a fresh full after a restart or lease change, when main is unhealthy or evidence is missing, and when the independent baseline comes due.
+When an eligible change lands exactly as tested, the Studio can move to the next change sooner. The Studio can reuse its own recent compatible full after a restart or same-holder lease acquisition. It runs a fresh full when main is unhealthy, evidence is missing, or the independent baseline comes due.
 
 ## Evidence
 

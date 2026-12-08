@@ -75,7 +75,7 @@ import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
 import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSignedImportProof, qualifySignedImport, type SignedImportVerdict } from './signedImportProof.js';
-import { holdingDecision, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, writePeerTrust, type PeerTrustState } from './peerTrust.js';
+import { holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, writePeerTrust, type PeerTrustState } from './peerTrust.js';
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
@@ -1749,8 +1749,11 @@ export class LocalVerifyService {
    * this machine last did (it enters main-suspect). The journal is machine-local,
    * so the index it keeps holds only this machine's own records.
    */
+  private startupReceiptAllowed = true;
+
   onLeaseAcquired(opts: { foreignHolder: boolean; epoch?: number | null }): void {
     this.resetMainCreditBudget();
+    this.startupReceiptAllowed = !opts.foreignHolder;
     this.health.load({ foreignHolder: opts.foreignHolder, epoch: opts.epoch });
     // Own machine: unchanged. A different holder in between: the age is now unknown (null here, due in decideStart).
     this.mainObs.oldestUnverifiedAt = this.health.unverifiedAge().oldestUnverifiedAt;
@@ -1786,6 +1789,10 @@ export class LocalVerifyService {
       const t = this.trust();
       if (sha !== t.anchor?.head && t.notLocallyVerifiedAt === null) { t.notLocallyVerifiedAt = now; this.saveTrust(); }
     }
+    if (!schedule) {
+      if (o.head !== sha) { o.head = sha; o.since = now; }
+      return;
+    }
     if (schedule && !this.cfg.peerOnly && this.leaseState().holds && o.handled === sha && !o.immediate
       && (this.localMainBaselineAt === null || now - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)
       && (this.lastMainBaselineRequestAt === null || now - this.lastMainBaselineRequestAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)) {
@@ -1798,10 +1805,25 @@ export class LocalVerifyService {
       return this.mainObs.head === sha && !this.stopped && generation === this.mainCreditGeneration
         && live.holds && live.epoch === observedLease.epoch && live.holder === observedLease.holder;
     };
+    const startupObservation = o.immediate;
     const d = decideMainHeadEnqueue(o, sha, now, MAIN_VERIFY_LIMITS, { healthy: this.health.isHealthy() });
     o.head = d.next.head; o.since = d.next.since; o.firstUnverifiedAt = d.next.firstUnverifiedAt;
     o.handled = d.next.handled; o.immediate = d.next.immediate;
     if (d.enqueue && schedule) {
+      if (startupObservation && this.startupReceiptAllowed && !this.cfg.peerOnly && this.health.isHealthy()
+        && this.health.snapshot().lastGreenHead === sha && !this.verifierChangedOnDisk()) {
+        const lease = this.leaseState();
+        const epochKnown = !this.leaseView || (typeof lease.epoch === 'number' && Number.isSafeInteger(lease.epoch) && lease.epoch >= 0);
+        const receipt = epochKnown ? matchingLocalMainReceipt(this.trust(), {
+          head: sha, machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
+          policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now,
+        }, lease) : null;
+        if (receipt) {
+          this.localMainBaselineAt = Date.parse(receipt.finishedAt);
+          this.audit({ event: 'main-startup-receipt-reused', headSha: sha, finishedAt: receipt.finishedAt });
+          return;
+        }
+      }
       if (!this.seams.commitInfo) this.enqueueMain(sha, 'head-changed');
       else {
         // A release commit of a head already queued or verified never starts a verify of its own.
@@ -4896,6 +4918,7 @@ export class LocalVerifyService {
     }
     if (this.mainObs.head !== fresh) this.noteMainHead(fresh, false);
     this.mainObs.handled = fresh;
+    this.mainObs.immediate = false;
     this.mainObs.firstUnverifiedAt = null;
   }
 
@@ -5625,6 +5648,16 @@ export class LocalVerifyService {
             const started = this.localMainRunLease;
             if (isCurrent && started && started.generation === this.mainCreditGeneration
               && live.holds && started.epoch === live.epoch && started.holder === live.holder) {
+              t.anchor = {
+                head, finishedAt: record.finishedAt,
+                ...(!record.borrowed && record.machineId === this.cfg.machineId && record.verifierVersion === this.cfg.verifierVersion
+                  && record.nodeVersion === this.cfg.nodeVersion
+                  && record.policyHash === this.policyHash && ['unit', 'integration', 'e2e'].every(name =>
+                    record.lanes.some(lane => lane.name === name && lane.gating && lane.files > 0 && lane.passed > 0 && lane.failed === 0
+                      && lane.tests === lane.passed + lane.skipped + lane.todo))
+                  ? { machineId: record.machineId, verifierVersion: record.verifierVersion, policyHash: record.policyHash, nodeVersion: record.nodeVersion }
+                  : {}),
+              };
               this.localMainBaselineAt = this.now();
               this.lastMainBaselineRequestAt = null;
               this.equalTreeMainCredits = 0;

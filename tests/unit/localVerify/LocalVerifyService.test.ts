@@ -49,7 +49,7 @@ function record(over: Partial<LocalVerifyRecord> = {}): LocalVerifyRecord {
 
 interface Spawned { pid: number; args: string[]; resultPath: string; token: string; resolve: (x: { status: number | null; signal: string | null }) => void; intentAtSpawn: InFlightIntent | null }
 
-function setup(opts: { beforePrView?: () => Promise<void>; views?: Record<number, PrView>; open?: Record<number, boolean | null>; stateDir?: string; verifierVersion?: string; suiteCap?: number; liveOperatorGhLogin?: () => string | null; watermark?: Record<string, unknown> } = {}) {
+function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; views?: Record<number, PrView>; open?: Record<number, boolean | null>; stateDir?: string; verifierVersion?: string; suiteCap?: number; liveOperatorGhLogin?: () => string | null; watermark?: Record<string, unknown> } = {}) {
   const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvsvc-')));
   if (!opts.stateDir) {
     dirs.push(stateDir);
@@ -114,6 +114,7 @@ function setup(opts: { beforePrView?: () => Promise<void>; views?: Record<number
     verifierVersion: opts.verifierVersion ?? '1.0.0', nodePath: '/usr/bin/node', mainEntry: '/opt/instar/dist/localVerify/runVerifyMain.js',
     remoteUrl: 'https://github.com/JKHeadley/instar.git', machineId: 'm1', nodeVersion: 'v24',
     protectedList: ['.github/'], baseEnv: { PATH: '/usr/bin' },
+    ...(opts.peerOnly ? { peerOnly: true } : {}),
   }, seams);
 
   const flush = () => new Promise((r) => setImmediate(r));
@@ -3579,4 +3580,171 @@ describe('the age of an unverified main survives a restart (2026-11-18: 12 boots
     expect(stored(dir)).toMatchObject({ oldestUnverifiedAt: T0 + 35 * MIN });
     s.svc.shutdown();
   });
+});
+
+describe('local main receipts at startup', () => {
+  const head = sha('9');
+  const finishedAt = '2026-10-21T12:00:00.000Z';
+  const lanes: LocalVerifyRecord['lanes'] = (['unit', 'integration', 'e2e'] as const).map(name => ({
+    name, gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1,
+  }));
+  const wireLease = (svc: LocalVerifyService, epoch: number | null) => svc.setPeerWiring({
+    lease: { holdsLease: () => true, leaseEpoch: () => epoch, holderMachineId: () => 'm1' },
+  });
+
+  async function completeLocalMain(completedLanes = lanes) {
+    const previous = setup();
+    wireLease(previous.svc, 7);
+    await previous.svc.boot();
+    await previous.svc.tick();
+    previous.svc.noteMainHead(head);
+    await previous.flush();
+    expect(previous.spawned).toHaveLength(1);
+    await previous.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head, finishedAt, lanes: completedLanes })));
+    await previous.svc.settle();
+    previous.svc.shutdown();
+    return previous.stateDir;
+  }
+
+  it('keeps the real persisted completion time and skips on boot and same-holder lease acquisition', async () => {
+    const stateDir = await completeLocalMain();
+    const next = setup({ stateDir });
+    wireLease(next.svc, 8);
+    next.advance(10 * 60_000);
+    await next.svc.boot();
+    next.svc.noteMainHead(head, false);
+    next.svc.noteMainHead(head);
+    await next.svc.settle();
+    expect(next.spawned).toHaveLength(0);
+    expect(next.svc.peerTrustInfo().localAnchor).toEqual({ headSha: head, ageMs: 10 * 60_000 });
+    expect(fs.readFileSync(path.join(stateDir, 'logs', 'local-verify.jsonl'), 'utf8')).toContain('main-startup-receipt-reused');
+    next.svc.onLeaseAcquired({ foreignHolder: false, epoch: 8 });
+    next.svc.noteMainHead(head);
+    await next.svc.settle();
+    expect(next.spawned).toHaveLength(0);
+
+    next.svc.noteMainHead(head);
+    await next.svc.settle();
+    expect(next.spawned).toHaveLength(0);
+    next.advance(24 * 60 * 60_000 - 10 * 60_000);
+    next.svc.noteMainHead(head);
+    await next.svc.settle();
+    expect(next.spawned).toHaveLength(1);
+    next.svc.shutdown();
+  });
+
+  it('uses the first queued main run to complete startup before scheduled reconciliation', async () => {
+    const next = setup({ watermark: { lastGreenHead: head } });
+    wireLease(next.svc, 7);
+    const internals = next.svc as unknown as {
+      seams: LocalVerifyServiceSeams;
+      enqueueMain(sha: string, reason: 'head-changed'): void;
+    };
+    let fresh = head;
+    internals.seams.readMainForDispatch = async () => fresh;
+    await next.svc.boot();
+    // A main entry already owned by the queue reaches the protected dispatch read
+    // before a scheduled reconcile tick. The queued-entry start owns that observation.
+    internals.enqueueMain(head, 'head-changed');
+    // Protected dispatch refreshes the target asynchronously outside pendingMainWork.
+    await next.flush();
+    expect(next.spawned).toHaveLength(1);
+    await next.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head, finishedAt, lanes })));
+    await next.svc.settle();
+
+    next.advance(24 * 60 * 60_000);
+    next.svc.noteMainHead(head);
+    next.svc.noteMainHead(head);
+    await next.flush();
+    expect(next.spawned).toHaveLength(2);
+    const secondFinish = new Date(Date.parse(finishedAt) + 24 * 60 * 60_000).toISOString();
+    await next.finish(1, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head, finishedAt: secondFinish, lanes })));
+    await next.svc.settle();
+
+    fresh = sha('8');
+    next.svc.noteMainHead(fresh);
+    await next.flush();
+    expect(next.spawned).toHaveLength(2);
+    next.advance(11 * 60_000);
+    next.svc.noteMainHead(fresh);
+    await next.flush();
+    expect(next.spawned).toHaveLength(3);
+    next.svc.shutdown();
+  });
+
+  it.each(['on-disk verifier changed', 'peer-only service'] as const)(
+    'does not reuse compatible receipt bytes when %s', async (shape) => {
+      const stateDir = await completeLocalMain();
+      const next = setup({ stateDir, peerOnly: shape === 'peer-only service' });
+      wireLease(next.svc, 8);
+      if (shape === 'on-disk verifier changed') next.setDiskVersion('vh3:changed');
+      await next.svc.boot();
+      const log = path.join(stateDir, 'logs', 'local-verify.jsonl');
+      const before = fs.readFileSync(log, 'utf8');
+      next.svc.noteMainHead(head);
+      await next.svc.settle();
+      const events = fs.readFileSync(log, 'utf8').slice(before.length);
+      expect(events).not.toContain('main-startup-receipt-reused');
+      expect(events).toContain('main-queued');
+      next.svc.shutdown();
+    },
+  );
+
+  it('leaves an observation-only changed head pending through the normal debounce after startup', async () => {
+    const stateDir = await completeLocalMain();
+    const next = setup({ stateDir });
+    wireLease(next.svc, 8);
+    await next.svc.boot();
+    next.svc.noteMainHead(head);
+    await next.svc.settle();
+    expect(next.spawned).toHaveLength(0);
+
+    const changed = sha('8');
+    next.svc.noteMainHead(changed, false);
+    next.svc.noteMainHead(changed);
+    expect(next.spawned).toHaveLength(0);
+    next.advance(11 * 60_000);
+    next.svc.noteMainHead(changed);
+    await next.svc.settle();
+    expect(next.spawned).toHaveLength(1);
+    next.svc.shutdown();
+  });
+
+  it.each(['expired', 'changed verifier', 'changed head', 'changed policy', 'changed Node',
+    'discontinuous lease', 'foreign holder', 'missing epoch', 'skipped lane', 'foreign receipt',
+    'unhealthy watermark', 'different last green'])(
+    'queues a local baseline when the receipt is %s', async (shape) => {
+      const stateDir = await completeLocalMain(shape === 'skipped lane'
+        ? lanes.map(lane => lane.name === 'e2e' ? { ...lane, passed: 0, skipped: 1 } : lane)
+        : lanes);
+      const dir = path.join(stateDir, 'state', 'local-verify');
+      const rewrite = (name: string, update: (saved: Record<string, unknown>) => void) => {
+        const file = path.join(dir, name);
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+        update(saved);
+        fs.writeFileSync(file, JSON.stringify(saved));
+      };
+      if (shape === 'changed policy' || shape === 'changed Node' || shape === 'foreign receipt') {
+        const mismatch = shape === 'changed policy' ? { policyHash: 'f'.repeat(64) }
+          : shape === 'changed Node' ? { nodeVersion: 'v26' } : { machineId: 'another-machine' };
+        rewrite('peer-trust.json', saved => { saved.anchor = { ...saved.anchor as object, ...mismatch }; });
+      }
+      if (shape === 'unhealthy watermark' || shape === 'different last green') {
+        rewrite('main-health.json', saved => {
+          if (shape === 'unhealthy watermark') { saved.state = 'main-suspect'; saved.reason = 'first-failure'; }
+          else saved.lastGreenHead = sha('8');
+        });
+      }
+      const next = setup({ stateDir, ...(shape === 'changed verifier' ? { verifierVersion: '2.0.0' } : {}) });
+      wireLease(next.svc, shape === 'missing epoch' ? null : shape === 'discontinuous lease' ? 9 : 8);
+      if (shape === 'expired') next.advance(3 * 60 * 60_000);
+      await next.svc.boot();
+      if (shape === 'foreign holder') next.svc.onLeaseAcquired({ foreignHolder: true, epoch: 8 });
+      if (shape === 'changed head') next.svc.noteMainHead(sha('8'), false);
+      next.svc.noteMainHead(shape === 'changed head' ? sha('8') : head);
+      await next.svc.settle();
+      expect(next.spawned).toHaveLength(1);
+      next.svc.shutdown();
+    },
+  );
 });

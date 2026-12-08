@@ -39,7 +39,7 @@ export interface PeerTrustState {
    * ordinary keep.
    */
   holding: { holder: string | null; epoch: number | null; since?: number | null } | null;
-  anchor: { head: string; finishedAt: string } | null;
+  anchor: { head: string; finishedAt: string; verifierVersion?: string; policyHash?: string; machineId?: string; nodeVersion?: string } | null;
   notLocallyVerifiedAt: number | null;
   locallyVerified: string[];
   peerMainGreens: PeerMainGreen[];
@@ -96,6 +96,23 @@ export function holdingDecision(stored: PeerTrustState['holding'], read: LeaseRe
   if (stored.epoch === null) return 'reset';
   const gap = read.epoch - stored.epoch;
   return gap === 0 || gap === 1 ? 'keep' : 'reset';
+}
+
+/** Verify a recent local full-run receipt in the same unbroken holding. */
+export function matchingLocalMainReceipt(
+  state: PeerTrustState,
+  expected: { head: string; machineId: string; verifierVersion: string; policyHash: string; nodeVersion: string; now: number },
+  lease: LeaseRead,
+): NonNullable<PeerTrustState['anchor']> | null {
+  const anchor = state.anchor;
+  if (!anchor || anchor.head !== expected.head || anchor.machineId !== expected.machineId
+    || anchor.verifierVersion !== expected.verifierVersion || anchor.policyHash !== expected.policyHash
+    || anchor.nodeVersion !== expected.nodeVersion
+    || !state.holding || !lease.holds || holdingDecision(state.holding, lease, expected.machineId) !== 'keep') return null;
+  const finishedAt = Date.parse(anchor.finishedAt);
+  if (!Number.isFinite(finishedAt) || finishedAt > expected.now
+    || expected.now - finishedAt >= PEER_TRUST_LIMITS.refreshCapMs) return null;
+  return anchor;
 }
 
 /**

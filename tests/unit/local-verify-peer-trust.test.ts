@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import {
-  emptyPeerTrust, holdingDecision, noteDuration, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn,
+  emptyPeerTrust, holdingDecision, matchingLocalMainReceipt, noteDuration, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn,
   readPeerTrust, refreshAgeMs, rememberPeerGreen, resetHoldingState, writePeerTrust, PEER_TRUST_LIMITS,
 } from '../../src/localVerify/peerTrust.js';
 
@@ -109,5 +109,29 @@ describe('peer greens, local heads and persistence', () => {
     expect(readPeerTrust(file).anchor).toEqual(s.anchor);
     fs.writeFileSync(file, '{"v":2}');
     expect(readPeerTrust(file)).toEqual(emptyPeerTrust());
+  });
+});
+
+describe('boot receipt reuse', () => {
+  const now = Date.parse('2026-12-08T05:00:00Z');
+  const expected = { head: 'a'.repeat(40), machineId: 'studio', verifierVersion: 'v1', policyHash: 'p1', nodeVersion: 'v24', now };
+  const lease = { holds: true, holder: 'studio', epoch: 8 };
+  const anchor = { head: expected.head, machineId: 'studio', verifierVersion: 'v1',
+    policyHash: 'p1', nodeVersion: 'v24', finishedAt: '2026-12-08T04:39:00Z' };
+  const state = { ...emptyPeerTrust(), anchor, holding: { holder: 'studio', epoch: 7 } };
+
+  it('retains the completion time when a compatible receipt survives a reboot', () => {
+    expect(matchingLocalMainReceipt(state, expected, lease)).toEqual(anchor);
+  });
+
+  it('requires local provenance, exact pins, bounded age and unbroken holding', () => {
+    expect(matchingLocalMainReceipt({ ...state, anchor: { head: anchor.head, finishedAt: anchor.finishedAt } }, expected, lease)).toBeNull();
+    for (const mismatch of [{ head: 'b'.repeat(40) }, { machineId: 'other' },
+      { verifierVersion: 'v2' }, { policyHash: 'p2' }, { nodeVersion: 'v26' }, { now: now - 60 * MIN },
+      { now: Date.parse(anchor.finishedAt) + PEER_TRUST_LIMITS.refreshCapMs }]) {
+      expect(matchingLocalMainReceipt(state, { ...expected, ...mismatch }, lease)).toBeNull();
+    }
+    expect(matchingLocalMainReceipt(state, expected, { ...lease, epoch: 9 })).toBeNull();
+    expect(matchingLocalMainReceipt(state, expected, { ...lease, holds: false })).toBeNull();
   });
 });
