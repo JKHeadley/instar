@@ -45,6 +45,8 @@ export interface RollbackResult {
   previousVersion: string;
   restoredVersion: string;
   message: string;
+  /** Set when the rollback was refused on purpose: 'custody' = the previous install is under custody */
+  refused?: 'custody';
 }
 
 export interface UpdateCheckerConfig {
@@ -215,6 +217,10 @@ export class UpdateChecker {
   async installExactVersion(version: string, opts: { reason?: DowngradeReason } = {}): Promise<UpdateResult> {
     if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('installExactVersion: expected a release version like 1.3.2133');
     const current = this.getInstalledVersion();
+    const custody = this.previousCustodyHold(path.join(this.stateDir, 'shadow-install.previous'));
+    if (custody) {
+      return { success: false, previousVersion: current, newVersion: current, message: `Install refused: ${custody}. It stays in place until its custody owner removes the custody record beside it.`, restartNeeded: false, healthCheck: 'skipped', refused: 'custody' } as UpdateResult;
+    }
     const prepared = this.prepareDowngrade(version, current, opts.reason ?? 'manual');
     if (!prepared.ok) {
       return { success: false, previousVersion: current, newVersion: current, message: prepared.refusal, restartNeeded: false, healthCheck: 'skipped' } as UpdateResult;
@@ -329,6 +335,18 @@ export class UpdateChecker {
       };
     }
 
+    // A previous install under custody is never moved or deleted, and every update would have to do one or the
+    // other: refuse before any install work (docs/specs/rollback-keeps-previous.md).
+    {
+      const custody = this.previousCustodyHold(path.join(this.stateDir, 'shadow-install.previous'));
+      if (custody) {
+        const current = previousVersion;
+        return {
+          success: false, previousVersion: current, newVersion: current, message: `Update refused: ${custody}. It stays in place until its custody owner removes the custody record beside it.`, restartNeeded: false, healthCheck: 'skipped', refused: 'custody',
+        } as UpdateResult;
+      }
+    }
+
     // Use explicit version pin — `@latest` tag has CDN propagation delay
     // that can cause installs to silently resolve to the old version.
     const targetVersion = info.latestVersion;
@@ -421,7 +439,7 @@ export class UpdateChecker {
     }
 
     const success = newVersion === targetVersion;
-    if (success && fs.existsSync(previousDir)) {
+    if (success && fs.existsSync(previousDir) && !this.previousCustodyHold(previousDir)) {
       try {
         SafeFsExecutor.safeRmSync(previousDir, { recursive: true, force: true, operation: 'UpdateChecker.applyUpdate:retire-previous' });
       } catch (err) {
@@ -514,15 +532,73 @@ export class UpdateChecker {
   }
 
   /**
+   * Whether a custody record holds the previous install (docs/specs/rollback-keeps-previous.md). A quiet read
+   * for callers that must not start install work under custody; the refusals themselves report a bad record.
+   */
+  previousCustodyHeld(): boolean {
+    return fs.existsSync(path.join(this.stateDir, 'shadow-install.previous.custody.json'));
+  }
+
+  /** The instar version of a runnable install folder (one with its entry file), or null. */
+  private runnableInstallVersion(dir: string): string | null {
+    const instarDir = path.join(dir, 'node_modules', 'instar');
+    if (!fs.existsSync(path.join(instarDir, 'dist', 'cli.js'))) return null;
+    try {
+      const version = (JSON.parse(fs.readFileSync(path.join(instarDir, 'package.json'), 'utf-8')) as { version?: unknown }).version;
+      return typeof version === 'string' && version ? version : null;
+    } catch {
+      // @silent-fallback-ok: an unreadable manifest means the version is unknown; callers treat null as "not the rollback target"
+      return null;
+    }
+  }
+
+  /**
+   * A custody record for the previous install sits BESIDE the folder (shadow-install.previous.custody.json),
+   * never inside it: custody proofs bind the folder's full tree digest, which a file inside would change
+   * (docs/specs/rollback-keeps-previous.md). While the record exists the folder is never deleted. A record
+   * that cannot be read, or whose version does not match the folder, still keeps the folder and is reported.
+   */
+  private previousCustodyHold(previousDir: string): string | null {
+    const recordPath = `${previousDir}.custody.json`;
+    if (!fs.existsSync(recordPath)) return null;
+    const folderVersion = this.runnableInstallVersion(previousDir);
+    let recorded: { version?: unknown; owner?: unknown } | null = null;
+    try {
+      recorded = JSON.parse(fs.readFileSync(recordPath, 'utf-8')) as { version?: unknown; owner?: unknown };
+    } catch {
+      // @silent-fallback-ok: reported just below; an unreadable custody record still keeps the folder
+      recorded = null;
+    }
+    const recordedVersion = recorded && typeof recorded.version === 'string' ? recorded.version : null;
+    const folderPresent = fs.existsSync(previousDir);
+    if (!recorded || !folderPresent || recordedVersion === null || recordedVersion !== folderVersion) {
+      DegradationReporter.getInstance().report({
+        feature: 'UpdateChecker.previousCustody',
+        primary: 'Keep a previous install that is under custody, matched to its custody record',
+        fallback: 'Keep the previous install anyway; nothing is deleted while a custody record exists',
+        reason: !recorded ? 'custody-record-unreadable' : !folderPresent ? 'custody-record-orphaned' : 'custody-record-version-mismatch',
+        impact: 'Updates and rollbacks on this machine refuse until the custody owner reviews the record and the folder',
+      });
+    }
+    const owner = recorded && typeof recorded.owner === 'string' ? ` (owner: ${recorded.owner})` : '';
+    return `the previous install is under custody${owner}`;
+  }
+
+  /**
    * A backup beside a usable active install is left over from an update whose cleanup was interrupted;
    * a restart mid-delete leaves it partial. Promotion refuses to overwrite a backup, so keeping it would
    * fail every later update and rollback until someone removed it by hand. Without the active install's
-   * entry file the backup may be the only good copy, so it stays.
+   * entry file the backup may be the only good copy, so it stays. A backup under custody always stays.
    */
   private retireLeftoverPrevious(): void {
     const shadowDir = path.join(this.stateDir, 'shadow-install');
     const previousDir = path.join(this.stateDir, 'shadow-install.previous');
     if (!fs.existsSync(previousDir)) return;
+    const custody = this.previousCustodyHold(previousDir);
+    if (custody) {
+      console.warn(`[UpdateChecker] Keeping the previous install: ${custody}`);
+      return;
+    }
     if (!fs.existsSync(path.join(shadowDir, 'node_modules', 'instar', 'dist', 'cli.js'))) {
       console.warn('[UpdateChecker] Keeping the previous install: the active install has no entry file');
       return;
@@ -599,6 +675,20 @@ export class UpdateChecker {
         message: `Rollback refused: v${rollbackInfo.previousVersion} is older than this agent's minimum build (${fenced.needed}), which its owner set when enrolling. The owner can lower it first.`,
       };
     }
+    // A previous install under custody is never moved or deleted, and a rollback would do one or the other:
+    // refuse before any change (docs/specs/rollback-keeps-previous.md).
+    {
+      const custody = this.previousCustodyHold(path.join(this.stateDir, 'shadow-install.previous'));
+      if (custody) {
+        return {
+          success: false,
+          previousVersion: currentVersion,
+          restoredVersion: currentVersion,
+          message: `Rollback refused: ${custody}. It stays in place until its custody owner removes the custody record beside it.`,
+          refused: 'custody',
+        };
+      }
+    }
     const lifecycleFloor = path.join(this.stateDir, 'state', 'codex-lifecycle-downgrade-floor.json');
     if (fs.existsSync(lifecycleFloor)) {
       return {
@@ -619,24 +709,57 @@ export class UpdateChecker {
     const candidateDir = path.join(this.stateDir, `shadow-install.pending-${randomUUID()}`);
     const previousDir = path.join(this.stateDir, 'shadow-install.previous');
     let restoredVersion = 'unknown';
+    let keepCandidate = false; // a failed swap-back leaves the current install in candidateDir: never delete it
     try {
       if (!fs.existsSync(shadowDir) && fs.existsSync(previousDir)) fs.renameSync(previousDir, shadowDir);
-      else this.retireLeftoverPrevious();
-      fs.mkdirSync(candidateDir, { recursive: true });
-      fs.writeFileSync(path.join(candidateDir, 'package.json'), JSON.stringify({ name: 'instar-shadow', private: true }, null, 2));
-      await this.npmExec([
-        'install', `instar@${rollbackInfo.previousVersion}`,
-        '--ignore-scripts',
-        '--prefix', candidateDir,
-      ], 120000);
-      await this.npmExec(['rebuild', 'better-sqlite3', '--prefix', candidateDir], 60000);
-      if (os.platform() === 'darwin') {
-        await this.stripCandidateXattrs(candidateDir);
+      // The previous install is often a runnable copy of exactly the target, and the only local one. Restore
+      // from it when it passes the same checks a fresh install must pass; deleting it to reinstall the same
+      // version from the registry would lose it whenever the registry is unreachable.
+      let localCopyValid = false;
+      if (fs.existsSync(shadowDir) && this.runnableInstallVersion(previousDir) === rollbackInfo.previousVersion) {
+        try {
+          restoredVersion = await this.validateCandidate(previousDir, rollbackInfo.previousVersion);
+          localCopyValid = true;
+        } catch (err) {
+          console.warn(`[UpdateChecker] The local copy of v${rollbackInfo.previousVersion} failed validation; reinstalling from the registry: ${err instanceof Error ? err.message : String(err)}`);
+          restoredVersion = 'unknown';
+        }
       }
-      restoredVersion = await this.validateCandidate(candidateDir, rollbackInfo.previousVersion);
-      await this.ensurePromotionRecovery();
-      this.promoteCandidate(candidateDir);
-      if (fs.existsSync(previousDir)) {
+      if (localCopyValid) {
+        await this.ensurePromotionRecovery();
+        // Active install aside first: if this stops between the two renames, startup recovery restores the
+        // previous install (the target) into the empty active path.
+        fs.renameSync(shadowDir, candidateDir);
+        try {
+          fs.renameSync(previousDir, shadowDir);
+        } catch (swapError) {
+          try {
+            fs.renameSync(candidateDir, shadowDir);
+          } catch (backError) {
+            keepCandidate = true;
+            throw new Error(`restoring the local copy failed (${swapError instanceof Error ? swapError.message : String(swapError)}), and moving the current install back also failed (${backError instanceof Error ? backError.message : String(backError)}); the current install is kept at ${path.basename(candidateDir)}`);
+          }
+          throw swapError;
+        }
+        // candidateDir now holds the version rolled back from; the finally block retires it.
+      } else {
+        this.retireLeftoverPrevious();
+        fs.mkdirSync(candidateDir, { recursive: true });
+        fs.writeFileSync(path.join(candidateDir, 'package.json'), JSON.stringify({ name: 'instar-shadow', private: true }, null, 2));
+        await this.npmExec([
+          'install', `instar@${rollbackInfo.previousVersion}`,
+          '--ignore-scripts',
+          '--prefix', candidateDir,
+        ], 120000);
+        await this.npmExec(['rebuild', 'better-sqlite3', '--prefix', candidateDir], 60000);
+        if (os.platform() === 'darwin') {
+          await this.stripCandidateXattrs(candidateDir);
+        }
+        restoredVersion = await this.validateCandidate(candidateDir, rollbackInfo.previousVersion);
+        await this.ensurePromotionRecovery();
+        this.promoteCandidate(candidateDir);
+      }
+      if (fs.existsSync(previousDir) && !this.previousCustodyHold(previousDir)) {
         try {
           SafeFsExecutor.safeRmSync(previousDir, { recursive: true, force: true, operation: 'UpdateChecker.rollback:retire-previous' });
         } catch (err) {
@@ -650,10 +773,12 @@ export class UpdateChecker {
         success: false,
         previousVersion: currentVersion,
         restoredVersion: currentVersion,
-        message: `Rollback failed; kept the current install: ${err instanceof Error ? err.message : String(err)}`,
+        message: keepCandidate
+          ? `Rollback failed: ${err instanceof Error ? err.message : String(err)}`
+          : `Rollback failed; kept the current install: ${err instanceof Error ? err.message : String(err)}`,
       };
     } finally {
-      if (fs.existsSync(candidateDir) && fs.existsSync(shadowDir)) {
+      if (!keepCandidate && fs.existsSync(candidateDir) && fs.existsSync(shadowDir)) {
         SafeFsExecutor.safeRmSync(candidateDir, { recursive: true, force: true, operation: 'UpdateChecker.rollback:cleanup-candidate' });
       }
     }

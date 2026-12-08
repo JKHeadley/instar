@@ -320,6 +320,218 @@ describe('UpdateChecker', () => {
       expect(fs.existsSync(leftover)).toBe(false);
     });
 
+    it('a rollback restores from a valid local copy of its target without the registry', async () => {
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.1', true);
+      seedInstall(previous, '1.0.0', true);
+      (checker as any).saveRollbackInfo('1.0.0', '1.0.1');
+      const npm = vi.fn();
+      fakeNpm(npm);
+
+      const result = await checker.rollback();
+      expect(result.success).toBe(true);
+      expect(result.restoredVersion).toBe('1.0.0');
+      expect(npm).not.toHaveBeenCalled();
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.0');
+      expect(fs.existsSync(previous)).toBe(false);
+      expect(fs.readdirSync(tmpDir).filter((n) => n.startsWith('shadow-install.pending-'))).toEqual([]);
+      expect(checker.getRollbackInfo()).toBeNull();
+    });
+
+    it('a failed swap that cannot move the current install back keeps it and says where', async () => {
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.1', true);
+      seedInstall(previous, '1.0.0', true);
+      (checker as any).saveRollbackInfo('1.0.0', '1.0.1');
+      fakeNpm(vi.fn());
+      const rename = fs.renameSync.bind(fs);
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (String(from) === previous) throw new Error('swap denied');
+        if (String(from).includes('shadow-install.pending-') && String(to) === live) throw new Error('move back denied');
+        return rename(from, to);
+      });
+
+      const result = await checker.rollback();
+      expect(result.success).toBe(false);
+      expect(result.message).toContain('swap denied');
+      expect(result.message).toContain('move back denied');
+      expect(result.message).not.toContain('kept the current install:');
+      const pending = fs.readdirSync(tmpDir).filter((n) => n.startsWith('shadow-install.pending-'));
+      expect(pending).toHaveLength(1);
+      expect(fs.readFileSync(path.join(tmpDir, pending[0], 'node_modules', 'instar', 'dist', 'cli.js'), 'utf-8')).toContain('1.0.1');
+    });
+
+    it('a rollback reinstalls from the registry when the local copy of its target fails validation', async () => {
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.1', true);
+      seedInstall(previous, '1.0.0', false); // its native module no longer loads
+      (checker as any).saveRollbackInfo('1.0.0', '1.0.1');
+      const npm = vi.fn((args: string[]) => {
+        if (args[0] === 'install') seedInstall(args[args.indexOf('--prefix') + 1], '1.0.0', true);
+      });
+      fakeNpm(npm);
+
+      const result = await checker.rollback();
+      expect(result.success).toBe(true);
+      expect(npm).toHaveBeenCalled();
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.0');
+    });
+
+    it('a rollback still retires a runnable backup of a different version', async () => {
+      vi.useFakeTimers();
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.1', true);
+      seedInstall(previous, '0.9.9', true);
+      (checker as any).saveRollbackInfo('1.0.0', '1.0.1');
+      fakeNpm((args) => {
+        if (args[0] === 'install') seedInstall(args[args.indexOf('--prefix') + 1], '1.0.0', true);
+      });
+
+      expect((await settle(checker.rollback())).success).toBe(true);
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.0');
+    });
+
+    it('a rollback refuses when the backup is under custody, whatever its version', async () => {
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.1', true);
+      seedInstall(previous, '1.0.0', true);
+      fs.writeFileSync(`${previous}.custody.json`, JSON.stringify({ owner: 'stewardship', version: '1.0.0' }));
+      (checker as any).saveRollbackInfo('1.0.0', '1.0.1');
+      const npm = vi.fn();
+      fakeNpm(npm);
+
+      const result = await checker.rollback();
+      expect(result.success).toBe(false);
+      expect(result.message).toContain('under custody (owner: stewardship)');
+      expect(npm).not.toHaveBeenCalled();
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.1');
+      expect(fs.existsSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'))).toBe(true);
+    });
+
+    it('an update refuses before any install while the backup is under custody, and reports a mismatched record', async () => {
+      const { DegradationReporter } = await import('../../src/monitoring/DegradationReporter.js');
+      const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.0', true);
+      seedInstall(previous, '0.9.9', true);
+      fs.writeFileSync(`${previous}.custody.json`, JSON.stringify({ owner: 'stewardship', version: '0.9.8' }));
+      vi.spyOn(checker, 'check').mockResolvedValue({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      const npm = vi.fn();
+      fakeNpm(npm);
+
+      const result = await checker.applyUpdate();
+      expect(result.success).toBe(false);
+      expect(result.message).toContain('Update refused');
+      expect(npm).not.toHaveBeenCalled();
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.0');
+      expect(fs.readFileSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'), 'utf-8')).toContain('0.9.9');
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'UpdateChecker.previousCustody', reason: 'custody-record-version-mismatch' }));
+    });
+
+    it('an update with no active install does not move a backup under custody', async () => {
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(previous, '0.9.9', true);
+      fs.writeFileSync(`${previous}.custody.json`, JSON.stringify({ owner: 'stewardship', version: '0.9.9' }));
+      vi.spyOn(checker, 'check').mockResolvedValue({ currentVersion: '0.9.9', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      const npm = vi.fn();
+      fakeNpm(npm);
+
+      expect((await checker.applyUpdate()).success).toBe(false);
+      expect(npm).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'))).toBe(true);
+      expect(fs.existsSync(path.join(tmpDir, 'shadow-install'))).toBe(false);
+    });
+
+    it('an unreadable custody record still holds the backup and is reported', async () => {
+      const { DegradationReporter } = await import('../../src/monitoring/DegradationReporter.js');
+      const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.0', true);
+      seedInstall(previous, '0.9.9', true);
+      fs.writeFileSync(`${previous}.custody.json`, '{not json');
+      vi.spyOn(checker, 'check').mockResolvedValue({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      fakeNpm(vi.fn());
+
+      expect((await checker.applyUpdate()).success).toBe(false);
+      expect(fs.existsSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'))).toBe(true);
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ reason: 'custody-record-unreadable' }));
+    });
+
+    it('a matching custody record holds the backup without a report', async () => {
+      const { DegradationReporter } = await import('../../src/monitoring/DegradationReporter.js');
+      const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.0', true);
+      seedInstall(previous, '0.9.9', true);
+      fs.writeFileSync(`${previous}.custody.json`, JSON.stringify({ owner: 'stewardship', version: '0.9.9' }));
+      vi.spyOn(checker, 'check').mockResolvedValue({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      fakeNpm(vi.fn());
+
+      expect((await checker.applyUpdate()).success).toBe(false);
+      expect(fs.existsSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'))).toBe(true);
+      expect(report.mock.calls.some(([e]) => (e as { feature?: string }).feature === 'UpdateChecker.previousCustody')).toBe(false);
+    });
+
+    it('a custody refusal is marked as a hold, and an up-to-date check is unaffected by it', async () => {
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.0', true);
+      seedInstall(previous, '0.9.9', true);
+      fs.writeFileSync(`${previous}.custody.json`, JSON.stringify({ owner: 'stewardship', version: '0.9.9' }));
+      fakeNpm(vi.fn());
+      const check = vi.spyOn(checker, 'check');
+
+      check.mockResolvedValueOnce({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      expect((await checker.applyUpdate()).refused).toBe('custody');
+
+      check.mockResolvedValueOnce({ currentVersion: '1.0.0', latestVersion: '1.0.0', updateAvailable: false, checkedAt: new Date().toISOString() });
+      const upToDate = await checker.applyUpdate();
+      expect(upToDate.success).toBe(true);
+      expect(upToDate.refused).toBeUndefined();
+    });
+
+    it('an exact-version install refuses under custody before preparing the downgrade', async () => {
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(path.join(tmpDir, 'shadow-install'), '1.0.1', true);
+      seedInstall(previous, '1.0.0', true);
+      fs.writeFileSync(`${previous}.custody.json`, JSON.stringify({ owner: 'stewardship', version: '1.0.0' }));
+      const prepare = vi.spyOn(checker as any, 'prepareDowngrade');
+      const npm = vi.fn();
+      fakeNpm(npm);
+
+      const result = await checker.installExactVersion('1.0.0');
+      expect(result.success).toBe(false);
+      expect(result.refused).toBe('custody');
+      expect(prepare).not.toHaveBeenCalled();
+      expect(npm).not.toHaveBeenCalled();
+    });
+
+    it('previousCustodyHeld reads the record beside the folder', () => {
+      expect(checker.previousCustodyHeld()).toBe(false);
+      fs.writeFileSync(path.join(tmpDir, 'shadow-install.previous.custody.json'), JSON.stringify({ owner: 'stewardship', version: '1.0.0' }));
+      expect(checker.previousCustodyHeld()).toBe(true);
+    });
+
+    it('a custody record with no folder beside it still holds, and is reported as orphaned', async () => {
+      const { DegradationReporter } = await import('../../src/monitoring/DegradationReporter.js');
+      const report = vi.spyOn(DegradationReporter.getInstance(), 'report');
+      seedInstall(path.join(tmpDir, 'shadow-install'), '1.0.0', true);
+      fs.writeFileSync(path.join(tmpDir, 'shadow-install.previous.custody.json'), JSON.stringify({ owner: 'stewardship', version: '0.9.9' }));
+      vi.spyOn(checker, 'check').mockResolvedValue({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      fakeNpm(vi.fn());
+
+      expect((await checker.applyUpdate()).refused).toBe('custody');
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ reason: 'custody-record-orphaned' }));
+    });
+
     it('keeps the active install when a rollback native rebuild fails', async () => {
       const live = path.join(tmpDir, 'shadow-install');
       seedInstall(live, '1.0.1', true);
