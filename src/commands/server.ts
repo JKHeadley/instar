@@ -65,6 +65,7 @@ import { classifyWindowsDesktopBootstrapError, writeWindowsDesktopBootstrapStatu
 import { prepareWslInteropForServer } from '../core/WslInteropSocket.js';
 import os from 'node:os';
 import path from 'node:path';
+import { isSameOrInsideDir } from '../core/pathContainment.js';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import pc from 'picocolors';
@@ -13446,6 +13447,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         ResumeQueueDrainer,
         buildResumeSanityPrompt,
         buildResumeSanityEvaluationOptions,
+        resumeDirectoryOf,
       } = await import('../monitoring/ResumeQueueDrainer.js');
 
       // Decision-transition audit sink: logs/resume-queue.jsonl, 5MB×2 rotation.
@@ -13623,7 +13625,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                 | undefined;
               const binding = bindings?.[String(topicId)];
               if (!binding?.projectDir) return true; // unbound topic → default project
-              return path.resolve(cwd).startsWith(path.resolve(binding.projectDir));
+              // By path component: a sibling such as /x/echo-2 is not inside /x/echo.
+              return isSameOrInsideDir(cwd, binding.projectDir);
             },
             operatorStopSince: sharedOperatorStopSince,
             cosStandDown: (topicId) => _cosStandDownFor(topicId),
@@ -13670,7 +13673,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 undefined,
                 undefined,
                 undefined,
-                { cwd: entry.worktreePath ?? entry.cwd },
+                { cwd: resumeDirectoryOf(entry) },
               );
             },
             threadlineMessagePending: threadlineReapRecovery.pending,
@@ -13939,7 +13942,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                     // never spawned against; the reconciler raises attention.
                     return null;
                   }
-                  if (agentHomeReal && !real.startsWith(agentHomeReal) && !real.startsWith(fs.realpathSync(_projectDir))) {
+                  // By path component: a sibling such as /x/echo-other is not inside /x/echo.
+                  if (agentHomeReal && !isSameOrInsideDir(real, agentHomeReal) && !isSameOrInsideDir(real, fs.realpathSync(_projectDir))) {
                     // realpath escapes both the agent home AND the project dir → refuse.
                     return null;
                   }

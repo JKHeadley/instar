@@ -11,8 +11,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ResumeQueue, type ResumeCandidateInput } from '../../src/monitoring/ResumeQueue.js';
+import { isSameOrInsideDir } from '../../src/core/pathContainment.js';
 import {
   ResumeQueueDrainer,
+  resumeDirectoryOf,
   buildResumeSanityPrompt,
   buildResumeSanityEvaluationOptions,
   RESUME_SANITY_CHECK_PROMPT_ID,
@@ -273,6 +275,41 @@ describe('ResumeQueueDrainer — drain-time reality validations (R2.6, both side
       expect(h.respawns).toHaveLength(0);
       const entry = h.queue.list()[0];
       expect(entry.status).toBe(`invalidated:${why}`);
+    });
+  }
+
+  // The binding check must see the directory the session will actually start in.
+  // The production containment check (path component, not string prefix), project at /agents/echo.
+  const bound = (dir: string) => isSameOrInsideDir(dir, '/agents/echo');
+  const resumeCases: Array<[string, Record<string, unknown>, boolean]> = [
+    ['cwd is the bound project', { cwd: '/agents/echo' }, true],
+    ['cwd is nested inside the bound project', { cwd: '/agents/echo/sub' }, true],
+    ['cwd is a sibling with a shared prefix', { cwd: '/agents/echo-2' }, false],
+    ['worktree override nested inside the bound project', { cwd: '/agents/echo', worktreePath: '/agents/echo/.worktrees/wt-1' }, true],
+    ['worktree override in a sibling project, cwd inside', { cwd: '/agents/echo', worktreePath: '/agents/echo-2/.worktrees/wt-1' }, false],
+    ['worktree override outside every project, cwd inside', { cwd: '/agents/echo/sub', worktreePath: '/tmp/wt-elsewhere' }, false],
+  ];
+  for (const [name, dirs, resumes] of resumeCases) {
+    it(`checks the directory the session starts in (${name})`, async () => {
+      const seen: string[] = [];
+      const started: string[] = [];
+      const h = harness({
+        deps: {
+          topicBindingMatches: (_t, dir) => { seen.push(dir); return bound(dir); },
+          respawnTopic: async (entry) => { started.push(resumeDirectoryOf(entry)); return 'respawned'; },
+        },
+      });
+      h.queue.considerEnqueue(candidate(dirs as never));
+      await warmCalm(h, 2);
+      await h.drainer.tick();
+      const expected = (dirs.worktreePath ?? dirs.cwd) as string;
+      expect(seen).toContain(expected);
+      if (resumes) {
+        expect(started).toEqual([expected]);
+      } else {
+        expect(started).toHaveLength(0);
+        expect(h.queue.list()[0].status).toBe('invalidated:binding-mismatch');
+      }
     });
   }
 
