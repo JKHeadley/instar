@@ -9,6 +9,7 @@ import { desktopProbeUnavailableReason } from '../../src/core/DesktopProbeReadin
 import type { LinuxDesktopHost, LinuxRunner } from '../../src/core/LinuxDesktopHost.js';
 import type { DesktopProbe } from '../../src/core/DesktopHost.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { ensureUnixSocketDir, unixSocketPath } from '../../src/core/unixSocketPath.js';
 
 const JPEG = Buffer.from([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]);
 const dirs: string[] = [];
@@ -510,7 +511,8 @@ describe('WaylandVirtualPointer on the wire', () => {
   /** A compositor that offers the given globals and records what it receives. */
   async function compositor(globals: string[]) {
     const dir = tempDir();
-    const socketPath = path.join(dir, 'wayland-1');
+    const socketPath = unixSocketPath(dir, 'wayland-1'); // deep TMPDIR must not exceed the 104-byte socket limit
+    ensureUnixSocketDir(socketPath);
     const received: { id: number; op: number; body: Buffer }[] = [];
     let buffer = Buffer.alloc(0);
     const clients: net.Socket[] = [];

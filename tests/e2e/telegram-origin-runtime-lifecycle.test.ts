@@ -16,6 +16,7 @@ import { captureOriginAttachments } from '../../src/messaging/telegram-origin/Or
 import { NotificationBatcher } from '../../src/messaging/NotificationBatcher.js';
 import { originDeliveryConfirmed } from '../../src/messaging/telegram-origin/OriginDeliveryResolution.js';
 import { fixtureOriginContentDedup } from '../helpers/originContentDedup.js';
+import { unixSocketPath } from '../../src/core/unixSocketPath.js';
 
 let worker: URL;
 const runtimes: TelegramOriginRuntime[] = [];
@@ -535,7 +536,7 @@ describe('Telegram origin initialization and outage lifecycle', () => {
   });
   it('lets a second process request the sole owner notice through bounded local IPC', async () => {
     const h = await boot();
-    const socket = path.join(temporaryState(), 'notice.sock');
+    const socket = unixSocketPath(temporaryState(), 'notice.sock'); // deep TMPDIR (Local Verify) must not exceed the 104-byte socket limit
     const close = await listenOriginNotices(socket, h.runtime.notifier, () => ['operator-hub']);
     try {
       expect((await callOriginNotice(socket, 'operator-hub', 'status')).notificationOutcome).toBe('reserved');
