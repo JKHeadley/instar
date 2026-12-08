@@ -5,10 +5,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ChromeCdpReloginBrowser, resolveChromeExecutable } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { startPasskeyFixture, type PasskeyFixture } from '../../src/core/PasskeyWebAuthnFixture.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { useRealBrowserLock } from '../helpers/realBrowserLock.js';
-
-// One real browser per machine at a time (tests/helpers/realBrowserLock.ts).
-useRealBrowserLock('tests/integration/passkey-page-classes-fixture.test.ts');
 
 // Spec docs/specs/agent-held-google-passkey.md §3.6 / §8 "page-class ordering fixtures":
 // every redacted fixture page carries the STRUCTURE of one closed Google page AND prose

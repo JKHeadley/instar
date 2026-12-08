@@ -16,10 +16,6 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { useHermeticMediaDisk } from '../helpers/hermeticMediaDisk.js';
-import { useRealBrowserLock } from '../helpers/realBrowserLock.js';
-
-// One real browser per machine at a time (tests/helpers/realBrowserLock.ts).
-useRealBrowserLock('tests/e2e/web-chat-durable-outbox-alive.test.ts');
 
 const TOKEN = 'outbox-browser-fixture-token';
 const PIN = '482915';

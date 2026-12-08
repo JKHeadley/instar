@@ -7,10 +7,6 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ChromeCdpReloginBrowser, resolveChromeExecutable } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { useRealBrowserLock } from '../helpers/realBrowserLock.js';
-
-// One real browser per machine at a time (tests/helpers/realBrowserLock.ts).
-useRealBrowserLock('tests/integration/console-chat-outbox-browser.test.ts');
 
 const HAS_CHROME = resolveChromeExecutable() !== null;
 const moduleSource = fs.readFileSync(new URL('../../dashboard/console/chat-outbox.js', import.meta.url), 'utf8');

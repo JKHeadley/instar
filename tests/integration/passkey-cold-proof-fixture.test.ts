@@ -19,10 +19,6 @@ import { PlaywrightSeatLease } from '../../src/core/PlaywrightSeatLease.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
-import { useRealBrowserLock } from '../helpers/realBrowserLock.js';
-
-// One real browser per machine at a time (tests/helpers/realBrowserLock.ts).
-useRealBrowserLock('tests/integration/passkey-cold-proof-fixture.test.ts');
 
 const HAS_CHROME = resolveChromeExecutable() !== null;
 const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 } as const;
