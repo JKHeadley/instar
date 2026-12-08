@@ -1,0 +1,216 @@
+{
+  "ts": "2026-12-08T02:54:57.871Z",
+  "slug": "planned-restart-admission-follow-through",
+  "headCommit": "d68d1ae15a7114e456869747b1a021e04768bb74",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 16,
+  "loc": 381,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/machine.ts",
+      "src/commands/server.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/ForegroundRestartWatcher.ts",
+      "src/core/LeaseContinuity.ts",
+      "src/core/LeaseCoordinator.ts",
+      "src/core/PlannedRestartVerifyGuard.ts",
+      "src/core/plannedRestartDelivery.ts",
+      "src/core/restartRequestFile.ts",
+      "src/core/roleFollowRestart.ts",
+      "src/core/sessionPoolPairActivation.ts",
+      "src/lifeline/ServerSupervisor.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/server/AgentServer.ts",
+      "src/server/machineRoutes.ts",
+      "src/threadline/connectEnable.ts"
+    ],
+    "addedLines": 276,
+    "deletedLines": 105
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Same scope as #3990 (decision record 2026-11-27T13-40-59 declared tier 2: 16 restart-path source files, no new surface), re-based plus a one-line comment marker.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T02-54-40-570Z-planned-restart-admission-follow-through-fd4be3fb.json",
+      "hash": "6eb49683da41eb834928661293938b720ffa1270",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/planned-restart-admission-follow-through.md",
+      "hash": "471e40671b05cacfe4f9dfcd9ce6d467805d145c",
+      "stagedHash": "471e40671b05cacfe4f9dfcd9ce6d467805d145c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 292
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 336
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 316
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 301
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 272
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 438
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 416
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 272
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 282
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 56
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 657
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/machine.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3c7df99c84c39db71ac1b74f605eabfadecaff6b",
+        "stagedBlob": "7f8bf002ece6d5583acbb09389042bd55ee57358"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 5,
+        "baseBlob": "29138bbcf60bca7dba72bf41c2da05e6a5eeb7aa",
+        "stagedBlob": "b15fdc1e3e065fe301ff0f11e853a23f9aa67a62"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "f2a589645885a060b30a9d4e13bbf22fc43b9736",
+        "stagedBlob": "4458ff684c949461223ab7a9a30f166b00b035eb"
+      },
+      {
+        "path": "src/core/ForegroundRestartWatcher.ts",
+        "added": 12,
+        "deleted": 3,
+        "baseBlob": "c9a9f3c4603f668af0adbf0fc5c2229465f50cd4",
+        "stagedBlob": "146b65884892ca2eb63fbc830ea57d22b8c9d2ab"
+      },
+      {
+        "path": "src/core/LeaseContinuity.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "bbe94b6b7b7bbeceb1d27333af480529f299123c",
+        "stagedBlob": "69200dc57aa4c3306db13f66f7ed927c7ba68f15"
+      },
+      {
+        "path": "src/core/LeaseCoordinator.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "cf1deabe215b6270e6c4a0ca2a1cc778adcc0804",
+        "stagedBlob": "58c64a7cf59993872237f6ca1021efc909c7b28b"
+      },
+      {
+        "path": "src/core/PlannedRestartVerifyGuard.ts",
+        "added": 10,
+        "deleted": 33,
+        "baseBlob": "0f7cf1d1d0ba2b25a4d21a1c30c75c21560923ff",
+        "stagedBlob": "92b2c4fd2b10dca92dda85b8968295fb27f66c12"
+      },
+      {
+        "path": "src/core/plannedRestartDelivery.ts",
+        "added": 38,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9f93f471832d65678e3be79f324435633a5dedcb"
+      },
+      {
+        "path": "src/core/restartRequestFile.ts",
+        "added": 88,
+        "deleted": 17,
+        "baseBlob": "eb499fb27cb7407b1d9eba6bebb35b9a2f441fb8",
+        "stagedBlob": "b81c6570e1f07dce39c3b20d1a0f397037ecf557"
+      },
+      {
+        "path": "src/core/roleFollowRestart.ts",
+        "added": 63,
+        "deleted": 14,
+        "baseBlob": "d7852628ce34ebe75b53d42389c9a4f3906f0ffa",
+        "stagedBlob": "62c270cc0a4d9dc99bdb30f25cbd4b941eca1778"
+      },
+      {
+        "path": "src/core/sessionPoolPairActivation.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "17fcecb042769126e1e96a1b420251a7225f7d33",
+        "stagedBlob": "356bc9df4472337976ef67801ea366762ecf4a14"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "db21044857bca7292a0b817e8ec0163090473c2e",
+        "stagedBlob": "34a56ff84224649ad0e593cdfe4ec3f7e908c9cb"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 12,
+        "deleted": 13,
+        "baseBlob": "b7c4af2afc5307f24c30ad8c1766ebe123714e79",
+        "stagedBlob": "5a1897ace6643266c6d344c1891e5de308e538a7"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 5,
+        "deleted": 8,
+        "baseBlob": "71cc810b2f6832905c5bf21e5333fd2a67aa51e3",
+        "stagedBlob": "452b59cb45196fe60e1729b28018a76fb16da861"
+      },
+      {
+        "path": "src/server/machineRoutes.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5dc30b64660943fe15a6701e6a17ce4f36225c03",
+        "stagedBlob": "ba0aa0730ea58a759c220b6109a841111107ffc0"
+      },
+      {
+        "path": "src/threadline/connectEnable.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "8bdc3250e84a496cc393055556e84440d3fccab7",
+        "stagedBlob": "369f433f132551adb9cecd0e2d3d9182a06e6ade"
+      }
+    ]
+  }
+}

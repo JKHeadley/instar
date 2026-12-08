@@ -1,0 +1,57 @@
+{
+  "version": 3,
+  "slug": "planned-restart-admission-follow-through",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-08T02:54:40.570Z",
+  "artifactPath": "upgrades/side-effects/planned-restart-admission-follow-through.md",
+  "artifactSha256": "1c2fc5768c21df0418ef11e011367e7699d68bac4db49d7457f35c8daa38b49a",
+  "specPath": null,
+  "coveredFiles": [
+    "src/commands/machine.ts",
+    "src/commands/server.ts",
+    "src/core/AutoUpdater.ts",
+    "src/core/ForegroundRestartWatcher.ts",
+    "src/core/LeaseContinuity.ts",
+    "src/core/LeaseCoordinator.ts",
+    "src/core/PlannedRestartVerifyGuard.ts",
+    "src/core/plannedRestartDelivery.ts",
+    "src/core/restartRequestFile.ts",
+    "src/core/roleFollowRestart.ts",
+    "src/core/sessionPoolPairActivation.ts",
+    "src/lifeline/ServerSupervisor.ts",
+    "src/lifeline/TelegramLifeline.ts",
+    "src/server/AgentServer.ts",
+    "src/server/machineRoutes.ts",
+    "src/threadline/connectEnable.ts",
+    "tests/e2e/planned-restart-keeps-lead-boot-path.test.ts",
+    "tests/e2e/planned-restart-local-verify-lifecycle.test.ts",
+    "tests/e2e/role-restart-wiring.test.ts",
+    "tests/integration/planned-restart-lease-admission.test.ts",
+    "tests/unit/AutoUpdater-restart-holds.test.ts",
+    "tests/unit/LeaseContinuity.test.ts",
+    "tests/unit/LeaseCoordinator-plannedRestartContinuity.test.ts",
+    "tests/unit/restartRequestFile.test.ts",
+    "tests/unit/roleFollowRestart.test.ts",
+    "upgrades/next/planned-restart-admission-follow-through.md",
+    "upgrades/side-effects/planned-restart-admission-follow-through.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Same scope as #3990 (decision record 2026-11-27T13-40-59 declared tier 2: 16 restart-path source files, no new surface), re-based plus a one-line comment marker.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}
