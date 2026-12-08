@@ -1,0 +1,36 @@
+{
+  "version": 3,
+  "slug": "graph-member-loss-probe-in-lane",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-07T21:18:18.901Z",
+  "artifactPath": "upgrades/side-effects/graph-member-loss-probe-in-lane.md",
+  "artifactSha256": "28802be88e6d25fc9d38b217ad14ea6004fa12b8d2dfb964b4f4360d1d376957",
+  "coveredFiles": [
+    "src/server/ConversationGraphDefault.ts",
+    "src/server/middleware.ts",
+    "tests/unit/graph-peer-url-allowlist-wiring.test.ts",
+    "upgrades/next/graph-member-loss-probe-in-lane.md",
+    "upgrades/side-effects/graph-member-loss-probe-in-lane.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Timing-only change to an owner-started, rare action: no decision or authority changes. Deadlock traced: the only caller is never inside the lane. Route budget raised so the added wait cannot become a 408. Independent second reader concurred with nits; all but one taken (documented).",
+  "eli16Path": "upgrades/next/graph-member-loss-probe-in-lane.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-member-loss-probe-in-lane.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}

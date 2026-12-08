@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "train-20261207-bun8-independent-review",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-08T03:24:39.978Z",
+  "artifactPath": "upgrades/side-effects/train-20261207-bun8-independent-review.md",
+  "artifactSha256": "da2210f64ddeaae5984f6a8b98dc34b1923bcd123540cfa2ebea9b5890cc1b9f",
+  "coveredFiles": [
+    "docs/design/rule-ids.lock.json",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "tests/setup/build-dist.globalSetup.ts",
+    "upgrades/eli16/train-20261207-bun8-independent-review.md",
+    "upgrades/side-effects/train-20261207-bun8-independent-review.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Audit-only bundle record over an exact, independently reviewed member stack; adds no code",
+  "eli16Path": "upgrades/eli16/train-20261207-bun8-independent-review.md",
+  "sideEffectsPath": "upgrades/side-effects/train-20261207-bun8-independent-review.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

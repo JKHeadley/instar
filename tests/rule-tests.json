@@ -5,6 +5,14 @@
     { "file": "tests/unit/no-silent-fallbacks.test.ts", "why": "Counts silent fallbacks in src against a recorded baseline. 20 failed verify runs on 19 pull requests, 21 to 29 Nov 2026." },
     { "file": "tests/unit/feature-ladders-coverage.test.ts", "why": "Every spec that names a feature ladder must name a real entry. 16 failed verify runs on 16 pull requests in the same nine days." },
     { "file": "tests/unit/feature-delivery-completeness.test.ts", "why": "Release-note fragments and agent-awareness text must carry their required sections. 5 failed verify runs on 5 pull requests." },
-    { "file": "tests/unit/write-domain-conformance-ratchet.test.ts", "why": "Write-domain registry conformance against a recorded baseline. 4 failed verify runs on 4 pull requests." }
+    { "file": "tests/unit/write-domain-conformance-ratchet.test.ts", "why": "Write-domain registry conformance against a recorded baseline. 4 failed verify runs on 4 pull requests." },
+    { "file": "tests/unit/SqliteRegistry-wiring.test.ts", "why": "Every better-sqlite3 open in src must be a registered store or an allowlisted transient. 6 failed verify runs on 4 pull requests, 27 Nov to 7 Dec 2026." },
+    { "file": "tests/unit/design-screen-registry.test.ts", "why": "The dashboard screen inventory (docs/design/screens.json) must match the shipped console routes and their sources. 5 failed verify runs on 2 pull requests in the same eleven days." },
+    { "file": "tests/unit/keyword-intent-decision-ratchet.test.ts", "why": "Counts keyword-based intent decisions in the scanned source against a recorded list of known offenders (Intelligence Infers, Keywords Only Guard). 4 failed verify runs on 4 pull requests." },
+    { "file": "tests/unit/claude-md-core-headroom.test.ts", "why": "The always-loaded CLAUDE.md core keeps its headroom below the fixed 84,000-character limit, and no core row grows too long. 3 failed verify runs on 3 pull requests." },
+    { "file": "tests/unit/template-agent-id-header.test.ts", "why": "Installed local API templates must not call the local server with a bearer token alone, without X-Instar-AgentId. 3 failed verify runs on 2 pull requests." },
+    { "file": "tests/unit/stale-version-prevention.test.ts", "why": "Scans the source for patterns that make a running process report a stale version (reading package.json from disk at runtime). 2 failed verify runs on 2 pull requests." },
+    { "file": "tests/unit/topic-ref-ratchet.test.ts", "why": "Counts bare topic-id renders per file in src against a recorded baseline; a topic id is always rendered with its name. 2 failed verify runs on 2 pull requests, the latest on 7 Dec." },
+    { "file": "tests/unit/awareness-entry-registry-consumers.test.ts", "why": "Each consumer that writes agent instructions must render the real awareness-entry folder exactly as the registry defines it, so a new entry file is checked here. 2 failed verify runs on 2 pull requests." }
   ]
 }
