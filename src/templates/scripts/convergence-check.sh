@@ -211,8 +211,146 @@ fi
 # in an explicit review/approval handoff, with no /view/ or /docs/ link present (a document
 # replaces the page where documents serve, instar-document-viewer §3.9b). An
 # ordinary code-PR mention does not fire.
+# The rule protects the OPERATOR: a handoff between sessions over the
+# inter-session message API (POST /messages/send) is not an operator review,
+# and naming a design document there must not block the send (four false
+# blocks on session-to-session handoffs, 2026-12-08).
+# PROVEN-LOCAL from the command text alone. The hook runs in its own bash and
+# cannot see the session shell (PATH, functions, aliases restored from the
+# shell snapshot, ~/.curlrc, proxy variables), so the exempt form pins curl's
+# executable, config and proxy behaviour in the text itself — on an unaltered
+# session shell; an altered one is the named residual below:
+#   command /usr/bin/curl -q ... --noproxy '*' ... http://127.0.0.1:PORT/messages/send
+# `command` plus the absolute path names the real binary on an unaltered
+# shell (not against an altered one: see the residual below); -q must be
+# curl's FIRST argument and makes it ignore any curlrc; --noproxy '*' overrides
+# every proxy variable; 127.0.0.1 (never "localhost") keeps /etc/hosts out.
+# Other options allowed: -s -S -sS -f --fail --silent --show-error, -X POST,
+# -H <v>, -m/--max-time <seconds>, and exactly ONE -d/--data/--data-binary/
+# --data-raw/--json <v> whose value is an inline JSON body (no @file, no
+# stdin, no duplicate keys) with "to":{"machine":"local"} — the router delivers
+# "local" only on this machine, so nothing leaves it. Exactly ONE positional.
+# Several such sends may be joined by ; or && — nothing else: no other
+# program (not even head/tail), no variable assignments or prefixes, no
+# redirect except N>&M and N>/dev/null, no backslash anywhere (an escaped
+# quote would hide a real redirect from the quote scan), no heredoc, $(...),
+# backticks, process substitution, /dev/tcp or /dev/udp, and a parse failure
+# or a missing python3 keeps the rule armed. Any other way of sending simply
+# keeps today's behaviour.
+# Chief rulings c62a6c05, 13:26 and 13:33 PT; Gap Fixes and Identity reads,
+# 2026-12-08.
+# Never reuse or widen this form for a check about reading or exfiltration;
+# it proves only where one message GOES.
+# Named residual (Identity, accepted under the Chief's stated model, 13:58 PT):
+# ambient shell aliases/functions loaded from the session profile can replace
+# command words, builtins and absolute paths included, so no command-text-only
+# rule, rule 8 included, proves what runs in an altered shell. Rule 8 is a
+# missing-rendered-link check for a person-bound design sign-off, not an
+# egress control.
 SPEC_HANDOFF=""
-if echo "$CONTENT" | grep -qiE "docs/specs/[^ )]+\.md"; then
+AGENT_TO_AGENT=""
+if echo "$CONTENT" | grep -qE "/messages/send" && command -v python3 >/dev/null 2>&1; then
+  if printf '%s' "$CONTENT" | python3 -c '
+import json, re, shlex, sys
+s = sys.stdin.read()
+def bad():
+    sys.exit(1)
+for banned in ("<<", "$(", "`", "<(", ">(", "/dev/tcp", "/dev/udp"):
+    if banned in s:
+        bad()
+if chr(92) in s:
+    bad()
+s = re.sub(r"(?<![^\s;|&])[0-9]*>&[0-9]+(?=[\s;|&]|$)", " ", s)
+s = re.sub(r"(?<![^\s;|&])[0-9]*>\s*/dev/null(?=[\s;|&]|$)", " ", s)
+q = None
+for ch in s:
+    if q:
+        if ch == q:
+            q = None
+    elif ch in "\x27\"":
+        q = ch
+    elif ch in "<>(){}":
+        bad()
+if q:
+    bad()
+try:
+    lex = shlex.shlex(s.replace("\n", " ; "), posix=True, punctuation_chars=";&|")
+    lex.whitespace_split = True
+    toks = list(lex)
+except Exception:
+    bad()
+cmds, cur = [], []
+for t in toks:
+    if t and set(t) <= set(";&|"):
+        if t not in (";", "&&"):
+            bad()
+        if cur:
+            cmds.append(cur)
+        cur = []
+    else:
+        cur.append(t)
+if cur:
+    cmds.append(cur)
+LOCAL_SEND = re.compile(r"^http://127\.0\.0\.1(:[0-9]{1,5})?/messages/send$")
+FLAGS = {"-s", "-S", "-sS", "-Ss", "-f", "--fail", "--silent", "--show-error"}
+VALUED = {"--noproxy", "-H", "--header", "-d", "--data", "--data-binary", "--data-raw", "--json", "-m", "--max-time", "-X", "--request"}
+sends = 0
+for c in cmds:
+    if len(c) < 4 or c[0] != "command" or c[1] != "/usr/bin/curl" or c[2] != "-q":
+        bad()
+    args = c[3:]
+    if "--noproxy" not in args:
+        bad()
+    positional = []
+    data = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in FLAGS:
+            i += 1
+            continue
+        if a in VALUED:
+            if i + 1 >= len(args):
+                bad()
+            v = args[i + 1]
+            if a in ("-X", "--request") and v != "POST":
+                bad()
+            if a == "--noproxy" and v != "*":
+                bad()
+            if a in ("-m", "--max-time") and not re.fullmatch(r"[0-9]{1,4}", v):
+                bad()
+            if a in ("-d", "--data", "--data-binary", "--data-raw", "--json"):
+                data.append(v)
+            i += 2
+            continue
+        if a.startswith("-"):
+            bad()
+        positional.append(a)
+        i += 1
+    if len(positional) != 1 or not LOCAL_SEND.match(positional[0]):
+        bad()
+    if len(data) != 1 or data[0].startswith("@"):
+        bad()
+    def no_dupes(pairs):
+        keys = [k for k, _ in pairs]
+        if len(keys) != len(set(keys)):
+            raise ValueError("duplicate key")
+        return dict(pairs)
+    try:
+        body = json.loads(data[0], object_pairs_hook=no_dupes)
+    except Exception:
+        bad()
+    if not isinstance(body, dict) or not isinstance(body.get("to"), dict) or body["to"].get("machine") != "local":
+        bad()
+    sends += 1
+sys.exit(0 if sends >= 1 else 1)
+' 2>/dev/null; then
+    AGENT_TO_AGENT="yes"
+  fi
+fi
+if [ -n "$AGENT_TO_AGENT" ]; then
+  :
+elif echo "$CONTENT" | grep -qiE "docs/specs/[^ )]+\.md"; then
   SPEC_HANDOFF="yes"
 elif echo "$CONTENT" | grep -qiE "github\.com/[^ )]+/pull/[0-9]+" && echo "$CONTENT" | grep -qiE "\bspec(s|ification)?\b"; then
   SPEC_HANDOFF="yes"
