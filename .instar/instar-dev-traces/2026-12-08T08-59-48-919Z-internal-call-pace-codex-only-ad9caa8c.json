@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "internal-call-pace-codex-only",
+  "sessionId": "9d896d3f-f99c-4d29-b8c8-ef3fd3f590c5",
+  "timestamp": "2026-12-08T08:59:48.919Z",
+  "artifactPath": "upgrades/side-effects/internal-call-pace-codex-only.md",
+  "artifactSha256": "fa7a09fca153714c5e3f69f54145afe651c907caa64ea4cee3fc8c2bb6f1e871",
+  "coveredFiles": [
+    "docs/specs/internal-call-pace-codex-only.eli16.md",
+    "src/core/SubscriptionPool.ts",
+    "tests/unit/internal-call-pace-codex-only.test.ts",
+    "upgrades/next/internal-call-pace-codex-only.md",
+    "upgrades/side-effects/internal-call-pace-codex-only.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One-condition change in one shared picker (13 LOC); fresh independent reviewer concurred on the exact staged tree 2a24dc07a3e331f3cacfc65b6c5506ba188dd3c7.",
+  "eli16Path": "docs/specs/internal-call-pace-codex-only.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/internal-call-pace-codex-only.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
