@@ -5,7 +5,7 @@
  * tick the tests run. It gathers every topic-linked live session (Telegram
  * topics, Slack channels under their synthetic ids), pairs each with the
  * Claude session id its hooks reported AND the framework it was spawned on,
- * and hands the set to `TopicResumeMap.refreshResumeMappings`.
+ * and hands the set to `TopicResumeMap.refreshResumeMappingsAsync`.
  *
  * The framework is load-bearing (2026-10-13 server-loop freeze): without it
  * the map checked a Claude session's id in every transcript layout, and a
@@ -15,6 +15,7 @@
  * mapping is kept and nothing is substituted.
  */
 
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { TopicResumeMap } from './TopicResumeMap.js';
 
 export interface ResumeHeartbeatSession {
@@ -30,7 +31,7 @@ export interface ResumeHeartbeatEntry {
 }
 
 export interface ResumeHeartbeatDeps {
-  topicResumeMap: Pick<TopicResumeMap, 'refreshResumeMappings' | 'jsonlExistsPublic'>;
+  topicResumeMap: Pick<TopicResumeMap, 'refreshResumeMappingsAsync' | 'jsonlExistsAsync'>;
   listRunningSessions: () => ResumeHeartbeatSession[];
   /** Telegram topic id → tmux session name (absent when Telegram is not configured). */
   telegramTopicSessions?: () => Iterable<[number, string]>;
@@ -45,12 +46,12 @@ export interface ResumeHeartbeatDeps {
 /** Build the heartbeat input: every topic-linked session with its id + framework. */
 export function buildResumeHeartbeatInput(deps: ResumeHeartbeatDeps): Map<number, ResumeHeartbeatEntry> {
   const enriched = new Map<number, ResumeHeartbeatEntry>();
-  const sessions = deps.listRunningSessions();
-  const find = (name: string): ResumeHeartbeatSession | undefined => sessions.find((s) => s.tmuxSession === name);
+  const sessions = new Map<string, ResumeHeartbeatSession>();
+  for (const s of deps.listRunningSessions()) if (!sessions.has(s.tmuxSession)) sessions.set(s.tmuxSession, s);
 
   if (deps.telegramTopicSessions) {
     for (const [topicId, sessionName] of deps.telegramTopicSessions()) {
-      const session = find(sessionName);
+      const session = sessions.get(sessionName);
       enriched.set(topicId, {
         sessionName,
         claudeSessionId: session?.claudeSessionId ?? undefined,
@@ -62,7 +63,7 @@ export function buildResumeHeartbeatInput(deps: ResumeHeartbeatDeps): Map<number
   if (deps.slack) {
     const registry = deps.slack.getChannelRegistry();
     for (const [channelId, entry] of Object.entries(registry)) {
-      const session = find(entry.sessionName);
+      const session = sessions.get(entry.sessionName);
       enriched.set(deps.slack.channelToSyntheticId(channelId), {
         sessionName: entry.sessionName,
         claudeSessionId: session?.claudeSessionId ?? undefined,
@@ -73,31 +74,112 @@ export function buildResumeHeartbeatInput(deps: ResumeHeartbeatDeps): Map<number
   return enriched;
 }
 
-/**
- * One heartbeat tick. Writes the Slack channel resume map for channels whose
- * session id resolves (in the session's own framework layout), then refreshes
- * the topic resume map. Errors are contained per tick — a failing tick never
- * stops the interval.
- */
-export function runResumeHeartbeatTick(deps: ResumeHeartbeatDeps): Map<number, ResumeHeartbeatEntry> {
-  const enriched = buildResumeHeartbeatInput(deps);
+const PASS_DEADLINE_MS = 2_000;
+const PROBE_DEADLINE_MS = 400;
+const MAX_OUTSTANDING_PROBES = 2;
+const BINDING_BATCH_SIZE = 16;
 
-  if (deps.slack) {
-    // Also save to the Slack-specific resume map so that getChannelResume()
-    // finds the UUID on the next message. refreshResumeMappings only writes
-    // topic-resume-map.json (keyed by synthetic numeric id), but Slack message
-    // handling reads slack-channel-resume-map.json (keyed by channel id).
-    // ONLY the authoritative claudeSessionId — never an mtime fallback, which
-    // cross-contaminates when multiple sessions are active.
-    const registry = deps.slack.getChannelRegistry();
-    for (const [channelId, entry] of Object.entries(registry)) {
-      const info = enriched.get(deps.slack.channelToSyntheticId(channelId));
-      if (info?.claudeSessionId && deps.topicResumeMap.jsonlExistsPublic(info.claudeSessionId, info.framework)) {
-        deps.slack.saveChannelResume(channelId, info.claudeSessionId, entry.sessionName);
-      }
-    }
+interface HeartbeatState {
+  running: boolean;
+  nextStart: number;
+  nextSlack: number;
+  slackFirst: boolean;
+  outstanding: Set<string>;
+}
+
+const states = new WeakMap<ResumeHeartbeatDeps['topicResumeMap'], HeartbeatState>();
+
+/** A native filesystem request can outlive a deadline. Keep its slot until it really settles. */
+function boundedProbe(
+  state: HeartbeatState, resumeMap: ResumeHeartbeatDeps['topicResumeMap'],
+  uuid: string, framework: string | undefined, passSignal: AbortSignal,
+): Promise<boolean> {
+  const key = `${framework ?? ''}\0${uuid}`;
+  if (passSignal.aborted || state.outstanding.has(key) || state.outstanding.size >= MAX_OUTSTANDING_PROBES) {
+    return Promise.resolve(false);
   }
+  state.outstanding.add(key);
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([passSignal, deadline.signal]);
+  const request = Promise.resolve().then(() => resumeMap.jsonlExistsAsync(uuid, framework, signal));
+  const result = request.then(
+    found => !signal.aborted && found,
+    () => false, // @silent-fallback-ok: an unconfirmed transcript cannot refresh a mapping
+  ).finally(() => state.outstanding.delete(key));
 
-  deps.topicResumeMap.refreshResumeMappings(enriched);
-  return enriched;
+  // Cancel the timer when the lookup returns early. Abort the search on a timeout
+  // so it does not submit more native calls once the outstanding call releases.
+  const timer = new AbortController();
+  const limit = sleep(PROBE_DEADLINE_MS, false, { signal: AbortSignal.any([passSignal, timer.signal]) })
+    .then(() => { deadline.abort(); return false; }, () => false);
+  return Promise.race([result, limit]).finally(() => timer.abort());
+}
+
+/**
+ * One 60-second heartbeat pass. Only completed observations can refresh
+ * mappings. Keep two native-lookup slots so one blocked path leaves room for
+ * other transcripts, and start each pass at the next topic for fairness.
+ */
+export async function runResumeHeartbeatTick(deps: ResumeHeartbeatDeps): Promise<void> {
+  let state = states.get(deps.topicResumeMap);
+  if (!state) {
+    state = { running: false, nextStart: 0, nextSlack: 0, slackFirst: false, outstanding: new Set() };
+    states.set(deps.topicResumeMap, state);
+  }
+  if (state.running) return;
+  state.running = true;
+  const signal = AbortSignal.timeout(PASS_DEADLINE_MS);
+  try {
+    const currentBindings = () => buildResumeHeartbeatInput(deps);
+    const snapshot = currentBindings();
+    const entries = [...snapshot].filter(([, binding]) => binding.claudeSessionId);
+    const start = state.nextStart % Math.max(1, entries.length);
+    const rotated = new Map([...entries.slice(start), ...entries.slice(0, start)].slice(0, BINDING_BATCH_SIZE));
+    const checks = new Map<string, Promise<boolean>>();
+    const active = state;
+    const exists = (uuid: string, framework?: string): Promise<boolean> => {
+      const key = `${framework ?? ''}\0${uuid}`;
+      let check = checks.get(key);
+      if (!check) {
+        check = boundedProbe(active, deps.topicResumeMap, uuid, framework, signal);
+        checks.set(key, check);
+      }
+      return check;
+    };
+    const slack = deps.slack;
+    const refreshSlack = async (): Promise<void> => {
+      if (!slack || signal.aborted) return;
+      const channels = Object.entries(slack.getChannelRegistry())
+        .filter(([channelId]) => snapshot.get(slack.channelToSyntheticId(channelId))?.claudeSessionId);
+      const start = active.nextSlack % Math.max(1, channels.length);
+      let considered = 0;
+      for (const [channelId, channel] of [...channels.slice(start), ...channels.slice(0, start)].slice(0, BINDING_BATCH_SIZE)) {
+        if (signal.aborted) break;
+        considered++;
+        const topicId = slack.channelToSyntheticId(channelId);
+        const info = snapshot.get(topicId);
+        if (!info?.claudeSessionId || info.sessionName !== channel.sessionName
+          || !await exists(info.claudeSessionId, info.framework)) continue;
+        const now = currentBindings().get(topicId);
+        if (!signal.aborted && now?.sessionName === info.sessionName
+          && now.claudeSessionId === info.claudeSessionId && now.framework === info.framework) {
+          slack.saveChannelResume(channelId, info.claudeSessionId, info.sessionName);
+        }
+      }
+      active.nextSlack = start + Math.max(1, considered);
+    };
+    const slackFirst = state.slackFirst;
+    state.slackFirst = !state.slackFirst;
+    if (slackFirst) await refreshSlack();
+    if (!signal.aborted) {
+      const considered = await deps.topicResumeMap.refreshResumeMappingsAsync(rotated, currentBindings, signal, exists);
+      state.nextStart = start + Math.max(1, considered);
+    }
+    if (!slackFirst) await refreshSlack();
+  } catch (err) {
+    // @silent-fallback-ok: deadline or cancellation stops this pass; any unconfirmed transcript leaves its existing resume mapping unchanged
+    if (!signal.aborted) throw err;
+  } finally {
+    state.running = false;
+  }
 }

@@ -16,12 +16,14 @@
 
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
+import type { PathLike } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import lockfile from 'proper-lockfile';
 import type { AgentRegistry, AgentRegistryEntry, AgentType, AgentStatus } from './types.js';
 import { getInstarVersion } from './Config.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
+import { measureSyncFs } from '../monitoring/SyncCallRecorder.js';
 import { agentRegistryDir, agentRegistryPath } from './AgentRegistryPaths.js';
 
 // Resolve lazily so explicit trial isolation is inherited by each process.
@@ -112,11 +114,15 @@ function ensureRegistryDir(): void {
  * Returns an empty registry if no file exists.
  */
 export function loadRegistry(): AgentRegistry {
+  return readRegistry(fs.existsSync);
+}
+
+function readRegistry(exists: (file: string) => boolean): AgentRegistry {
   ensureRegistryDir();
 
   // If registry.json doesn't exist, try migrating from legacy
-  if (!fs.existsSync(registryPath())) {
-    if (fs.existsSync(legacyRegistryPath())) {
+  if (!exists(registryPath())) {
+    if (exists(legacyRegistryPath())) {
       return migrateFromPortRegistry();
     }
     return { version: 1, entries: [] };
@@ -188,12 +194,12 @@ async function withLock<T>(fn: (registry: AgentRegistry) => T): Promise<T> {
  * Synchronous read-modify-write (for use in sync contexts like CLI commands).
  * Uses lockfileSync variant.
  */
-function withLockSync<T>(fn: (registry: AgentRegistry) => T): T {
+function withLockSync<T>(fn: (registry: AgentRegistry) => T, exists = fs.existsSync): T {
   ensureRegistryDir();
 
   // Ensure the registry file exists
-  if (!fs.existsSync(registryPath())) {
-    const initial = loadRegistry();
+  if (!exists(registryPath())) {
+    const initial = readRegistry(exists);
     saveRegistry(initial);
   }
 
@@ -204,7 +210,7 @@ function withLockSync<T>(fn: (registry: AgentRegistry) => T): T {
   for (let attempt = 0; attempt <= SYNC_LOCK_RETRIES; attempt++) {
     try {
       release = lockfile.lockSync(registryPath(), LOCK_OPTIONS_SYNC);
-      const registry = loadRegistry();
+      const registry = readRegistry(exists);
       const result = fn(registry);
       saveRegistry(registry);
       return result;
@@ -234,10 +240,10 @@ function withLockSync<T>(fn: (registry: AgentRegistry) => T): T {
   // didn't trigger (e.g., clock skew, NFS, or the locking process died mid-write).
   if (lastErr instanceof Error && lastErr.message.includes('ELOCKED')) {
     console.warn('[AgentRegistry] Lock stuck after retries — attempting force recovery');
-    forceRemoveRegistryLock();
+    forceRemoveRegistryLock(exists);
     try {
       release = lockfile.lockSync(registryPath(), LOCK_OPTIONS_SYNC);
-      const registry = loadRegistry();
+      const registry = readRegistry(exists);
       const result = fn(registry);
       saveRegistry(registry);
       return result;
@@ -459,7 +465,11 @@ export function heartbeat(agentPath: string): boolean {
       return true;
     }
     return false;
-  });
+  }, heartbeatPathExists);
+}
+
+function heartbeatPathExists(file: PathLike): boolean {
+  return measureSyncFs('agent-registry-heartbeat', 'host-registry', 'existsSync', String(file), () => fs.existsSync(file));
 }
 
 /**
@@ -467,10 +477,10 @@ export function heartbeat(agentPath: string): boolean {
  * Used as a recovery mechanism when proper-lockfile's stale detection fails
  * (e.g., after a mutex crash leaves the lock in an inconsistent state).
  */
-export function forceRemoveRegistryLock(): boolean {
+export function forceRemoveRegistryLock(exists = fs.existsSync): boolean {
   const lockPath = registryPath() + '.lock';
   try {
-    if (fs.existsSync(lockPath)) {
+    if (exists(lockPath)) {
       SafeFsExecutor.safeRmSync(lockPath, { recursive: true, force: true, operation: 'src/core/AgentRegistry.ts:426' });
       console.log(`[AgentRegistry] Force-removed stale lock: ${lockPath}`);
       return true;
@@ -526,7 +536,7 @@ export function startHeartbeat(
       consecutiveFailures++;
       if (consecutiveFailures >= MAX_FAILURES_BEFORE_RECOVERY) {
         console.warn(`[AgentRegistry] ${consecutiveFailures} consecutive heartbeat failures — forcing lock recovery`);
-        forceRemoveRegistryLock();
+        forceRemoveRegistryLock(heartbeatPathExists);
         try {
           heartbeat(canonicalPath);
           consecutiveFailures = 0;
@@ -673,13 +683,13 @@ export function startHeartbeatByName(projectName: string, intervalMs: number = 6
             e.lastHeartbeat = new Date().toISOString();
             e.pid = process.pid;
           }
-        });
+        }, heartbeatPathExists);
         consecutiveFailures = 0;
       } catch (err) {
         consecutiveFailures++;
         if (consecutiveFailures >= MAX_FAILURES_BEFORE_RECOVERY) {
           console.warn(`[AgentRegistry] ${consecutiveFailures} consecutive heartbeat failures — forcing lock recovery`);
-          forceRemoveRegistryLock();
+          forceRemoveRegistryLock(heartbeatPathExists);
           consecutiveFailures = 0;
         } else {
           console.error(`[AgentRegistry] Heartbeat failed (${consecutiveFailures}/${MAX_FAILURES_BEFORE_RECOVERY}): ${err}`);

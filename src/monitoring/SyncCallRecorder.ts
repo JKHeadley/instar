@@ -18,7 +18,10 @@
  * What a record holds: the function (`execFileSync`/`spawnSync`/`execSync`), the program name
  * ONLY when it is in a fixed list of programs this code starts (else 'other'; every execSync shell
  * string is 'sh'), the duration, and the caller's function name, file basename and line. Never
- * arguments, the command line, paths, the environment or output.
+ * arguments, the command line, the environment or output. Named filesystem
+ * checks share the sink and rate limit. They record the callback, path category,
+ * and last two segments with arbitrary names redacted, and use a fixed >250 ms
+ * threshold independent of the child-process threshold.
  *
  * Bounds: at most `maxRecordsPerMinute` records written per minute (the rest are counted, and the
  * count rides on the next record), lines appended asynchronously to `logs/sync-calls.jsonl`, and
@@ -35,12 +38,18 @@ import { createRequire } from 'node:module';
 export const SYNC_CALLS_FILE = 'logs/sync-calls.jsonl';
 
 type SyncFnName = 'execFileSync' | 'spawnSync' | 'execSync';
+type SyncFsName = 'existsSync' | 'statSync';
+type FsCallback = 'resume-heartbeat' | 'agent-registry-heartbeat' | 'session-monitor' | 'message-store-housekeeping';
+type FsPathCategory = 'transcript' | 'host-registry' | 'session-state' | 'message-retention';
 const WRAPPED: SyncFnName[] = ['execFileSync', 'spawnSync', 'execSync'];
 
 export interface SyncCallRecord {
   at: string;
-  fn: SyncFnName;
+  fn: SyncFnName | SyncFsName;
   cmd: string;
+  callback?: FsCallback;
+  pathCategory?: FsPathCategory;
+  pathTail?: string[];
   ms: number;
   caller: { fn: string; file: string; line: number } | null;
   /** Records dropped by the per-minute cap since the previous written record. */
@@ -61,6 +70,7 @@ export interface SyncCallRecorderOptions {
 }
 
 const MAX_NAME = 80;
+const SLOW_FS_THRESHOLD_MS = 250;
 
 /**
  * The ONLY program names ever written: the programs this codebase's synchronous calls really
@@ -99,6 +109,29 @@ export function callerFrom(stack: string | undefined): SyncCallRecord['caller'] 
     return { fn: (m[1] || '(anonymous)').slice(0, MAX_NAME), file: file.slice(0, MAX_NAME), line: Number(m[3]) };
   }
   return null;
+}
+
+// Only literal product components are safe to reproduce. Anything caller-derived
+// (accounts, volume names, workspace slugs, transcript IDs) retains its position
+// but never its text, including when it happens to contain a recognized suffix.
+const SAFE_FS_TAIL = new Set([
+  '.instar', 'registry.json', 'port-registry.json', 'registry.json.lock',
+  'sessions', 'state', 'archive', 'dead-letter',
+]);
+function fsPathTail(file: string): string[] {
+  return file.split(/[\\/]/).filter(Boolean).slice(-2)
+    .map(part => SAFE_FS_TAIL.has(part) ? part : '[redacted]');
+}
+
+/** Time only named filesystem checks; preserve the return value and exceptions. */
+export function measureSyncFs<T>(
+  callback: FsCallback,
+  pathCategory: FsPathCategory,
+  fn: SyncFsName,
+  file: string,
+  operation: () => T,
+): T {
+  return realModuleRecorder ? realModuleRecorder.measureFs(callback, pathCategory, fn, file, operation) : operation();
 }
 
 /** Set on every wrapper function, shared by every loaded copy of this module (two bundles, dist plus src). */
@@ -193,14 +226,32 @@ export class SyncCallRecorder {
     return wrapped;
   }
 
+  measureFs<T>(callback: FsCallback, pathCategory: FsPathCategory, fn: SyncFsName, file: string, operation: () => T): T {
+    const t0 = this.clock();
+    try {
+      return operation();
+    } finally {
+      const ms = this.clock() - t0;
+      if (ms > SLOW_FS_THRESHOLD_MS) this.record(fn, file, ms, undefined, { callback, pathCategory });
+    }
+  }
+
   /** Never throws: a recording fault is counted, and the call's own result or error stands. */
-  private record(fn: SyncFnName, first: unknown, ms: number, stack: string | undefined): void {
+  private record(fn: SyncFnName | SyncFsName, first: unknown, ms: number, stack: string | undefined,
+    fsScope?: { callback: FsCallback; pathCategory: FsPathCategory }): void {
     try {
       const now = this.now();
       if (now - this.minuteStart >= 60_000) { this.minuteStart = now; this.inMinute = 0; }
       if (this.inMinute >= this.maxPerMinute) { this.dropped += 1; return; }
       this.inMinute += 1;
-      const rec: SyncCallRecord = { at: new Date(now).toISOString(), fn, cmd: commandBasename(fn, first), ms: Math.round(ms), caller: callerFrom(stack) };
+      const rec: SyncCallRecord = { at: new Date(now).toISOString(), fn,
+        cmd: fn === 'existsSync' || fn === 'statSync' ? 'fs' : commandBasename(fn, first),
+        ms: Math.round(ms), caller: callerFrom(stack) };
+      if (fsScope && typeof first === 'string') {
+        rec.callback = fsScope.callback;
+        rec.pathCategory = fsScope.pathCategory;
+        rec.pathTail = fsPathTail(first);
+      }
       if (this.dropped > 0) { rec.dropped = this.dropped; this.dropped = 0; }
       this.write(JSON.stringify(rec));
     } catch { this.faults += 1; } // @silent-fallback-ok: recording is signal only and must never affect the measured call
