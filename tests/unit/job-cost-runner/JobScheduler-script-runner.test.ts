@@ -118,6 +118,18 @@ console.log('JOB_RESULT ok checked');
 `;
 
 describe('script runner execution', () => {
+  it('skips a due script when the census is unavailable without launching a session', async () => {
+    project = createTempProject();
+    addScriptJob(project.stateDir, 'probe', ENV_SCRIPT);
+    lockState.value = trustedLockFor([{ slug: 'probe', script: ENV_SCRIPT }]);
+    const { s, sm } = mkScheduler(project);
+    scheduler = s;
+    vi.spyOn(s.getRunHistory(), 'supervisionSnapshot').mockRejectedValueOnce(new Error('unstable ledger'));
+    expect(await s.triggerJob('probe', 'scheduled')).toBe('skipped');
+    expect(sm._spawnCount ?? 0).toBe(0);
+    expect(lastRun(s, 'probe')).toBeUndefined();
+  });
+
   it('saves the guardian activity report with no model fallback', async () => {
     project = createTempProject();
     const slug = 'guardian-activity-report-script';
@@ -191,7 +203,7 @@ describe('script runner execution', () => {
     expect(sm._spawnCount).toBe(0);
   });
 
-  it('does not open the supervision journal on a read-only standby', () => {
+  it('does not open the supervision journal on a read-only standby', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe', "console.log('JOB_RESULT ok done');");
     const { s } = mkScheduler(project);
@@ -200,6 +212,7 @@ describe('script runner execution', () => {
     project.state.setReadOnly(true);
     try {
       const openStore = vi.spyOn(s, 'getJobSupervisionStore');
+      await s.prepareSupervisionCensus('probe');
       expect(s.scriptRunnersActiveFor('probe')).toBe(false);
       expect(openStore).not.toHaveBeenCalled();
       expect(() => s.getJobSupervisionStore()).toThrow(/read-only standby/);
@@ -217,6 +230,7 @@ describe('script runner execution', () => {
     await waitFor(() => lastRun(s, 'probe')?.result === 'failure');
     expect(fs.existsSync(path.join(project.dir, 'ran.txt'))).toBe(false);
     expect(lastRun(s, 'probe')).toMatchObject({ result: 'failure', error: 'supervision-register-failed' });
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(false);
     expect(sm._spawnCount).toBe(0);
   });
@@ -230,6 +244,7 @@ describe('script runner execution', () => {
     vi.spyOn(s.getRunHistory(), 'recordCompletion').mockImplementation(() => { throw new Error('history-disk-full'); });
     expect(await s.triggerJob('probe', 'test')).toBe('triggered');
     await waitFor(() => project!.state.getJobState('probe')?.lastError === 'history-write-failed');
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(false);
     expect(sm._spawnCount).toBe(0);
     expect(lastRun(s, 'probe')?.result).toBe('pending');
@@ -237,6 +252,7 @@ describe('script runner execution', () => {
     const restarted = mkScheduler(project);
     scheduler = restarted.s;
     restarted.s.start();
+    await restarted.s.prepareSupervisionCensus('probe');
     expect(restarted.s.scriptRunnersActiveFor('probe')).toBe(false);
     expect(restarted.s.getJobSupervisionStore().heldSlugs()).toEqual(expect.arrayContaining([
       expect.objectContaining({ slug: 'probe', reason: 'write-failed:history-disk-full' }),
@@ -253,11 +269,13 @@ describe('script runner execution', () => {
     vi.spyOn(s.getJobSupervisionStore(), 'holdSlug').mockImplementation(() => { throw new Error('hold-disk-full'); });
     expect(await s.triggerJob('probe', 'test')).toBe('triggered');
     await waitFor(() => lastRun(s, 'probe')?.result === 'success');
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(false);
     s.stop();
     const restarted = mkScheduler(project);
     scheduler = restarted.s;
     restarted.s.start();
+    await restarted.s.prepareSupervisionCensus('probe');
     expect(restarted.s.scriptRunnersActiveFor('probe')).toBe(false);
     expect(restarted.s.getJobSupervisionStore().heldSlugs()).toEqual(expect.arrayContaining([
       expect.objectContaining({ slug: 'probe', reason: 'independent-history-mismatch' }),
@@ -325,6 +343,7 @@ describe('script runner execution', () => {
     await waitFor(() => project!.state.getJobState('probe')?.lastResult === 'failure');
     expect(project.state.getJobState('probe')!.consecutiveFailures).toBe(1);
     expect(lastRun(s, 'probe')).toMatchObject({ result: 'failure', error: 'missing-result-line' });
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(false);
   });
 
@@ -462,6 +481,7 @@ describe('rollback projection (§8.4)', () => {
     s.start();
     expect(await s.triggerJob('script-job-supervisor', 'dev')).toBe('skipped');
     setCfg({ jobs: { scriptRunners: { enabled: true } } });
+    await s.prepareSupervisionCensus('script-job-supervisor');
     expect(s.scriptRunnersActiveFor('script-job-supervisor')).toBe(false);
     expect(await s.triggerJob('script-job-supervisor', 'fleet-opt-in')).toBe('skipped');
     expect(sm._spawnCount).toBe(0);
@@ -485,48 +505,61 @@ describe('rollback projection (§8.4)', () => {
     expect((s as any).queue).toHaveLength(0);
   });
 
-  it('keeps later-wave jobs on sessions even before config migration writes their exclusions', () => {
+  it('keeps later-wave jobs on sessions even before config migration writes their exclusions', async () => {
     project = createTempProject();
     const { s, setCfg } = mkScheduler(project, { developmentAgent: true });
     scheduler = s;
     // No saved disabledSlugs: the shipped default list still excludes health-check.
+    await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
+    await s.prepareSupervisionCensus('feedback-factory-process');
     expect(s.scriptRunnersActiveFor('feedback-factory-process')).toBe(false);
+    await s.prepareSupervisionCensus('llm-decision-grading');
     expect(s.scriptRunnersActiveFor('llm-decision-grading')).toBe(true);
+    await s.prepareSupervisionCensus('correction-class-review-backstop');
     expect(s.scriptRunnersActiveFor('correction-class-review-backstop')).toBe(false);
     setCfg({ developmentAgent: true, jobs: { scriptRunners: { enabled: true, disabledSlugs: [] } } });
     // Later waves stay code-gated even when config lists nothing.
+    await s.prepareSupervisionCensus('feedback-factory-process');
     expect(s.scriptRunnersActiveFor('feedback-factory-process')).toBe(false);
+    await s.prepareSupervisionCensus('correction-class-review-backstop');
     expect(s.scriptRunnersActiveFor('correction-class-review-backstop')).toBe(false);
   });
 
   // CMT-1586 (fb-13940f65-ead): health-check makes no model call as a script
   // (triage is code-dark), so removing it from disabledSlugs on a development
   // agent must actually switch it to the script runner.
-  it('runs health-check as a script on a development agent once config stops excluding it', () => {
+  it('runs health-check as a script on a development agent once config stops excluding it', async () => {
     project = createTempProject();
     const { s, setCfg } = mkScheduler(project, { developmentAgent: true });
     scheduler = s;
     const withoutHealthCheck = SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS.filter(slug => slug !== 'health-check');
     setCfg({ developmentAgent: true, jobs: { scriptRunners: { disabledSlugs: withoutHealthCheck } } });
+    await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(true);
     // Other first-wave slugs the operator removed alongside stay on sessions.
     setCfg({ developmentAgent: true, jobs: { scriptRunners: { disabledSlugs: [] } } });
+    await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(true);
+    await s.prepareSupervisionCensus('doorway-scan');
     expect(s.scriptRunnersActiveFor('doorway-scan')).toBe(false);
     // Listing it again is the live rollback.
     setCfg({ developmentAgent: true, jobs: { scriptRunners: { disabledSlugs: ['health-check'] } } });
+    await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
   });
 
-  it('keeps health-check on its session on fleet agents (no development-agent flag)', () => {
+  it('keeps health-check on its session on fleet agents (no development-agent flag)', async () => {
     project = createTempProject();
     const { s, setCfg } = mkScheduler(project, {});
     scheduler = s;
+    await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
     setCfg({ jobs: { scriptRunners: { disabledSlugs: [] } } });
+    await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
     setCfg({ developmentAgent: false, jobs: { scriptRunners: { disabledSlugs: [] } } });
+    await s.prepareSupervisionCensus('health-check');
     expect(s.scriptRunnersActiveFor('health-check')).toBe(false);
   });
 
@@ -558,8 +591,10 @@ describe('rollback projection (§8.4)', () => {
     const { s, sm, setCfg } = mkScheduler(project);
     scheduler = s;
     s.start();
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(true);
     setCfg({ developmentAgent: true, jobs: { scriptRunners: { enabled: false } } });
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(false);
     await s.triggerJob('probe', 'test');
     await waitFor(() => sm._spawnCount === 1);

@@ -239,7 +239,8 @@ export class JobScheduler {
   /** Opened on the first production script attempt; never for canaries. */
   private supervisionStore: JobSupervisionStore | null = null;
   private supervisionBlocksLoaded = false;
-  private supervisionCensusHealthy = true;
+  private supervisionCensusInFlight: Promise<void> | undefined;
+  private supervisionCensusRetryAfter = 0;
   private readonly activeScriptRunIds = new Set<string>();
   /** A failed durable write moves future fires off the script runner. */
   private supervisionBlockedSlugs = new Set<string>();
@@ -872,6 +873,9 @@ export class JobScheduler {
     this.refreshJobs();
     this.promotionCatchUpPending = readRecentPromotion(this.stateDir, Date.now(), this.promotionLeaseProvider?.()) !== null;
     this.running = true;
+    const script = this.jobs.find(job => job.enabled && this.isScriptRunnerJob(job)
+      && this.scriptRunnerConfiguredFor(job.slug));
+    if (script) void this.prepareSupervisionCensus(script.slug);
     this.silenceCheckTimer = setInterval(() => {
       this.checkSilentJobs();
       void this.checkQueueProgress();
@@ -1044,6 +1048,13 @@ export class JobScheduler {
     if (job.origin === 'instar' && SCRIPT_ONLY_REPORT_SLUGS.has(slug) && !isScriptRunner) {
       this.skipLedger.recordSkip(slug, 'disabled');
       return 'skipped';
+    }
+    if (isScriptRunner && this.scriptRunnerConfiguredFor(slug)
+      && !this.supervisionBlocksLoaded && !this.state.readOnly) {
+      await this.prepareSupervisionCensus(slug);
+      if (!this.supervisionBlocksLoaded) return this.skipUnavailableCensus(slug, reason);
+      // Re-read enablement and the job body after the asynchronous startup census.
+      return this.triggerJob(slug, reason);
     }
     if (isScriptRunner && !this.scriptRunnersActiveFor(job.slug)) {
       if (SCRIPT_ONLY_REPORT_SLUGS.has(slug)) {
@@ -1310,6 +1321,9 @@ export class JobScheduler {
 
     // The gate above can wait for seconds. A safety hold recorded during that
     // wait must take effect on this fire, before the script claim or launch.
+    if (runsAsScript && this.scriptRunnerConfiguredFor(slug) && !this.supervisionBlocksLoaded) {
+      return this.skipUnavailableCensus(slug, reason);
+    }
     if (runsAsScript && !this.scriptRunnersActiveFor(slug)) {
       if (SCRIPT_ONLY_REPORT_SLUGS.has(slug)) {
         this.skipLedger.recordSkip(slug, 'disabled');
@@ -1548,7 +1562,7 @@ export class JobScheduler {
     this.refreshAgentMdBodyIfChanged(job);
 
     if (this.isScriptRunnerJob(job) && job.slug === 'script-job-supervisor'
-      && !this.scriptRunnersActiveFor(job.slug)) {
+      && !this.scriptRunnerConfiguredFor(job.slug)) {
       this.skipLedger.recordSkip(next.slug, 'disabled');
       if (!this.state.readOnly) this.state.appendEvent({
         type: 'job_skipped',
@@ -2279,45 +2293,67 @@ export class JobScheduler {
    * `jobs.scriptRunners.enabled` — omitted rides the development-agent gate —
    * and `jobs.scriptRunners.disabledSlugs`.
    */
-  scriptRunnersActiveFor(slug: string): boolean {
-    // The scheduler checks standby role later in triggerJob. Avoid opening a
-    // writable SQLite journal while that read-only role is still being checked.
-    if (this.state.readOnly) return false;
-    if (!this.supervisionBlocksLoaded) {
-      try {
-        const store = this.getJobSupervisionStore();
-        const census = this.supervisionCensus(store);
-        if (!census) {
-          this.supervisionCensusHealthy = false;
-          for (const held of store.heldSlugs()) this.supervisionBlockedSlugs.add(held.slug);
-        } else {
-          for (const [mismatchedSlug] of census.mismatches) {
-            this.supervisionBlockedSlugs.add(mismatchedSlug);
-            store.holdSlug(mismatchedSlug, CENSUS_HOLD_REASON);
-          }
-          for (const held of store.heldSlugs()) {
-            // A census hold whose cause the same census no longer finds (the
-            // interrupted run is now settled) is released with an audit row.
-            // Every other hold reason waits for an explicit, recorded release.
-            if (held.reason === CENSUS_HOLD_REASON && !census.mismatches.has(held.slug) && !census.deferred.has(held.slug)) {
-              this.releaseCensusHold(store, held.slug);
-              continue;
-            }
-            this.supervisionBlockedSlugs.add(held.slug);
-          }
-          for (const [deferredSlug, waitMs] of census.deferred) {
-            this.supervisionBlockedSlugs.add(deferredSlug);
-            this.scheduleCensusRecheck(deferredSlug, waitMs);
-          }
-        }
-        this.supervisionBlocksLoaded = true;
-      } catch (error) {
-        // @silent-fallback-ok — supervisionWriteFailed holds in memory, attempts a durable hold, and reports degradation.
-        this.supervisionWriteFailed(slug, error);
-        return false;
-      }
+  private skipUnavailableCensus(slug: string, reason: string): 'skipped' {
+    const gateReason = 'script-supervision-census-unavailable';
+    this.skipLedger.recordSkip(slug, gateReason);
+    if (!this.state.readOnly) this.state.appendEvent({
+      type: 'job_skipped',
+      summary: `Job "${slug}" skipped — script supervision census is unavailable`,
+      timestamp: new Date().toISOString(),
+      metadata: { slug, reason, gateReason },
+    });
+    return 'skipped';
+  }
+
+  async prepareSupervisionCensus(slug: string): Promise<void> {
+    if (this.state.readOnly || this.supervisionBlocksLoaded) return;
+    if (this.supervisionCensusInFlight) return this.supervisionCensusInFlight;
+    if (Date.now() < this.supervisionCensusRetryAfter) return;
+    const census = this.loadSupervisionCensus(slug);
+    this.supervisionCensusInFlight = census;
+    try {
+      await census;
+    } finally {
+      this.supervisionCensusInFlight = undefined;
     }
-    if (!this.supervisionCensusHealthy) return false;
+  }
+
+  private async loadSupervisionCensus(slug: string): Promise<void> {
+    try {
+      const store = this.getJobSupervisionStore();
+      const census = await this.supervisionCensus(store);
+      if (!census || this.state.readOnly) {
+        this.supervisionCensusRetryAfter = Date.now() + 60_000;
+        return;
+      }
+      for (const [mismatchedSlug] of census.mismatches) {
+        this.supervisionBlockedSlugs.add(mismatchedSlug);
+        store.holdSlug(mismatchedSlug, CENSUS_HOLD_REASON);
+      }
+      for (const held of store.heldSlugs()) {
+        if (held.reason === CENSUS_HOLD_REASON && !census.mismatches.has(held.slug) && !census.deferred.has(held.slug)) {
+          this.releaseCensusHold(store, held.slug);
+          continue;
+        }
+        this.supervisionBlockedSlugs.add(held.slug);
+      }
+      for (const [deferredSlug, waitMs] of census.deferred) {
+        this.supervisionBlockedSlugs.add(deferredSlug);
+        this.scheduleCensusRecheck(deferredSlug, waitMs);
+      }
+      this.supervisionBlocksLoaded = true;
+    } catch (error) {
+      this.supervisionCensusRetryAfter = Date.now() + 60_000;
+      this.supervisionWriteFailed(slug, error);
+    }
+  }
+
+  scriptCensusUnavailable(): boolean {
+    return !this.supervisionBlocksLoaded;
+  }
+
+  scriptRunnersActiveFor(slug: string): boolean {
+    if (this.state.readOnly || !this.supervisionBlocksLoaded || !this.scriptRunnerConfiguredFor(slug)) return false;
     if (this.supervisionBlockedSlugs.has(slug)) return false;
     try {
       if (this.getJobSupervisionStore().isSlugHeld(slug)) {
@@ -2329,6 +2365,10 @@ export class JobScheduler {
       this.supervisionWriteFailed(slug, error);
       return false;
     }
+    return true;
+  }
+
+  scriptRunnerConfiguredFor(slug: string): boolean {
     if (!JOB_COST_AUDIT_READY.laterScriptJobs && !AUDIT_READY_SCRIPT_SLUGS.has(slug)
       && (SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS as readonly string[]).includes(slug)) return false;
     if (!JOB_COST_AUDIT_READY.dailySupervision && slug === 'script-job-supervisor') return false;
@@ -2356,16 +2396,22 @@ export class JobScheduler {
    * count: a result that differs between the two ledgers, a missing or
    * unknown record for a completed run, or an unsettleable pending run.
    */
-  private supervisionCensus(store: JobSupervisionStore, onlySlug?: string, now = Date.now()):
-    { mismatches: Map<string, string[]>; deferred: Map<string, number> } | null {
-    const baseline = store.censusBaselineAt();
-    const scan = this.runHistory.query({ limit: 100000, excludeSideRuns: true });
-    if (!this.runHistory.isReadHealthy() || scan.total > scan.runs.length) return null;
+  private async supervisionCensus(store: JobSupervisionStore, onlySlug?: string, now = Date.now()):
+    Promise<{ mismatches: Map<string, string[]>; deferred: Map<string, number> } | null> {
+    let snapshot: Map<string, JobRun>;
+    try {
+      snapshot = await this.runHistory.supervisionSnapshot(store.censusBaselineAt(), onlySlug);
+    } catch (error) {
+      // @silent-fallback-ok — an incomplete snapshot refuses admission and hold releases.
+      console.error('[job-supervision] census snapshot unavailable:', error);
+      return null;
+    }
     const mismatches = new Map<string, string[]>();
     const deferred = new Map<string, number>();
-    for (const scanned of scan.runs) {
-      if (scanned.runner !== 'script' || scanned.startedAt < baseline) continue;
-      if (onlySlug && scanned.slug !== onlySlug) continue;
+    let processed = 0;
+    for (const scanned of snapshot.values()) {
+      if (++processed % 256 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+      if (this.state.readOnly) return null;
       let run = scanned;
       let row = store.findByRunId(run.runId);
       const halfSettled = !!row?.completedAt && row.reason === 'interrupted' && row.result === 'failure';
@@ -2411,11 +2457,11 @@ export class JobScheduler {
   /** One pending recheck per slug for a run that may still have been live at the census. */
   private scheduleCensusRecheck(slug: string, waitMs: number): void {
     if (this.censusRechecks.has(slug)) return;
-    const t = setTimeout(() => {
+    const t = setTimeout(async () => {
       this.censusRechecks.delete(slug);
       try {
         const store = this.getJobSupervisionStore();
-        const census = this.supervisionCensus(store, slug);
+        const census = await this.supervisionCensus(store, slug);
         if (!census) { this.scheduleCensusRecheck(slug, 5 * 60_000); return; } // stays blocked; try again later
         if (census.mismatches.has(slug)) {
           this.supervisionBlockedSlugs.add(slug);
@@ -2463,15 +2509,21 @@ export class JobScheduler {
    * while the census still finds an unsettled or mismatched run for the job,
    * so a release can only follow a settled cause.
    */
-  releaseSupervisionHold(slug: string, input: { by: string; reason: string }):
-    | { status: 'released'; hold: { slug: string; reason: string; heldAt: string } }
+  async releaseSupervisionHold(slug: string, input: { by: string; reason: string }):
+    Promise<{ status: 'released'; hold: { slug: string; reason: string; heldAt: string } }
     | { status: 'not-held' }
     | { status: 'cause-unsettled'; runIds: string[] }
-    | { status: 'census-unavailable' } {
+    | { status: 'census-unavailable' }> {
     const store = this.getJobSupervisionStore();
-    if (!store.isSlugHeld(slug)) return { status: 'not-held' };
-    const census = this.supervisionCensus(store, slug);
-    if (!census) return { status: 'census-unavailable' };
+    const before = store.heldSlugs().find(row => row.slug === slug);
+    if (!before) return { status: 'not-held' };
+    const census = await this.supervisionCensus(store, slug);
+    if (!census || this.state.readOnly) return { status: 'census-unavailable' };
+    const current = store.heldSlugs().find(row => row.slug === slug);
+    if (!current) return { status: 'not-held' };
+    if (before.reason !== current.reason || before.heldAt !== current.heldAt) {
+      return { status: 'cause-unsettled', runIds: [] };
+    }
     const runIds = census.mismatches.get(slug);
     if (runIds?.length) return { status: 'cause-unsettled', runIds: runIds.slice(0, 20) };
     if (census.deferred.has(slug)) return { status: 'cause-unsettled', runIds: [] };
