@@ -202,11 +202,13 @@ describe('governed effects over HTTP', () => {
     });
     expect(response.status).toBe(200);
     // Nothing can approve it yet, so the session is not told it is waiting (approval-request-delivery): a plain
-    // refusal that still names the one setup step. The request stays saved for the app; no id or code is exposed.
-    expect(response.body).toMatchObject({ action: 'block', approval: { status: 'unconfirmed', surface: 'none' } });
+    // refusal that still names the one setup step. Bug B (Chief 546e7628): while no device can show approvals the
+    // gate's request is NOT saved, so it cannot fill the shared cap; no id or code is exposed.
+    expect(response.body).toMatchObject({ action: 'block', approval: { status: 'not-opened', surface: 'none' } });
     expect(response.body.requestId).toBeUndefined();
+    expect(response.body.reason).toContain('No approval request was saved');
     expect(response.body.reason).toContain('Open Changes to approve in the Instar iPhone app');
-    expect(runtime.store.openRequests().some((r) => r.adapter === 'device')).toBe(true);
+    expect(runtime.store.allRequests()).toEqual([]);
     expect(sent).toEqual([]);
   });
 
@@ -366,5 +368,59 @@ describe('admission on a machine that does not hold the serving lease', () => {
       expect(alone.body.action).toBe('ask');
       expect(alone.body.trust.why).toBe('holder-unreachable');
     } finally { await new Promise<void>((r) => srv.close(() => r())); }
+  });
+});
+
+describe('Bug A: a Threadline send to one of this agent\'s own live sessions (Chief 546e7628 / 870aa878)', () => {
+  it('is refused at once with the session route, before any approval; nothing is stored or sent', async () => {
+    (routeContext as unknown as { sessionManager: { listRunningSessions: () => unknown[] } }).sessionManager = {
+      listRunningSessions: () => [{ name: 'tj-worker', tmuxSession: 'tj-worker' }],
+    };
+    for (const agentId of ['tj-worker', 'tj/tj-worker']) {
+      const r = await evaluate('mcp__threadline__threadline_send', { agentId, message: 'hello' });
+      expect(r.status).toBe(200);
+      expect(r.body.action).toBe('block');
+      expect(r.body.sameAgentSession).toBe('tj-worker');
+      expect(r.body.reason).toContain('POST /messages/send to session "tj-worker"');
+      expect(r.body.trust).toBeUndefined();
+    }
+    expect(runtime.store.allRequests()).toEqual([]);
+    expect(sent).toEqual([]);
+    // Each refusal is countable in the gate's refusal trace.
+    const trace = fs.readFileSync(path.join(stateDir, 'logs', 'approval-refusals.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(trace.filter((t) => t.status === 'same-agent-threadline')).toHaveLength(2);
+  });
+
+  it('other side: a send to another agent keeps today\'s gate, including a name that is not a live session here', async () => {
+    (routeContext as unknown as { sessionManager: { listRunningSessions: () => unknown[] } }).sessionManager = {
+      listRunningSessions: () => [{ name: 'tj-worker', tmuxSession: 'tj-worker' }],
+    };
+    for (const agentId of ['sagemind', 'tj-worker-2', 'other/tj-worker']) {
+      const r = await evaluate('mcp__threadline__threadline_send', { agentId, message: 'hello' });
+      expect(r.body.sameAgentSession).toBeUndefined();
+      expect(r.body.trust).toMatchObject({ verdict: 'ask' });
+    }
+  });
+
+  it('a display name alone never refuses (it may be a peer nickname), and non-Threadline calls never read the session list', async () => {
+    let reads = 0;
+    (routeContext as unknown as { sessionManager: { listRunningSessions: () => unknown[] } }).sessionManager = {
+      listRunningSessions: () => { reads++; return [{ name: 'Luna', tmuxSession: 'tj-luna-chat' }]; },
+    };
+    const peer = await evaluate('mcp__threadline__threadline_send', { agentId: 'Luna', message: 'hello' });
+    expect(peer.body.sameAgentSession).toBeUndefined();
+    expect(peer.body.trust).toMatchObject({ verdict: 'ask' });
+    expect(reads).toBe(1);
+    await evaluate('mcp__codex_apps__github__create_pull_request', { repository_full_name: 'o/r' });
+    expect(reads).toBe(1);
+  });
+
+  it('an unreadable session list refuses nothing here; the call keeps today\'s gate', async () => {
+    (routeContext as unknown as { sessionManager: { listRunningSessions: () => unknown[] } }).sessionManager = {
+      listRunningSessions: () => { throw new Error('boom'); },
+    };
+    const r = await evaluate('mcp__threadline__threadline_send', { agentId: 'tj-worker', message: 'hello' });
+    expect(r.body.sameAgentSession).toBeUndefined();
+    expect(r.body.trust).toMatchObject({ verdict: 'ask' });
   });
 });
