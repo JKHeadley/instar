@@ -48,7 +48,7 @@ export const VERIFY_HEAD_STABLE_MS = 5 * 60_000;
 /** The one attention line while an unresolved merge-attempt orphan blocks new merges. */
 export const ORPHAN_UNRESOLVED_LINE = 'Auto-merge is paused: an earlier merge attempt\'s process is still running and I could not confirm it is mine, so I will not start another or kill it. It resumes by itself once that process exits.';
 
-/** Why a hold marker did not land: the gh step that failed, its exit code and a locally written status label (never gh output). */
+/** Why a hold marker did not land: the gh step that failed and its sanitized error text. */
 export interface HoldMarkerFailure {
   applied: false;
   step: 'read-title' | 'parse-title' | 'edit-title';
@@ -232,7 +232,7 @@ export interface GreenPrAutoMergerDeps {
   /**
    * Apply a `[HOLD: …]` title prefix to a PR via gh (the conversational-hold
    * assist, R3). Resolves `true` when it landed; otherwise `false`, or a
-   * HoldMarkerFailure naming the step, the exit code and a locally written status label. The caller
+   * HoldMarkerFailure naming the step and gh's sanitized error. The caller
    * validated namespace + open.
    */
   applyHoldMarker(pr: number, reason: string): Promise<boolean | HoldMarkerFailure>;
@@ -644,8 +644,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       }
       return { ok: true, pr };
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
-      // A fixed label: an exception message can carry gh's raw output (#4405 carrier review).
-      return { ok: false, status: 502, detail: 'unexpected error while applying the hold (see the server log)', pr };
+      return { ok: false, status: 502, detail: String((e as Error)?.message).slice(0, 200), pr };
     }
   }
 

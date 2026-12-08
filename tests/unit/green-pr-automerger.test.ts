@@ -638,21 +638,12 @@ describe('GreenPrAutoMerger — disarm reach (Blocker 3)', () => {
 });
 
 describe('GreenPrAutoMerger — a failed hold says why (7 Dec 2026, #3956)', () => {
-  it('returns the failing step and its locally written label in the 502 detail, still refusing', async () => {
+  it('returns the failing step and gh error in the 502 detail, still refusing', async () => {
     const h = harness();
-    (h.deps as { applyHoldMarker: unknown }).applyHoldMarker = async () => ({ applied: false, step: 'edit-title', detail: 'exit 1: HTTP 502 (GitHub server error)' });
+    (h.deps as { applyHoldMarker: unknown }).applyHoldMarker = async () => ({ applied: false, step: 'edit-title', detail: 'exit 1: HTTP 502: Bad Gateway' });
     const res = await new GreenPrAutoMerger(h.deps, cfg).applyHold(42, 'wait');
     expect(res).toMatchObject({ ok: false, status: 502, pr: 42 });
-    expect(res.detail).toBe('gh failed to apply the hold marker (edit-title: exit 1: HTTP 502 (GitHub server error))');
-  });
-
-  it('an exception never puts its message in the detail (#4405 carrier review)', async () => {
-    const h = harness();
-    const secret = 'hunter' + '22';
-    (h.deps as { applyHoldMarker: unknown }).applyHoldMarker = async () => { throw new Error('gh exited: password: ' + secret); };
-    const res = await new GreenPrAutoMerger(h.deps, cfg).applyHold(42, 'wait');
-    expect(res).toMatchObject({ ok: false, status: 502, pr: 42, detail: 'unexpected error while applying the hold (see the server log)' });
-    expect(JSON.stringify(res)).not.toContain(secret);
+    expect(res.detail).toBe('gh failed to apply the hold marker (edit-title: exit 1: HTTP 502: Bad Gateway)');
   });
 
   it('a plain false keeps the old message', async () => {

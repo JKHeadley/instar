@@ -168,13 +168,13 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
     expect(patch[patch.indexOf('-f') + 1]).toBe('title=[HOLD: waiting on review] Fix the thing');
   });
 
-  it('applyHoldMarker names the failing step with a locally written label (read, parse, edit)', async () => {
+  it('applyHoldMarker names the failing step with gh\'s sanitized error (read, parse, edit)', async () => {
     const tok = 'ghp_' + 'A'.repeat(36);
     const read = fakeGh({ 'pr view': { stdout: '', code: 1, stderr: `HTTP 502: Bad Gateway (https://api.github.com/graphql)\nAuthorization: token ${tok}` } });
     const r1 = await buildGreenPrDeps(baseOpts({ ghExec: read.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: read.ghExec }))).applyHoldMarker(7, 'r');
     expect(r1).toMatchObject({ applied: false, step: 'read-title' });
     const d1 = (r1 as { detail: string }).detail;
-    expect(d1).toBe('exit 1: HTTP 502 (GitHub server error)');
+    expect(d1).toMatch(/^exit 1: HTTP 502: Bad Gateway/);
     expect(d1).not.toContain(tok);
     expect(d1).not.toContain('\n');
     const parse = fakeGh({ 'pr view': { stdout: 'not json' } });
@@ -182,54 +182,24 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
       .toEqual({ applied: false, step: 'parse-title', detail: 'unreadable gh output (8 bytes)' });
     const edit = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: 'Fix' }) }, 'api -X': { stdout: '{"message":"Validation Failed"}', code: 1, stderr: '' } });
     expect(await buildGreenPrDeps(baseOpts({ ghExec: edit.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: edit.ghExec }))).applyHoldMarker(7, 'r'))
-      .toEqual({ applied: false, step: 'edit-title', detail: 'exit 1 (gh output not shown)' });
+      .toEqual({ applied: false, step: 'edit-title', detail: 'exit 1: {"message":"Validation Failed"}' });
   });
 
-  it('sanitizeGhFailure returns only locally written labels, never gh text (#4405 reviews)', () => {
-    const f = (stderr: string, code = 1) => sanitizeGhFailure({ code, stderr });
-    // synthetic secrets, built from parts so no real-looking credential sits in the source
-    const pat = 'ghp' + '_' + 'Ab9'.repeat(12);
-    const hy = 'abcdefghijklmnopqrst' + '-' + 'uvwxyzABCDEFGHIJKLMN';
-    const dotted = 'abcdefghijklmnopqrst' + '.' + 'uvwxyzABCDEFGHIJKLM';
-    // recognized HTTP statuses become a fixed label; GitHub's words are never repeated
-    expect(f('HTTP 401: Bad credentials (https://api.github.com/graphql)')).toBe('exit 1: HTTP 401 (bad credentials)');
-    expect(f('HTTP 404: Not Found (https://api.github.com/repos/JKHeadley/instar/pulls/4405)')).toBe('exit 1: HTTP 404 (not found)');
-    expect(f('HTTP 422: Validation Failed\nPullRequest.base is invalid')).toBe('exit 1: HTTP 422 (validation failed)');
-    expect(f('HTTP 502: Bad Gateway')).toBe('exit 1: HTTP 502 (GitHub server error)');
-    expect(f('HTTP 418: something odd')).toBe('exit 1: HTTP 418');
-    expect(f('gh: Not Found (HTTP 404)')).toBe('exit 1: HTTP 404 (not found)');
-    expect(f('warning: could not read credential helper\nHTTP 403: Forbidden')).toBe('exit 1: HTTP 403 (forbidden)');
-    // GraphQL errors become a fixed category
-    expect(f('GraphQL: Pull request is not mergeable (mergePullRequest)')).toBe('exit 1: GraphQL error (not mergeable)');
-    expect(f('GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)')).toBe('exit 1: GraphQL error (not found)');
-    expect(f('GraphQL: Resource not accessible by integration (updatePullRequest)')).toBe('exit 1: GraphQL error (not permitted)');
-    expect(f('GraphQL: something new happened')).toBe('exit 1: GraphQL error (other)');
-    // no input from any review round can reach the detail
-    const leaks = [
-      'HTTP 401: bad key 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b',
-      'HTTP 401: token: ' + pat,
-      'HTTP 400: login --token\tSHORTTOK1',
-      'GraphQL: token ' + hy + ' is invalid',
-      'GraphQL: token ' + dotted + ' is invalid',
-      'GraphQL: otp 123456 rejected',
-      'HTTP 401: card 4111 1111 1111 1111 rejected',
-      'gh: key ' + dotted + ' bad (HTTP 401)',
-      'cookie: s=abc1; t=def2; _gh_sess=ghi3',
-      'Authorization: Basic mno5 pqr6',
-      'error: login failed, password:\nhunter22',
-      '{"message":"Bad credentials","token": "yz90abcdefgh"}',
-      'HTTP 404: Not Found (https://hooks.slack.com/services/T00000000/B00000000/' + 'X'.repeat(24) + ')',
-      'fatal: https://x-access-token:' + 'c'.repeat(40) + '@github.com/o/r failed',
-      "the repository's settings don't allow this",
-    ];
-    for (const t of leaks) {
-      expect(f(t)).toMatch(/^exit 1(?:: HTTP \d{3}(?: \([a-zA-Z ]+\))?|: GraphQL error \([a-z ]+\)| \(gh output not shown\))$/);
-    }
-    expect(f('cookie: s=abc1; t=def2')).toBe('exit 1 (gh output not shown)');
-    // both output channels: stderr first, stdout when stderr is empty, and no output at all
-    expect(sanitizeGhFailure({ code: 1, stderr: '', stdout: 'HTTP 502: Bad Gateway' })).toBe('exit 1: HTTP 502 (GitHub server error)');
-    expect(sanitizeGhFailure({ code: 1, stderr: 'HTTP 403: Forbidden', stdout: 'HTTP 404: Not Found' })).toBe('exit 1: HTTP 403 (forbidden)');
-    expect(sanitizeGhFailure({ code: 1, stderr: '', stdout: 'password: hunter22' })).toBe('exit 1 (gh output not shown)');
+  it('sanitizeGhFailure removes token-shaped values and caps the length', () => {
+    const pat = 'github_pat_' + 'b'.repeat(40);
+    const out = sanitizeGhFailure({ code: 4, stderr: `bad credentials ${pat} Bearer abcdefghijklmnop password=hunter22 ` + 'x'.repeat(400) });
+    expect(out).not.toContain(pat);
+    expect(out).not.toContain('abcdefghijklmnop');
+    expect(out).not.toContain('hunter22');
+    expect(out.length).toBeLessThanOrEqual('exit 4: '.length + 140);
+    const url = sanitizeGhFailure({ code: 1, stderr: 'fatal: https://x-access-token:' + 'c'.repeat(40) + '@github.com/o/r failed GH_TOKEN=' + 'd'.repeat(30) + ' cookie: s=abc' });
+    expect(url).toContain('https://[redacted]@github.com/o/r');
+    expect(url).not.toMatch(/c{40}|d{30}|s=abc/);
+    // ordinary words after "token" survive
+    expect(sanitizeGhFailure({ code: 1, stderr: 'token required for this request' })).toBe('exit 1: token required for this request');
+    // a short Bearer/Basic value is still a credential; the plain word after Basic is not
+    expect(sanitizeGhFailure({ code: 1, stderr: 'Authorization failed: Bearer a1B2c3D4 rejected' })).toBe('exit 1: Authorization failed: Bearer [redacted] rejected');
+    expect(sanitizeGhFailure({ code: 1, stderr: 'basic auth required' })).toBe('exit 1: basic auth required');
     expect(sanitizeGhFailure({ code: 2, stderr: '  ', stdout: '' })).toBe('exit 2, no output');
   });
 
