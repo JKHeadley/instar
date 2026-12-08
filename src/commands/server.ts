@@ -13089,7 +13089,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Graceful degradation: if either fails, SemanticMemory continues FTS5-only.
       try {
         const { EmbeddingProvider } = await import('../memory/EmbeddingProvider.js');
-        const embeddingProvider = new EmbeddingProvider();
+        const { modelCacheDir } = await import('../core/externalCaches.js');
+        // Cache the model under <stateDir>/state/caches/models: outside the install folder,
+        // so an update no longer throws it away (docs/specs/caches-outside-install-folder.md).
+        const embeddingProvider = new EmbeddingProvider({ cacheDir: modelCacheDir(config.stateDir) });
         const vecModuleLoaded = await embeddingProvider.loadVecModule();
         if (vecModuleLoaded) {
           semanticMemory.setEmbeddingProvider(embeddingProvider);

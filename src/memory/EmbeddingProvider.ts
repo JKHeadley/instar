@@ -13,6 +13,18 @@
  *   - Batch support: embedBatch() is more efficient than sequential embed() calls
  */
 
+import { promises as fsp } from 'node:fs';
+import path from 'node:path';
+import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import {
+  currentInstarVersion,
+  healBudgetUnused,
+  prepareModelCacheDir,
+  recordHeal,
+  reportCacheDegradation,
+  withCacheLock,
+} from '../core/externalCaches.js';
+
 type Database = import('better-sqlite3').Database;
 
 /**
@@ -49,9 +61,24 @@ export interface EmbeddingProviderConfig {
    * Test/advanced seam: factory that produces the feature-extraction pipeline.
    * Defaults to the real `@huggingface/transformers` import. Tests inject a mock
    * (a callable with a `dispose()`) to exercise the idle-unload lifecycle
-   * without loading the 80MB model.
+   * without loading the 80MB model. Receives the same options the real pipeline
+   * would (including `cache_dir` when `cacheDir` is set).
    */
-  pipelineFactory?: (modelName: string) => Promise<any>;
+  pipelineFactory?: (modelName: string, options?: Record<string, unknown>) => Promise<any>;
+  /**
+   * Where the model files are cached (docs/specs/caches-outside-install-folder.md). Production
+   * passes `modelCacheDir(stateDir)` = `<stateDir>/state/caches/models`, outside the install
+   * folder so an update no longer throws the ~90 MB model away. When set, the library's
+   * process-wide `env.cacheDir` is pointed here AND `cache_dir` is passed to the pipeline
+   * (transformers 4.x drops the call's `cache_dir` in two lookups). Unset = today's behaviour.
+   */
+  cacheDir?: string;
+  /** Test seam: the instar version the once-per-version heal budget is keyed on. */
+  instarVersion?: string;
+}
+
+async function pathExists(p: string): Promise<boolean> {
+  try { await fsp.access(p); return true; } catch { return false; } // @silent-fallback-ok — an existence probe: absent is the answer
 }
 
 export class EmbeddingProvider {
@@ -61,7 +88,9 @@ export class EmbeddingProvider {
   readonly dimensions: number;
   private readonly maxTextLength: number;
   private readonly idleUnloadMs: number;
-  private readonly pipelineFactory?: (modelName: string) => Promise<any>;
+  private readonly pipelineFactory?: (modelName: string, options?: Record<string, unknown>) => Promise<any>;
+  private readonly cacheDir?: string;
+  private readonly instarVersionOverride?: string;
   private vecExtensionLoaded = new WeakSet<object>();
 
   /** In-flight embed() calls — the idle-unload timer never disposes while > 0. */
@@ -75,6 +104,13 @@ export class EmbeddingProvider {
     this.maxTextLength = config?.maxTextLength ?? 8192;
     this.idleUnloadMs = config?.idleUnloadMs ?? 300_000;
     this.pipelineFactory = config?.pipelineFactory;
+    this.cacheDir = config?.cacheDir;
+    this.instarVersionOverride = config?.instarVersion;
+  }
+
+  /** The model cache folder this provider loads from, or undefined for the library default. */
+  getCacheDir(): string | undefined {
+    return this.cacheDir;
   }
 
   // ─── Lifecycle ──────────────────────────────────────────────────
@@ -94,15 +130,141 @@ export class EmbeddingProvider {
   }
 
   private async loadModel(): Promise<void> {
+    if (!this.cacheDir) {
+      await this.loadModelUnlocked();
+      return;
+    }
+    const cacheDir = this.cacheDir;
+    await prepareModelCacheDir(cacheDir);
+    // One critical section covers the whole attempt (load, heal, retry). The lock is shared by
+    // every provider in the process on this folder and is NOT re-entrant: the heal's retry calls
+    // loadModelUnlocked directly. Held only around loading and file steps, never around embedding.
+    await withCacheLock(cacheDir, async () => {
+      await this.recoverInterruptedHealUnlocked(cacheDir);
+      try {
+        await this.loadModelUnlocked();
+      } catch (err) {
+        await this.healAndRetryUnlocked(cacheDir, err);
+      }
+    });
+  }
+
+  /** Build the pipeline. Callers that use a cacheDir must hold the model lock. */
+  private async loadModelUnlocked(): Promise<void> {
+    const options: Record<string, unknown> = {
+      dtype: 'fp32',
+      session_options: ONNX_SESSION_OPTIONS,
+    };
+    if (this.cacheDir) {
+      options.cache_dir = this.cacheDir;
+      const { env } = await import('@huggingface/transformers');
+      env.cacheDir = this.cacheDir;
+    }
     if (this.pipelineFactory) {
-      this.pipeline = await this.pipelineFactory(this.modelName);
+      this.pipeline = await this.pipelineFactory(this.modelName, options);
       return;
     }
     const { pipeline: createPipeline } = await import('@huggingface/transformers');
-    this.pipeline = await createPipeline('feature-extraction', this.modelName, {
-      dtype: 'fp32',
-      session_options: ONNX_SESSION_OPTIONS,
-    } as Parameters<typeof createPipeline>[2]);
+    this.pipeline = await createPipeline(
+      'feature-extraction',
+      this.modelName,
+      options as Parameters<typeof createPipeline>[2],
+    );
+  }
+
+  private modelFolder(cacheDir: string): string {
+    return path.join(cacheDir, this.modelName);
+  }
+
+  /** A crash mid-heal can leave only `<model>.broken`: put it back before loading. */
+  private async recoverInterruptedHealUnlocked(cacheDir: string): Promise<void> {
+    const folder = this.modelFolder(cacheDir);
+    const broken = `${folder}.broken`;
+    if (!(await pathExists(broken)) || (await pathExists(folder))) return;
+    try {
+      await fsp.rename(broken, folder);
+    } catch {
+      // @silent-fallback-ok — the load below proceeds; a missing folder downloads as today
+    }
+  }
+
+  /**
+   * A broken cached model heals itself without ever losing a good copy: once per instar
+   * version, set the folder aside as `<model>.broken`, retry the load once (which downloads);
+   * success deletes `.broken`, failure deletes the partial download and renames `.broken` back.
+   * Always rethrows on final failure (initialize() keeps the rejected promise, as today).
+   */
+  private async healAndRetryUnlocked(cacheDir: string, firstErr: unknown): Promise<void> {
+    const folder = this.modelFolder(cacheDir);
+    const broken = `${folder}.broken`;
+    const root = path.dirname(path.resolve(cacheDir));
+    const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+    const degrade = (reason: string) => reportCacheDegradation({
+      feature: 'SemanticMemory.embeddingModel',
+      primary: 'load the cached embedding model',
+      fallback: 'semantic memory runs text-only (FTS5) for this process',
+      reason,
+      impact: 'semantic search falls back to keyword search until the model loads',
+    });
+
+    if (!(await pathExists(folder))) {
+      degrade(`the embedding model could not be loaded or downloaded: ${firstMsg}`);
+      throw firstErr;
+    }
+    // A `.broken` copy beside a folder that just failed to load means an earlier heal was cut off:
+    // either a crash mid-download (the folder is partial, `.broken` is the good original) or a
+    // successful heal whose `.broken` cleanup failed. Either way the folder that just failed is the
+    // bad one. Remove it, put `.broken` back and try it once (no download, no budget spent); if that
+    // loads, we are done. If not, `.broken` is now the folder and the ordinary heal below proceeds,
+    // so a leftover `.broken` can never make the set-aside rename fail forever.
+    if (await pathExists(broken)) {
+      try {
+        await SafeFsExecutor.safeRm(folder, { recursive: true, force: true, operation: 'EmbeddingProvider.healRemoveFailedBesideBroken' });
+        await fsp.rename(broken, folder);
+      } catch (restoreErr) {
+        degrade(`the embedding model failed to load (${firstMsg}) and a leftover set-aside copy could not be put back: ${(restoreErr as Error).message}`);
+        throw firstErr;
+      }
+      try {
+        await this.loadModelUnlocked();
+        return;
+      } catch {
+        // @silent-fallback-ok — the restored copy is also bad; the once-per-version heal below handles it
+      }
+    }
+    const version = this.instarVersionOverride ?? await currentInstarVersion();
+    if (!(await healBudgetUnused(root, 'model', version))) {
+      degrade(`the embedding model failed to load and this version already used its one heal: ${firstMsg}`);
+      throw firstErr;
+    }
+    await recordHeal(root, 'model', version);
+    try {
+      await fsp.rename(folder, broken);
+    } catch (renameErr) {
+      degrade(`the embedding model failed to load (${firstMsg}) and could not be set aside: ${(renameErr as Error).message}`);
+      throw firstErr;
+    }
+    try {
+      await this.loadModelUnlocked();
+    } catch (retryErr) {
+      try {
+        if (await pathExists(folder)) {
+          await SafeFsExecutor.safeRm(folder, { recursive: true, force: true, operation: 'EmbeddingProvider.healRemovePartial' });
+        }
+        await fsp.rename(broken, folder);
+      } catch (restoreErr) {
+        degrade(`the embedding model heal failed and the original copy could not be restored: ${(restoreErr as Error).message}`);
+        throw retryErr;
+      }
+      const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr);
+      degrade(`the embedding model failed to load (${firstMsg}); a fresh download also failed (${retryMsg}); the original copy was restored`);
+      throw retryErr;
+    }
+    try {
+      await SafeFsExecutor.safeRm(broken, { recursive: true, force: true, operation: 'EmbeddingProvider.healRemoveBroken' });
+    } catch {
+      // @silent-fallback-ok — the healed model is loaded; a leftover .broken is cleared by the next heal's restore-first step
+    }
   }
 
   /**

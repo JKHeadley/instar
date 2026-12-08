@@ -97,7 +97,9 @@ export function buildEcosystemIdeas(input: BuildEcosystemInput): EcosystemRouteC
     dir, roots,
     attachEmbeddings: async (memory) => {
       const { EmbeddingProvider } = await import('../memory/EmbeddingProvider.js');
-      const provider = new EmbeddingProvider();
+      const { modelCacheDir } = await import('../core/externalCaches.js');
+      // Same cache folder as the server's provider (env.cacheDir is process-wide).
+      const provider = new EmbeddingProvider({ cacheDir: modelCacheDir(config.stateDir) });
       if (!await provider.loadVecModule()) return false;
       memory.setEmbeddingProvider(provider);
       if (!await memory.initializeVectorSearch()) return false;
