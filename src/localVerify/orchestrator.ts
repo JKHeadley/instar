@@ -1969,7 +1969,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     }
     if (measurementWorktree) await cleanMeasurementWorktree();
     for (const dir of [...tempDirs, p.reportsDir]) {
-      await seams.fs.removeTree(dir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ });
+      try {
+        await seams.fs.removeTree(dir);
+      } catch (e) {
+        // Cleanup is best-effort so it cannot replace the verification verdict, but a leftover
+        // temp folder must be visible to the bounded next-run sweep and disk steward.
+        seams.log({ event: 'temp-cleanup-failed', path: dir, detail: e instanceof Error ? e.message : String(e) });
+      }
     }
     return kept;
   }

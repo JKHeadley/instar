@@ -1075,6 +1075,27 @@ describe('runVerify — e2e shards', () => {
 });
 
 describe('runVerify — retention of failed worktrees', () => {
+  it('logs temp-folder cleanup failures without changing a successful verdict', async () => {
+    const f = fake();
+    const remove = f.seams.fs.removeTree;
+    const failed: string[] = [];
+    f.seams.fs.removeTree = async (p) => {
+      if (p.startsWith('/tmp/lv-')) {
+        failed.push(p);
+        throw new Error('cleanup denied');
+      }
+      await remove(p);
+    };
+
+    const r = await runVerify(input(), f.seams);
+
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    expect(failed.length).toBeGreaterThan(0);
+    expect(f.logs.filter((e) => e.event === 'temp-cleanup-failed')).toEqual(
+      failed.map((path) => ({ event: 'temp-cleanup-failed', path, detail: 'cleanup denied' })),
+    );
+  });
+
   it('preserves the failed verdict if evidence capture throws', async () => {
     const spy = vi.spyOn(FailureEvidence.prototype, 'capture').mockImplementation(() => { throw new Error('capture failed'); });
     try {
