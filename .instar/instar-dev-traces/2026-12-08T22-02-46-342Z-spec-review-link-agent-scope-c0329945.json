@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "spec-review-link-agent-scope",
+  "sessionId": "fafe34f4-3694-4933-bc3d-285bcba4ff61",
+  "timestamp": "2026-12-08T22:02:46.342Z",
+  "artifactPath": "upgrades/side-effects/spec-review-link-agent-scope.md",
+  "artifactSha256": "5c61168b1824a0d01a04e4256d27d88c939968dfa39310e119ea0d64088338fb",
+  "coveredFiles": [
+    "docs/specs/spec-review-link-agent-scope.eli16.md",
+    "src/data/awareness/pinned-session-handoff.md",
+    "src/templates/scripts/convergence-check.sh",
+    "tests/unit/convergence-check.test.ts",
+    "upgrades/next/spec-review-link-agent-scope.md",
+    "upgrades/side-effects/spec-review-link-agent-scope.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One deterministic rule in the pre-messaging check stops blocking a single pinned, text-proven local handoff form between an agent's own sessions, taught by one feature note; on an unaltered session shell every other send stays gated (an altered shell's aliases or functions defeat every text-only rule, this one included, as before), and no route, config or state changes.",
+  "eli16Path": "docs/specs/spec-review-link-agent-scope.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/spec-review-link-agent-scope.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
