@@ -1505,26 +1505,37 @@ describe('runVerify — a failed file that imports a changed file, on named main
     expect(r.flakyTestLines).toBeUndefined(); // a PR run hands no lines to the service
   });
 
-  it('a failed test that is not on the list: no re-run, named in the log and in the result with its count', async () => {
+  it('a failed test not on the list rests on another test\'s main failure in the same file: three solo passes clear it (Chief fb699b1b)', async () => {
     const f = fake(related());
     const r = rec(await runVerify(input({ isolation: iso(true, [{ file: X, tests: [ev('s other')] }]) }), f.seams));
-    expect(r.record.outcome).toBe('failure');
-    expect(vitestCalls(f)).toHaveLength(LANE_PROCS);
-    expect(ineligibleLog(f)).toEqual({ event: 'isolation-rerun-ineligible', files: [X], noMainEvidence: [], noMainEvidenceForTest: [{ file: X, reason: 'noMainEvidenceForTest', test: 's flaky' }], refused: [] });
-    expect(r.isolationRefusals).toEqual({
-      noMainEvidence: [], noMainEvidenceCount: 0,
-      noMainEvidenceForTest: [{ file: X, reason: 'noMainEvidenceForTest', test: 's flaky' }], noMainEvidenceForTestCount: 1,
-      importRelatedRefused: [], importRelatedRefusedCount: 0,
-    });
+    expect(r.record.outcome).toBe('success');
+    expect(vitestCalls(f)).toHaveLength(LANE_PROCS + 3);
+    expect(ineligibleLog(f)).toBeUndefined();
+    expect(r.isolationRefusals).toBeUndefined();
+    expect(r.record.flakyRetried).toMatchObject([{ file: X, importRelated: true, soloPasses: 3, failedTests: ['s flaky'],
+      evidence: [{ test: 's flaky', mainAt: '2026-11-16T10:00:00.000Z', mainLine: 'Error: main boom', mainRunLog: RUNLOG }] }]);
   });
 
-  it('two failed tests, one on the list: no re-run; a file that is not listed at all: noMainEvidence; a cut list is marked', async () => {
+  it('file-level evidence still needs an unchanged test set, and a file whose only record is unusable has none: no re-run', async () => {
+    const f1 = fake(related());
+    const r1 = rec(await runVerify(input({ isolation: iso(true, [{ file: X, tests: [ev('s other', { setHash: hashOf(['s ok', 's flaky', 's gone']) })] }]) }), f1.seams));
+    expect(r1.record.outcome).toBe('failure');
+    expect(vitestCalls(f1)).toHaveLength(LANE_PROCS);
+    expect(r1.isolationRefusals?.importRelatedRefused).toEqual([{ file: X, reason: 'testSetChanged', test: 's other' }]);
+
+    const f2 = fake(related());
+    const r2 = rec(await runVerify(input({ isolation: iso(true, [{ file: X, tests: [ev('s other', { at: 'not a date' })] }]) }), f2.seams));
+    expect(r2.record.outcome).toBe('failure');
+    expect(vitestCalls(f2)).toHaveLength(LANE_PROCS);
+    expect(r2.isolationRefusals?.noMainEvidenceForTest).toEqual([{ file: X, reason: 'noMainEvidenceForTest', test: 's flaky' }]);
+  });
+
+  it('two failed tests, one on the list: the other rests on it (re-run); a file that is not listed at all: noMainEvidence; a cut list is marked', async () => {
     const two: NamedTest[] = [{ name: 's flaky', status: 'failed' }, { name: 's new', status: 'failed' }];
     const f1 = fake(related({ laneNamed: { unit: { [A]: [{ name: 'a', status: 'passed' }], [X]: two } } }));
     const r1 = rec(await runVerify(input({ isolation: iso(true, [{ file: X, tests: [ev('s flaky', { setHash: hashOf(['s flaky', 's new']) })] }]) }), f1.seams));
-    expect(r1.record.outcome).toBe('failure');
-    expect(vitestCalls(f1)).toHaveLength(LANE_PROCS);
-    expect(r1.isolationRefusals?.noMainEvidenceForTest).toEqual([{ file: X, reason: 'noMainEvidenceForTest', test: 's new' }]);
+    expect(vitestCalls(f1).length).toBeGreaterThan(LANE_PROCS); // eligible on file-level evidence: solo runs start
+    expect(r1.isolationRefusals?.noMainEvidenceForTest ?? []).toEqual([]);
 
     const f2 = fake(related());
     const r2 = rec(await runVerify(input({ isolation: iso(true, [{ file: 'tests/unit/elsewhere.test.ts', tests: [ev('s flaky')] }]) }), f2.seams));

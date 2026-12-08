@@ -184,10 +184,12 @@ describe('importRefusal — a clear the coordinator did not offer', () => {
   it('accepts an offered clear', () => {
     expect(importRefusal(cleared('tests/unit/a.test.ts', ['s one']), marker({ offeredFlakyOnMain: offered } as never), ctx)).toBeNull();
     expect(importRefusal(cleared('tests/unit/a.test.ts', ['s one', 's two']), marker({ offeredFlakyOnMain: offered } as never), ctx)).toBeNull();
+    // File-level evidence: a cleared test may rest on another offered test of the same file.
+    expect(importRefusal(cleared('tests/unit/a.test.ts', ['s one', 's three']), marker({ offeredFlakyOnMain: offered } as never), ctx)).toBeNull();
   });
-  it('refuses an unoffered file, an unoffered test name, and any clear when the marker has no valid list', () => {
+  it('refuses an unoffered file, a file offered with no test names, and any clear when the marker has no valid list', () => {
     expect(importRefusal(cleared('tests/unit/other.test.ts', ['s one']), marker({ offeredFlakyOnMain: offered } as never), ctx)).toBe('import-related-not-offered');
-    expect(importRefusal(cleared('tests/unit/a.test.ts', ['s one', 's three']), marker({ offeredFlakyOnMain: offered } as never), ctx)).toBe('import-related-not-offered');
+    expect(importRefusal(cleared('tests/unit/a.test.ts', ['s one']), marker({ offeredFlakyOnMain: [{ file: 'tests/unit/a.test.ts', tests: [] }] } as never), ctx)).toBe('import-related-not-offered');
     expect(importRefusal(cleared('tests/unit/a.test.ts', ['s one']), marker(), ctx)).toBe('import-related-not-offered');
     for (const broken of ['x', [{ file: 1, tests: [] }], [{ file: 'tests/unit/a.test.ts', tests: 'all' }], { file: 'tests/unit/a.test.ts' }]) {
       expect(importRefusal(cleared('tests/unit/a.test.ts', ['s one']), marker({ offeredFlakyOnMain: broken } as never), ctx)).toBe('import-related-not-offered');
@@ -1231,13 +1233,13 @@ describe('import-related re-run across two machines (spec local-verify-import-re
     expect(atSend.entries.find((e) => e.pr === 2)!.remote!.offeredFlakyOnMain).toBeUndefined();
   });
 
-  it('an offered clear is imported; a clear of an unoffered test or file is rejected, the attempt abandoned and the PR verified again', async () => {
+  it('an offered clear is imported; a clear of an unoffered file is rejected, the attempt abandoned and the PR verified again', async () => {
     const good = await dispatchedWith(true);
     good.c.peer.setResult(() => ({ state: 'done', record: clearOf(good.req, X, ['s flaky']) }));
     await good.c.svc.tick();
     expect(good.c.svc.getRecord(2, sha('c'), 'main')?.flakyRetried?.[0]).toMatchObject({ importRelated: true, failedTests: ['s flaky'] });
 
-    for (const [file, tests] of [[X, ['s flaky', 's invented']], ['tests/unit/elsewhere.test.ts', ['s flaky']]] as Array<[string, string[]]>) {
+    for (const [file, tests] of [['tests/unit/elsewhere.test.ts', ['s flaky']]] as Array<[string, string[]]>) {
       const bad = await dispatchedWith(true);
       bad.c.peer.setResult(() => ({ state: 'done', record: clearOf(bad.req, file, tests) }));
       await bad.c.svc.tick();

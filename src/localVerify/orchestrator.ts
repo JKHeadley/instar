@@ -1514,7 +1514,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
    * proposed"), in this order: unavailable (no green `main` record, no isolation input,
    * unreadable diff, no import scan) and edited (the PR changed the test file) are ineligible, as
    * before; a file whose import graph reaches a changed file is ineligible too, UNLESS the
-   * import-related rule is on and every one of its failed tests is on main's list
+   * import-related rule is on and every one of its failed tests has main evidence (by name, or file-level)
    * (`importRelatedEligibility`): then it is returned in `importRelated` with its evidence and
    * needs three passes. Everything else is plain (one solo run). A file re-run-passed on the last
    * green `main` gets no exemption from the import check. With the switch off, or no list, the
