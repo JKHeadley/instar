@@ -856,24 +856,32 @@ export class ServerSupervisor extends EventEmitter {
     const shadowCli = path.join(shadowDir, 'node_modules', 'instar', 'dist', 'cli.js');
 
     if (!fs.existsSync(shadowCli)) {
-      console.log('[Supervisor] Preflight: shadow install missing — attempting reinstall');
+      console.log('[Supervisor] Preflight: shadow install missing — restoring its recorded version');
       try {
-        // Find a working npm binary
-        const npmPath = this.findNpmPath();
-        if (npmPath) {
-          const result = spawnSync(npmPath, ['install', 'instar', '--prefix', shadowDir], {
+        // Restore the RECORDED version only (docs/specs/watchdog-heal-keeps-version.md).
+        // The helper beside the boot wrappers copies a matching local copy, installs
+        // that exact plain release, or refuses and changes nothing. Never `npm install instar`.
+        const helper = path.join(this.stateDir, 'instar-shadow-restore.mjs');
+        if (!fs.existsSync(helper)) {
+          console.error(`[Supervisor] Preflight: restore refused — no restore helper at ${helper}; not choosing a version`);
+        } else {
+          // --local-only: this runs on the lifeline's own thread, so it restores from a
+          // matching local copy (seconds) and leaves a registry install to the boot wrapper
+          // and the fleet watchdog, which may take minutes.
+          const result = spawnSync(process.execPath, [helper, this.stateDir, '--local-only'], {
             encoding: 'utf-8',
-            timeout: 60_000,
+            timeout: 120_000, // a local copy of one install; a killed run's lock is taken over at once (its pid is gone)
             cwd: this.projectDir,
           });
+          const line = (result.stdout || '').trim();
           if (result.status === 0 && fs.existsSync(shadowCli)) {
             healed.push('shadow install restored');
-            console.log('[Supervisor] Preflight: shadow install restored successfully');
+            console.log(`[Supervisor] Preflight: ${line}`);
+          } else if (result.status === 3) {
+            console.error(`[Supervisor] Preflight: restore refused — ${line}`);
           } else {
-            console.error(`[Supervisor] Preflight: npm install failed (exit ${result.status}): ${(result.stderr || '').slice(-200)}`);
+            console.error(`[Supervisor] Preflight: restore failed (exit ${result.status}): ${line || (result.stderr || '').slice(-200)}`);
           }
-        } else {
-          console.error('[Supervisor] Preflight: no npm binary found — cannot restore shadow install');
         }
       } catch (err) {
         console.error(`[Supervisor] Preflight: shadow install repair failed: ${err}`);

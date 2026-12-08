@@ -37,6 +37,7 @@ function run(migrator: PostUpdateMigrator): MigrationResult {
 const MARKER = 'cannot load better-sqlite3 (ABI drift)';
 const MARKER_VMNODE = 'version-managed node candidates';
 const MARKER_INSTALLPATH = 'npm_config_scripts_prepend_node_path';
+const MARKER_RESTORE_HELPER = 'instar-shadow-restore.mjs';
 const MARKER_UPDATE_RECOVERY = 'Restored previous install after interrupted update';
 
 describe('PostUpdateMigrator — boot-wrapper ABI-check regeneration', () => {
@@ -65,7 +66,7 @@ describe('PostUpdateMigrator — boot-wrapper ABI-check regeneration', () => {
       expect(result.skipped.some(s => s.includes('non-darwin'))).toBe(true);
       return;
     }
-    fs.writeFileSync(bootWrapperPath, `#!/usr/bin/env node\n// has markers: ${MARKER} + ${MARKER_VMNODE} + ${MARKER_INSTALLPATH} + ${MARKER_UPDATE_RECOVERY}\n`);
+    fs.writeFileSync(bootWrapperPath, `#!/usr/bin/env node\n// has markers: ${MARKER} + ${MARKER_VMNODE} + ${MARKER_INSTALLPATH} + ${MARKER_UPDATE_RECOVERY} + ${MARKER_RESTORE_HELPER}\n`);
     const result = run(newMigrator(projectDir));
     expect(result.errors).toEqual([]);
     expect(result.skipped.some(s => s.includes('already current'))).toBe(true);
@@ -103,6 +104,17 @@ describe('PostUpdateMigrator — boot-wrapper ABI-check regeneration', () => {
     fs.writeFileSync(bootWrapperPath, `#!/usr/bin/env node\n// has: ${MARKER} + ${MARKER_VMNODE} (but NOT the install-path fix)\n`);
     const result = run(newMigrator(projectDir));
     expect(result.skipped.some(s => s.includes('already current'))).toBe(false);
+    const tookRegenBranch =
+      result.upgraded.some(u => u.includes('ABI-check')) ||
+      result.errors.some(e => e.includes('ABI-check'));
+    expect(tookRegenBranch).toBe(true);
+  });
+
+  it('REGENERATES a wrapper with every older marker but no restore helper (it still writes {"instar":"latest"})', () => {
+    if (!isDarwin) return; // installBootWrapper is darwin-launchd-specific
+    fs.writeFileSync(bootWrapperPath, `#!/usr/bin/env node\n// pre-helper: ${MARKER} + ${MARKER_VMNODE} + ${MARKER_INSTALLPATH} + ${MARKER_UPDATE_RECOVERY}\n`);
+    const result = run(newMigrator(projectDir));
+    expect(result.skipped.some(s => s.includes('ABI-check: already current'))).toBe(false);
     const tookRegenBranch =
       result.upgraded.some(u => u.includes('ABI-check')) ||
       result.errors.some(e => e.includes('ABI-check'));
@@ -165,6 +177,22 @@ describe('PostUpdateMigrator — boot-wrapper ABI-check regeneration', () => {
     const sh = fs.readFileSync(shPath, 'utf-8');
     expect(sh).toContain('npm_config_scripts_prepend_node_path=true');
     expect(sh).toContain('PATH="$(dirname "$NODE_BIN"):$PATH"');
+  });
+
+  it('off darwin, a pre-helper boot wrapper is regenerated once and then skipped (the Linux path)', () => {
+    const stateDir = path.join(projectDir, '.instar');
+    fs.writeFileSync(path.join(stateDir, 'instar-boot.sh'), '#!/bin/bash\n# old: writes {"instar":"latest"}\n');
+    const runLinux = (m: PostUpdateMigrator): MigrationResult => {
+      const r: MigrationResult = { upgraded: [], skipped: [], errors: [] };
+      (m as unknown as { migrateBootWrapperRestoreHelper(r: MigrationResult, p: NodeJS.Platform): void }).migrateBootWrapperRestoreHelper(r, 'linux');
+      return r;
+    };
+    const first = runLinux(newMigrator(projectDir));
+    expect(first.errors).toEqual([]);
+    expect(first.upgraded.some((u) => u.includes('restore helper'))).toBe(true);
+    expect(fs.readFileSync(path.join(stateDir, 'instar-boot.sh'), 'utf-8')).toContain('instar-shadow-restore.mjs');
+    const second = runLinux(newMigrator(projectDir));
+    expect(second.skipped.some((s) => s.includes('already current'))).toBe(true);
   });
 
   it('skips gracefully when no boot wrapper exists', () => {

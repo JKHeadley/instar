@@ -7,7 +7,8 @@
 #   1. Reloads agents that launchd has unloaded entirely
 #   2. Detects agents that are loaded but crash-looping (no PID, non-zero exit)
 #   3. Self-heals common crash causes:
-#      - Missing shadow install → reinstalls it (PATH-resolved npm, works under launchd)
+#      - Missing shadow install → restores its RECORDED version via the agent's
+#        instar-shadow-restore.mjs, or refuses (never "latest")
 #      - Missing node symlink → recreates it
 #      - Stale lifeline locks → removes them
 #   4. Force-reloads services after self-healing
@@ -144,43 +145,35 @@ try_self_heal() {
 
   local state_dir="$project_dir/.instar"
 
-  # Heal 1: Missing shadow install
+  # Heal 1: Missing shadow install. Restored at its RECORDED version only, by the
+  # agent's own helper (docs/specs/watchdog-heal-keeps-version.md). The watchdog
+  # never chooses a version: no "latest", no bare npm install.
   local shadow_dir="$state_dir/shadow-install"
   local shadow_cli="$shadow_dir/node_modules/instar/dist/cli.js"
+  local restore_helper="$state_dir/instar-shadow-restore.mjs"
   if [ ! -f "$shadow_cli" ]; then
-    log "HEAL: $label — shadow install missing, reinstalling"
-    if ! $DRY_RUN; then
-      local node_bin npm_cli
-      node_bin=$(resolve_node || true)
-      npm_cli=$(resolve_npm || true)
-
-      if [ -z "$node_bin" ] || [ -z "$npm_cli" ]; then
-        log "HEAL-FAIL: $label — no node/npm binary found (node='$node_bin' npm='$npm_cli')"
-      else
-        mkdir -p "$shadow_dir"
-        if [ ! -f "$shadow_dir/package.json" ]; then
-          cat > "$shadow_dir/package.json" <<'PKGEOF'
-{
-  "name": "instar-shadow",
-  "private": true,
-  "dependencies": { "instar": "latest" }
-}
-PKGEOF
-        fi
-        if "$node_bin" "$npm_cli" install --no-audit --no-fund --silent --prefix "$shadow_dir" >> "$LOG_FILE" 2>&1; then
-          if [ -f "$shadow_cli" ]; then
-            log "HEAL-OK: $label — shadow install restored"
-            healed=0
-          else
-            log "HEAL-FAIL: $label — npm install ran but CLI still missing"
-          fi
-        else
-          log "HEAL-FAIL: $label — npm install exited non-zero"
-        fi
-      fi
+    log "HEAL: $label — shadow install missing, restoring its recorded version"
+    local node_bin restore_out restore_rc
+    node_bin=$(resolve_node || true)
+    if [ -z "$node_bin" ]; then
+      log "HEAL-FAIL: $label — no node binary found to run the restore helper"
+    elif [ ! -f "$restore_helper" ]; then
+      log "HEAL-REFUSED: $label — restore helper missing at $restore_helper; not choosing a version"
     else
-      log "DRY-RUN: Would reinstall shadow for $label"
-      healed=0
+      local dry_flag="" npm_cli
+      if $DRY_RUN; then dry_flag="--dry-run"; fi
+      npm_cli=$(resolve_npm || true)
+      # set -e: capture the helper's exit code without ending the watchdog run.
+      restore_rc=0
+      restore_out=$(INSTAR_SHADOW_RESTORE_NPM_CLI="$npm_cli" "$node_bin" "$restore_helper" "$state_dir" $dry_flag 2>>"$LOG_FILE") || restore_rc=$?
+      case "$restore_rc" in
+        0)
+          # Trust the file, not only the exit code: a helper that did nothing must not read as a heal.
+          if $DRY_RUN || [ -f "$shadow_cli" ]; then log "HEAL-OK: $label — $restore_out"; healed=0
+          else log "HEAL-FAIL: $label — restore helper exited 0 but the entry point is still missing (${restore_out:-no output})"; fi ;;
+        3) log "HEAL-REFUSED: $label — $restore_out" ;;
+        *) log "HEAL-FAIL: $label — ${restore_out:-restore helper exited $restore_rc}" ;;
+      esac
     fi
   fi
 

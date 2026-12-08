@@ -83,6 +83,11 @@ const ALLOWLIST = new Set([
   // server-supervisor-preflight all went red). Same tmpdir-only class as the
   // tmux-resilience entries below.
   'tests/vitest-setup.ts',
+  // The shadow-restore helper runs when the shadow install (and so SafeFsExecutor) is
+  // gone, so it is standard-library only. It removes only its OWN mkdtemp staging
+  // folder from the same run and a stale lock file it owns; install copies are copied
+  // or set aside, never removed. (Spec: docs/specs/watchdog-heal-keeps-version.md.)
+  'src/templates/scripts/instar-shadow-restore.mjs',
   // tmux-event-loop-resilience Increment 1 tests: per-test cleanup of
   // mkdtempSync dirs under os.tmpdir() (the cross-process marker round-trip
   // needs a real on-disk mirror dir; the e2e needs a throwaway stateDir). The

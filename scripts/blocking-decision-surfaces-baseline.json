@@ -171,8 +171,8 @@
     },
     {
       "path": "src/templates/scripts/instar-watchdog.sh",
-      "sha256": "faf8deab7bc36cd923294235c26cac339ec7524f09b3fb3988ea77a4d15243a0",
-      "reason": "Re-reviewed 2026-11-06: finite exact-agent holds and shared rule ownership constrain only internal owned watchdog actions. Active enrolled rules perform bounded fixed stop/bootstrap and skip npm, interpreter and wrapper rewrites; inactive agents keep ordinary supervision. Typed admission serializes mutation/update authority, not user or tool decisions. Real shell regression covers scope, expiry and tamper refusal. Re-reviewed 2026-11-17: the Always available skip (create-agent-accounts-and-always-on §B.5) only withholds the watchdog's own reload of an agent a system service runs; it decides nothing for a user or tool, and tests/unit/always-available-guards.test.ts runs it under set -euo pipefail."
+      "sha256": "35b8fa43cd29705d1e9bca715eb65fe5093eac18b8539e523a666512159a5509",
+      "reason": "Re-reviewed 2026-11-06: finite exact-agent holds and shared rule ownership constrain only internal owned watchdog actions. Active enrolled rules perform bounded fixed stop/bootstrap and skip npm, interpreter and wrapper rewrites; inactive agents keep ordinary supervision. Typed admission serializes mutation/update authority, not user or tool decisions. Real shell regression covers scope, expiry and tamper refusal. Re-reviewed 2026-11-17: the Always available skip (create-agent-accounts-and-always-on §B.5) only withholds the watchdog's own reload of an agent a system service runs; it decides nothing for a user or tool, and tests/unit/always-available-guards.test.ts runs it under set -euo pipefail. Re-reviewed 2026-12-08 (watchdog-heal-keeps-version, CMT-3132): a missing shadow install is now restored at its RECORDED version through instar-shadow-restore.mjs, or the watchdog's own reinstall is refused and named; it no longer installs 'latest'. The refusal withholds only the watchdog's own repair of its own agent; it decides nothing for a user or tool."
     },
     {
       "path": "src/templates/scripts/instar-worktree-create.sh",
@@ -238,6 +238,11 @@
       "path": "src/templates/scripts/secret-set.mjs",
       "sha256": "2e0bf076e0fad233561642b4562ebe2e49bdf899e2457746255180b305c5594e",
       "reason": "Added 2026-11-20 (gemini-payg-metered-lane §4 no-echo transfer target, found missing by the user-role live test): refuses only its own malformed invocation (no key path, a value on argv, a credential-shaped key path, a terminal on stdin, an empty value). No message, session or money blocking authority; it writes one vault entry from stdin."
+    },
+    {
+      "path": "src/templates/scripts/instar-shadow-restore.mjs",
+      "sha256": "ead0cc7d2131691a87689d2f002714965794827e9057ab2a570570c27bf70513",
+      "reason": "Declared 2026-12-08 (watchdog-heal-keeps-version, CMT-3132): a standard-library helper the watchdog, boot wrappers and lifeline preflight call to restore a missing shadow install at its recorded version. Its exit 3 refuses only that internal restore (an unrecorded or invalid version, a busy lock, a registry refusal), changing nothing; it gates no user, session, tool or message. Covered by tests/unit/shadow-restore-helper.test.ts and tests/integration/watchdog-heal-keeps-version.test.ts."
     }
   ]
 }
