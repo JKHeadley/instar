@@ -170,6 +170,8 @@ const FLAKY_TESTS = [
   'tests/integration/output-privacy-routing.test.ts',
   'tests/integration/privacy-scoping.test.ts',
   'tests/integration/hybrid-search.test.ts',
+  // Needs the pinned real model, which this config's setup never prepares (as hybrid-search).
+  'tests/integration/embedding-cache-dir-real-transformers.test.ts',
   'tests/integration/semantic-privacy.test.ts',
   'tests/integration/onboarding-gate.test.ts',
   'tests/integration/memory-export-job.test.ts',

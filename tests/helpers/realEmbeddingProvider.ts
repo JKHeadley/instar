@@ -2,10 +2,15 @@
 import { EmbeddingProvider, ONNX_SESSION_OPTIONS } from '../../src/memory/EmbeddingProvider.js';
 import { MODEL, requireEmbeddingCache } from '../setup/real-embedding-cache.mjs';
 
-export function createRealEmbeddingProvider(): EmbeddingProvider {
+/**
+ * `cacheDir` mirrors production (`modelCacheDir(stateDir)`): the provider records and reports it,
+ * while the pipeline below still loads the pinned bytes (no downloads in tests).
+ */
+export function createRealEmbeddingProvider(opts: { cacheDir?: string } = {}): EmbeddingProvider {
   const cache = requireEmbeddingCache();
   return new EmbeddingProvider({
     modelName: MODEL,
+    ...(opts.cacheDir ? { cacheDir: opts.cacheDir, instarVersion: '0.0.0-test' } : {}),
     pipelineFactory: async modelName => {
       const { pipeline, env } = await import('@huggingface/transformers');
       // @huggingface/transformers 4.x makes two lookups that drop the call's cache_dir and

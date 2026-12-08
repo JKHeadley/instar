@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-12-08T08:50:35.762Z",
+  "slug": "caches-outside-install-folder",
+  "carriers": {
+    "CMT-3000": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "When the fix lands I will send SBU the shipped version and the condition that the tree-drift allowlist may drop the 13 cache entries only once every rollback target carries the fix; this closes on SBU's acknowledgment."
+    }
+  }
+}

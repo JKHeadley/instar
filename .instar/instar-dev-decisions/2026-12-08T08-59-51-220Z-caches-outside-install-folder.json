@@ -1,0 +1,163 @@
+{
+  "ts": "2026-12-08T08:59:51.220Z",
+  "slug": "caches-outside-install-folder",
+  "headCommit": "c49113cc717920f422dcaf6efdbe440aa8a38db4",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 893,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/FileClassifier.ts",
+      "src/core/externalCaches.ts",
+      "src/ecosystem/buildEcosystemIdeas.ts",
+      "src/memory/EmbeddingProvider.ts",
+      "src/tunnel/CloudflareNamedProvider.ts",
+      "src/tunnel/CloudflareQuickProvider.ts"
+    ],
+    "addedLines": 854,
+    "deletedLines": 39
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "gap",
+    "gapItem": "ACT-2730"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Moves two runtime caches out of the install folder and changes the cloudflared install and heal path on tunnel start; spec-driven and converged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T08-59-17-025Z-caches-outside-install-folder-b9adaef8.json",
+      "hash": "62954b029c3f9d75d8c55385e98882cd804f260a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/caches-outside-install-folder.md",
+      "hash": "55320541b9514ef8fa0fd493f43e013f968a9d25",
+      "stagedHash": "55320541b9514ef8fa0fd493f43e013f968a9d25"
+    },
+    "spec": {
+      "path": "docs/specs/caches-outside-install-folder.md",
+      "hash": "120451477ba32acdead44ec8f961d31d88892538",
+      "stagedHash": "120451477ba32acdead44ec8f961d31d88892538",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/caches-outside-install-folder-convergence.md",
+        "stagedHash": "94b022de0bc5e389ff70dfec11d602e6a48a8875"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 658
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 846
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 342
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 313
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 295
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1315
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 842
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 625
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 343
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 42
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 171
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 927
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "b952ebff73baa36bf703c4aa059c4beebf017594",
+        "stagedBlob": "89998a59e65798686acbc92ed825ced0f1369696"
+      },
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "c144600bb656cea53566d252b6de736fc23be93d",
+        "stagedBlob": "97e53051a34f8ec66aaf5f1bacd41db32c50234f"
+      },
+      {
+        "path": "src/core/externalCaches.ts",
+        "added": 568,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "60c64bd340ddc6923321b2d8c054cdcaf94a18c1"
+      },
+      {
+        "path": "src/ecosystem/buildEcosystemIdeas.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "7d822bc74fb280e0d154facdf5da3f3c2df2867e",
+        "stagedBlob": "7c8b1baec5b5e92c09e70db4333ab46fab361d03"
+      },
+      {
+        "path": "src/memory/EmbeddingProvider.ts",
+        "added": 170,
+        "deleted": 8,
+        "baseBlob": "709b9d3f4cb52631fac85eeb4327344913f85a6f",
+        "stagedBlob": "61b4d54f74c1c856b749140b6d9059246f0cc153"
+      },
+      {
+        "path": "src/tunnel/CloudflareNamedProvider.ts",
+        "added": 62,
+        "deleted": 19,
+        "baseBlob": "b4ca8ed2a1fdd77607c2a2c7c5f1916038cef02d",
+        "stagedBlob": "f01827b2f0f894bc058039f42fd05ed945c4046d"
+      },
+      {
+        "path": "src/tunnel/CloudflareQuickProvider.ts",
+        "added": 43,
+        "deleted": 10,
+        "baseBlob": "6eff64c430f518ae94d0f69d3d073f0046d6248c",
+        "stagedBlob": "72bee5a5b7441e275b3504f76341a2734b671668"
+      }
+    ]
+  }
+}
