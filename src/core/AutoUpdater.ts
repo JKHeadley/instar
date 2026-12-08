@@ -179,6 +179,8 @@ export class AutoUpdater {
   private lastApply: string | null = null;
   private lastAppliedVersion: string | null = null;
   private lastError: string | null = null;
+  /** The custody hold already announced to the user (its refusal message); one message per hold, not per cycle. */
+  private announcedCustodyHold: string | null = null;
   private pendingUpdate: string | null = null;
   private isApplying = false;
   private stateDir: string;
@@ -764,6 +766,24 @@ export class AutoUpdater {
       const result = await this.updateChecker.applyUpdate();
       this.isApplying = false;
 
+      if (!result.success && result.refused === 'custody') {
+        // A deliberate hold, not a failure: the custody owner lifts it. Say so once per hold, not every cycle.
+        this.updateActivationPendingSince = null;
+        const announce = this.announcedCustodyHold !== result.message;
+        this.announcedCustodyHold = result.message;
+        this.lastError = result.message;
+        this.saveState();
+        console.warn(`[AutoUpdater] Update held: ${result.message}`);
+        if (announce) {
+          await this.notify(
+            `Heads up — v${targetVersion} is available, but I'm holding updates on this machine for now: ` +
+            `a backup copy of my previous version is being kept on purpose. I'm still running fine on v${result.previousVersion}.`
+          );
+        }
+        return;
+      }
+
+      this.announcedCustodyHold = null;
       if (!result.success) {
         this.updateActivationPendingSince = null;
         this.lastError = result.message;
@@ -889,7 +909,7 @@ export class AutoUpdater {
    */
   async applyExactVersion(version: string, opts: { reason: string; episodeId?: string; stewardRestart?: boolean }): Promise<
     | { ok: true; previousVersion: string; newVersion: string; restartRequested: boolean }
-    | { ok: false; reason: 'applier-busy' | 'install-failed' | 'bad-version'; detail: string; previousVersion?: string }
+    | { ok: false; reason: 'applier-busy' | 'install-failed' | 'bad-version' | 'custody-hold'; detail: string; previousVersion?: string }
   > {
     if (!/^\d+\.\d+\.\d+$/.test(version)) return { ok: false, reason: 'bad-version', detail: `not a release version: ${version.slice(0, 40)}` };
     if (this.isApplying) return { ok: false, reason: 'applier-busy', detail: 'another install is in progress' };
@@ -909,7 +929,8 @@ export class AutoUpdater {
         this.updateActivationPendingSince = null;
         this.lastError = result.message;
         this.saveState();
-        return { ok: false, reason: 'install-failed', detail: result.message, previousVersion: result.previousVersion };
+        // A custody hold is deliberate, not a failed install: callers must not charge it as one.
+        return { ok: false, reason: result.refused === 'custody' ? 'custody-hold' : 'install-failed', detail: result.message, previousVersion: result.previousVersion };
       }
       this.lastApply = new Date().toISOString();
       this.lastAppliedVersion = version;
@@ -1606,6 +1627,7 @@ export class AutoUpdater {
         // that repeated on every server restart.
         this.notifiedVersionMismatch = data.notifiedVersionMismatch ?? null;
         this.lastNotifiedRestartVersion = data.lastNotifiedRestartVersion ?? null;
+        this.announcedCustodyHold = typeof data.announcedCustodyHold === 'string' ? data.announcedCustodyHold : null;
         // Restart cooldown — prevents rapid restart cycling
         this.lastRestartRequestedAt = data.lastRestartRequestedAt ?? null;
         this.lastRestartRequestedVersion = data.lastRestartRequestedVersion ?? null;
@@ -1634,6 +1656,7 @@ export class AutoUpdater {
       // Persist dedup state — prevents notification loops across restarts
       notifiedVersionMismatch: this.notifiedVersionMismatch,
       lastNotifiedRestartVersion: this.lastNotifiedRestartVersion,
+      announcedCustodyHold: this.announcedCustodyHold,
       // Restart cooldown — prevents rapid restart cycling
       lastRestartRequestedAt: this.lastRestartRequestedAt,
       lastRestartRequestedVersion: this.lastRestartRequestedVersion,

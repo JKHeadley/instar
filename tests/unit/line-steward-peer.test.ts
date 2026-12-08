@@ -60,7 +60,7 @@ describe('PeerSteward (Part B)', () => {
   let committed: ((v: string) => void) | null;
   let audit: Array<Record<string, unknown>>;
   let beat = 0;
-  let applyBehaviour: 'ok' | 'busy' | 'fail' = 'ok';
+  let applyBehaviour: 'ok' | 'busy' | 'fail' | 'custody' = 'ok';
   let boots = 0;
   let restartBehaviour: 'commit' | 'defer' | 'refuse' = 'commit';
 
@@ -102,6 +102,7 @@ describe('PeerSteward (Part B)', () => {
       applyExact: async (version, opts) => {
         applied.push({ version, episodeId: opts.episodeId });
         if (applyBehaviour === 'busy') return { ok: false, reason: 'applier-busy' };
+        if (applyBehaviour === 'custody') return { ok: false, reason: 'custody-hold', detail: 'Install refused: the previous install is under custody' };
         if (applyBehaviour === 'fail') return { ok: false, reason: 'install-failed', detail: 'validate failed' };
         // The install lands on disk; the restart commits (the listener lifts), then "exit".
         running = version;
@@ -252,6 +253,40 @@ describe('PeerSteward (Part B)', () => {
     await stabilise(s); // the lead's beats keep coming while the clock moves
     expect(await s.tick()).toMatchObject({ waiting: 'applier-busy' });
     expect(posted.filter((p) => p.kind === 'outcome')).toHaveLength(0);
+  });
+
+  it('a custody hold waits before pausing the line or taking a reservation, across spacing windows', async () => {
+    const s = build({ custodyHold: () => true });
+    await stabilise(s);
+    expect(await s.tick()).toMatchObject({ waiting: 'custody-hold' });
+    // Eleven minutes of a live lead beating every minute: past the attempt spacing, every block stable.
+    for (let i = 0; i < 11; i++) { nowMs += 60_000; leadBlock = block(); expect(await s.tick()).toMatchObject({ waiting: 'custody-hold' }); }
+    expect(applied).toEqual([]);
+    expect(pauses).toEqual([]);
+    expect(posted.filter((p) => p.kind === 'reservation')).toHaveLength(0);
+    expect(posted.filter((p) => p.kind === 'waiting')).toHaveLength(1);
+    expect(posted.filter((p) => p.kind === 'waiting')[0]).toMatchObject({ reason: 'waiting:custody-hold' });
+  });
+
+  it('a restart-only repair still proceeds under custody: it moves no install folder', async () => {
+    self = { ...LEAD }; running = LEAD_V;
+    const soon = new Date(nowMs - 1000).toISOString();
+    fences.create({ by: 'stewardship:two-window', reasonCode: 'maintenance-window', clearsWhen: `until:${soon}` });
+    const s = build({ custodyHold: () => true });
+    await stabilise(s);
+    expect(await s.tick()).toMatchObject({ acted: true, action: 'restart-requested' });
+    expect(applied).toEqual([]);
+    expect(restarts).toHaveLength(1);
+  });
+
+  it('custody arriving after the precondition closes the reservation as superseded, never as a failure', async () => {
+    applyBehaviour = 'custody';
+    const s = build();
+    await stabilise(s);
+    expect(await s.tick()).toMatchObject({ waiting: 'custody-hold' });
+    expect(posted.filter((p) => p.kind === 'outcome')).toEqual([expect.objectContaining({ outcome: 'superseded', reason: 'custody-hold' })]);
+    expect(pauses[pauses.length - 1]).toBe(false);
+    expect(s.view().pending).toBeNull();
   });
 
   it('budget: with two failures on the lead\'s row the next attempt waits for the 60-minute rung, then 4 h; a breaker stops it until acked; the local fallback budget is one', async () => {
