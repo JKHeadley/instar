@@ -400,26 +400,118 @@ function allTopics(): ReferenceTopic[] {
   return [...REFERENCE_TOPICS, OTHER_TOPIC];
 }
 
+/**
+ * Ceiling on the rendered "Capabilities in the reference files" list
+ * (characters, including topic prefixes and overflow lines). Without it every
+ * new awareness entry grows the always-loaded core by its name, and unrelated
+ * changes go red on the core-headroom test (spec amendment (a), CMT-3230).
+ */
+export const CAPABILITY_LIST_BUDGET_CHARS = 6_000;
+
+/** Every topic line names at least this many capabilities (when it has them). */
+export const CAPABILITY_LIST_TOPIC_FLOOR = 3;
+
+/**
+ * Short names an agent must see without looking anything up. They are always
+ * named in the core, ahead of document order, even past their topic's share.
+ * Any reviewed change may add one; a test fails when an entry matches no unit,
+ * and when the allowlist alone no longer fits the budget.
+ */
+export const CORE_NAMED_CAPABILITIES: readonly string[] = [
+  'Secret Drop',
+  'Private Viewing',
+  'Publishing',
+  'Telegram',
+  'Work Board',
+  'Commitments & Follow-Through',
+  'Job Scheduler',
+  'Sessions',
+  'Dashboard',
+  'Backup System',
+  'Feedback System',
+  'Threadline Network',
+  'Capabilities',
+  'Conversation Search',
+  // Core rows end with "(→ Lookup details)", so the section they point at must be named.
+  'Lookup details',
+  // Every awareness entry file renders under this section, so the agent must see that it exists.
+  'Feature notes',
+];
+
+export interface CapabilityListLine {
+  topic: ReferenceTopic;
+  /** Short names named in the core, in render order. */
+  named: string[];
+  /** Short names left to INDEX.md. */
+  omitted: string[];
+  /** The rendered line. */
+  line: string;
+}
+
+/**
+ * The bounded capability list: one line per topic. Inside a topic, allowlisted
+ * names come first, then document order (the canonical template's order, so
+ * every agent of one version gets the same list), until the topic's share of
+ * the budget is spent. Shares are measured in characters, proportional to the
+ * topic's name count, with a floor of CAPABILITY_LIST_TOPIC_FLOOR names. A
+ * topic that does not fit says how many more it holds and which files list them.
+ */
+export function capabilityListLines(split: SplitResult): CapabilityListLine[] {
+  const topics = allTopics().filter(t => split.referenceParts.has(t.file));
+  const core = new Set(CORE_NAMED_CAPABILITIES);
+  const all = topics.map(t => [...new Set((split.referenceTitles.get(t.file) ?? []).map(shortName))]);
+  const prefix = (t: ReferenceTopic) => `- **${t.title}**: `;
+  const overflow = (t: ReferenceTopic, n: number) => {
+    const parts = split.referenceParts.get(t.file)!.map(p => `\`${p.file}\``).join(', ');
+    return `; and ${n} more, listed under ${parts} in INDEX.md`;
+  };
+  const render = (t: ReferenceTopic, named: string[], omitted: number) =>
+    `${prefix(t)}${named.join('; ')}${omitted > 0 ? overflow(t, omitted) : ''}.`;
+  const full = topics.map((t, i) => render(t, all[i], 0));
+  if (full.join('\n').length <= CAPABILITY_LIST_BUDGET_CHARS) {
+    return topics.map((t, i) => ({ topic: t, named: all[i], omitted: [], line: full[i] }));
+  }
+  // Fixed cost of each line: its prefix, a worst-case overflow suffix, the full
+  // stop and the newline. What is left is shared out for names.
+  const fixed = topics.reduce((sum, t, i) => sum + prefix(t).length + overflow(t, all[i].length).length + 2, 0);
+  const forNames = Math.max(0, CAPABILITY_LIST_BUDGET_CHARS - fixed);
+  const totalNames = all.reduce((sum, names) => sum + names.length, 0);
+  return topics.map((t, i) => {
+    const names = all[i];
+    const share = Math.floor(forNames * names.length / Math.max(1, totalNames));
+    const ordered = [...names.filter(n => core.has(n)), ...names.filter(n => !core.has(n))];
+    const named: string[] = [];
+    let used = 0;
+    for (const n of ordered) {
+      const cost = n.length + 2;
+      const mustName = core.has(n) || named.length < CAPABILITY_LIST_TOPIC_FLOOR;
+      if (!mustName && used + cost > share) break;
+      named.push(n);
+      used += cost;
+    }
+    const kept = new Set(named);
+    const omitted = names.filter(n => !kept.has(n));
+    return { topic: t, named, omitted, line: render(t, named, omitted.length) };
+  });
+}
+
 /** The dispatch section that ends the core block. */
 export function renderDispatchSection(split: SplitResult): string {
   const topics = allTopics().filter(t => split.referenceParts.has(t.file));
   const fileList = (t: ReferenceTopic) => split.referenceParts.get(t.file)!
     .map(part => `\`${REFERENCE_DIR_REL}/${part.file}\``).join(', ');
   const rows = topics.map(t => `| ${t.when} | ${fileList(t)} |`);
-  const features = topics.map(t => {
-    const names = [...new Set((split.referenceTitles.get(t.file) ?? []).map(shortName))];
-    return `- **${t.title}**: ${names.join('; ')}.`;
-  });
+  const features = capabilityListLines(split).map(l => l.line);
   return [
     '## Instar Reference — read on demand',
     '',
-    `Most of my capabilities are described in reference files, not here, so every session starts small. The list below names every one of them. Before saying a capability does not exist, or before using one I have not used in this session, I read its section: \`${REFERENCE_DIR_REL}/INDEX.md\` says which file holds it, and \`grep -n '<name>' <file>\` finds the line to read from. A grep is word-match only: no hit means no literal match, not that the capability is missing, so I also check INDEX.md and \`GET /capabilities\` before concluding. These files are rewritten on every instar update.`,
+    `Most of my capabilities are described in reference files, not here, so every session starts small. The list below names the ones I most need and, for each topic, how many more it holds; \`${REFERENCE_DIR_REL}/INDEX.md\` lists every one. Before saying a capability does not exist, or before using one I have not used in this session, I read its section: \`${REFERENCE_DIR_REL}/INDEX.md\` says which file holds it, and \`grep -n '<name>' <file>\` finds the line to read from. A grep is word-match only: no hit means no literal match, not that the capability is missing, so I also check INDEX.md and \`GET /capabilities\` before concluding. These files are rewritten on every instar update.`,
     '',
     '| When the work touches | Read |',
     '|---|---|',
     ...rows,
     '',
-    '### Every capability in the reference files',
+    '### Capabilities in the reference files',
     '',
     ...features,
     '',

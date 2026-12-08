@@ -104,7 +104,7 @@ describe('fresh init writes the small CLAUDE.md + reference files', () => {
     expect(JSON.stringify(withoutEntries) === JSON.stringify(real)).toBe(noRealEntries);
     expect(withoutEntries.claudeMd).not.toContain('Feature notes');
 
-    // With a fixture entry: it lands in one reference file and the core names it; a second update changes nothing.
+    // With a fixture entry: it lands in one reference file and the core names or counts it; a second update changes nothing.
     const entryDir = fs.mkdtempSync(path.join(tmpHome, 'entries-'));
     fs.writeFileSync(path.join(entryDir, 'zylophone-fixture.md'), '---\ntitle: Zylophone fixture note\n---\nA fixture note on port {{port}}.\n');
     const fixture = createRegistry(pathToFileURL(entryDir + path.sep));
@@ -112,7 +112,10 @@ describe('fresh init writes the small CLAUDE.md + reference files', () => {
     expect(withFixture.errors.filter(e => /CLAUDE|reference|awareness/i.test(e))).toEqual([]);
     const landed = snapshot();
     expect(landed.claudeMd.length).toBeLessThan(CLAUDE_MD_CORE_BUDGET_CHARS);
-    expect(landed.claudeMd).toContain('Zylophone fixture note');
+    // Bounded capability list (layout amendment (a)): named in the core or counted in an overflow
+    // line; INDEX.md always names it.
+    expect(landed.claudeMd.includes('Zylophone fixture note') || /; and \d+ more, listed under /.test(landed.claudeMd)).toBe(true);
+    expect(landed.refs.find(([name]) => name === 'INDEX.md')?.[1]).toContain('Zylophone fixture note');
     expect(landed.claudeMd).not.toContain('A fixture note on port');
     expect(landed.refs.filter(([name, text]) => name !== 'INDEX.md' && text.includes('**Zylophone fixture note** — A fixture note on port 4098.'))).toHaveLength(1);
     new PostUpdateMigrator({ ...config, awarenessRegistry: fixture }).migrate();

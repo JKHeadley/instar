@@ -83,6 +83,10 @@ which are kept.
 - Reverting the instar release alone brings most sections back but not all of them; the
   backup file holds the rest, and the spec says how to restore it.
 
+## A cap on the capability list (amendment, 8 December)
+
+The always-loaded part ends with a list of the capabilities kept in the reference files. It used to name every one, so every new feature made the always-loaded part longer, by about 130 characters a day, until unrelated changes failed the size check. The list now has a fixed size of 6,000 characters. Each topic shows its most important capabilities first, from a short fixed list that is always shown, then others in order, and says how many more it holds and where they are listed. The index still lists every one, and the agent is still told to check it before saying a capability doesn't exist.
+
 ## What a reader has to decide
 
 Nothing beyond the defaults: the reference layout is on by default, with the off switch
