@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "design-feedback-doc-settings",
+  "sessionId": "d8e2dfc9-4fe1-4d6c-95bd-49ecd0a789cb",
+  "timestamp": "2026-12-07T17:56:54.948Z",
+  "artifactPath": "upgrades/side-effects/design-feedback-doc-settings.md",
+  "artifactSha256": "0e3db1341d6a7dd2773314deb5b73ea8b218cce7b729b80fdc4801cd66fbf281",
+  "coveredFiles": [
+    "docs/DESIGN-STANDARD.md",
+    "docs/design-feedback/DF-0007-document-settings-block-as-heading.md",
+    "upgrades/side-effects/design-feedback-doc-settings.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Docs-only privacy and accuracy repair: removes the private Telegram message and topic numbers from DF-0007's source row and marks the proposed DS-WORDS-7 machine check as pending (not built) in DF-0007 and in the DS-WORDS-7 lines this PR added. No rule added or removed; no runtime code; a revert fully undoes it.",
+  "eli16Path": "upgrades/side-effects/design-feedback-doc-settings.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/design-feedback-doc-settings.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
