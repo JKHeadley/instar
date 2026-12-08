@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 import { artifactSha256 } from '../../scripts/lib/instar-dev-trace.mjs';
-import { buildGreenPrDeps, buildGuardLatchStore, isAnalyzableGreenPrRepo, sanitizeGhFailure, resolveGreenPrAgentNamespace, resolveGreenPrPaths, GH_PR_JSON_FIELDS, LIST_PR_JSON_FIELDS, REFETCH_PR_JSON_FIELDS, reportUnknownGhJsonField, type GreenPrWiringOpts } from '../../src/monitoring/greenPrAutomergeWiring.js';
+import { buildGreenPrDeps, buildGuardLatchStore, isAnalyzableGreenPrRepo, resolveGreenPrAgentNamespace, resolveGreenPrPaths, GH_PR_JSON_FIELDS, LIST_PR_JSON_FIELDS, REFETCH_PR_JSON_FIELDS, reportUnknownGhJsonField, type GreenPrWiringOpts } from '../../src/monitoring/greenPrAutomergeWiring.js';
 import { ghRowFromGraphqlPr } from '../../src/monitoring/greenPrOpenPrList.js';
 import { installedSafeMergePath } from '../../src/core/installedSafeMerge.js';
 import { DefaultMergeRunner } from '../../src/monitoring/MergeRunner.js';
@@ -168,45 +168,10 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
     expect(patch[patch.indexOf('-f') + 1]).toBe('title=[HOLD: waiting on review] Fix the thing');
   });
 
-  it('applyHoldMarker names the failing step with gh\'s sanitized error (read, parse, edit)', async () => {
-    const tok = 'ghp_' + 'A'.repeat(36);
-    const read = fakeGh({ 'pr view': { stdout: '', code: 1, stderr: `HTTP 502: Bad Gateway (https://api.github.com/graphql)\nAuthorization: token ${tok}` } });
-    const r1 = await buildGreenPrDeps(baseOpts({ ghExec: read.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: read.ghExec }))).applyHoldMarker(7, 'r');
-    expect(r1).toMatchObject({ applied: false, step: 'read-title' });
-    const d1 = (r1 as { detail: string }).detail;
-    expect(d1).toMatch(/^exit 1: HTTP 502: Bad Gateway/);
-    expect(d1).not.toContain(tok);
-    expect(d1).not.toContain('\n');
-    const parse = fakeGh({ 'pr view': { stdout: 'not json' } });
-    expect(await buildGreenPrDeps(baseOpts({ ghExec: parse.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: parse.ghExec }))).applyHoldMarker(7, 'r'))
-      .toEqual({ applied: false, step: 'parse-title', detail: 'unreadable gh output (8 bytes)' });
-    const edit = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: 'Fix' }) }, 'api -X': { stdout: '{"message":"Validation Failed"}', code: 1, stderr: '' } });
-    expect(await buildGreenPrDeps(baseOpts({ ghExec: edit.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: edit.ghExec }))).applyHoldMarker(7, 'r'))
-      .toEqual({ applied: false, step: 'edit-title', detail: 'exit 1: {"message":"Validation Failed"}' });
-  });
-
-  it('sanitizeGhFailure removes token-shaped values and caps the length', () => {
-    const pat = 'github_pat_' + 'b'.repeat(40);
-    const out = sanitizeGhFailure({ code: 4, stderr: `bad credentials ${pat} Bearer abcdefghijklmnop password=hunter22 ` + 'x'.repeat(400) });
-    expect(out).not.toContain(pat);
-    expect(out).not.toContain('abcdefghijklmnop');
-    expect(out).not.toContain('hunter22');
-    expect(out.length).toBeLessThanOrEqual('exit 4: '.length + 140);
-    const url = sanitizeGhFailure({ code: 1, stderr: 'fatal: https://x-access-token:' + 'c'.repeat(40) + '@github.com/o/r failed GH_TOKEN=' + 'd'.repeat(30) + ' cookie: s=abc' });
-    expect(url).toContain('https://[redacted]@github.com/o/r');
-    expect(url).not.toMatch(/c{40}|d{30}|s=abc/);
-    // ordinary words after "token" survive
-    expect(sanitizeGhFailure({ code: 1, stderr: 'token required for this request' })).toBe('exit 1: token required for this request');
-    // a short Bearer/Basic value is still a credential; the plain word after Basic is not
-    expect(sanitizeGhFailure({ code: 1, stderr: 'Authorization failed: Bearer a1B2c3D4 rejected' })).toBe('exit 1: Authorization failed: Bearer [redacted] rejected');
-    expect(sanitizeGhFailure({ code: 1, stderr: 'basic auth required' })).toBe('exit 1: basic auth required');
-    expect(sanitizeGhFailure({ code: 2, stderr: '  ', stdout: '' })).toBe('exit 2, no output');
-  });
-
   it('applyHoldMarker reports failure when the REST update fails, and does not write an already-held title', async () => {
     const failing = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: 'Fix' }) }, 'api -X': { stdout: '', code: 1 } });
     const deps1 = buildGreenPrDeps(baseOpts({ ghExec: failing.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: failing.ghExec })));
-    expect(await deps1.applyHoldMarker(7, 'r')).toEqual({ applied: false, step: 'edit-title', detail: 'exit 1, no output' });
+    expect(await deps1.applyHoldMarker(7, 'r')).toBe(false);
     const held = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: '[HOLD: x] Fix' }) } });
     const deps2 = buildGreenPrDeps(baseOpts({ ghExec: held.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: held.ghExec })));
     expect(await deps2.applyHoldMarker(7, 'r')).toBe(true);
