@@ -26,7 +26,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { bin, install, Tunnel } from 'cloudflared';
+// `bin` is deliberately NOT imported: instar is ESM and `cloudflared` is CommonJS, so an imported
+// `bin` is a snapshot the package's `use()` never updates. Every use reads `this.binPath`.
+import { DEFAULT_CLOUDFLARED_BIN, install, use, Tunnel } from 'cloudflared';
+import { CloudflaredCache, type CloudflaredCacheDeps } from '../core/externalCaches.js';
 import {
   createExitRelay,
   TunnelProvider,
@@ -42,6 +45,8 @@ export interface CloudflareQuickProviderOptions {
   stateDir: string;
   /** Start timeout in milliseconds (default: 30_000). */
   startTimeoutMs?: number;
+  /** Test seam: overrides for the managed-binary cache (network, probe, timings). */
+  cloudflaredCacheDeps?: Partial<CloudflaredCacheDeps>;
 }
 
 /**
@@ -68,6 +73,10 @@ export function classifyQuickTunnelError(msg: string, stderr: string): Error {
   return new Error(msg);
 }
 
+async function pathExists(p: string): Promise<boolean> {
+  try { await fs.promises.access(p); return true; } catch { return false; }
+}
+
 export class CloudflareQuickProvider implements TunnelProvider {
   readonly name: ProviderName = 'cloudflare-quick';
   readonly tier: ProviderTier = 1;
@@ -75,19 +84,32 @@ export class CloudflareQuickProvider implements TunnelProvider {
   private readonly port: number;
   private readonly stateDir: string;
   private readonly startTimeoutMs: number;
+  /** The one cloudflared path: existence check, install target and spawn (spec §3). */
+  readonly binPath: string;
+  private readonly cache: CloudflaredCache | null;
 
   constructor(opts: CloudflareQuickProviderOptions) {
     this.port = opts.port;
     this.stateDir = opts.stateDir;
     this.startTimeoutMs = opts.startTimeoutMs ?? 30_000;
+    if (this.stateDir) {
+      this.cache = new CloudflaredCache(this.stateDir, {
+        install,
+        ...opts.cloudflaredCacheDeps,
+      });
+      this.binPath = this.cache.binPath;
+    } else {
+      // No state folder: the package default (or the operator's CLOUDFLARED_BIN), unmanaged.
+      this.cache = null;
+      this.binPath = process.env.CLOUDFLARED_BIN || DEFAULT_CLOUDFLARED_BIN;
+    }
   }
 
   async isAvailable(): Promise<boolean> {
-    // The cloudflared npm package installs the binary on-demand via
-    // install(bin). availability == we can install or already have it.
-    // We don't actually do the install here; we just confirm the path
-    // is resolvable. Install happens during start().
-    return typeof bin === 'string' && bin.length > 0;
+    // The binary is installed on demand during start() into the state cache
+    // (or the operator's CLOUDFLARED_BIN is used as is). Availability == the
+    // path is resolvable.
+    return typeof this.binPath === 'string' && this.binPath.length > 0;
   }
 
   start(localPort: number): Promise<TunnelProviderHandle> {
@@ -105,16 +127,25 @@ export class CloudflareQuickProvider implements TunnelProvider {
     reject: (err: Error) => void,
   ): Promise<void> {
     try {
-      if (!fs.existsSync(bin)) {
+      if (this.cache?.managed) {
+        // Sweep, install if missing, probe + heal once per version.
+        await this.cache.prepareForStart();
+      } else if (!(await pathExists(this.binPath))) {
+        if (this.cache) {
+          // CLOUDFLARED_BIN set: the operator's binary is never installed.
+          reject(new Error(`binary-missing: CLOUDFLARED_BIN does not exist: ${this.binPath}`));
+          return;
+        }
         try {
-          await install(bin);
+          await install(this.binPath);
         } catch (installErr) {
           reject(new Error(`binary-missing: cloudflared install failed: ${(installErr as Error).message}`));
           return;
         }
       }
-    } catch {
-      reject(new Error('binary-missing: cloudflared binary path unresolvable'));
+    } catch (err) {
+      const msg = (err as Error)?.message ?? '';
+      reject(new Error(msg.startsWith('binary-missing') ? msg : `binary-missing: cloudflared binary unavailable: ${msg}`));
       return;
     }
 
@@ -132,6 +163,8 @@ export class CloudflareQuickProvider implements TunnelProvider {
         fs.mkdirSync(dir, { recursive: true });
       }
       fs.writeFileSync(emptyConfig, '# Quick tunnel — no ingress rules\n');
+      // The package's Tunnel spawns its own live `bin`; point it at our path first.
+      use(this.binPath);
       tunnel = Tunnel.quick(localUrl, { '--config': emptyConfig });
     } catch (err) {
       reject(new Error(`process-exit: failed to spawn cloudflared: ${(err as Error).message}`));

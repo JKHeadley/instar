@@ -200,6 +200,10 @@ const DEFAULT_GENERATED_PATTERNS = [
   // history. Merged live on read through GET /quota-pacing, so syncing it would only create
   // conflicts; it is derived telemetry and rebuilds after a restore.
   '.instar/state/quota-history/',
+  // Regenerable downloads (embedding model, cloudflared binary) kept outside the install
+  // folder so updates keep them (docs/specs/caches-outside-install-folder.md). Excluded by
+  // code for homes whose project .gitignore predates the `.instar/state/` line.
+  '.instar/state/caches/',
 ];
 
 const DEFAULT_SECRET_PATTERNS = [

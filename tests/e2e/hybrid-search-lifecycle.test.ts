@@ -31,6 +31,7 @@ import { createMockSessionManager } from '../helpers/setup.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { externalCacheRoot, modelCacheDir } from '../../src/core/externalCaches.js';
 
 describe('Hybrid Search E2E lifecycle', () => {
   let tmpDir: string;
@@ -49,7 +50,8 @@ describe('Hybrid Search E2E lifecycle', () => {
 
     // ── Initialize SemanticMemory with EmbeddingProvider (production mirror) ──
 
-    embeddingProvider = createRealEmbeddingProvider();
+    // Production passes the state cache (server.ts): outside the install folder, kept across updates.
+    embeddingProvider = createRealEmbeddingProvider({ cacheDir: modelCacheDir(stateDir) });
     await embeddingProvider.initialize();
     await embeddingProvider.loadVecModule();
 
@@ -105,6 +107,16 @@ describe('Hybrid Search E2E lifecycle', () => {
     expect(res.status).toBe(200);
     expect(res.body.vectorSearchAvailable).toBe(true);
     expect(res.body.embeddingCount).toBe(0);
+  });
+
+  it('caches the model under <stateDir>/state/caches, embeds, and /health answers 200', async () => {
+    const cacheDir = embeddingProvider.getCacheDir();
+    expect(cacheDir).toBe(modelCacheDir(stateDir));
+    expect(cacheDir!.startsWith(externalCacheRoot(stateDir) + path.sep)).toBe(true);
+    const vector = await embeddingProvider.embed('boot embed check');
+    expect(vector.length).toBe(384);
+    const health = await request(app).get('/health');
+    expect(health.status).toBe(200);
   });
 
   // ─── Phase 2: Entity Creation with Embeddings ──────────────────

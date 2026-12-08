@@ -1,0 +1,1 @@
+cloudflared version 2026.12.0 (built 2026-12-03-14:52 UTC)
