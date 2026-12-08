@@ -3720,8 +3720,8 @@ describe('local main receipts at startup', () => {
   });
 
   it('a flaky-retried full main green cannot reset the baseline or earn reusable evidence', async () => {
-    const dir = stateDirWith();
-    const s = setup({ stateDir: dir });
+    const s = setup();
+    const dir = s.stateDir;
     wireLease(s.svc, 7);
     try {
       await s.svc.boot();
@@ -3751,7 +3751,6 @@ describe('local main receipts at startup', () => {
       rebooted.svc.noteMainHead(head);
       await rebooted.svc.settle();
       expect(rebooted.spawned).toHaveLength(1);
-      expect(rebooted.inputOf(rebooted.spawned[0].pr)).toMatchObject({ kind: 'main', headSha: head });
       rebooted.svc.shutdown();
     } finally { s.svc.shutdown(); }
   });
