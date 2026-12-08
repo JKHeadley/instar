@@ -59,7 +59,14 @@ describe('locateFromPoolListing', () => {
 });
 
 describe('buildPeerOrderReader', () => {
-  const good = { orderId: deriveOrderId('telegram:1', 'x'), history: [] };
+  const good = {
+    orderId: deriveOrderId('telegram:1', 'x'),
+    issuer: { conversationKey: 'telegram:1', verified: true },
+    assignee: { conversationKey: 'telegram:2' },
+    expectedResult: 'report filed', kind: 'routine',
+    dueAt: '2026-12-05T16:00:00.000Z', createdAt: '2026-12-05T12:00:00.000Z',
+    history: [{ eventId: 'ev_1', originMachineId: 'm_peer', kind: 'create', at: '2026-12-05T12:00:00.000Z', actor: { conversationKey: 'telegram:1', verified: true } }],
+  };
 
   it('treats 404 and 503 as holding no orders and other failures as unreadable', async () => {
     const reader = buildPeerOrderReader({
@@ -74,7 +81,26 @@ describe('buildPeerOrderReader', () => {
     });
     const out = await reader({});
     expect(out.copies.map((c) => c.machineId)).toEqual(['a']);
-    expect(out.unreadable).toEqual(['d', 'e']);
+    // 'a' also sent a malformed copy, so it is named in the coverage line (SEC-203).
+    expect(out.unreadable).toEqual(['a', 'd', 'e']);
+  });
+
+  it('skips a peer copy that fails the block shape checks (SEC-203)', async () => {
+    const future = new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+    const bad = [
+      { ...good, orderId: deriveOrderId('telegram:1', 'b1'), assignee: { conversationKey: 'telegram:2; rm -rf' } },
+      { ...good, orderId: deriveOrderId('telegram:1', 'b2'), createdAt: future },
+      { ...good, orderId: deriveOrderId('telegram:1', 'b3'), kind: 'urgent' },
+      { ...good, orderId: deriveOrderId('telegram:1', 'b4'), history: [] },
+    ];
+    const reader = buildPeerOrderReader({
+      peers: () => [{ machineId: 'a', url: 'u' }],
+      fetchPeer: async () => ({ status: 200, json: async () => ({ schemaVersion: 1, orders: [good, ...bad] }) }),
+    });
+    const out = await reader({});
+    expect(out.copies.map((c) => c.block.orderId)).toEqual([good.orderId]);
+    // The machine that sent malformed copies is named in the coverage line.
+    expect(out.unreadable).toEqual(['a']);
   });
 
   it('caches for a minute', async () => {

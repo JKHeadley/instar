@@ -188,6 +188,90 @@ describe('one writer', () => {
     expect(hist.find((h) => h.eventId === 'ev_proven')!.actor.verified).toBe(true);
   });
 
+  it('refuses a forwarded block that fails the same shape checks as a local one (SEC-203)', async () => {
+    const { svc, store } = service();
+    const base = svc.buildBlock({ ...input, retryId: 's1' }, issuer);
+    const send = (block: unknown) => svc.applyForwarded({ op: 'create', orderId: base.orderId, block: block as never, hop: 1, origin: 'm_peer', verifiedSender: 'm_peer' });
+    for (const bad of [
+      { ...base, assignee: { conversationKey: 'not a key' } },
+      { ...base, issuer: { conversationKey: 'telegram:0', verified: true } },
+      { ...base, kind: 'urgent' },
+      { ...base, dueAt: 'tomorrow' },
+      { ...base, createdAt: new Date(NOW + 60 * 60_000).toISOString() },
+      { ...base, doneCheck: 'trust me' },
+      { ...base, history: [] },
+      { ...base, history: [{ ...base.history[0], kind: 'teleport' }] },
+    ]) {
+      const out = await send(bad);
+      expect(out.kind).toBe('refused');
+    }
+    expect(store.findLocal(base.orderId)).toBeNull();
+  });
+
+  it('stores only known fields from a forwarded block and keeps createdAt at or before now (SEC-203)', async () => {
+    const { svc, store } = service();
+    const base = svc.buildBlock({ ...input, retryId: 's2' }, issuer);
+    const out = await svc.applyForwarded({
+      op: 'create', orderId: base.orderId, hop: 1, origin: 'm_peer', verifiedSender: 'm_peer',
+      block: { ...base, createdAt: new Date(NOW + 2 * 60_000).toISOString(), injected: 'x', expectedResult: 'done\u0007 now' } as never,
+    });
+    expect(out.kind).toBe('applied');
+    const stored = store.findLocal(base.orderId)!.block as unknown as Record<string, unknown>;
+    expect(stored.injected).toBeUndefined();
+    expect(stored.expectedResult).toBe('done now');
+    expect(Date.parse(stored.createdAt as string)).toBeLessThanOrEqual(NOW);
+  });
+
+  it('accepts a forwarded order whose requestId is free text, as buildBlock allows', async () => {
+    const { svc, store } = service();
+    const b = svc.buildBlock({ ...input, retryId: 's4', requestId: 'weekly report #3 / Dec' }, issuer);
+    const out = await svc.applyForwarded({ op: 'create', orderId: b.orderId, block: b, hop: 1, origin: 'm_peer', verifiedSender: 'm_peer' });
+    expect(out.kind).toBe('applied');
+    expect(store.findLocal(b.orderId)!.block.requestId).toBe('weekly report #3 / Dec');
+  });
+
+  it('a forwarded create carries only its create event, and an unproven sender cannot vouch for it', async () => {
+    const { svc, store } = service();
+    const b = svc.buildBlock({ ...input, retryId: 's5' }, issuer);
+    const withdraw = { eventId: 'ev_forged', originMachineId: 'm_peer', kind: 'withdraw', at: new Date(NOW).toISOString(), actor: { conversationKey: 'telegram:1', verified: true }, reason: 'x' };
+    const forged = await svc.applyForwarded({ op: 'create', orderId: b.orderId, block: { ...b, history: [...b.history, withdraw] } as never, hop: 1, origin: 'm_peer', verifiedSender: 'm_peer' });
+    expect(forged.kind).toBe('refused');
+    const unproven = await svc.applyForwarded({ op: 'create', orderId: b.orderId, block: b, hop: 1, origin: 'm_peer', verifiedSender: 'm_other' });
+    expect(unproven.kind).toBe('applied');
+    expect(store.findLocal(b.orderId)!.block.history[0].actor.verified).toBe(false);
+  });
+
+  it('the events op takes only order actions, never create, adopt or expire events', async () => {
+    const { svc } = service();
+    const { block } = await svc.create({ ...input, retryId: 's6' }, issuer);
+    for (const kind of ['create', 'adopt', 'expire-unconfirmed']) {
+      const out = await svc.applyForwarded({ op: 'events', orderId: block.orderId, hop: 1, origin: 'm_peer', verifiedSender: 'm_peer', events: [{ eventId: `ev_${kind}`, originMachineId: 'm_peer', kind, at: new Date(NOW).toISOString(), actor: { verified: true, server: 'order-pass' } }] } as never);
+      expect(out.kind).toBe('refused');
+    }
+  });
+
+  it('an adoption mark with a malformed origin is refused', async () => {
+    const { svc } = service();
+    const { block } = await svc.create({ ...input, retryId: 's7' }, issuer);
+    const out = await svc.applyForwarded({ op: 'adopt-mark', orderId: block.orderId, hop: 1, origin: 'm holder; x' as never, adoptedBy: 'm_holder' });
+    expect(out.kind).toBe('refused');
+  });
+
+  it('refuses forwarded events and patches outside the allowed shape (SEC-203)', async () => {
+    const { svc, store } = service();
+    const { block } = await svc.create({ ...input, retryId: 's3' }, issuer);
+    const at = new Date(NOW + 60_000).toISOString();
+    const ev = { eventId: 'ev_ok', originMachineId: 'm_peer', kind: 'reschedule' as const, at, actor: { conversationKey: 'telegram:1', verified: true }, to: new Date(NOW + 864e5).toISOString() };
+    const write = (over: Record<string, unknown>) => svc.applyForwarded({ op: 'events', orderId: block.orderId, hop: 1, origin: 'm_peer', verifiedSender: 'm_peer', events: [ev], ...over } as never);
+    expect((await write({ patch: { assignee: { conversationKey: 'telegram:9' } } })).kind).toBe('refused');
+    expect((await write({ patch: { kind: 'urgent' } })).kind).toBe('refused');
+    expect((await write({ events: [{ ...ev, at: new Date(NOW + 60 * 60_000).toISOString() }] })).kind).toBe('refused');
+    expect((await write({ events: [{ ...ev, actor: { verified: 'yes' } }] })).kind).toBe('refused');
+    expect(store.findLocal(block.orderId)!.block.history.some((h) => h.eventId === 'ev_ok')).toBe(false);
+    expect((await write({ patch: { creationNotice: 'sent' } })).kind).toBe('applied');
+    expect(store.findLocal(block.orderId)!.block.creationNotice).toBe('sent');
+  });
+
   it('refuses a forwarded write that is not hop 1', async () => {
     const { svc } = service();
     const b = svc.buildBlock(input, issuer);
