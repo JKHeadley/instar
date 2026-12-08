@@ -110,6 +110,7 @@ describe('interrupted script runs (CMT-1610)', () => {
     const runId = leaveInterruptedRun(first, 'probe');
 
     const s = restart(project, first);
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(true);
     const store = s.getJobSupervisionStore();
     expect(store.heldSlugs()).toEqual([]);
@@ -124,18 +125,19 @@ describe('interrupted script runs (CMT-1610)', () => {
     expect(sm._spawnCount ?? 0).toBe(0);
   });
 
-  it('settles a run that died before its supervision row was registered', () => {
+  it('settles a run that died before its supervision row was registered', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe');
     const first = mkScheduler(project).s;
     scheduler = first;
     const runId = leaveInterruptedRun(first, 'probe', { register: false });
     const s = restart(project, first);
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(true);
     expect(s.getJobSupervisionStore().findByRunId(runId)).toMatchObject({ reason: 'interrupted', result: 'failure' });
   });
 
-  it('releases an existing census hold, with an audit row, once its interrupted run is settled', () => {
+  it('releases an existing census hold, with an audit row, once its interrupted run is settled', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe');
     const first = mkScheduler(project).s;
@@ -147,6 +149,7 @@ describe('interrupted script runs (CMT-1610)', () => {
     prior.holdSlug('probe', 'independent-history-mismatch');
 
     const s = restart(project, first);
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(true);
     const store = s.getJobSupervisionStore();
     expect(store.isSlugHeld('probe')).toBe(false);
@@ -155,7 +158,7 @@ describe('interrupted script runs (CMT-1610)', () => {
     })]);
   });
 
-  it('keeps a hold for a real mismatch: the two ledgers disagree on a completed result', () => {
+  it('keeps a hold for a real mismatch: the two ledgers disagree on a completed result', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe');
     const first = mkScheduler(project).s;
@@ -166,13 +169,14 @@ describe('interrupted script runs (CMT-1610)', () => {
     first.getRunHistory().recordCompletion({ runId, result: 'failure', error: 'boom' });
 
     const s = restart(project, first);
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(false);
     expect(s.getJobSupervisionStore().heldSlugs()).toEqual([expect.objectContaining({ slug: 'probe', reason: 'independent-history-mismatch' })]);
-    expect(s.releaseSupervisionHold('probe', { by: 'agent', reason: 'try' })).toEqual({ status: 'cause-unsettled', runIds: [runId] });
+    expect(await s.releaseSupervisionHold('probe', { by: 'agent', reason: 'try' })).toEqual({ status: 'cause-unsettled', runIds: [runId] });
     expect(s.getJobSupervisionStore().isSlugHeld('probe')).toBe(true);
   });
 
-  it('does not settle a pending run another machine recorded', () => {
+  it('does not settle a pending run another machine recorded', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe');
     const first = mkScheduler(project).s;
@@ -185,11 +189,46 @@ describe('interrupted script runs (CMT-1610)', () => {
     }) + '\n');
     const s = restart(project, first);
     s.setMachineIdentity('m_self', 'self');
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(false);
     expect(s.getRunHistory().findRun(runId)?.result).toBe('pending');
   });
 
-  it('never auto-releases a non-census hold; an explicit release is recorded and reopens the route', () => {
+  it('keeps a hold when a pending run row is completed across the captured boundary', async () => {
+    project = createTempProject();
+    addScriptJob(project.stateDir, 'probe');
+    trustLock('probe');
+    const s = mkScheduler(project).s;
+    scheduler = s;
+    const store = s.getJobSupervisionStore();
+    store.holdSlug('probe', 'operator-hold');
+    const ledger = path.join(project.stateDir, 'ledger', 'job-runs.jsonl');
+    const row = JSON.stringify({
+      runId: 'pending-at-capture',
+      slug: 'probe',
+      runner: 'script',
+      result: 'pending',
+      startedAt: new Date().toISOString(),
+    }) + '\n';
+    const boundary = Math.floor(row.length / 2);
+    fs.writeFileSync(ledger, row.slice(0, boundary));
+    const stat = fs.promises.stat.bind(fs.promises);
+    const statMock = vi.spyOn(fs.promises, 'stat').mockImplementationOnce(async () => {
+      fs.appendFileSync(ledger, row.slice(boundary));
+      return stat(ledger);
+    });
+    try {
+      const release = { by: 'agent', reason: 'check the hold' };
+      expect(await s.releaseSupervisionHold('probe', release)).toEqual({ status: 'census-unavailable' });
+      expect(store.isSlugHeld('probe')).toBe(true);
+      expect(await s.releaseSupervisionHold('probe', release)).toEqual({ status: 'cause-unsettled', runIds: [] });
+      expect(store.isSlugHeld('probe')).toBe(true);
+    } finally {
+      statMock.mockRestore();
+    }
+  });
+
+  it('never auto-releases a non-census hold; an explicit release is recorded and reopens the route', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe');
     trustLock('probe');
@@ -197,15 +236,17 @@ describe('interrupted script runs (CMT-1610)', () => {
     scheduler = first;
     first.getJobSupervisionStore().holdSlug('probe', 'write-failed:disk-full');
     const s = restart(project, first);
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(false);
-    expect(s.releaseSupervisionHold('other', { by: 'agent', reason: 'x' })).toEqual({ status: 'not-held' });
-    const out = s.releaseSupervisionHold('probe', { by: 'agent', reason: 'disk repaired, ledger writable' });
+    expect(await s.releaseSupervisionHold('other', { by: 'agent', reason: 'x' })).toEqual({ status: 'not-held' });
+    const out = await s.releaseSupervisionHold('probe', { by: 'agent', reason: 'disk repaired, ledger writable' });
     expect(out).toMatchObject({ status: 'released', hold: { slug: 'probe', reason: 'write-failed:disk-full' } });
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(true);
     expect(s.getJobSupervisionStore().holdReleases('probe')[0]).toMatchObject({ releasedBy: 'agent', releaseReason: 'disk repaired, ledger writable' });
   });
 
-  it('defers a run that may still be live in an overlapping server, then settles it after its lifetime', () => {
+  it('defers a run that may still be live in an overlapping server, then settles it after its lifetime', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe');
     trustLock('probe');
@@ -215,16 +256,19 @@ describe('interrupted script runs (CMT-1610)', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const s = restart(project, first, { laterMs: 0 });
     // Young run: neither settled nor durably held; the route waits.
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(false);
     expect(s.getRunHistory().findRun(runId)?.result).toBe('pending');
     expect(s.getJobSupervisionStore().heldSlugs()).toEqual([]);
     // scriptTimeoutMinutes 1 → 20 s offset + 2 min kill bound + 1 min margin.
-    vi.advanceTimersByTime(4 * 60_000);
-    expect(s.getRunHistory().findRun(runId)).toMatchObject({ result: 'failure', error: expect.stringMatching(/^interrupted/) });
-    expect(s.scriptRunnersActiveFor('probe')).toBe(true);
+    await vi.advanceTimersByTimeAsync(4 * 60_000);
+    await vi.waitFor(() => {
+      expect(s.getRunHistory().findRun(runId)).toMatchObject({ result: 'failure', error: expect.stringMatching(/^interrupted/) });
+      expect(s.scriptRunnersActiveFor('probe')).toBe(true);
+    });
   });
 
-  it('finishes a half-settled run: attempt closed as interrupted, history still pending', () => {
+  it('finishes a half-settled run: attempt closed as interrupted, history still pending', async () => {
     project = createTempProject();
     addScriptJob(project.stateDir, 'probe');
     const first = mkScheduler(project).s;
@@ -233,6 +277,7 @@ describe('interrupted script runs (CMT-1610)', () => {
     first.getJobSupervisionStore().settleInterruptedRun({ runId, slug: 'probe', startedAt: new Date().toISOString() });
     expect(first.getRunHistory().findRun(runId)?.result).toBe('pending');
     const s = restart(project, first);
+    await s.prepareSupervisionCensus('probe');
     expect(s.scriptRunnersActiveFor('probe')).toBe(true);
     expect(s.getRunHistory().findRun(runId)?.result).toBe('failure');
     expect(s.getJobSupervisionStore().heldSlugs()).toEqual([]);

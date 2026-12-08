@@ -1,0 +1,90 @@
+{
+  "ts": "2026-12-08T08:55:28.256Z",
+  "slug": "script-supervision-census",
+  "headCommit": "c49113cc717920f422dcaf6efdbe440aa8a38db4",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 244,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/types.ts",
+      "src/scheduler/JobRunHistory.ts",
+      "src/scheduler/JobScheduler.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 187,
+    "deletedLines": 57
+  },
+  "causalAutopsy": {
+    "origin": "latent",
+    "notes": "The growing run ledger exceeded the scheduler census ceiling and took the configured script path through the session fallback."
+  },
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible repair to the existing script supervision census and fallback decision. No migration, new permission, or ledger deletion.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T08-49-43-438Z-script-supervision-census-b0614354.json",
+      "hash": "c7414eae45567ed3b563dc16ea2297a04ec54103",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/script-supervision-census.md",
+      "hash": "1d5a5107937ca263c7c723a61ec1be7b6018f958",
+      "stagedHash": "1d5a5107937ca263c7c723a61ec1be7b6018f958"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/types.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "e0c1ab5e9735f3653cb9309436383246e153b91a",
+        "stagedBlob": "65ea110535cd4f59a74b3b0b1462c82bd7c404d8"
+      },
+      {
+        "path": "src/scheduler/JobRunHistory.ts",
+        "added": 75,
+        "deleted": 0,
+        "baseBlob": "ad66676b84fbe4a52eeccb172ffadc647e4894cc",
+        "stagedBlob": "c127e4d51eca40df5855c74e8cf49d247e4173d1"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 106,
+        "deleted": 54,
+        "baseBlob": "2e6fc5bbf721a1f0cb9c37d30dbf4241c045d21b",
+        "stagedBlob": "d14fb30ca4253984862fb254d41f7b39a958fd35"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "f8835f2b0e096d3496551f021e14a796e094bdeb",
+        "stagedBlob": "b8afde72193ce9773e67668475bf95fdb8ceb16d"
+      }
+    ]
+  }
+}
