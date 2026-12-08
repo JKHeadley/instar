@@ -8,6 +8,7 @@ import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.j
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from '../threadline/pairingStatus.js';
 import { pendingUpdateRestartTarget, readRestartRequestFile } from '../core/restartRequestFile.js';
 import { isStandingRequest, standingRelaySendBranch, standingGateBranch, standingThreadlineHardRestriction, normalizeStandingRequest, STANDING_FP_RE, STANDING_SEND_TOOL_NAMES } from '../threadline/StandingPeerSend.js';
+import { sameAgentThreadlineTarget, sameAgentThreadlineRefusal } from '../core/sameAgentThreadlineSend.js';
 import { previewOwnerBindingBatch } from '../core/ChiefOfStaffBindingBatch.js';
 import { buildProjectCoverage } from '../core/ChiefOfStaffProjectProgress.js';
 import { isProjectAnchorSourceMessage, isValidProjectAnchor, type ProjectAnchorSourceMessage } from '../core/ProjectAnchorRegistry.js';
@@ -40034,6 +40035,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           }
         }
       }
+      // ── Bug A (Chief 546e7628 / 870aa878): a Threadline send to one of this agent's OWN live sessions ──
+      // Threadline cannot deliver to the same agent, so asking for approval could never help. Refuse at once,
+      // before any approval or standing-send branch, store nothing, and name the route that works.
+      // Only Threadline sends read the session list, so other gated calls pay nothing.
+      if (typeof req.body.tool_name === 'string' && STANDING_SEND_TOOL_NAMES.has(req.body.tool_name)) {
+        let live: Array<{ name: string; tmuxSession: string }> = [];
+        try { live = ctx.sessionManager.listRunningSessions().map((s) => ({ name: s.name, tmuxSession: s.tmuxSession })); }
+        catch { /* @silent-fallback-ok: an unreadable session list refuses nothing here; the call keeps today's gate below */ }
+        const own = sameAgentThreadlineTarget(req.body.tool_name, req.body.tool_input, { agentName: ctx.config.projectName, liveSessions: live });
+        if (own) {
+          // Countable like the gate's other refusals (Gap Fixes note, 990b05f7); a failed trace refuses all the same.
+          traceApprovalRefusal(ctx.config.stateDir, { status: 'same-agent-threadline', reason: 'own-live-session', machine: hostname(), disposition: 'local' });
+          return res.json({ action: 'block', reason: sameAgentThreadlineRefusal(own, ctx.meshSelfId ?? null), sameAgentSession: own.tmuxSession, llmEvaluated: false, evaluatedAt: new Date().toISOString() });
+        }
+      }
       // ── Trust journey (decision 13, section 6a): governed effects ──
       // The server, not the hook, derives the kind from the real tool name and input. A kind with an
       // unchanged legacy grant (and a system service) keeps today's gate decision below. A governed
@@ -40498,7 +40514,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }).map(({ r, summary }) => {
       const d = results.get(r.requestId);
       return {
-        requestId: r.requestId, status: r.status, adapter: r.adapter, changeKind: r.change?.kind ?? null, summary, expiresAt: r.expiresAt,
+        // A request past its expiry reads 'expired' here even before anything records it (Bug B); reading changes nothing.
+        requestId: r.requestId, status: r.status === 'open' && Date.parse(r.expiresAt) <= Date.now() ? 'expired' : r.status, adapter: r.adapter, changeKind: r.change?.kind ?? null, summary, expiresAt: r.expiresAt,
         delivered: r.adapter === 'device' ? true : !!r.cardMessageId,
         ...(d && d.status !== 'open' ? { result: d.status } : {}),
         ...(d?.disclosure ? { disclosure: d.disclosure } : {}),

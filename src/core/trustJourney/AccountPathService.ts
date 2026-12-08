@@ -216,7 +216,11 @@ export class AccountPathService {
   }
 
   async propose(change: TrustChange, principal = 'owner', opts: { raisedBy?: string } = {}): Promise<ProposeResult> {
-    const result = await this.proposeLocal(change, principal);
+    return this.proposeRecorded(change, principal, opts, false);
+  }
+
+  private async proposeRecorded(change: TrustChange, principal: string, opts: { raisedBy?: string }, forAdmission: boolean): Promise<ProposeResult> {
+    const result = await this.proposeLocal(change, principal, forAdmission);
     if (opts.raisedBy && 'requestId' in result && result.requestId) await this.recordOrigin(result.requestId, opts.raisedBy);
     return result;
   }
@@ -227,7 +231,10 @@ export class AccountPathService {
    * callers (the app setup flow, /trust/requests) keep `propose`'s answers.
    */
   async proposeForAdmission(change: TrustChange, principal = 'owner', opts: { raisedBy?: string } = {}): Promise<ProposeResult> {
-    return this.presentLocal(await this.propose(change, principal, opts));
+    // Bug B (Chief 546e7628): the setup-state refusal is decided inside the serialized proposal, on the same
+    // delivery read that chooses where a request would be stored (Identity hold b276a66c), never by a separate
+    // earlier read that a state change could slip past.
+    return this.presentLocal(await this.proposeRecorded(change, principal, opts, true));
   }
 
   /** Who raised the request, as the calling session named itself. A label only; a failure changes nothing about the request. */
@@ -267,18 +274,18 @@ export class AccountPathService {
     return { status: result.status === 'undelivered' ? 'undelivered' : 'delivery-unconfirmed', requestId: req.requestId, message: ('message' in result && result.message) || 'The request is saved, but delivery of an actionable approval request to the current owner could not be confirmed. Nothing was approved.' };
   }
 
-  private async proposeLocal(change: TrustChange, principal = 'owner'): Promise<ProposeResult> {
+  private async proposeLocal(change: TrustChange, principal = 'owner', forAdmission = false): Promise<ProposeResult> {
     // Reserve fresh-request admission through the durable write, never across an external chat call.
     const before = this.proposalTail;
     let release!: () => void;
     this.proposalTail = new Promise<void>((done) => { release = done; });
     await before;
     let prepared: ProposeResult | (() => Promise<ProposeResult>);
-    try { prepared = await this.prepareProposal(change, principal); } finally { release(); }
+    try { prepared = await this.prepareProposal(change, principal, forAdmission); } finally { release(); }
     return typeof prepared === 'function' ? prepared() : prepared;
   }
 
-  private async prepareProposal(change: TrustChange, principal: string): Promise<ProposeResult | (() => Promise<ProposeResult>)> {
+  private async prepareProposal(change: TrustChange, principal: string, forAdmission = false): Promise<ProposeResult | (() => Promise<ProposeResult>)> {
     if (!this.holds()) return { status: 'not-holder', message: HOLDER_MESSAGE };
     if (this.d.raisesOf(change).length === 0) return { status: 'not-a-raise' };
     const delivery = await this.approvalDelivery(principal);
@@ -308,6 +315,14 @@ export class AccountPathService {
       if (dup.adapter === 'device') return { status: 'no-approver', requestId: dup.requestId, message: delivery.message };
       return { status: dup.cardMessageId ? 'sent' : 'awaiting-acceptance', via: 'chat', requestId: dup.requestId, code: dup.code, expiresAt: dup.expiresAt, deduped: true,
         ...(!dup.cardMessageId ? { message: 'Chat delivery is unconfirmed. In your private approval chat, repeat the acceptance statement to resend pending cards. Nothing has been approved.' } : {}) };
+    }
+    // Bug B (Chief 546e7628): a tool call's NEW request while app approvals are still being set up is not stored.
+    // No device can show it and the gate refuses the call anyway, so it must never take one of the shared places
+    // and block every other session's asks. Decided on this same delivery read, inside the serialized proposal,
+    // before any request write (Identity hold b276a66c). An owner-raised proposal (forAdmission false) still waits
+    // through setup, so turning approvals on shows it; an existing duplicate is answered above as before.
+    if (forAdmission && delivery.state === 'setup') {
+      return { status: 'no-approver', message: `No approval request was saved: no device can show approvals yet. ${delivery.message} Then try this again.` };
     }
     if (!app && !adapter) return { status: 'no-approver', message: `Nothing can approve this yet. ${delivery.message} ${SET_UP_APPROVALS_TEXT}` };
     const recentlyWithdrawn = this.d.store.allRequests().find((r) => r.proposalHash === proposalHash && r.principal === principal && r.status === 'withdrawn' && new Date(r.expiresAt) > this.now());
