@@ -72,7 +72,8 @@ export interface DiskStewardDeps {
   agentHome: string;
   stateFile: string;
   now: () => number;
-  statfs: () => { free: number; total: number } | null;
+  /** `free` is what levels use; `plainFree` (statfs bavail) and `source` are reported alongside when known. */
+  statfs: () => { free: number; total: number; plainFree?: number; source?: 'important-usage' | 'plain' } | null;
   isHolder: () => boolean;
   runner: {
     start(req: PruneRequest): { record: RunRecord; done: Promise<PruneChildResult | null> } | null;
@@ -140,6 +141,10 @@ export interface DiskStewardStatus {
   measured: boolean;
   measuredAt: number | null;
   freeBytes: number | null;
+  /** Plain statfs free space (bavail). On macOS `freeBytes` also counts purgeable space. */
+  plainFreeBytes?: number | null;
+  /** Which reading `freeBytes` is: the system's important-usage capacity, or plain statfs. */
+  freeSource?: 'important-usage' | 'plain' | null;
   totalBytes: number | null;
   thresholds: Thresholds | null;
   forecast: { daysToFloor: number | null; fit24h: Forecast['fit24h'] | null; fit7d: Forecast['fit7d'] | null };
@@ -175,6 +180,7 @@ export class DiskSteward {
   private pendingCycle: Promise<unknown> | null = null;
   private ticking = false;
   private lastForecast: Forecast | null = null;
+  private lastReading: { plainFree: number; source: 'important-usage' | 'plain' } | null = null;
   private lastThresholds: Thresholds | null = null;
   private stateWriteFailed = false;
   private sendFailureReported = false;
@@ -248,6 +254,7 @@ export class DiskSteward {
         return;
       }
       this.state.lastMeasureFailedAt = null;
+      this.lastReading = { plainFree: m.plainFree ?? m.free, source: m.source ?? 'plain' };
       this.addSample({ t: now, free: m.free, total: m.total });
       const th = thresholdsFor(m.total, this.deps.thresholds());
       const fc = forecast(this.state.samples, now, th.floor, m.free);
@@ -536,6 +543,8 @@ export class DiskSteward {
       measured: !!last && !this.state.lastMeasureFailedAt,
       measuredAt: last?.t ?? null,
       freeBytes: last?.free ?? null,
+      plainFreeBytes: last ? (this.lastReading?.plainFree ?? null) : null,
+      freeSource: last ? (this.lastReading?.source ?? null) : null,
       totalBytes: last?.total ?? null,
       thresholds: this.lastThresholds,
       forecast: { daysToFloor: this.lastForecast?.daysToFloor ?? null, fit24h: this.lastForecast?.fit24h ?? null, fit7d: this.lastForecast?.fit7d ?? null },
