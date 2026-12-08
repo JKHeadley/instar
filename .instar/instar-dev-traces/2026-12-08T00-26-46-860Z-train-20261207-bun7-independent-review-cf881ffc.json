@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "train-20261207-bun7-independent-review",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-08T00:26:46.860Z",
+  "artifactPath": "upgrades/side-effects/train-20261207-bun7-independent-review.md",
+  "artifactSha256": "36e6dabb0e5f0263235b86c97bc4f4bc3404b2c1a4aec6bc935a8596cc63eeea",
+  "coveredFiles": [
+    "docs/design/rule-ids.lock.json",
+    "tests/setup/build-dist.globalSetup.ts",
+    "upgrades/eli16/train-20261207-bun7-independent-review.md",
+    "upgrades/side-effects/train-20261207-bun7-independent-review.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Audit-only carrier record over an exact, independently reviewed member stack; adds no code",
+  "eli16Path": "upgrades/eli16/train-20261207-bun7-independent-review.md",
+  "sideEffectsPath": "upgrades/side-effects/train-20261207-bun7-independent-review.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
