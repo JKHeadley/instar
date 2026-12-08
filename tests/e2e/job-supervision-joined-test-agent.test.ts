@@ -124,6 +124,7 @@ console.log(${JSON.stringify(secret)});
       scheduler.start();
       expect(scheduler.getJobs().map(job => job.slug)).toEqual([slug]);
       expect(scheduler.listScriptJobs().map(job => job.slug)).toEqual([slug]);
+      await scheduler.prepareSupervisionCensus(slug);
       expect(scheduler.scriptRunnersActiveFor(slug)).toBe(true);
       server = new AgentServer({ config, state, sessionManager: sessions as any, scheduler });
       expect(await scheduler.triggerJob(slug, 'joined-e2e')).toBe('triggered');
@@ -271,6 +272,7 @@ console.log(${JSON.stringify(secret)});
         },
       })).toBe(false);
       expect(store.get(certAttempt)).toMatchObject({ status: 'unchecked', reason: 'certificate-revoked' });
+      await scheduler.prepareSupervisionCensus(slug);
       expect(scheduler.scriptRunnersActiveFor(slug)).toBe(false);
       expect(sessions._spawnCount).toBe(0);
       expect(scheduler.getRunHistory().query({ limit: 100 }).runs.every(run => run.slug === slug)).toBe(true);

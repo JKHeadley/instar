@@ -74,6 +74,10 @@ describe('interrupted script run lifecycle (CMT-1610)', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 60 * 60_000);
     const next = boot(projectDir);
+    // start() begins the supervision census without waiting for it, and /jobs read straight after start honestly reports
+    // census-unavailable (it did on a quiet machine too). Wait for that same census (prepare joins the one in flight).
+    await next.scheduler.prepareSupervisionCensus('health-check');
+    expect(next.scheduler.scriptCensusUnavailable()).toBe(false);
     cleanup.push(async () => { await next.server.stop(); next.scheduler.stop(); });
     const app = next.server.getApp();
     const jobs = await request(app).get('/jobs').set('Authorization', `Bearer ${token}`);

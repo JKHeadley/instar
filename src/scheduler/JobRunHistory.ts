@@ -16,7 +16,9 @@
  * Query: by slug, result, date range, with pagination
  */
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import { capacityOutcome, type CapacityEnforcementResult } from '../core/CapacityEnforcement.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
@@ -247,6 +249,79 @@ export class JobRunHistory {
   private cachedSize = 0;
   private cachedMtimeMs = 0;
   private lastReadHealthy = true;
+
+  /**
+   * Read a single stable ledger generation asynchronously. Pages contain only
+   * relevant last-write-wins rows and are exposed after the snapshot is checked.
+   */
+  async supervisionSnapshot(baseline: string, slug?: string): Promise<Map<string, JobRun>> {
+    const latest = new Map<string, JobRun>();
+    const file = await fs.promises.open(this.file, 'r').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!file) return latest;
+    try {
+      const before = await file.stat();
+      let remainder = '';
+      let bytesRead = 0;
+      const digest = createHash('sha256');
+      const decoder = new StringDecoder('utf8');
+      const openPrefix = () => file.createReadStream({
+        autoClose: false,
+        start: 0,
+        end: before.size - 1,
+        highWaterMark: 32 * 1024,
+      });
+      if (before.size > 0) {
+        for await (const chunk of openPrefix()) {
+          bytesRead += chunk.length;
+          digest.update(chunk);
+          const lines = (remainder + decoder.write(chunk)).split('\n');
+          remainder = lines.pop() ?? '';
+          if (remainder.length > 1024 * 1024) throw new Error('Job run ledger line exceeds snapshot bound');
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const run = JSON.parse(line) as JobRun;
+            if (typeof run?.runId !== 'string' || typeof run.startedAt !== 'string') {
+              throw new Error('Invalid job run ledger row');
+            }
+            if (run.runner === 'script' && run.startedAt >= baseline && !isSideRun(run)
+              && (slug === undefined || run.slug === slug)) {
+              latest.set(run.runId, run);
+            } else {
+              latest.delete(run.runId);
+            }
+          }
+        }
+      }
+      const after = await fs.promises.stat(this.file);
+      const changed = () => new Error('Job run ledger changed during supervision snapshot');
+      // A partial row may be a pending script run. Require a committed line
+      // boundary even if a concurrent writer completed the row after capture.
+      if (remainder || decoder.end() || bytesRead !== before.size
+        || before.dev !== after.dev || before.ino !== after.ino
+        || after.size < before.size) throw changed();
+      if (after.size === before.size) {
+        if (before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw changed();
+      } else if (before.size > 0) {
+        // Verify the captured prefix byte-for-byte so a same-inode rewrite
+        // cannot masquerade as growth.
+        const readback = createHash('sha256');
+        let verifiedBytes = 0;
+        for await (const chunk of openPrefix()) {
+          verifiedBytes += chunk.length;
+          readback.update(chunk);
+        }
+        const current = await fs.promises.stat(this.file);
+        if (current.dev !== before.dev || current.ino !== before.ino || current.size < before.size
+          || verifiedBytes !== before.size || digest.digest('hex') !== readback.digest('hex')) throw changed();
+      }
+      return latest;
+    } finally {
+      await file.close();
+    }
+  }
 
   /** Lets coverage reporters distinguish an empty ledger from a failed read. */
   isReadHealthy(): boolean { return this.lastReadHealthy; }

@@ -397,9 +397,10 @@ function orderByRoom(accounts: SubscriptionAccount[], nowMs: number): Subscripti
  * accounts of the same framework sat with room (Mama PC, 2026-11-06 20:49 PST). This picks
  * an eligible account with room. Codex uses the soonest fresh weekly reset first,
  * preserving room order for tied or unknown deadlines. Other frameworks use most room.
- * An account on pace to reach its weekly wall before its reset (weeklyPaceWouldWall)
- * is passed over while another eligible account is not (Codex Dawn SageMind took every
- * internal call, ~515 an hour, at 70% and rising, 2026-12-07).
+ * For Codex only, an account on pace to reach its weekly wall before its reset
+ * (weeklyPaceWouldWall) is passed over while another eligible account is not (Codex Dawn
+ * SageMind took every internal call, ~515 an hour, at 70% and rising, 2026-12-07).
+ * Claude and every other framework keep the room and reset order unchanged.
  *
  * Deliberately conservative: only `active` accounts with a local login and no identity
  * drift, only a live reading below 100% on every window. No such account ⇒ null ⇒ the
@@ -425,7 +426,11 @@ export function pickInternalCallAccount(
   // into its wall BEFORE that reset: then the room was never going to expire, and the
   // sessions living on that account lose it. Internal calls skip such an account while
   // another eligible one is not on that pace; if every account is, order is unchanged.
-  const best = ordered.find((a) => !weeklyPaceWouldWall(a, nowMs)) ?? ordered[0];
+  // Codex only: the pace rule was earned on Codex accounts (2026-12-07). Claude internal
+  // calls keep the room and reset order they had before it, unchanged.
+  const best = framework === CODEX_CLI_FRAMEWORK
+    ? ordered.find((a) => !weeklyPaceWouldWall(a, nowMs)) ?? ordered[0]
+    : ordered[0];
   return best ? { accountId: best.id, configHome: best.configHome } : null;
 }
 

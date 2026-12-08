@@ -27,6 +27,7 @@ export const AWAKE_BOOT_NON_ACTORS = [
   { id: 'deferral-wiring', reason: 'the role-restart bookkeeping itself (bootAwake, reconcileRole)' },
   { id: 'lease-boot-role', reason: 'records the boot role for the lease medium; no actor' },
   { id: 'standby-branch', reason: 'builds standby-only behaviour, which a deferral (standby) correctly has' },
+  { id: 'dashboard-topic', reason: 'one-time Dashboard topic ensure and URL pin at boot on the lead only; later pins read the live role (live-role-check)' },
 ] as const;
 
 export type AwakeBootIngressId = typeof AWAKE_BOOT_INGRESS_GATED[number]['id'] | typeof AWAKE_BOOT_NON_ACTORS[number]['id'];

@@ -25,7 +25,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
-import { bin, install, Tunnel } from 'cloudflared';
+// `bin` is deliberately NOT imported: instar is ESM and `cloudflared` is CommonJS, so an imported
+// `bin` is a snapshot the package's `use()` never updates. Every use reads `this.binPath`.
+import { DEFAULT_CLOUDFLARED_BIN, install, use, Tunnel } from 'cloudflared';
+import { CloudflaredCache, type CloudflaredCacheDeps } from '../core/externalCaches.js';
 import {
   createExitRelay,
   TunnelProvider,
@@ -49,6 +52,8 @@ export interface CloudflareNamedProviderOptions {
    * machine could read it (`ps`).
    */
   stateDir?: string;
+  /** Test seam: overrides for the managed-binary cache (network, probe, timings). */
+  cloudflaredCacheDeps?: Partial<CloudflaredCacheDeps>;
 }
 
 /** Whether this cloudflared binary accepts `--token-file` (added in 2024; checked once per binary). */
@@ -62,6 +67,10 @@ export function cloudflaredSupportsTokenFile(binary: string): boolean {
   } catch { ok = false; } // @silent-fallback-ok — an unreadable help falls back to the old --token path, which still works
   tokenFileSupport.set(binary, ok);
   return ok;
+}
+
+async function pathExists(p: string): Promise<boolean> {
+  try { await fs.promises.access(p); return true; } catch { return false; }
 }
 
 /** Write the token where only this user can read it; returns the path, or null when that fails. */
@@ -87,6 +96,9 @@ export class CloudflareNamedProvider implements TunnelProvider {
   private readonly hostname?: string;
   private readonly startTimeoutMs?: number;
   private readonly stateDir?: string;
+  /** The one cloudflared path: existence checks, install, token-file check and spawn (spec §3). */
+  readonly binPath: string;
+  private readonly cache: CloudflaredCache | null;
 
   constructor(opts: CloudflareNamedProviderOptions) {
     this.token = opts.token;
@@ -94,12 +106,23 @@ export class CloudflareNamedProvider implements TunnelProvider {
     this.hostname = opts.hostname;
     this.startTimeoutMs = opts.startTimeoutMs;
     this.stateDir = opts.stateDir;
+    if (this.stateDir) {
+      this.cache = new CloudflaredCache(this.stateDir, {
+        install,
+        ...opts.cloudflaredCacheDeps,
+      });
+      this.binPath = this.cache.binPath;
+    } else {
+      // No state folder: the package default (or the operator's CLOUDFLARED_BIN), unmanaged.
+      this.cache = null;
+      this.binPath = process.env.CLOUDFLARED_BIN || DEFAULT_CLOUDFLARED_BIN;
+    }
   }
 
   async isAvailable(): Promise<boolean> {
     if (!this.token && !this.configFile) return false;
     if (this.configFile && !fs.existsSync(this.configFile)) return false;
-    return typeof bin === 'string' && bin.length > 0;
+    return typeof this.binPath === 'string' && this.binPath.length > 0;
   }
 
   start(localPort: number): Promise<TunnelProviderHandle> {
@@ -116,18 +139,40 @@ export class CloudflareNamedProvider implements TunnelProvider {
     return Promise.reject(new Error('binary-missing: named tunnel requires either a token or a configFile'));
   }
 
-  private async startWithToken(): Promise<TunnelProviderHandle> {
-    if (!fs.existsSync(bin)) {
-      try { await install(bin); } catch (err) {
-        throw new Error(`binary-missing: cloudflared install failed: ${(err as Error).message}`);
+  /**
+   * Make the binary ready before anything is spawned. Managed: sweep,
+   * install if missing (when allowed), probe + heal once per version. Unmanaged without a state
+   * folder: today's install-if-missing into the package default. CLOUDFLARED_BIN: never installed.
+   */
+  private async ensureBinary(installIfMissing: boolean): Promise<void> {
+    if (this.cache?.managed) {
+      try {
+        await this.cache.prepareForStart({ installIfMissing });
+      } catch (err) {
+        const msg = (err as Error)?.message ?? '';
+        throw new Error(msg.startsWith('binary-missing') ? msg : `binary-missing: cloudflared binary unavailable: ${msg}`);
       }
+      return;
     }
+    if (await pathExists(this.binPath)) return;
+    if (!installIfMissing || this.cache) {
+      throw new Error(`binary-missing: cloudflared binary not installed: ${this.binPath}`);
+    }
+    try { await install(this.binPath); } catch (err) {
+      throw new Error(`binary-missing: cloudflared install failed: ${(err as Error).message}`);
+    }
+  }
+
+  private async startWithToken(): Promise<TunnelProviderHandle> {
+    await this.ensureBinary(true);
 
     return new Promise<TunnelProviderHandle>((resolve, reject) => {
       let tunnel: Tunnel;
       try {
         // Keep the token off the command line (visible to every process via ps) when we can.
-        const tokenFile = this.stateDir && cloudflaredSupportsTokenFile(bin) ? writeTunnelTokenFile(this.stateDir, this.token!) : null;
+        const tokenFile = this.stateDir && cloudflaredSupportsTokenFile(this.binPath) ? writeTunnelTokenFile(this.stateDir, this.token!) : null;
+        // The package's Tunnel spawns its own live `bin`; point it at our path first.
+        use(this.binPath);
         tunnel = tokenFile ? new Tunnel(['tunnel', 'run', '--token-file', tokenFile]) : Tunnel.withToken(this.token!);
       } catch (err) {
         reject(new Error(`process-exit: failed to spawn cloudflared (token): ${(err as Error).message}`));
@@ -195,23 +240,21 @@ export class CloudflareNamedProvider implements TunnelProvider {
     });
   }
 
-  private startConfigFile(): Promise<TunnelProviderHandle> {
+  private async startConfigFile(): Promise<TunnelProviderHandle> {
     const configFile = this.configFile!;
     const hostname = this.hostname;
     const timeoutMs = this.startTimeoutMs ?? 15_000;
 
-    return new Promise<TunnelProviderHandle>((resolve, reject) => {
-      if (!fs.existsSync(configFile)) {
-        reject(new Error(`binary-missing: tunnel config file not found: ${configFile}`));
-        return;
-      }
-      if (!fs.existsSync(bin)) {
-        // Spawn will fail; surface as binary-missing for consistency.
-        reject(new Error(`binary-missing: cloudflared binary not installed: ${bin}`));
-        return;
-      }
+    if (!(await pathExists(configFile))) {
+      throw new Error(`binary-missing: tunnel config file not found: ${configFile}`);
+    }
+    // Config-file mode never installed a missing binary; that stays (spawn would fail, so
+    // surface binary-missing for consistency).
+    await this.ensureBinary(false);
+    const binPath = this.binPath;
 
-      const child = spawn(bin, ['tunnel', '--config', configFile, 'run'], {
+    return new Promise<TunnelProviderHandle>((resolve, reject) => {
+      const child = spawn(binPath, ['tunnel', '--config', configFile, 'run'], {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
 

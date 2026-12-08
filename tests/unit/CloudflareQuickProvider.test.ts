@@ -8,6 +8,8 @@ import path from 'node:path';
 const fakeTunnels: EventEmitter[] = [];
 vi.mock('cloudflared', () => ({
   bin: '/fake/path/to/cloudflared',
+  DEFAULT_CLOUDFLARED_BIN: '/fake/path/to/cloudflared',
+  use: vi.fn(),
   install: vi.fn(async () => {}),
   Tunnel: {
     quick: vi.fn(() => {
@@ -57,7 +59,15 @@ describe('CloudflareQuickProvider — captures cloudflared stderr so 429 is dete
   it("the 'stderr' listener feeds the 429 into classifyError → start() rejects rate-limited (not opaque process-exit)", async () => {
     fakeTunnels.length = 0;
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cfq-'));
-    const provider = new CloudflareQuickProvider({ port: 4099, stateDir: tmp, startTimeoutMs: 8000 });
+    const provider = new CloudflareQuickProvider({
+      port: 4099, stateDir: tmp, startTimeoutMs: 8000,
+      // The binary now lives in the state cache: a fake install writes it and the probe is stubbed.
+      cloudflaredCacheDeps: {
+        install: async (to: string) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, '#!/bin/sh\n'); return to; },
+        probe: async () => ({ kind: 'ok' as const, version: '2026.12.0' }),
+        instarVersion: async () => '0.0.0-test',
+      },
+    });
     const started = provider.start(4099);
     // start() awaits an async install; wait for Tunnel.quick to create the fake.
     await vi.waitFor(() => expect(fakeTunnels.length).toBeGreaterThan(0), { timeout: 4000 });

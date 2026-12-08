@@ -21897,7 +21897,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         hasUserFork,
         runner: isScriptRunner
           ? (sched.scriptRunnersActiveFor(job.slug) ? 'script'
-            : job.slug === 'script-job-supervisor' ? 'inactive' : 'session-rollback')
+            : sched.scriptRunnerConfiguredFor(job.slug) && sched.scriptCensusUnavailable()
+              ? 'census-unavailable'
+              : job.slug === 'script-job-supervisor' ? 'inactive' : 'session-rollback')
           : 'session',
         lockTrust: job.lockTrust ?? null,
         ...(isScriptRunner ? { recentOutputs: sched.recentScriptOutputs(job.slug, 3) } : {}),
@@ -23000,7 +23002,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
-  router.post('/jobs/:slug/supervision-hold/release', (req, res) => {
+  router.post('/jobs/:slug/supervision-hold/release', async (req, res) => {
     const { slug } = req.params;
     if (!/^[a-z0-9-]+$/.test(slug)) { res.status(400).json({ error: 'Invalid job slug' }); return; }
     if (!ctx.scheduler) { res.status(503).json({ error: 'Scheduler not running' }); return; }
@@ -23015,7 +23017,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // principal and never a self-declared label.
     const by = 'agent';
     try {
-      const out = ctx.scheduler.releaseSupervisionHold(slug, { by, reason });
+      const out = await ctx.scheduler.releaseSupervisionHold(slug, { by, reason });
       if (out.status === 'released') { res.json({ released: true, slug, hold: out.hold, releasedBy: by }); return; }
       if (out.status === 'not-held') { res.status(404).json({ error: 'not-held', slug }); return; }
       if (out.status === 'cause-unsettled') {
@@ -33513,6 +33515,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // the URL never changes. The initial broadcast on server startup is sufficient.
     if (tunnelType === 'named') {
       res.json({ action: 'skipped', reason: 'named tunnel — URL is permanent', url: tunnelUrl, tunnelType });
+      return;
+    }
+
+    // Only the lead machine pins its link in the group's Dashboard topic; a standby's own
+    // tunnel URL would overwrite the lead's (docs/specs/standby-dashboard-topic.md).
+    if (ctx.coordinator?.enabled && !ctx.coordinator.isAwake) {
+      res.json({ action: 'skipped', reason: 'standby — the lead machine owns the Dashboard pin', url: tunnelUrl, tunnelType });
       return;
     }
 

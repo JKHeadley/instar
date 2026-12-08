@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "script-supervision-census",
+  "sessionId": "d390e91b-4c4e-4a10-a514-f7f7cb50b6cc",
+  "timestamp": "2026-12-08T08:49:43.438Z",
+  "artifactPath": "upgrades/side-effects/script-supervision-census.md",
+  "artifactSha256": "0a949e5954065267bea2833b4b6a419c925f74820f8e83491cca049ac46e157e",
+  "coveredFiles": [
+    "src/core/types.ts",
+    "src/scheduler/JobRunHistory.ts",
+    "src/scheduler/JobScheduler.ts",
+    "src/server/routes.ts",
+    "tests/e2e/job-cost-lifecycle.test.ts",
+    "tests/e2e/job-supervision-joined-test-agent.test.ts",
+    "tests/unit/job-cost-runner/JobRunHistory-supervision-snapshot.test.ts",
+    "tests/unit/job-cost-runner/JobScheduler-interrupted-script-run.test.ts",
+    "tests/unit/job-cost-runner/JobScheduler-script-runner.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible repair to the existing script supervision census and fallback decision. No migration, new permission, or ledger deletion.",
+  "eli16Path": "docs/specs/script-supervision-census.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/script-supervision-census.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "causalAutopsy": {
+    "origin": "latent",
+    "notes": "The growing run ledger exceeded the scheduler census ceiling and took the configured script path through the session fallback."
+  }
+}
