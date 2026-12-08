@@ -263,24 +263,21 @@ describe('LocalVerifyService — the main verify', () => {
     expect(s.inputOf(0)).toMatchObject({ kind: 'main', pr: 0, headSha: sha('f'), baseSha: sha('f') });
   });
 
-  it('debounced: starts once the head is unchanged 2 minutes; capped at 30 minutes from the first unverified head', async () => {
+  it('debounced: starts once the head is unchanged 10 minutes; capped at 30 minutes from the first unverified head', async () => {
     const s = svcSetup();
     s.svc.noteMainHead(sha('1')); // immediate (boot)
     await s.finish(0, ok(mainRecord(sha('1'), 'success')));
     s.svc.noteMainHead(sha('2'));
-    s.advance(1 * MIN); s.svc.noteMainHead(sha('2'));
+    s.advance(9 * MIN); s.svc.noteMainHead(sha('2'));
     expect(s.spawned).toHaveLength(1);
     s.advance(1 * MIN); s.svc.noteMainHead(sha('2'));
     expect(s.spawned).toHaveLength(2);
     await s.finish(1, ok(mainRecord(sha('2'), 'success')));
     // A steady stream of merges cannot keep resetting it.
     s.svc.noteMainHead(sha('3')); // the first unverified head
-    for (let i = 1; i < 30; i++) {
-      s.advance(MIN);
-      s.svc.noteMainHead(i % 2 === 0 ? sha('4') : sha('5'));
-    }
-    expect(s.spawned).toHaveLength(2); // every observed head moved inside the 2-minute window
-    s.advance(MIN); s.svc.noteMainHead(sha('7'));
+    for (const h of ['4', '5', '6']) { s.advance(8 * MIN); s.svc.noteMainHead(sha(h)); }
+    expect(s.spawned).toHaveLength(2); // 24 min since the first unverified head, each head < 10 min old
+    s.advance(6 * MIN); s.svc.noteMainHead(sha('7'));
     expect(s.spawned).toHaveLength(3); // the 30-minute cap fired
     expect(s.inputOf(2).headSha).toBe(sha('7'));
   });
@@ -1089,16 +1086,16 @@ describe('a main that is not healthy is re-verified after a short wait (2026-11-
   const obs = (over: Partial<Parameters<typeof decideMainHeadEnqueue>[0]> = {}) => ({ head: sha('1'), since: 0, firstUnverifiedAt: null, handled: sha('1'), immediate: false, ...over });
   const UNHEALTHY = { healthy: false };
 
-  it('pure: a new head is ready after 2 unchanged minutes regardless of health', () => {
+  it('pure: a new head is ready after 2 unchanged minutes when unhealthy; 10 when healthy or unstated', () => {
     const seen = decideMainHeadEnqueue(obs(), sha('2'), 5 * MIN, MAIN_VERIFY_LIMITS, UNHEALTHY);
     expect(seen.enqueue).toBe(false); // first sight: not at once
     expect(decideMainHeadEnqueue(seen.next, sha('2'), 6 * MIN, MAIN_VERIFY_LIMITS, UNHEALTHY).enqueue).toBe(false);
     const d = decideMainHeadEnqueue(seen.next, sha('2'), 7 * MIN, MAIN_VERIFY_LIMITS, UNHEALTHY);
     expect(d.enqueue).toBe(true);
     expect(d.next).toMatchObject({ head: sha('2'), handled: sha('2'), firstUnverifiedAt: null, immediate: false });
-    expect(decideMainHeadEnqueue(seen.next, sha('2'), 6 * MIN).enqueue).toBe(false);
-    expect(decideMainHeadEnqueue(seen.next, sha('2'), 7 * MIN).enqueue).toBe(true);
-    expect(decideMainHeadEnqueue(seen.next, sha('2'), 7 * MIN, MAIN_VERIFY_LIMITS, { healthy: true }).enqueue).toBe(true);
+    expect(decideMainHeadEnqueue(seen.next, sha('2'), 7 * MIN).enqueue).toBe(false);
+    expect(decideMainHeadEnqueue(seen.next, sha('2'), 7 * MIN, MAIN_VERIFY_LIMITS, { healthy: true }).enqueue).toBe(false);
+    expect(decideMainHeadEnqueue(seen.next, sha('2'), 15 * MIN).enqueue).toBe(true);
   });
 
   it('pure: one stale read of the failed head between two reads of the repair starts no verify of it', () => {
@@ -1145,15 +1142,13 @@ describe('a main that is not healthy is re-verified after a short wait (2026-11-
     expect(s.inputOf(2)).toMatchObject({ kind: 'main', headSha: sha('2') });
   });
 
-  it('service: healthy main waits two stable minutes for a new head', async () => {
+  it('service: a healthy main keeps the 10-minute debounce for a new head', async () => {
     const s = svcSetup();
     s.svc.noteMainHead(sha('1'));
     await s.finish(0, ok(mainRecord(sha('1'), 'success')));
     s.svc.noteMainHead(sha('2'));
-    s.advance(MIN); s.svc.noteMainHead(sha('2'));
+    s.advance(2 * MIN); s.svc.noteMainHead(sha('2'));
     expect(s.spawned).toHaveLength(1);
-    s.advance(MIN); s.svc.noteMainHead(sha('2'));
-    expect(s.spawned).toHaveLength(2);
   });
 });
 

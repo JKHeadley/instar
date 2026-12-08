@@ -383,8 +383,6 @@ export interface LocalVerifyServiceSeams {
   /** A `main` head's subject and parents (release collapse); null when unreadable (verify as usual). */
   commitInfo?(sha: string): Promise<CommitInfo | null>;
   mergedPr?(pr: number, sha: string, headSha: string): Promise<boolean>;
-  squashLanding?(sha: string): Promise<{ pr: number; headSha: string } | null>;
-  squashAuditInputsUnchanged?(baseSha: string, landedSha: string): Promise<boolean>;
   readMainForDispatch?(): Promise<string | null>;
   firstPartHistory?(green: string, red: string): Promise<Array<{ head: string; message: string }> | null>;
   now?(): number;
@@ -633,7 +631,6 @@ export function decideStart(
   const mainIdx = i.queue.findIndex((e) => ready(e) && e.kind === 'main');
   const prIdx = i.queue.findIndex((e) => ready(e) && e.kind !== 'main');
   if (mainIdx < 0 || prIdx < 0) return { kind: 'start', index: mainIdx < 0 ? prIdx : mainIdx };
-  if (fs.localBaselineOverdue) return { kind: 'start', index: mainIdx };
   if (fs.mainHealthy) {
     // Healthy: `main` goes first once its oldest unverified merge is old enough that waiting
     // longer would approach the unverified alarm; until then waiting PRs go first.
@@ -658,8 +655,6 @@ export interface FairShareState {
    * lease): treated as due. Absent ⇒ known.
    */
   oldestUnverifiedMainUnknown?: boolean;
-  /** The local baseline is due even though the already-green head did not move. */
-  localBaselineOverdue?: boolean;
   /** Whether the last verify started was a `main` verify. */
   lastStartWasMain: boolean;
 }
@@ -991,11 +986,6 @@ export class LocalVerifyService {
   private inFlight: InFlight | null = null;
   /** The head of the `main` run in flight, when that head was main's observed head at the run's start; else null. */
   private mainRunOnCurrentHead: string | null = null;
-  private localMainBaselineAt: number | null = null;
-  private lastMainBaselineRequestAt: number | null = null;
-  private localMainRunLease: { generation: number; epoch: number | null; holder: string | null } | null = null;
-  private equalTreeMainCredits = 0;
-  private mainCreditGeneration = 0;
   /** When this process restored its queue: a restored `main` reservation's silence is counted from here. */
   private queueRestoredAt = 0;
   /** head → when a different `main` head was first observed after it (see `noteHeadSuperseded`). In memory; rebuilt after a restart. */
@@ -1516,16 +1506,13 @@ export class LocalVerifyService {
   }
 
   /** Main health (the machine state, not whether an attention item is open). */
-  mainHealth(): MainHealthSnapshot & { currentMainHead: string | null; pendingMainHead: string | null; mainInFlight: string | null; localBaseline: { completedAt: number | null; due: boolean; credits: number } | null } {
+  mainHealth(): MainHealthSnapshot & { currentMainHead: string | null; pendingMainHead: string | null; mainInFlight: string | null } {
     const pending = this.queue.find((e) => e.kind === 'main' && !e.remote);
     return {
       ...this.health.snapshot(),
       currentMainHead: this.mainObs.head,
       pendingMainHead: pending?.headSha ?? null,
       mainInFlight: this.inFlight?.entry.kind === 'main' ? this.inFlight.entry.headSha : (this.remoteMain()?.headSha ?? null),
-      localBaseline: this.cfg.peerOnly ? null : {
-        completedAt: this.localMainBaselineAt, due: this.mainBaselineRequired(), credits: this.equalTreeMainCredits,
-      },
     };
   }
 
@@ -1551,7 +1538,6 @@ export class LocalVerifyService {
 
   async boot(): Promise<void> {
     this.auditBoot();
-    this.resetMainCreditBudget();
     this.health.load();
     this.mainFailure = this.readMainFailure();
     this.mainObs.immediate = true; // the boot-time `main` verify skips the debounce
@@ -1750,7 +1736,6 @@ export class LocalVerifyService {
    * so the index it keeps holds only this machine's own records.
    */
   onLeaseAcquired(opts: { foreignHolder: boolean; epoch?: number | null }): void {
-    this.resetMainCreditBudget();
     this.health.load({ foreignHolder: opts.foreignHolder, epoch: opts.epoch });
     // Own machine: unchanged. A different holder in between: the age is now unknown (null here, due in decideStart).
     this.mainObs.oldestUnverifiedAt = this.health.unverifiedAge().oldestUnverifiedAt;
@@ -1786,18 +1771,6 @@ export class LocalVerifyService {
       const t = this.trust();
       if (sha !== t.anchor?.head && t.notLocallyVerifiedAt === null) { t.notLocallyVerifiedAt = now; this.saveTrust(); }
     }
-    if (schedule && !this.cfg.peerOnly && this.leaseState().holds && o.handled === sha && !o.immediate
-      && (this.localMainBaselineAt === null || now - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)
-      && (this.lastMainBaselineRequestAt === null || now - this.lastMainBaselineRequestAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)) {
-      this.enqueueMain(sha, 'head-changed');
-    }
-    const generation = this.mainCreditGeneration;
-    const observedLease = this.leaseState();
-    const currentObservation = () => {
-      const live = this.leaseState();
-      return this.mainObs.head === sha && !this.stopped && generation === this.mainCreditGeneration
-        && live.holds && live.epoch === observedLease.epoch && live.holder === observedLease.holder;
-    };
     const d = decideMainHeadEnqueue(o, sha, now, MAIN_VERIFY_LIMITS, { healthy: this.health.isHealthy() });
     o.head = d.next.head; o.since = d.next.since; o.firstUnverifiedAt = d.next.firstUnverifiedAt;
     o.handled = d.next.handled; o.immediate = d.next.immediate;
@@ -1814,18 +1787,11 @@ export class LocalVerifyService {
         for (const pend of this.queue) if (pend.kind === 'main') covered.add(pend.headSha); // pending, or running on a peer
         if (this.inFlight?.entry.kind === 'main' && !this.inFlight.cancelled) covered.add(this.inFlight.entry.headSha);
         const work = this.seams.commitInfo(sha).catch(() => null).then(async (info) => {
-          if (!currentObservation()) return;
+          if (this.mainObs.head !== sha || this.stopped) return;
           const parent = releaseCollapsesInto(info, covered);
-          // A release can share an already scheduled local full even while a
-          // baseline is due. Only a previously completed or peer run is insufficient.
-          const parentHasLocalRun = parent !== null && (
-            this.inFlight?.entry.kind === 'main' && !this.inFlight.entry.peerAttempt
-              && !this.inFlight.cancelled && this.inFlight.entry.headSha === parent
-            || this.queue.some((entry) => entry.kind === 'main' && !entry.remote && entry.headSha === parent)
-          );
-          if (parent === null || this.mainBaselineRequired() && !parentHasLocalRun) {
+          if (parent === null) {
             if (await this.maybeCreditEqualTreeMain(sha, info)) return;
-            if (currentObservation()) this.enqueueMain(sha, 'head-changed');
+            if (this.mainObs.head === sha && !this.stopped) this.enqueueMain(sha, 'head-changed');
             return;
           }
           this.releaseAlias.set(sha, parent);
@@ -1839,41 +1805,14 @@ export class LocalVerifyService {
     }
   }
 
-  private resetMainCreditBudget(): void {
-    this.mainCreditGeneration++;
-    this.localMainBaselineAt = null;
-    this.lastMainBaselineRequestAt = null;
-    this.equalTreeMainCredits = 0;
-  }
-
-  private mainBaselineRequired(): boolean {
-    return this.localMainBaselineAt === null
-      || this.now() < this.localMainBaselineAt
-      || this.now() - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs
-      || this.equalTreeMainCredits >= MAIN_VERIFY_LIMITS.maxEqualTreeCredits;
-  }
-
   private async maybeCreditEqualTreeMain(sha: string, info: CommitInfo | null): Promise<boolean> {
-    if (this.cfg.peerOnly || !this.health.isHealthy() || this.mainBaselineRequired()
-      || this.mainSupersededAt.has(sha) || !info || !this.seams.baseHead || !isValidSha(info.tree)) return false;
-    const lease = this.leaseState();
-    if (!lease.holds) return false;
-    const generation = this.mainCreditGeneration;
-    const [baseSha, mergeParentHead] = info.parents;
-    if (!isValidSha(baseSha) || this.health.snapshot().lastGreenHead !== baseSha) return false;
+    if (this.cfg.peerOnly || !this.health.isHealthy() || !info || !this.seams.mergedPr || !this.seams.baseHead
+      || info.parents.length !== 2 || !isValidSha(info.tree)) return false;
+    const match = /^Merge pull request #(\d+) from /.exec(info.subject);
+    const pr = Number(match?.[1]);
+    const [baseSha, headSha] = info.parents;
+    if (!isValidPr(pr) || !isValidSha(baseSha) || !isValidSha(headSha)) return false;
 
-    let landing: { pr: number; headSha: string } | null;
-    if (info.parents.length === 1 && this.seams.squashLanding) {
-      landing = await this.seams.squashLanding(sha).catch(() => null);
-    } else if (info.parents.length === 2 && this.seams.mergedPr && isValidSha(mergeParentHead)) {
-      const pr = Number(/^Merge pull request #(\d+) from /.exec(info.subject)?.[1]);
-      landing = isValidPr(pr) && await this.seams.mergedPr(pr, sha, mergeParentHead).catch(() => false)
-        ? { pr, headSha: mergeParentHead } : null;
-    } else {
-      return false;
-    }
-    if (!landing || !isValidPr(landing.pr) || !isValidSha(landing.headSha)) return false;
-    const { pr, headSha } = landing;
     const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
     if (!signed?.verdict.qualifies) return false;
     const { record } = signed;
@@ -1881,20 +1820,14 @@ export class LocalVerifyService {
     const requiredGates = LANES.filter((lane) => lane.gating);
     if (record.outcome !== 'success' || record.mergeTree !== info.tree
       || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
-      || record.nodeVersion !== this.cfg.nodeVersion || record.borrowed || record.flakyRetried?.length
+      || record.nodeVersion !== this.cfg.nodeVersion || record.borrowed
       || gates.length !== requiredGates.length
       || !requiredGates.every(({ name }) => gates.some((lane) => lane.name === name))
       || gates.some((lane) => lane.files <= 0 || lane.passed <= 0 || lane.failed !== 0)) return false;
 
-    if (info.parents.length === 1 && !await this.seams.squashAuditInputsUnchanged?.(baseSha, sha).catch(() => false)) {
-      this.audit({ event: 'main-equal-tree-audit-inputs-unproved', headSha: sha, pr });
-      return false;
-    }
+    if (!await this.seams.mergedPr(pr, sha, headSha).catch(() => false)) return false;
     const current = await this.seams.baseHead('main').catch(() => null);
-    const live = this.leaseState();
-    if (this.stopped || this.mainObs.head !== sha || this.mainSupersededAt.has(sha) || generation !== this.mainCreditGeneration
-      || !live.holds || live.epoch !== lease.epoch || live.holder !== lease.holder
-      || !this.health.isHealthy() || this.health.snapshot().lastGreenHead !== baseSha || this.mainBaselineRequired()) return false;
+    if (this.stopped || this.mainObs.head !== sha || !this.leaseState().holds || !this.health.isHealthy()) return false;
     if (current !== sha) {
       // Invalidate the pending observation. The next protected read owns dispatch.
       this.mainObs.handled = null;
@@ -1902,12 +1835,10 @@ export class LocalVerifyService {
       return false;
     }
 
-    // Equal-tree credit does not advance the independent local baseline or trust clock.
-    this.equalTreeMainCredits++;
+    // The independent local-verification clock is deliberately not cleared by a peer proof.
     await this.health.onVerify(sha, 'success', undefined, { oldestUnverifiedAt: null });
     if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
-    this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree, attemptId: signed.verdict.proof.attemptId,
-      creditsSinceLocalBaseline: this.equalTreeMainCredits });
+    this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree, attemptId: signed.verdict.proof.attemptId });
     return true;
   }
 
@@ -1941,7 +1872,6 @@ export class LocalVerifyService {
       id: crypto.randomBytes(6).toString('hex'), pr: MAIN_VERIFY_PR, headSha: sha, baseSha: sha, baseRefName: 'main',
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: MAIN_VERIFY_LIMITS.priority, kind: 'main',
     });
-    if (this.mainBaselineRequired()) this.lastMainBaselineRequestAt = this.now();
     this.audit({ event: 'main-queued', headSha: sha, why });
     this.pump();
   }
@@ -3484,7 +3414,7 @@ export class LocalVerifyService {
     // A peer is offered `main` only while the switch is on and main is healthy: a peer can make
     // main suspect, never red (the confirming re-run and every run while suspect or red are the
     // coordinator's own).
-    if (e.kind === 'main' && (!this.mainOnPeersOn() || !this.health.isHealthy() || this.mainBaselineRequired())) return false;
+    if (e.kind === 'main' && (!this.mainOnPeersOn() || !this.health.isHealthy())) return false;
     // SEC-113 D2.3: no local anchor, no measurement, or main commits only peers have checked past the
     // refresh age: `main` runs here, so a peer's green can never carry main past the 3 h bound alone.
     if (e.kind === 'main' && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) return false;
@@ -4944,14 +4874,7 @@ export class LocalVerifyService {
   }
 
   private fairShareState(): FairShareState {
-    const health = this.health.snapshot();
-    const knownGreenHead = this.mainObs.head !== null && this.mainObs.head === health.lastGreenHead;
-    const baselineOverdue = this.localMainBaselineAt === null ? knownGreenHead
-      : this.now() - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs;
-    return { mainHealthy: health.state === 'healthy', mainRed: health.state === 'main-red',
-      oldestUnverifiedMainAt: this.mainObs.oldestUnverifiedAt, oldestUnverifiedMainUnknown: this.health.unverifiedAge().unknownSince !== null,
-      localBaselineOverdue: baselineOverdue && (health.state === 'healthy' || health.reason === 'unverified-too-long'),
-      lastStartWasMain: this.lastStartWasMain };
+    return { mainHealthy: this.health.isHealthy(), mainRed: this.health.snapshot().state === 'main-red', oldestUnverifiedMainAt: this.mainObs.oldestUnverifiedAt, oldestUnverifiedMainUnknown: this.health.unverifiedAge().unknownSince !== null, lastStartWasMain: this.lastStartWasMain };
   }
 
   private reconcileSuitePriority(): void {
@@ -5232,8 +5155,6 @@ export class LocalVerifyService {
     // then. A run of an older head (it waited in the queue, an error retry, the re-run after a first
     // failure) leaves a newer merge uncovered, so its green must not move the unverified clock.
     if (entry.kind === 'main') {
-      const lease = this.leaseState();
-      this.localMainRunLease = { generation: this.mainCreditGeneration, epoch: lease.epoch, holder: lease.holder };
       const cur = this.mainObs.head;
       this.mainRunOnCurrentHead = cur !== null && (entry.headSha === cur || this.releaseAlias.get(cur) === entry.headSha) ? entry.headSha : null;
     }
@@ -5619,17 +5540,7 @@ export class LocalVerifyService {
             supersededAtFor(head, this.mainSupersededAt, this.releaseAlias),
           );
           t.notLocallyVerifiedAt = movedLocal === null ? null : Math.min(movedLocal, this.now());
-          if (coversToStart) {
-            t.anchor = { head, finishedAt: record.finishedAt };
-            const live = this.leaseState();
-            const started = this.localMainRunLease;
-            if (isCurrent && started && started.generation === this.mainCreditGeneration
-              && live.holds && started.epoch === live.epoch && started.holder === live.holder) {
-              this.localMainBaselineAt = this.now();
-              this.lastMainBaselineRequestAt = null;
-              this.equalTreeMainCredits = 0;
-            }
-          }
+          if (coversToStart) t.anchor = { head, finishedAt: record.finishedAt };
         } else {
           // SEC-113 D2.4: remembered so a later local red on this exact head can be judged against it.
           rememberPeerGreen(t, { head, peer: record.machineId, verifierVersion: record.verifierVersion, policyHash: record.policyHash, at: this.now() });

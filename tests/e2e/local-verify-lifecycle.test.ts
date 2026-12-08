@@ -414,16 +414,14 @@ describe('local-verify lifecycle (production wiring)', () => {
     let coordinatorTime = Date.now();
     vi.spyOn(coordinator as unknown as { now(): number }, 'now').mockImplementation(() => coordinatorTime);
     const HEAD = 'd'.repeat(40);
-    const BASELINE = 'f'.repeat(40);
-    let liveMain = BASELINE;
     const coordSeams = (coordinator as unknown as { seams: LocalVerifyServiceSeams }).seams;
     const peerSeams = (peer as unknown as { seams: LocalVerifyServiceSeams }).seams;
-    let coordSlotTaken = false;
+    let coordSlotTaken = true;
     coordSeams.foreignSuiteHolders = () => (coordSlotTaken ? [{ pid: 9001 }] : []);
     coordSeams.isPrOpen = async () => true;
     coordSeams.commitInfo = undefined; // no release-collapse lookup: the observed head is the head to verify
     peerSeams.foreignSuiteHolders = () => [];
-    coordSeams.readMainForDispatch = async () => liveMain; // current protected head in this fixture
+    coordSeams.readMainForDispatch = async () => HEAD; // current protected head in this fixture
     peerSeams.baseHead = async () => HEAD; // the peer's own read of main
     // A run child that ends at once with the given outcome, built from the input the service wrote.
     const child = (machineId: string, outcome: 'success' | 'failure', starts: string[]) => (a: { args: string[] }) => {
@@ -450,7 +448,7 @@ describe('local-verify lifecycle (production wiring)', () => {
     const peerStarts: string[] = [];
     const coordStarts: string[] = [];
     peerSeams.spawnRun = child('m_peer', 'failure', peerStarts) as never;
-    coordSeams.spawnRun = child('m_coord', 'success', coordStarts) as never;
+    coordSeams.spawnRun = child('m_coord', 'failure', coordStarts) as never;
     await pairPeerIdentity(peerStateDir, coord.stateDir, 'm_peer');
     // SEC-113 D2.3: this coordinator has run main itself before (a local anchor and ten measured runs),
     // so a peer may serve main; a fresh holder would keep main local until it has its own green.
@@ -484,16 +482,7 @@ describe('local-verify lifecycle (production wiring)', () => {
       expect(until()).toBe(true);
     };
 
-    // The first full in this boot must be local. Only later heads can route to a peer.
-    coordinator.noteMainHead(BASELINE);
-    await settle(() => coordinator.mainHealth().localBaseline?.completedAt != null);
-    expect(coordStarts.splice(0)).toEqual([`main:${BASELINE}`]);
-    coordSlotTaken = true;
-    coordSeams.spawnRun = child('m_coord', 'failure', coordStarts) as never;
-    liveMain = HEAD;
     // Switch off (the default): main waits for the coordinator's own slot; the peer is asked nothing.
-    coordinator.noteMainHead(HEAD);
-    coordinatorTime += 2 * 60_000;
     coordinator.noteMainHead(HEAD);
     await settle(() => peerStarts.length > 0 || coordinator.snapshot().queue.length > 0);
     await new Promise((r) => setTimeout(r, 100));

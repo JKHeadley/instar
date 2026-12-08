@@ -19,7 +19,7 @@ import {
   type LocalVerifyServiceSeams, type PrView, type InFlightIntent, type MergeHandoffResult,
 } from '../../../src/localVerify/LocalVerifyService.js';
 import { LOCAL_VERIFY_LIMITS, computePolicyHash } from '../../../src/localVerify/policy.js';
-import { buildDefaultServiceSeams } from '../../../src/localVerify/serviceSeams.js';
+import { emptyPeerTrust } from '../../../src/localVerify/peerTrust.js';
 import { SignedImportProofStore, buildSignedImportProof } from '../../../src/localVerify/signedImportProof.js';
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
@@ -142,7 +142,7 @@ describe('protected main equal-tree verification credit', () => {
     records: LocalVerifyRecord[];
   };
   const landed = fixture.landed[0];
-  const independentSince = Date.parse('2026-10-21T12:00:00.000Z');
+  const independentSince = Date.parse('2026-10-21T11:30:00.000Z');
   const beforeLanding = (over: Partial<LocalVerifyRecord> = {}) => record({
     ...fixture.records[1],
     verifierVersion: '1.0.0',
@@ -172,70 +172,35 @@ describe('protected main equal-tree verification credit', () => {
     retained = beforeLanding(),
     withProof = true,
     linked = true,
-    landing = landed,
-    current = landing.mergeCommit,
-    squash = false,
-    initialBaseline = true,
-    advanceMs = 0,
-    credits = 0,
-    unchangedAuditInputs = true,
-    auditInputCheck,
-    duringLookup,
-    duringRead,
+    current = landed.mergeCommit,
   }: {
     retained?: LocalVerifyRecord;
     withProof?: boolean;
     linked?: boolean;
-    landing?: typeof landed;
     current?: string | null;
-    squash?: boolean;
-    initialBaseline?: boolean;
-    advanceMs?: number;
-    credits?: number;
-    unchangedAuditInputs?: boolean;
-    auditInputCheck?: LocalVerifyServiceSeams['squashAuditInputsUnchanged'];
-    duringLookup?: (svc: LocalVerifyService) => void;
-    duringRead?: (svc: LocalVerifyService) => void;
   } = {}) {
-    const s = setup({ watermark: { lastGreenHead: landing.parents[0] }, views: { 1: view({ baseRefOid: landing.mergeCommit }) } });
+    const s = setup({ watermark: { lastGreenHead: landed.parents[0] } });
     const trustPath = path.join(s.stateDir, 'state/local-verify/peer-trust.json');
+    fs.writeFileSync(trustPath, JSON.stringify({ ...emptyPeerTrust(), notLocallyVerifiedAt: independentSince }));
     const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
     const checkedLineage: Array<[number, string, string]> = [];
-    seams.commitInfo = async (head) => head === landing.mergeCommit ? {
-      subject: squash ? 'A title without any PR number' : `Merge pull request #${landing.pr} from EchoOfDawn/fixture`,
-      parents: squash ? landing.parents.slice(0, 1) : landing.parents,
-      tree: landing.tree,
+    seams.commitInfo = async (head) => head === landed.mergeCommit ? {
+      subject: `Merge pull request #${landed.pr} from EchoOfDawn/fixture`,
+      parents: landed.parents,
+      tree: landed.tree,
       files: [],
     } : null;
     seams.mergedPr = async (pr, head, sourceHead) => {
       checkedLineage.push([pr, head, sourceHead]);
       return linked;
     };
-    seams.squashLanding = async (head) => {
-      duringLookup?.(s.svc);
-      if (head !== landing.mergeCommit || !linked) return null;
-      return { pr: landing.pr, headSha: landing.parents[1] };
-    };
-    seams.squashAuditInputsUnchanged = auditInputCheck ??
-      (async (base, head) => unchangedAuditInputs && base === landing.parents[0] && head === landing.mergeCommit);
+    seams.baseHead = async () => current;
     seed(s.svc, retained, withProof);
     await s.svc.boot();
-    if (initialBaseline) {
-      const head = landing.parents[0];
-      s.svc.noteMainHead(head);
-      await s.svc.settle();
-      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head })));
-      await s.svc.settle();
-    }
-    (s.svc as unknown as { equalTreeMainCredits: number }).equalTreeMainCredits = credits;
-    seams.baseHead = async () => { duringRead?.(s.svc); return current; };
-    s.advance(advanceMs);
-    s.svc.noteMainHead(landing.mergeCommit);
-    s.advance(2 * 60_000);
-    s.svc.noteMainHead(landing.mergeCommit);
+    s.svc.noteMainHead(landed.mergeCommit);
     await s.svc.settle();
     await s.flush();
-    return { ...s, checkedLineage, landingRuns: s.spawned.slice(initialBaseline ? 1 : 0), trustPath };
+    return { ...s, checkedLineage };
   }
 
   it('credits the exact protected landing while retaining the independent proof clock', async () => {
@@ -243,88 +208,15 @@ describe('protected main equal-tree verification credit', () => {
     try {
       expect(s.checkedLineage).toEqual([[landed.pr, landed.mergeCommit, landed.parents[1]]]);
       expect(s.svc.mainHealth()).toMatchObject({ lastGreenHead: landed.mergeCommit });
-      expect(s.landingRuns).toHaveLength(0);
-      const trust = JSON.parse(fs.readFileSync(s.trustPath, 'utf8'));
+      expect(s.spawned).toHaveLength(0);
+      const trust = JSON.parse(fs.readFileSync(path.join(s.stateDir, 'state/local-verify/peer-trust.json'), 'utf8'));
       expect(trust.notLocallyVerifiedAt).toBe(independentSince);
     } finally {
       s.svc.shutdown();
     }
   });
 
-  it('credits an authenticated squash landing without depending on the subject', async () => {
-    const s = await observe({ squash: true });
-    try {
-      expect(s.svc.mainHealth().lastGreenHead).toBe(landed.mergeCommit);
-      expect(s.landingRuns).toHaveLength(0);
-    } finally { s.svc.shutdown(); }
-  });
-
-  it.each([true, false])('uses the audit seam and credits the real #4401 squash only when the signed tree matches (%s)', async (matches) => {
-    // Public #4401 squash commit, exact first parent and source PR head.
-    // The Git tree objects were read from the two commits and the API responses are replayed locally.
-    const landing = {
-      pr: 4401,
-      mergeCommit: 'd68d1ae15a7114e456869747b1a021e04768bb74',
-      parents: ['ad77c117b73712fd0cd87347182dc166b387d4bd', '6f66eb0b4dd6fd82c61dcfe1989a5340f68137ab'],
-      tree: '8776d0d9e491dc9b87b22c480746970f268999be',
-    };
-    const [base, source] = landing.parents;
-    const baseTree = '0df2d21bf5bc91303030c6164c64b09050c5674d';
-    const auditObjects = {
-      'docs/audits': 'fc514183e8760310c7c789999d8c2e3c53ce9197',
-      'docs/STANDARDS-REGISTRY.md': '8ecf62421b2aa72a788e5c68930f31452a2c88a7',
-      'scripts/write-audit-convergence.mjs': 'ae75497fbbad2277eefcfd8da1228ddf47499738',
-      'scripts/audit-secret-patterns.mjs': '4fcab2d4bde1417a0c9a04a88c0478e603bd05b3',
-      'scripts/standards-registry-article-core.mjs': '358ade771596eac5ad3b468d3eb79dff80f96524',
-      'tests/unit/audit-convergence-reports.test.ts': 'e17e2e2e8cfbf9ea11f2be75f1ce29e0e9870ebc',
-    };
-    const entries = Object.entries(auditObjects).map(([path, sha]) => ({
-      path, sha, mode: path === 'docs/audits' ? '040000' : '100644',
-    }));
-    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'lv-squash-gh-'));
-    dirs.push(bin);
-    const calls = path.join(bin, 'calls');
-    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
-printf '%s\\n' "$2" >> ${JSON.stringify(calls)}
-case "$2" in
-  */git/commits/${base}) echo '${JSON.stringify({ sha: base, tree: baseTree })}' ;;
-  */git/commits/${landing.mergeCommit}) echo '${JSON.stringify({ sha: landing.mergeCommit, tree: landing.tree })}' ;;
-  */git/trees/${baseTree}?recursive=1) echo '${JSON.stringify({ sha: baseTree, truncated: false, entries })}' ;;
-  */git/trees/${landing.tree}?recursive=1) echo '${JSON.stringify({ sha: landing.tree, truncated: false, entries })}' ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o755 });
-    const github = buildDefaultServiceSeams({
-      repo: REPO,
-      resolveGitHubEnv: () => ({ ...process.env, PATH: `${bin}:${process.env.PATH}` }),
-    });
-    const s = await observe({
-      landing, squash: true, auditInputCheck: github.squashAuditInputsUnchanged,
-      retained: beforeLanding({ pr: landing.pr, baseSha: base, headSha: source,
-        mergeTree: matches ? landing.tree : baseTree }),
-    });
-    try {
-      expect(s.svc.mainHealth().lastGreenHead).toBe(matches ? landing.mergeCommit : base);
-      expect(s.landingRuns).toHaveLength(matches ? 0 : 1);
-      if (matches) {
-        expect(fs.readFileSync(calls, 'utf8').trim().split('\n').sort()).toEqual([
-          `repos/${REPO}/git/commits/${base}`, `repos/${REPO}/git/commits/${landing.mergeCommit}`,
-          `repos/${REPO}/git/trees/${baseTree}?recursive=1`, `repos/${REPO}/git/trees/${landing.tree}?recursive=1`,
-        ].sort());
-      } else {
-        const args = s.landingRuns[0].args;
-        const input = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1], 'utf8'));
-        expect(input).toMatchObject({ kind: 'main', headSha: landing.mergeCommit });
-      }
-    } finally { s.svc.shutdown(); }
-  });
-
   it.each([
-    ['unconfirmed squash linkage', { squash: true, linked: false }],
-    ['a same-tree squash with changed or unproved audit inputs', { squash: true, unchangedAuditInputs: false }],
-    ['the sixth otherwise eligible landing', { squash: true, credits: 5 }],
-    ['a boot without an independent baseline', { squash: true, initialBaseline: false }],
-    ['an independent baseline at least 24 hours old', { squash: true, advanceMs: 24 * 60 * 60_000 }],
     ['a signed record for a different tree', { retained: beforeLanding({ mergeTree: sha('e') }) }],
     ['the same tree tested before the landed first parent', { retained: beforeLanding({ baseSha: fixture.records[0].baseSha }) }],
     ['a merge without an authenticated PR association', { linked: false }],
@@ -336,8 +228,8 @@ esac
     const s = await observe(variation);
     try {
       expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
-      expect(s.landingRuns).toHaveLength(1);
-      const args = s.landingRuns[0].args;
+      expect(s.spawned).toHaveLength(1);
+      const args = s.spawned[0].args;
       const input = JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1], 'utf8'));
       expect(input).toMatchObject({ kind: 'main', headSha: landed.mergeCommit });
     } finally {
@@ -345,98 +237,11 @@ esac
     }
   });
 
-  it('uses the final credit once for repeated observations of the same squash', async () => {
-    const s = await observe({ squash: true, credits: 4 });
-    try {
-      s.svc.noteMainHead(landed.mergeCommit);
-      await s.svc.settle();
-      expect(s.svc.mainHealth().localBaseline).toEqual({ completedAt: independentSince, due: true, credits: 5 });
-      expect(s.spawned).toHaveLength(1); // the original baseline only
-    } finally { s.svc.shutdown(); }
-  });
-
-  it('queues the idle daily baseline once and gives it the next slot ahead of waiting PRs', async () => {
-    const s = await observe({ squash: true, credits: 4 });
-    try {
-      expect(s.landingRuns).toHaveLength(0);
-      s.setHolders([6000]);
-      expect((await s.svc.request(1)).ok).toBe(true);
-      s.advance(24 * 60 * 60_000);
-      s.svc.noteMainHead(landed.mergeCommit);
-      s.svc.noteMainHead(landed.mergeCommit);
-      await s.svc.settle();
-      expect(s.svc.snapshot().queue.filter((entry) => entry.kind === 'main')).toHaveLength(1);
-      expect(s.svc.mainHealth().localBaseline).toEqual({ completedAt: independentSince, due: true, credits: 5 });
-      s.setHolders([]);
-      await s.svc.tick();
-      await s.svc.settle();
-      expect(s.spawned).toHaveLength(2);
-      const args = s.spawned[1].args;
-      expect(JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1], 'utf8')))
-        .toMatchObject({ kind: 'main', headSha: landed.mergeCommit });
-    } finally { s.svc.shutdown(); }
-  });
-
-  it('gives an unchanged green boot head a local baseline slot despite ready PR work', async () => {
-    const head = landed.parents[0];
-    const s = setup({ watermark: { lastGreenHead: head }, views: { 1: view({ baseRefOid: head }) } });
-    try {
-      await s.svc.boot();
-      s.setHolders([6000]);
-      expect((await s.svc.request(1)).ok).toBe(true);
-      s.svc.noteMainHead(head);
-      s.setHolders([]);
-      await s.svc.tick();
-      await s.svc.settle();
-      const args = s.spawned[0].args;
-      expect(JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1], 'utf8')))
-        .toMatchObject({ kind: 'main', headSha: head });
-    } finally { s.svc.shutdown(); }
-  });
-
-  it('cannot use a green local run that started before this lease as the new baseline', async () => {
-    const s = setup({ watermark: { lastGreenHead: landed.parents[0] } });
-    try {
-      await s.svc.boot();
-      s.svc.noteMainHead(landed.parents[0]);
-      expect(s.spawned).toHaveLength(1);
-      s.svc.onLeaseAcquired({ foreignHolder: false, epoch: 2 });
-      s.svc.noteMainHead(landed.parents[0]);
-      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: landed.parents[0], baseSha: landed.parents[0] })));
-      await s.svc.settle();
-      s.svc.noteMainHead(landed.parents[0]);
-      await s.svc.settle();
-      expect(s.spawned).toHaveLength(2);
-    } finally { s.svc.shutdown(); }
-  });
-
-  it('abandons a pending lookup when lease acquisition changes the generation', async () => {
-    const s = await observe({ squash: true, duringLookup: (svc) => svc.onLeaseAcquired({ foreignHolder: false, epoch: 2 }) });
-    try {
-      expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
-      expect(s.landingRuns).toHaveLength(0);
-      s.svc.noteMainHead(landed.mergeCommit);
-      await s.svc.settle();
-      expect(s.spawned).toHaveLength(2);
-    } finally { s.svc.shutdown(); }
-  });
-
-  it('refuses credit when the read returns a previously superseded head', async () => {
-    const s = await observe({ squash: true, duringRead: (svc) => {
-      svc.noteMainHead(sha('e'));
-      svc.noteMainHead(landed.mergeCommit);
-    } });
-    try {
-      expect(s.svc.mainHealth()).toMatchObject({ lastGreenHead: landed.parents[0], localBaseline: { credits: 0 } });
-      expect(s.landingRuns).toHaveLength(1);
-    } finally { s.svc.shutdown(); }
-  });
-
   it('defers when the protected-ref reread fails during evaluation', async () => {
     const s = await observe({ current: null });
     try {
       expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
-      expect(s.landingRuns).toHaveLength(0);
+      expect(s.spawned).toHaveLength(0);
     } finally {
       s.svc.shutdown();
     }

@@ -340,8 +340,6 @@ describe('front never changes whose turn it is between the main verify and chang
   /** A main verify and three changes queued while another suite holds the slot; PR 2 fronted. */
   async function scene(over: Parameters<typeof harness>[0] = {}) {
     const h = harness({ prs: [1, 2, 3], watermark: KNOWN_AGE, ...over });
-    // This scheduling scene represents a coordinator with an established baseline.
-    (h.svc as unknown as { localMainBaselineAt: number }).localMainBaselineAt = T0;
     h.setHolders([9001]);
     h.svc.noteMainHead(MAIN_HEAD);
     for (const pr of [1, 2, 3]) await h.svc.request(pr);

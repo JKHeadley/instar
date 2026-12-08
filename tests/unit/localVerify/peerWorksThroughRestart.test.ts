@@ -481,7 +481,6 @@ describe('A: dispatch to an idle peer during a restart pause', () => {
       // SEC-113 D2.3: a coordinator that has run main itself (anchor + ten measured runs), so main may go to a peer.
       fs.writeFileSync(path.join(c.stateDir, 'state', 'local-verify', 'peer-trust.json'), JSON.stringify({ ...emptyPeerTrust(), holding: { holder: 'coord', epoch: 7, since: 7 },
         anchor: { head: sha('f'), finishedAt: new Date(T0 - 3_600_000).toISOString() }, locallyVerified: [sha('f')], durations: Array.from({ length: 10 }, () => 10 * MIN) }));
-      (c.svc as unknown as { localMainBaselineAt: number }).localMainBaselineAt = c.clock.t;
       c.svc.setPeerWiring({ mainOnPeers: () => true });
       c.setForeignHolders([9001]); // the local slot is busy, so main waits in the queue
       if (paused) c.svc.setUpdatePendingProvider(() => ({ pending: true, pendingSinceMs: c.clock.t, otherBlockers: false }));
