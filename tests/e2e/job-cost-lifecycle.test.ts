@@ -135,14 +135,20 @@ describe('job-cost production lifecycle', () => {
       expect(scriptScheduler.getRunHistory().query({ slug: 'script-job-supervisor', limit: 1 }).runs).toEqual([]);
       // Fleet (no development-agent flag): health-check keeps its session even with nothing excluded.
       scriptScheduler.setConfigReader(() => ({ jobs: { scriptRunners: { disabledSlugs: [] } } }));
+      await scriptScheduler.prepareSupervisionCensus('health-check');
       expect(scriptScheduler.scriptRunnersActiveFor('health-check')).toBe(false);
       scriptScheduler.setConfigReader(() => ({ developmentAgent: true, jobs: { scriptRunners: { enabled: true, disabledSlugs: [] } } }));
+      await scriptScheduler.prepareSupervisionCensus('correction-class-review-backstop');
       expect(scriptScheduler.scriptRunnersActiveFor('correction-class-review-backstop')).toBe(false);
+      await scriptScheduler.prepareSupervisionCensus('feedback-factory-process');
       expect(scriptScheduler.scriptRunnersActiveFor('feedback-factory-process')).toBe(false);
+      await scriptScheduler.prepareSupervisionCensus('script-job-supervisor');
       expect(scriptScheduler.scriptRunnersActiveFor('script-job-supervisor')).toBe(false);
+      await scriptScheduler.prepareSupervisionCensus('llm-decision-grading');
       expect(scriptScheduler.scriptRunnersActiveFor('llm-decision-grading')).toBe(true);
       expect(await scriptScheduler.triggerJob('script-job-supervisor', 'dev-e2e')).toBe('skipped');
       // CMT-1586: once config stops excluding it, health-check runs as its shipped script — no session.
+      await scriptScheduler.prepareSupervisionCensus('health-check');
       expect(scriptScheduler.scriptRunnersActiveFor('health-check')).toBe(true);
       expect(await scriptScheduler.triggerJob('health-check', 'e2e')).toBe('triggered');
       const healthDeadline = Date.now() + 10_000;
