@@ -5272,16 +5272,16 @@ function setupServerLog(stateDir: string): void {
 
 export async function startServer(options: StartOptions): Promise<void> {
   const config = loadConfig(options.dir);
+  // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
+  // that holds the event loop >= 250 ms — command basename, duration, caller — in
+  // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.
+  installSyncCallRecorder(config as { projectDir: string; monitoring?: { syncCallRecorder?: { enabled?: boolean; thresholdMs?: number } } });
   // A13: put back the default engine an Antigravity downgrade repointed (antigravityWiring.ts).
   await agyWiring.restoreAgyDefaultAtBoot(config);
   await agyWiring.armAgySpawnGatesAtBoot(config); // B3: refuse Antigravity spawns until the gates are configured
   installStudioServingTrace(
     config.stateDir, process.env.INSTAR_STUDIO_TRACE_BUILD_SHA256, process.env.INSTAR_STUDIO_TRACE_MODULE_SHA256,
   );
-  // Sync-call recorder: names every synchronous child process (execFileSync/spawnSync/execSync)
-  // that holds the event loop >= 250 ms — command basename, duration, caller — in
-  // logs/sync-calls.jsonl. Installed first so every later subsystem's calls are covered. Signal only.
-  installSyncCallRecorder(config as { projectDir: string; monitoring?: { syncCallRecorder?: { enabled?: boolean; thresholdMs?: number } } });
   // Boot slow-callback attributor (fb-756ec068-89d): for the first 2 min after boot, logs any
   // callback that holds the event loop over 1 s, with the stack that scheduled it. Observation
   // only; dev-gated (live on development agents, dark on the fleet).

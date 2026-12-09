@@ -31,6 +31,7 @@
  */
 
 import crypto from 'node:crypto';
+import { timedSync } from '../monitoring/timedSync.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -2067,6 +2068,16 @@ export const TAIL_READ_CHUNK_BYTES = 64 * 1024;
  * corrupt lines, and returns up to `limit` entries (newest first).
  */
 export function readTailTolerant(
+  io: JournalFs,
+  filePath: string,
+  limit: number,
+  byteCeiling: number,
+  checkIo?: { allowMissing: boolean },
+): TolerantReadResult {
+  return timedSync('CoherenceJournal.readTailTolerant', () => readTailTolerantUntimed(io, filePath, limit, byteCeiling, checkIo));
+}
+
+function readTailTolerantUntimed(
   io: JournalFs,
   filePath: string,
   limit: number,

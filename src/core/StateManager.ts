@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Session, JobState, ActivityEvent } from './types.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
-import { measureSyncFs } from '../monitoring/SyncCallRecorder.js';
+import { measureSyncFs } from '../monitoring/timedSync.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { WriteRefusedError, type WriteAdmission, type WriteScope } from './WriteAdmission.js';
 

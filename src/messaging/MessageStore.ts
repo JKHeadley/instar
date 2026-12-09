@@ -19,6 +19,7 @@
 
 import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
 import fs from 'node:fs';
+import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { getLastDeliveredAt } from './types.js';
@@ -34,7 +35,7 @@ import type {
 } from './types.js';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
-import { measureSyncFs } from '../monitoring/SyncCallRecorder.js';
+import { measureSyncFs } from '../monitoring/timedSync.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { isSafeFileId, MAX_FILE_ID_BYTES } from '../core/safeFileId.js';
 
@@ -86,8 +87,7 @@ export class MessageStore implements IMessageStore {
     const filePath = this.messageFilePath(messageId);
     if (!filePath) return null;
     try {
-      const data = fs.readFileSync(filePath, 'utf-8');
-      return JSON.parse(data) as MessageEnvelope;
+      return timedSync('MessageStore.get', () => JSON.parse(fs.readFileSync(filePath, 'utf-8')) as MessageEnvelope);
     } catch {
       // A canonical-history body record (ThreadLog `textRef: {kind:'store'}`) lives
       // in `bodies/`, outside the delivery store; resolve it on the same read path so
