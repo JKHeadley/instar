@@ -140,6 +140,13 @@ export class JobSupervisionStore {
   private readonly baselineAt: string;
   private readonly journalRecreated: boolean;
   private unregisterSqlite?: () => void;
+  /**
+   * Run ids whose history row is finished and already has an attempt row. The
+   * census has nothing left to do for them (attempt rows are never deleted),
+   * so later passes skip the lookup. Without this every 30 s pass repeats a
+   * prepared lookup for each of up to 5,000 runs on the server's main thread.
+   */
+  private censusSettled = new Set<string>();
 
   constructor(stateDir: string) {
     const dir = path.join(stateDir, 'ledger');
@@ -819,7 +826,12 @@ export class JobSupervisionStore {
     this.db.transaction(() => {
       for (const run of runs) {
         if (run.runner !== 'script' || isSideRun(run)) continue;
+        if (this.censusSettled.has(run.runId)) continue;
         const existing = this.findByRunId(run.runId);
+        if (existing && run.result !== 'pending') {
+          this.censusSettled.add(run.runId);
+          continue;
+        }
         if (!existing) {
           // recordStart precedes the pre-execution registration by a few
           // instructions. Never race that window and invent a lost attempt.
@@ -848,6 +860,11 @@ export class JobSupervisionStore {
         }
       }
     })();
+    // Bound the memory: keep only ids still inside the census window.
+    if (this.censusSettled.size > 4 * Math.max(runs.length, 1000)) {
+      const inWindow = new Set(runs.map(r => r.runId));
+      this.censusSettled = new Set([...this.censusSettled].filter(id => inWindow.has(id)));
+    }
     return { inserted, outcomeUnknown };
   }
 

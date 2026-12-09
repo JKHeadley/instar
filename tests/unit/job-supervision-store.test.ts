@@ -290,6 +290,26 @@ describe('JobSupervisionStore', () => {
     expect(store.reconcileHistory([run], t0 + 300).inserted).toBe(0);
   });
 
+  it('does not look up a finished, already-recorded run again on later census passes', () => {
+    const finished = { runId: 'done-run', slug: 'health-check', sessionId: 'script-x', trigger: 'scheduled',
+      startedAt: new Date(t0).toISOString(), completedAt: new Date(t0 + 100).toISOString(),
+      result: 'success' as const, runner: 'script' as const };
+    const pending = { runId: 'open-run', slug: 'health-check', sessionId: 'script-y', trigger: 'scheduled',
+      startedAt: new Date(t0).toISOString(), result: 'pending' as const, runner: 'script' as const };
+    store.reconcileHistory([finished, pending], t0 + 200, () => true); // inserts the finished run's row
+    store.reconcileHistory([finished, pending], t0 + 300, () => true); // sees the row: settled from here on
+
+    const lookedUp: string[] = [];
+    const real = store.findByRunId.bind(store);
+    store.findByRunId = (runId: string) => { lookedUp.push(runId); return real(runId); };
+    expect(store.reconcileHistory([finished, pending], t0 + 400, () => true)).toEqual({ inserted: 0, outcomeUnknown: 0 });
+    // A still-pending run is checked every pass; the finished one is not.
+    expect(lookedUp).toEqual(['open-run']);
+
+    // The pending run is still recovered once its process no longer owns it.
+    expect(store.reconcileHistory([finished, pending], t0 + 500, () => false).inserted).toBe(1);
+  });
+
   it('recovers an abandoned pending run immediately when its process no longer owns it', () => {
     const run = { runId: 'abandoned-run', slug: 'health-check', sessionId: 'script-x', trigger: 'scheduled',
       startedAt: new Date(t0).toISOString(), result: 'pending' as const, runner: 'script' as const };

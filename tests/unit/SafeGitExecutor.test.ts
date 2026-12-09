@@ -225,6 +225,45 @@ describe('SafeGitExecutor.readStream — read-only funnel', () => {
     });
     expect(signal).toBe('SIGKILL');
   });
+
+  it('read() resolves with stdout for a read-only verb', async () => {
+    const out = await SafeGitExecutor.read(['ls-tree', '-r', '-z', 'HEAD'], {
+      cwd: sandbox,
+      operation: 'test-read',
+    });
+    expect(out).toContain('\tseed\0');
+  });
+
+  it('read() rejects a destructive verb with the same error class, before spawn', async () => {
+    await expect(SafeGitExecutor.read(['reset', '--hard'], {
+      cwd: sandbox,
+      operation: 'test-read-block',
+    })).rejects.toThrow(SafeGitExecutorError);
+  });
+
+  it('read() rejects when git exits non-zero', async () => {
+    await expect(SafeGitExecutor.read(['rev-parse', '--verify', 'no-such-ref'], {
+      cwd: sandbox,
+      operation: 'test-read-fail',
+    })).rejects.toThrow(/git exited/);
+  });
+
+  it('read() resolves when git exits 0 but a process it started still holds the output pipe', async () => {
+    const bin = path.join(sandbox, 'bin');
+    fs.mkdirSync(bin);
+    const fakeGit = path.join(bin, 'git');
+    fs.writeFileSync(fakeGit, '#!/bin/sh\nsleep 5 &\necho out\nexit 0\n');
+    fs.chmodSync(fakeGit, 0o755);
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}:${savedPath ?? ''}`;
+    let pending: Promise<string>;
+    try {
+      pending = SafeGitExecutor.read(['ls-tree', '-z', 'HEAD'], { cwd: sandbox, operation: 'test-read-held-pipe' });
+    } finally {
+      process.env.PATH = savedPath;
+    }
+    expect(await pending).toBe('out\n');
+  });
 });
 
 // ── env handling ──────────────────────────────────────────────────

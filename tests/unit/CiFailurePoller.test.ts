@@ -77,12 +77,12 @@ describe('CiFailurePoller.tick (the §3.1 source behavior)', () => {
     };
   }
 
-  it('files a mapped failure as automatic with the initiative + constant filedBy', () => {
+  it('files a mapped failure as automatic with the initiative + constant filedBy', async () => {
     const p = poller({
       runGh: ghJson([{ headSha: 'sha1', conclusion: 'failure', name: 'Unit Tests', headBranch: 'feat/x', databaseId: 9, createdAt: '2026-01-01T00:00:00Z' }]),
       resolveByMergeCommit: (oid: string) => (oid === 'sha1' ? { id: 'init-x', projectId: 'p1', specPath: 'docs/specs/x.md' } : undefined),
     });
-    expect(p.tick()).toBe(1);
+    expect(await p.tick()).toBe(1);
     const recs = ledger.list({ source: 'ci' as never });
     expect(recs).toHaveLength(1);
     expect(recs[0].category).toBe('test-failure');
@@ -92,48 +92,98 @@ describe('CiFailurePoller.tick (the §3.1 source behavior)', () => {
     expect(recs[0].causeCommitOid).toBe('sha1');
   });
 
-  it('files an unmapped failure as inferred with no initiative (noFeatureLink)', () => {
+  it('files an unmapped failure as inferred with no initiative (noFeatureLink)', async () => {
     const p = poller({
       runGh: ghJson([{ headSha: 'sha2', conclusion: 'failure', name: 'Build', createdAt: '2026-01-01T00:00:00Z' }]),
     });
-    expect(p.tick()).toBe(1);
+    expect(await p.tick()).toBe(1);
     const recs = ledger.list({ source: 'ci' as never });
     expect(recs[0].attribution).toBe('inferred');
     expect(recs[0].initiativeId).toBeUndefined();
     expect(recs[0].category).toBe('build-failure');
   });
 
-  it('skips a run mapped to a failure-learning-loop-origin initiative (loop self-exclusion §4.3)', () => {
+  it('skips a run mapped to a failure-learning-loop-origin initiative (loop self-exclusion §4.3)', async () => {
     const p = poller({
       runGh: ghJson([{ headSha: 'sha3', conclusion: 'failure', name: 'test', createdAt: '2026-01-01T00:00:00Z' }]),
       resolveByMergeCommit: () => ({ id: 'failure-insight-foo', origin: 'failure-learning-loop' }),
     });
-    expect(p.tick()).toBe(0);
+    expect(await p.tick()).toBe(0);
     expect(ledger.list({ source: 'ci' as never })).toHaveLength(0);
   });
 
-  it('refuses an untrusted/garbage repo string (skips the tick)', () => {
+  it('refuses an untrusted/garbage repo string (skips the tick)', async () => {
     const p = poller({ resolveRepo: () => 'evil/../../repo --limit 9999', runGh: ghJson([{ headSha: 's', conclusion: 'failure', name: 'test', createdAt: 'z' }]) });
-    expect(p.tick()).toBe(0);
+    expect(await p.tick()).toBe(0);
   });
 
-  it('fail-open: gh throwing files nothing and does not raise', () => {
+  it('fail-open: gh throwing files nothing and does not raise', async () => {
     const p = poller({ runGh: () => { throw new Error('gh: not authenticated'); } });
-    expect(() => expect(p.tick()).toBe(0)).not.toThrow();
+    await expect(p.tick()).resolves.toBe(0);
   });
 
-  it('honors the per-tick write cap', () => {
+  it('fail-open: an async gh failure (rejected runner) files nothing and does not reject', async () => {
+    const p = poller({ runGh: () => Promise.reject(new Error('gh exited 1')) });
+    await expect(p.tick()).resolves.toBe(0);
+    expect(ledger.list({ source: 'ci' as never })).toHaveLength(0);
+  });
+
+  it('fail-open: the default runner treats a non-zero gh exit as a failed poll', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-gh-fail-'));
+    try {
+      const executable = path.join(dir, 'gh');
+      // Prints a failing run, then exits 1: stdout must not be trusted.
+      fs.writeFileSync(executable, `#!/bin/sh\nprintf '[{"headSha":"s","conclusion":"failure","name":"test","createdAt":"z"}]'\nexit 1\n`, { mode: 0o700 });
+      const errors: unknown[] = [];
+      const p = new CiFailurePoller({
+        ledger,
+        resolveByMergeCommit: () => undefined,
+        resolveRepo: () => 'JKHeadley/instar',
+        githubRuntime: () => ({ executable, env: { ...process.env, PATH: dir } }),
+        onError: (err) => errors.push(err),
+      });
+      await expect(p.tick()).resolves.toBe(0);
+      expect(errors).toHaveLength(1);
+      expect(ledger.list({ source: 'ci' as never })).toHaveLength(0);
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, {
+        recursive: true,
+        force: true,
+        operation: 'tests/unit/CiFailurePoller.test.ts',
+      });
+    }
+  });
+
+  it('resolves the repo once and reuses it on later ticks', async () => {
+    let calls = 0;
+    const p = poller({ resolveRepo: () => { calls += 1; return 'JKHeadley/instar'; } });
+    await p.tick();
+    await p.tick();
+    expect(calls).toBe(1);
+  });
+
+  it('an overlapping tick returns 0 while the first is still awaiting gh', async () => {
+    let release: (raw: string) => void = () => {};
+    const pending = new Promise<string>((resolve) => { release = resolve; });
+    const p = poller({ runGh: () => pending });
+    const first = p.tick();
+    expect(await p.tick()).toBe(0); // guard holds across the await
+    release(JSON.stringify([{ headSha: 'sha9', conclusion: 'failure', name: 'test', createdAt: '2026-01-01T00:00:00Z' }]));
+    expect(await first).toBe(1);
+  });
+
+  it('honors the per-tick write cap', async () => {
     const many = Array.from({ length: 10 }, (_, i) => ({ headSha: `s${i}`, conclusion: 'failure', name: 'test', createdAt: `2026-01-01T00:0${i}:00Z` }));
     const p = poller({ runGh: ghJson(many), maxRunsPerTick: 3 });
-    expect(p.tick()).toBe(3);
+    expect(await p.tick()).toBe(3);
   });
 
-  it('only polls on the fenced-lease holder', () => {
+  it('only polls on the fenced-lease holder', async () => {
     const p = poller({ isLeaseHolder: () => false, runGh: ghJson([{ headSha: 's', conclusion: 'failure', name: 'test', createdAt: 'z' }]) });
-    expect(p.tick()).toBe(0);
+    expect(await p.tick()).toBe(0);
   });
 
-  it('uses the shared authenticated runtime on the default gh path', () => {
+  it('uses the shared authenticated runtime on the default gh path', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ci-gh-runtime-'));
     try {
       const marker = path.join(dir, 'ci-gh-env.txt');
@@ -154,7 +204,7 @@ describe('CiFailurePoller.tick (the §3.1 source behavior)', () => {
         }),
         onError: () => {},
       });
-      expect(p.tick()).toBe(0);
+      expect(await p.tick()).toBe(0);
       expect(fs.readFileSync(marker, 'utf8')).toBe('agent-token|agent-token');
     } finally {
       SafeFsExecutor.safeRmSync(dir, {

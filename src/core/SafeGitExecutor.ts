@@ -1598,6 +1598,62 @@ export class SafeGitExecutor {
   }
 
   /**
+   * Awaited read for server request paths, where `readSync` would hold the
+   * main thread for the whole git run. It goes through `readStream`, so the
+   * checks, the audit and the timeout kill are that method's, not copies. A
+   * refusal rejects with the error `readStream` throws. `opts.input`,
+   * `opts.stdio` and `opts.encoding` are not supported (utf-8 text only).
+   */
+  static read(args: readonly string[], opts: SafeGitOptions): Promise<string> {
+    return new Promise<string>((resolve, reject) => {
+      const child = SafeGitExecutor.readStream(args, { ...opts, stdio: 'pipe' });
+      const maxBuffer = opts.maxBuffer ?? 10 * 1024 * 1024;
+      let stdout = '';
+      // Decode as a stream: a multi-byte character split across two chunks
+      // would otherwise come out as two broken characters in a path.
+      child.stdout?.setEncoding('utf8');
+      child.stdout?.on('data', (chunk: string) => {
+        stdout += chunk;
+        if (stdout.length > maxBuffer) {
+          // Same bound readSync has: an unbounded listing must not grow in memory.
+          child.kill('SIGKILL');
+          reject(new Error(`SafeGitExecutor.read: output over ${maxBuffer} characters (${opts.operation})`));
+        }
+      });
+      // An unread stderr pipe fills up and stalls git until the timeout.
+      child.stderr?.resume();
+      child.once('error', reject);
+      // Failure settles on 'exit', not 'close': a killed git must reject even
+      // if a process it started still holds the output pipe open.
+      let grace: NodeJS.Timeout | undefined;
+      child.once('exit', (code, signal) => {
+        if (code !== 0) {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          reject(new Error(`SafeGitExecutor.read: git exited ${code ?? signal} (${opts.operation})`));
+          return;
+        }
+        // git exited 0. 'close' normally follows at once. It never comes when a
+        // process git started (fsmonitor daemon, a hook, an ssh master) still
+        // holds the pipe, and the timeout cannot help because git is gone. So
+        // after a short grace, plus one more pass of pending pipe reads (the
+        // setImmediate: a stalled event loop must not cut the output short),
+        // settle with what git wrote. Without this one stuck call holds the
+        // caller and every sweep queued behind it until restart.
+        grace = setTimeout(() => setImmediate(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          resolve(stdout);
+        }), 500);
+      });
+      child.once('close', (code) => {
+        clearTimeout(grace);
+        if (code === 0) resolve(stdout);
+      });
+    });
+  }
+
+  /**
    * Read-only escape valve. Runs `git <args>` after verifying:
    *   - The invocation classifies `read` (see the guarantee on READONLY_GIT_VERBS).
    *   - Every pre-verb `-c` and every key of `opts.env` is on the read-surface admit lists.
