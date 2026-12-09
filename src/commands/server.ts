@@ -644,7 +644,7 @@ export const DASHBOARD_PIN_WHERE =
  * These are mechanical server-side operations — no Claude session needed.
  * Returns true if the command was recognized and handled.
  */
-export async function handleFixCommand(topicId: number, text: string, deps: FixCommandDeps): Promise<boolean> {
+export async function handleFixCommand(topicId: number, text: string, deps: FixCommandDeps, fromUserId?: number): Promise<boolean> {
   const cmd = text.trim().toLowerCase();
 
   // Only handle commands in the Agent Attention topic
@@ -718,6 +718,11 @@ export async function handleFixCommand(topicId: number, text: string, deps: FixC
   }
 
   if (cmd === 'restart') {
+    // One Decision Card batch 3: owner-only, as the lifeline's own restart (see restartSenderAllowed).
+    if (!(await restartSenderAllowed(deps.config, fromUserId))) {
+      await send('Only the owner can restart the server.');
+      return true;
+    }
     // Request a graceful server restart — write to state/ subdirectory where
     // the supervisor and ForegroundRestartWatcher poll for it.
     const restartFile = path.join(deps.config.stateDir, 'state', 'restart-requested.json');
@@ -809,6 +814,21 @@ interface StartOptions {
  * Check if autostart is installed for this project.
  * Extracted from the CLI `autostart status` handler for programmatic use.
  */
+/**
+ * One Decision Card batch 3: the same sender rule the lifeline applies to its own restart command
+ * (batch 2). The fix-command restart cuts through holds, so a member who is not on the Telegram
+ * allowlist must not be able to run it; an empty allowlist keeps today's behavior. Kept out of the
+ * restart block so that block stays short.
+ */
+async function restartSenderAllowed(
+  config: { messaging?: Array<{ type: string; config?: Record<string, unknown> }> },
+  fromUserId: number | undefined,
+): Promise<boolean> {
+  const { lifelineSenderAllowed } = await import('../lifeline/TelegramLifeline.js');
+  const authorized = config.messaging?.find(item => item.type === 'telegram')?.config?.authorizedUserIds as number[] | undefined;
+  return lifelineSenderAllowed('/lifeline restart', fromUserId, authorized);
+}
+
 function isAutostartInstalled(projectName: string): boolean {
   if (process.platform === 'darwin') {
     const label = `ai.instar.${projectName}`;
@@ -1651,7 +1671,6 @@ let _leaseHandbackReconciler: import('../core/LeaseHandbackReconciler.js').Lease
 let _leaseHandbackCtx: {
   status(): import('../core/LeaseHandbackReconciler.js').LeaseHandbackStatus;
   latchWrite(reason?: string): import('../core/handbackLatch.js').HandbackLatchRecord;
-  latchClear(): void;
   latchRecord(): import('../core/handbackLatch.js').HandbackLatchRecord | null;
 } | null = null;
 // U4.2 evidence-5 mirror freshness — stamped whenever a journal-sync exchange
@@ -3202,7 +3221,7 @@ export function wireTelegramRouting(
   quotaTracker?: QuotaTracker,
   topicMemory?: TopicMemory,
   userManager?: UserManager,
-  fixCommandHandler?: (topicId: number, text: string) => Promise<boolean>,
+  fixCommandHandler?: (topicId: number, text: string, fromUserId?: number) => Promise<boolean>,
   // Late-bound: the threadline hub deps are constructed AFTER this is wired, so
   // resolve them at message-time (CMT-529 deterministic "open this" intercept).
   getHubDeps?: () => import('../threadline/hubCommands.js').HubBindDeps | null,
@@ -3637,7 +3656,7 @@ export function wireTelegramRouting(
     if (fixCommandHandler && !teamPhone && shouldInterceptFixCommand(text, topicId, getAttentionTopicId?.())) {
       (async () => {
         try {
-          const handled = await fixCommandHandler(topicId, text);
+          const handled = await fixCommandHandler(topicId, text, telegramUserId || undefined);
           if (!handled) {
             // In the attention topic, but not a recognized fix command — show help.
             await withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId,
@@ -7806,11 +7825,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           // The /pool/lease-handback route surface (status + the R-r2-5 operator
           // latch levers). latchWrite is the flip-action's POST step — the
           // configured operatorLatchMs is the TTL (default 24h).
-          const { writeHandbackLatch, clearHandbackLatch, readHandbackLatchRecord } = await import('../core/handbackLatch.js');
+          const { writeHandbackLatch, readHandbackLatchRecord } = await import('../core/handbackLatch.js');
           _leaseHandbackCtx = {
             status: () => _leaseHandbackReconciler!.status(),
             latchWrite: (reason?: string) => writeHandbackLatch(config.stateDir, hbCfgRead().operatorLatchMs, reason),
-            latchClear: () => clearHandbackLatch(config.stateDir),
             latchRecord: () => readHandbackLatchRecord(config.stateDir),
           };
         }
@@ -10456,7 +10474,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       attachUserReplication(userManagerSendOnly); // WS2.6 send-side (dark by default)
       _fixDeps = { state, liveConfig, sessionManager, telegram, config };
       wireTelegramRouting(telegram, sessionManager, quotaTracker, topicMemory, userManagerSendOnly,
-        (topicId, text) => handleFixCommand(topicId, text, _fixDeps!),
+        (topicId, text, fromUserId) => handleFixCommand(topicId, text, _fixDeps!, fromUserId),
         () => (collaborationSurfacer && conversationStore && telegram) ? { collaborationSurfacer, conversationStore, commitmentTracker, telegram, brief: briefDeps } : null,
         () => _agentServerRef?.getTopicOperatorStore() ?? null,
         () => state.get<number>('agent-attention-topic'),
@@ -10604,7 +10622,7 @@ export async function startServer(options: StartOptions): Promise<void> {
 
       // Wire up topic → session routing and session management callbacks
       wireTelegramRouting(telegram, sessionManager, quotaTracker, topicMemory, userManager,
-        (topicId, text) => handleFixCommand(topicId, text, _fixDeps!),
+        (topicId, text, fromUserId) => handleFixCommand(topicId, text, _fixDeps!, fromUserId),
         () => (collaborationSurfacer && conversationStore && telegram) ? { collaborationSurfacer, conversationStore, commitmentTracker, telegram, brief: briefDeps } : null,
         () => _agentServerRef?.getTopicOperatorStore() ?? null,
         () => state.get<number>('agent-attention-topic'),

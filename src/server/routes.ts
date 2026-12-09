@@ -2465,7 +2465,6 @@ export interface RouteContext {
   leaseHandback?: {
     status(): import('../core/LeaseHandbackReconciler.js').LeaseHandbackStatus;
     latchWrite(reason?: string): import('../core/handbackLatch.js').HandbackLatchRecord;
-    latchClear(): void;
     latchRecord(): import('../core/handbackLatch.js').HandbackLatchRecord | null;
   } | null;
   /** Cross-machine secret-sync (spec Phase 4) — backs GET /secrets/sync-status + POST /secrets/sync-now. */
@@ -18279,42 +18278,6 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json({ mandate: { ...m, authorshipValid: ctx.coordination.store.verifyAuthorship(m) } });
   });
 
-  // silent-loss-refusal-conservation §2.D — mint a signed allow-marker for a
-  // LEGITIMATE fixture-identity name-collision. PIN-GATED (a Bearer token is
-  // structurally insufficient — else any token-holder could register a
-  // fixture-with-owner-perms, reproducing the S3 escalation). Reuses
-  // checkMandatePin (sha256 + timingSafeEqual + per-IP rate-limit). Returns the
-  // signed `{marker, sig}`; the operator then registers the profile carrying it
-  // (loadUsers/validateProfile VERIFY the HMAC with NO PIN present). The raw
-  // header/marker is never logged; the authenticated principal is audited.
-  router.post('/users/allow-test-identity', async (req, res) => {
-    if (!checkMandatePin(req, res)) return; // 403/429 already sent
-    const body = (req.body ?? {}) as { userId?: unknown; marker?: unknown };
-    const userId = typeof body.userId === 'string' ? body.userId : '';
-    const marker = typeof body.marker === 'string' ? body.marker : '';
-    if (!userId || !marker) {
-      res.status(400).json({ error: 'userId and marker are required' });
-      return;
-    }
-    const { matchesTestIdentityToken, signAllowTestIdentity, loadTestIdentityKey } = await import('../users/testIdentityMarkers.js');
-    // The marker must be a REAL fixture marker from the closed set (exact id or an
-    // anchored reserved-token prefix) — a caller can't mint a signature for an
-    // arbitrary string. The sig binds to (userId, marker); the load path verifies
-    // it against the profile's OWN id + its matched marker.
-    if (!matchesTestIdentityToken(marker)) {
-      res.status(400).json({ error: 'marker is not a recognized fixture-identity marker' });
-      return;
-    }
-    const key = loadTestIdentityKey(ctx.config.stateDir);
-    if (!key) {
-      res.status(503).json({ error: 'no server signing key available to mint an allow-marker' });
-      return;
-    }
-    const sig = signAllowTestIdentity(key, userId, marker);
-    console.log(`[allow-identity] minted allow-marker for a fixture-colliding user (operator-authenticated, PIN)`);
-    res.json({ allowTestIdentity: { marker, sig } });
-  });
-
   // Issue a mandate — PIN-GATED (decision 2A: the human-authenticated surface).
   router.post('/mandate/issue', (req, res) => {
     if (!ctx.coordination) {
@@ -29246,7 +29209,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // this, and until that lever ships the manual captain-flip playbook's explicit
   // POST step lands here. Writing the latch only SUPPRESSES automation (the safe
   // direction — the reconciler goes fully inert), so Bearer suffices; body:
-  // { reason?: string }. NEVER inferred from a transfer's origin.
+  // { reason?: string }. NEVER inferred from a transfer's origin. The latch expires
+  // on its own (operatorLatchMs); there is no early clear, because clearing it would
+  // only re-enable automation against the person's flip (One Decision Card D-102).
   router.post('/pool/lease-handback/latch', (req, res) => {
     if (!ctx.leaseHandback) {
       res.status(503).json({ error: 'lease hand-back reconciler not constructed (single-machine / mesh dark)' });
@@ -29256,21 +29221,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const reason = typeof (req.body ?? {}).reason === 'string' ? String((req.body as { reason: string }).reason).slice(0, 300) : undefined;
     const latch = ctx.leaseHandback.latchWrite(reason);
     res.json({ ok: true, latch });
-  });
-
-  // DELETE /pool/lease-handback/latch — clear the operator latch EARLY (the
-  // re-flip / config-edit path). Clearing RE-ENABLES automation against a human
-  // decision, so it is PIN-GATED (checkMandatePin — Know Your Principal): the
-  // agent's Bearer token is structurally insufficient to un-latch the human's
-  // flip. Body: { pin: "<dashboard PIN>" }.
-  router.delete('/pool/lease-handback/latch', (req, res) => {
-    if (!ctx.leaseHandback) {
-      res.status(503).json({ error: 'lease hand-back reconciler not constructed (single-machine / mesh dark)' });
-      return;
-    }
-    if (!checkMandatePin(req, res)) return; // response already sent on failure
-    ctx.leaseHandback.latchClear();
-    res.json({ ok: true });
   });
 
   // GET /pool/poller-count — B5 (multimachine-lease-poll-robustness, Decision 11):
@@ -30469,9 +30419,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     });
   });
 
-  // POST /pool/pin-quarantine/readmit — U4.1 R-r4-1: the DELIBERATE, explicit
-  // per-record re-admission (an authority decision distinct from dismissing the
-  // attention NOTIFICATION — acking the alert never re-admits). Body: the exact
+  // POST /pool/pin-quarantine/readmit — U4.1 R-r4-1: explicit per-record
+  // re-admission. This is housekeeping the agent does itself, not a decision for
+  // the person (One Decision Card D-153): a record still beyond the skew gate simply
+  // re-quarantines, so a wrong re-admit costs nothing. It is distinct from
+  // dismissing the attention notification, which never re-admits. Body: the exact
   // { key, hlc } pair from GET /pool/pin-quarantine. Forces a full re-fold so the
   // re-admitted record re-enters the comparison; a record STILL beyond the live
   // skew gate simply re-quarantines on that fold (honest — it is still poison by
