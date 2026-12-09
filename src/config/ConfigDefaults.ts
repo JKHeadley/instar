@@ -1130,7 +1130,7 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     menteeFramework: 'codex-cli',
     minIntervalMs: 600000, // 10-min floor between ticks (anti-forced-cadence)
     maxRoundsPerDay: 24,
-    dailySpendCapUsd: 0.5,
+    // dailySpendCapUsd is retired (migrateRetireDeadMentorConfig); never default it back (CMT-2936).
     visibleEcho: true,
     // The "just be Echo" autonomous-fix loop (MENTOR-AUTONOMOUS-FIX-LOOP-SPEC):
     // when enabled, the heartbeat keeps ONE full-tool Opus loop session alive on
