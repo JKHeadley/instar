@@ -22793,9 +22793,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
 
     const rawReason = (req.body?.reason as string) || 'manual';
-    // The trigger reason reaches the Jev completion-audit prompt as a trigger
-    // label (JobScheduler triggeredBy -> JevJobCompletionAudit), so a cut says
-    // so. 500 characters of content kept, as before.
+    // The trigger reason is stored as a label, so a cut says so. 500
+    // characters of content kept, as before.
     const reason = typeof rawReason === 'string' ? boundedHead(rawReason, 500 + BOUNDED_INPUT_MIN_CHARS) : 'manual';
 
     try {
@@ -28872,28 +28871,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           || remoteDirectJobSupervision.some(row => row.coverageIncomplete === true) });
     } catch (err) {
       res.status(500).json({ error: `decision-quality read failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
-    }
-  });
-
-  // POST /jev-audit/batch — one batch pass of the Jev job-completion audit
-  // (spec: docs/specs/jev-job-supervision.md §B). The `jev-completion-audit`
-  // built-in job drives the cadence. Observe-only: audits evidence packs and
-  // writes verdict rows; decides nothing. Also runs the retention sweep.
-  // There is deliberately NO read surface for the rows (machine-local files).
-  // @write-domain:machine-local — writes only this machine's evidence packs,
-  // verdict rows and retention sweep; each machine audits its own scheduler.
-  router.post('/jev-audit/batch', async (_req, res) => {
-    const audit = ctx.scheduler?.getJevAudit();
-    if (!audit) {
-      res.status(503).json({ error: 'jev job-completion audit not constructed on this agent' });
-      return;
-    }
-    try {
-      const sweep = await audit.sweepRetention();
-      const result = await audit.runBatch();
-      res.json({ ...result, retentionRemoved: sweep.removed });
-    } catch (err) {
-      res.status(500).json({ error: `jev-audit batch failed: ${operatorError(err, res.app?.locals?.stateDir)}` });
     }
   });
 

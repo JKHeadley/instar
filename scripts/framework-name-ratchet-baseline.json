@@ -1,5 +1,5 @@
 {
-  "total": 1095,
+  "total": 1093,
   "perFile": {
     "src/cli.ts": 1,
     "src/commands/init.ts": 35,
@@ -133,7 +133,7 @@
     "src/recommended/aiDoors.ts": 4,
     "src/scheduler/AgentMdJobLoader.ts": 5,
     "src/scheduler/JobModelRoute.ts": 2,
-    "src/scheduler/JobScheduler.ts": 3,
+    "src/scheduler/JobScheduler.ts": 1,
     "src/scheduler/MentorOnboardingRunner.ts": 1,
     "src/scheduler/jobTranscriptEvidence.ts": 4,
     "src/server/AgentServer.ts": 5,

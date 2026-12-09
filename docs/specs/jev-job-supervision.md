@@ -21,6 +21,8 @@ contested-then-cleared: 5
 
 # Jev job-completion audit (observe-only v1)
 
+> **Removed (2026-12-08).** The audit, its `intelligence.jevJobCompletionAudit` flag, the `jev-completion-audit` job and `POST /jev-audit/batch` were deleted: the soak ended with no verdict, 99% of jobs declared no effects, and when on it only sent scrubbed job output to a third party. The job-manifest fields `completionAudit`, `declaredEffects` and `conditionalEffects` are still accepted (removing them would make existing job files fail to load) but nothing reads them. This document is kept as history.
+
 **Naming honesty (frontloaded):** this is a **post-hoc completion audit**, not
 Tier-1 supervision, and not tamper-resistant supervision — it is
 **non-adversarial false-success detection** (a buggy or lazy job, not an

@@ -138,27 +138,18 @@ describe('class-closure-lint (child process)', () => {
     expect(stdout).toContain('not a live enforcing guard'); // the spec-only path
   });
 
-  it('(c) enabled + !dryRun + a malformed registry exits nonzero', () => {
+  it('(c) a malformed registry is logged but exits 0, even with the deleted enforcing config still on disk', () => {
+    // The prGate.classClosure enforcing mode was deleted (2026-12-08): an old
+    // agent config that still says enabled:true, dryRun:false must not fail a PR.
     const root = makeRepo({
       registry: MALFORMED_REGISTRY,
       config: { prGate: { classClosure: { enabled: true, dryRun: false } } },
       decisions: [],
     });
     const { status, stdout, stderr } = runLint(root);
-    expect(status).not.toBe(0);
-    expect(stdout).toContain('malformed registry');
-    expect(stderr).toContain('FAIL');
-  });
-
-  it('(c-report-only) the SAME malformed registry in report-only mode still exits 0', () => {
-    const root = makeRepo({
-      registry: MALFORMED_REGISTRY,
-      config: { prGate: { classClosure: { enabled: false, dryRun: true } } },
-      decisions: [],
-    });
-    const { status, stdout } = runLint(root);
     expect(status).toBe(0);
     expect(stdout).toContain('malformed registry'); // still LOGGED, just not fatal
+    expect(stderr).not.toContain('FAIL');
   });
 
   it('(d) a novel class with full semantics is accepted (exit 0)', () => {
@@ -188,7 +179,7 @@ describe('class-closure-lint (child process)', () => {
     expect(status).toBe(0);
   });
 
-  it('(d) a novel class WITHOUT semantics is flagged (nonzero when enforcing)', () => {
+  it('(d) a novel class WITHOUT semantics is flagged in the output but exits 0', () => {
     const decisions = [
       {
         ts: '2026-07-03T00-00-00-000Z',
@@ -202,17 +193,11 @@ describe('class-closure-lint (child process)', () => {
         },
       },
     ];
-    // Enforcing → nonzero.
-    const enforcing = makeRepo({ registry: VALID_REGISTRY, config: { prGate: { classClosure: { enabled: true, dryRun: false } } }, decisions });
-    const rEnf = runLint(enforcing);
-    expect(rEnf.status).not.toBe(0);
+    // The old enforcing config no longer changes the exit code.
+    const oldEnforcing = makeRepo({ registry: VALID_REGISTRY, config: { prGate: { classClosure: { enabled: true, dryRun: false } } }, decisions });
+    const rEnf = runLint(oldEnforcing);
+    expect(rEnf.status).toBe(0);
     expect(rEnf.stdout).toContain('novel class with no semantics');
-
-    // Report-only → flagged in output but exit 0 (the other side of the boundary).
-    const reportOnly = makeRepo({ registry: VALID_REGISTRY, config: { prGate: { classClosure: { enabled: false, dryRun: true } } }, decisions });
-    const rRep = runLint(reportOnly);
-    expect(rRep.status).toBe(0);
-    expect(rRep.stdout).toContain('novel class with no semantics');
   });
 
   it('repo-gate: a checkout without docs/defect-classes.json skips + exits 0', () => {

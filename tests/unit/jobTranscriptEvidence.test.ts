@@ -8,7 +8,6 @@ import {
   readJobTranscriptEvidence,
 } from '../../src/scheduler/jobTranscriptEvidence.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { parseClaimedEffects } from '../../src/scheduler/JevJobCompletionAudit.js';
 
 const SID = '83b5539f-a945-4ff5-ad8d-22b0d609e38c';
 
@@ -48,21 +47,6 @@ describe('renderClaudeTranscript', () => {
     const out = renderClaudeTranscript([toolUse('a', 'cat big'), toolResult('a', 'x'.repeat(50_000))].join('\n'));
     expect(out.length).toBeLessThan(1_500);
     expect(out).toMatch(/\[\+\d+ chars\]/);
-  });
-
-  it('re-emits EFFECT claims from the job\'s own reply on their own lines', () => {
-    const out = renderClaudeTranscript(reply('Updated the bookmark.\nEFFECT: .instar/state/bm.json'));
-    expect([...parseClaimedEffects(out)]).toEqual(['.instar/state/bm.json']);
-  });
-
-  it('counts an EFFECT line printed by an echo step', () => {
-    const out = renderClaudeTranscript([toolUse('a', 'echo "EFFECT: .instar/MEMORY.md"'), toolResult('a', 'EFFECT: .instar/MEMORY.md')].join('\n'));
-    expect([...parseClaimedEffects(out)]).toEqual(['.instar/MEMORY.md']);
-  });
-
-  it('does NOT count an EFFECT line that only appears in a file the job read', () => {
-    const out = renderClaudeTranscript([toolUse('a', 'cat notes.md'), toolResult('a', 'EFFECT: .instar/MEMORY.md'), reply('Nothing to save.')].join('\n'));
-    expect(parseClaimedEffects(out).size).toBe(0);
   });
 
   it('tolerates a torn first line and returns empty for no usable records', () => {

@@ -63,8 +63,6 @@ function makeRepo(spec: FixtureSpec): string {
 }
 
 const CONTROLLER_FILE = 'src/monitoring/DemoSwapMonitor.ts';
-const REPORT_ONLY = { enabled: true, dryRun: true, escalatorDrafting: false };
-const ENFORCING = { enabled: true, dryRun: false, escalatorDrafting: false };
 
 function goodGuardDecl() {
   return {
@@ -89,22 +87,18 @@ describe('class-closure lint — self-action scope arm (E2/E6)', () => {
       decisions: [goodGuardDecl()],
       files: { 'tests/unit/self-action-convergence.test.ts': '// the ratchet' },
     });
-    const res = runClassClosureLint({ repoRoot: root, changedFiles: [CONTROLLER_FILE], config: REPORT_ONLY });
+    const res = runClassClosureLint({ repoRoot: root, changedFiles: [CONTROLLER_FILE] });
     expect(res.inScope).toBe(true);
     expect(res.hardViolations).toHaveLength(0);
     expect(res.exitCode).toBe(0);
   });
 
-  it('(b) self-action controller diff + NO declaration → hard violation; report-only exit 0, enforcing exit 1', () => {
+  it('(b) self-action controller diff + NO declaration → hard violation listed; exit 0 (report-only)', () => {
     const rootReport = makeRepo({ decisions: [] });
-    const report = runClassClosureLint({ repoRoot: rootReport, changedFiles: [CONTROLLER_FILE], config: REPORT_ONLY });
+    const report = runClassClosureLint({ repoRoot: rootReport, changedFiles: [CONTROLLER_FILE] });
     expect(report.inScope).toBe(true);
     expect(report.hardViolations.some((h) => /no unbounded-self-action/.test(h))).toBe(true);
     expect(report.exitCode).toBe(0); // report-only never fails the build
-
-    const rootEnforce = makeRepo({ decisions: [] });
-    const enforce = runClassClosureLint({ repoRoot: rootEnforce, changedFiles: [CONTROLLER_FILE], config: ENFORCING });
-    expect(enforce.exitCode).toBe(1); // enforcing fails on the hard violation
   });
 
   it('(c) a per-tick-cap-only howCaught fails the convergence-addressed check', () => {
@@ -115,15 +109,15 @@ describe('class-closure lint — self-action scope arm (E2/E6)', () => {
       decisions: [decl],
       files: { 'tests/unit/self-action-convergence.test.ts': '// the ratchet' },
     });
-    const res = runClassClosureLint({ repoRoot: root, changedFiles: [CONTROLLER_FILE], config: ENFORCING });
+    const res = runClassClosureLint({ repoRoot: root, changedFiles: [CONTROLLER_FILE] });
     expect(res.hardViolations.some((h) => /convergence-addressed/.test(h))).toBe(true);
-    expect(res.exitCode).toBe(1);
+    expect(res.exitCode).toBe(0); // listed, never fails the build
   });
 
   it('a NON-self-action agent-authored diff is unaffected by the new arm', () => {
     const root = makeRepo({ decisions: [] });
     // docs/STANDARDS-REGISTRY.md is agent-authored but not a self-action file.
-    const res = runClassClosureLint({ repoRoot: root, changedFiles: ['docs/STANDARDS-REGISTRY.md'], config: ENFORCING });
+    const res = runClassClosureLint({ repoRoot: root, changedFiles: ['docs/STANDARDS-REGISTRY.md'] });
     expect(res.inScope).toBe(true);
     // no self-action file → no unbounded-self-action hard violation
     expect(res.hardViolations.some((h) => /unbounded-self-action/.test(h))).toBe(false);
