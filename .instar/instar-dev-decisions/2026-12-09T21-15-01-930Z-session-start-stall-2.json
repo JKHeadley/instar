@@ -1,0 +1,79 @@
+{
+  "ts": "2026-12-09T21:15:01.930Z",
+  "slug": "session-start-stall-2",
+  "headCommit": "5eb9c75a26efe9fb2f3c609328aaee5385c3212f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 111,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffStore.ts",
+      "src/documents/fold.ts",
+      "src/documents/service.ts",
+      "src/memory/WorkingMemoryAssembler.ts"
+    ],
+    "addedLines": 81,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR 6dc1d78a",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T21-12-33-000Z-session-start-stall-2-2284e679.json",
+      "hash": "76e2e9fc9aa5e34c6acb470c35c7e17f63fcf732",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 26,
+        "deleted": 19,
+        "baseBlob": "befd583972daaf832b7883ed3e2aabb6e3f8bfae",
+        "stagedBlob": "6bac413763bd9fc7c795a06bd89e08cebd1d757c"
+      },
+      {
+        "path": "src/core/ChiefOfStaffStore.ts",
+        "added": 11,
+        "deleted": 3,
+        "baseBlob": "b4bc44f362c4f02542cc5e2662294e6f736dad5c",
+        "stagedBlob": "7e95c35c76b42a0c099f78e2db7d71023510780a"
+      },
+      {
+        "path": "src/documents/fold.ts",
+        "added": 18,
+        "deleted": 7,
+        "baseBlob": "89aaa8d1b4514a34a6b189639c2585d103196248",
+        "stagedBlob": "70669b2aa95d60e1aaf8196095744160f78ea505"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "70e85c609368ab077a4b7afda241640b7b76996f",
+        "stagedBlob": "0d419feb4243e32c3beba2f83ea6ba4ef1303608"
+      },
+      {
+        "path": "src/memory/WorkingMemoryAssembler.ts",
+        "added": 23,
+        "deleted": 1,
+        "baseBlob": "25764b41d573033f9ead53e4af71675510ec5126",
+        "stagedBlob": "1de4cab0838dad6e25701952868f4b63bd6de0ea"
+      }
+    ]
+  }
+}

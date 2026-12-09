@@ -1,0 +1,54 @@
+/**
+ * Listing one conversation's documents does not ask the team model about other conversations.
+ * Harm prevented: that question reads files on the server's only thread, and it was asked twice for
+ * every document on the agent each time a session started.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { generateSigningKeyPair, sign as edSign } from '../../src/core/MachineIdentity.js';
+import { signerKeyHashOf, type MachineSigner } from '../../src/core/AppRecordSignatures.js';
+import { DocumentStore } from '../../src/documents/store.js';
+import { DocumentService, type Caller } from '../../src/documents/service.js';
+import type { TeamView } from '../../src/documents/access.js';
+
+const tmp: string[] = [];
+afterEach(() => { for (const d of tmp.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/documents-list-skips-other-conversations.test.ts' }); });
+
+const OWN = 'app:44444444-4444-4444-8444-444444444444';
+const SHARED = 'telegram:500';
+const MD = '# Plan\n\nWe ship the viewer in three steps.\n';
+
+const bearer: Caller = { principal: { kind: 'bearer' }, actor: { type: 'agent', placeKey: 'owner-reach' }, access: {}, reader: { kind: 'owner' } };
+const sharedAgent: Caller = { principal: { kind: 'agent', placeKey: `place:${SHARED}`, ownerReach: false }, actor: { type: 'agent', placeKey: `place:${SHARED}` }, access: {}, reader: { kind: 'place' } };
+
+describe('DocumentService.listForConversation', () => {
+  it('asks who can read only the conversation being listed, and lists the same documents', () => {
+    const kp = generateSigningKeyPair();
+    const signer: MachineSigner = { machineId: () => 'A', signerKeyHash: () => signerKeyHashOf(kp.publicKey), sign: (p) => ({ machineId: 'A', signerKeyHash: signerKeyHashOf(kp.publicKey), sig: edSign(p, kp.privateKey) }) };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doclist-')); tmp.push(dir);
+    const store = new DocumentStore(dir, { signer, keyLookup: () => ({ status: 'ok', publicKeyPem: kp.publicKey }), standing: () => 'ok' });
+    const asked: string[] = [];
+    const team: TeamView = {
+      personMay: () => false,
+      ownerOnly: (ref) => { asked.push(ref); return ref === OWN; },
+      sessionInPlace: (k, ref) => k === `place:${ref}`, teamRefusal: () => null, sendReachesOwner: () => false,
+    };
+    const svc = new DocumentService(store, team);
+    svc.create(sharedAgent, { title: 'Shared', markdown: MD, primary: SHARED });
+    svc.create(bearer, { title: 'Private one', markdown: MD, primary: OWN });
+    svc.create(bearer, { title: 'Private two', markdown: MD, primary: OWN });
+
+    asked.length = 0;
+    const shared = svc.listForConversation(SHARED, sharedAgent);
+    expect(shared.map((d) => d.title)).toEqual(['Shared']);
+    expect(asked).not.toContain(OWN);
+
+    asked.length = 0;
+    const own = svc.listForConversation(OWN, bearer);
+    expect(own.map((d) => d.title).sort()).toEqual(['Private one', 'Private two']);
+    expect(asked).not.toContain(SHARED);
+  });
+});

@@ -359,6 +359,9 @@ export class DocumentService {
   listForConversation(ref: ConversationRef, caller: Caller): Array<{ id: string; title: string | null; version: number | null; openComments: number; decision: string | null }> {
     const out = [];
     for (const id of this.store.docIds()) {
+      // Another conversation's document is skipped before facts(): facts() asks the team model who can
+      // read the conversation, which reads files on the server's only thread, twice per document.
+      if (!isUuid(id) || this.ownerState(id).primary !== ref) continue;
       const f = this.facts(id);
       if (!f || f.primary !== ref) continue;
       if (!mayDoDocument(caller.principal, f, 'read-metadata', this.team).ok) continue;
