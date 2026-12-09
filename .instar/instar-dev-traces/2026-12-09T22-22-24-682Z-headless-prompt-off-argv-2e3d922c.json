@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "headless-prompt-off-argv",
+  "sessionId": "8cd98668-c6cb-44c5-a557-b984c979283b",
+  "timestamp": "2026-12-09T22:22:24.682Z",
+  "artifactPath": "upgrades/side-effects/headless-prompt-off-argv.md",
+  "artifactSha256": "2132b11c43ae6a7a225733d8125682789022d0eeceb96f8aea23e3db950a630f",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/frameworkSessionLaunch.ts",
+    "tests/unit/headless-prompt-off-argv.test.ts",
+    "tests/unit/headless-spawn-reroute.test.ts",
+    "tests/unit/session-headless-continuity.test.ts",
+    "tests/unit/session-manager-job-confinement.test.ts",
+    "tests/unit/session-manager-threadline-mcp-spawn.test.ts",
+    "upgrades/eli16/headless-prompt-off-argv.md",
+    "upgrades/next/headless-prompt-off-argv.md",
+    "upgrades/side-effects/headless-prompt-off-argv.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Delivers the existing headless job prompt on stdin instead of argv for Claude and Codex, and starts the tmux server from a clean argv when none runs. No state, config or interface change; emptying one map and removing four calls, or a revert, restores the old behaviour.",
+  "eli16Path": "upgrades/eli16/headless-prompt-off-argv.md",
+  "sideEffectsPath": "upgrades/side-effects/headless-prompt-off-argv.md",
+  "secondPass": "true",
+  "reviewerConcurred": null
+}

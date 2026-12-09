@@ -76,6 +76,7 @@ vi.mock('node:child_process', () => {
 import { SessionManager, assertClaudeConfinementContract, CONFINED_PROMPT_LEAD } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
+import { HEADLESS_STDIN_WRAPPER_SCRIPT } from '../../src/core/frameworkSessionLaunch.js';
 
 const CLAUDE = '/usr/local/bin/claude';
 const CODEX = '/usr/local/bin/codex';
@@ -137,7 +138,11 @@ describe('EVO-008: scheduled-job tool confinement at the launch (consumer)', () 
       expect(session.confinedTools).toEqual(['Bash']);
       // §3b guard 1: the prompt never starts with the body's control character.
       expect(session.prompt?.startsWith(`${CONFINED_PROMPT_LEAD}\n!touch`)).toBe(true);
-      if (mode === 'off') expect(launch.at(-1)!.startsWith(CONFINED_PROMPT_LEAD)).toBe(true);
+      // CMT-169: the prompt arrives on stdin from a private file (the wrapper's $0), not as the last argument.
+      if (mode === 'off') {
+        expect(launch.at(-1)).toBe('-p');
+        expect(fs.readFileSync(argv[argv.indexOf(HEADLESS_STDIN_WRAPPER_SCRIPT) + 1], 'utf8').startsWith(CONFINED_PROMPT_LEAD)).toBe(true);
+      }
     });
   }
 

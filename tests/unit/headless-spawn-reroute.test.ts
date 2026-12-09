@@ -92,6 +92,7 @@ import { SessionCapacityRefusedError } from '../../src/core/sessionCapacityRefus
 import { StateManager } from '../../src/core/StateManager.js';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
+import { HEADLESS_STDIN_WRAPPER_SCRIPT } from '../../src/core/frameworkSessionLaunch.js';
 
 /** Helper: the newest captured new-session argv. */
 function lastNewSessionArgv(): string[] {
@@ -99,6 +100,11 @@ function lastNewSessionArgv(): string[] {
 }
 
 /** Helper: the argv AFTER the tmux env block (everything from the binary path on). */
+/** CMT-169: the prompt a headless launch delivers on stdin (the wrapper's $0 file). */
+function promptFileOf(argv: string[]): string {
+  return fs.readFileSync(argv[argv.indexOf(HEADLESS_STDIN_WRAPPER_SCRIPT) + 1], 'utf8');
+}
+
 function launchArgvFrom(argv: string[], binary: string): string[] {
   const idx = argv.indexOf(binary);
   return idx >= 0 ? argv.slice(idx) : [];
@@ -169,8 +175,10 @@ describe('headless-spawn reroute', () => {
     const s = await manager.spawnSession({ name: 'job-a', prompt: 'do the thing', model: 'haiku' });
 
     const launch = launchArgvFrom(lastNewSessionArgv(), CLAUDE);
-    // The exact headless argv: binary, --dangerously-skip-permissions, --model haiku, -p, prompt
-    expect(launch).toEqual([CLAUDE, '--dangerously-skip-permissions', '--model', 'haiku', '-p', 'do the thing']);
+    // The exact headless argv: binary, --dangerously-skip-permissions, --model haiku, -p. Since
+    // CMT-169 the prompt is not an argument: it arrives on stdin from a private file.
+    expect(launch).toEqual([CLAUDE, '--dangerously-skip-permissions', '--model', 'haiku', '-p']);
+    expect(promptFileOf(lastNewSessionArgv())).toBe('do the thing');
     // Lane stamped headless; completionMode 'exit' (today's behavior).
     const saved = state.getSession(s.id)!;
     expect(saved.launchLane).toBe('headless');
@@ -204,7 +212,7 @@ describe('headless-spawn reroute', () => {
       });
 
       expect(newSessionArgvs).toHaveLength(1);
-      expect(launchArgvFrom(lastNewSessionArgv(), CLAUDE)).toContain('deliver this exactly once');
+      expect(promptFileOf(lastNewSessionArgv())).toBe('deliver this exactly once'); // CMT-169: on stdin
       expect(mockTmuxSessions.has(session.tmuxSession)).toBe(true);
       expect(saveSpy).toHaveBeenCalledWith(expect.objectContaining({
         id: session.id,
@@ -323,7 +331,8 @@ describe('headless-spawn reroute', () => {
     // Codex headless shape: exec --json … prompt. Reroute is Anthropic-only.
     expect(launch).toContain('exec');
     expect(launch).toContain('--json');
-    expect(launch[launch.length - 1]).toBe('codex task');
+    expect(launch[launch.length - 1]).toBe('-'); // CMT-169: the prompt arrives on stdin
+    expect(promptFileOf(lastNewSessionArgv())).toBe('codex task');
     // No interactive geometry, lane is headless.
     expect(lastNewSessionArgv()).not.toContain('200');
     expect(state.getSession(s.id)!.launchLane).toBe('headless');
