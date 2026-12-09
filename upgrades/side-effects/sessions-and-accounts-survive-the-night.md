@@ -3,7 +3,7 @@
 **Version / slug:** `sessions-and-accounts-survive-the-night`
 **Date:** `2026-12-09`
 **Author:** `echo-token-pacing (lander, owner of CMT-3403); patches by Ladder Observer helpers on 8 Dec 2026 (8a v2 by helper T); the refusal for WhatsApp, iMessage and app conversations and the CLAUDE_CODE_FRAMEWORK swap by echo-token-pacing on 9 Dec`
-**Second-pass reviewer:** `not required (tier 1, not flagged). Harm pass: REVIEW-r4-rung4-patches.md, Ladder Observer helper T, non-author of part B; part A v2 test rewrite is T's own`
+**Second-pass reviewer:** `echo-small-failures-big-delays (wrote none of car 8), harm-only pass over 9652a7e0..cb81a1a0 on 9 Dec 2026: concur`
 **Change class:** `Change class: correction — corrects: observed: on 8 Dec 2026, with account moves switched off on one machine, new Claude sessions there started on the machine's expired default login and came up signed out — surface: new sessions start signed in when account moves are switched off`
 
 The change class line above is confirmed by the owner and is byte-identical in the pull request description.
@@ -74,6 +74,12 @@ Revert and ship a patch. No persistent state. Sessions already started keep the 
 ## Conclusion
 
 With moves off, new sessions no longer fall back to a login that may be signed out. Open: Token Pacing's word that this is the fix for CMT-3403. No test had been run when this artifact was drafted.
+
+## Second-pass review
+
+**Reviewer:** echo-small-failures-big-delays
+**Independent read of the artifact: concur.** "An unbound session is moved only after its conversation is confirmed readable in the target login (SessionRefresh.ts, the placeResumeTranscript check before any kill), and only if the kill actually happened. Jobs, confined, memory-bounded, non-Claude and person-facing conversations are refused with 'Nothing was stopped'. The restart types its follow-up into the session's own pane and sends nothing to any person. Part A only changes which pool login a new session is tagged with when moves are off. It moves no running session, and it ends the expired-default-login start that signed six sessions out. No named harm."
+Follow-up named by the reviewer, not a hold: if the unbound restart throws after the kill, the session stays down until resumed by hand; the conversation is safe in the target login and the log line says how.
 
 ## Evidence pointers
 

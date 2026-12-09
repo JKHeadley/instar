@@ -10,3 +10,5 @@ None. The moves switch no longer changes where new sessions start.
 
 ## Evidence
 8 Dec 2026: with moves switched off on one machine, new Claude sessions there started on the machine's default login, which was an expired personal one, and came up signed out. Unit and integration tests: with moves off a new session is still started on the pool account with the most room and no running session is moved; with `autoSwapOnRateLimit: false` a new session uses the default login as before.
+
+Independent harm-only review of the whole change (9 Dec 2026): concur, no named harm.
