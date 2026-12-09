@@ -1,0 +1,25 @@
+{
+ "version": 2,
+ "slug": "car-v-union-review",
+ "sessionId": "f5656db1-b05a-4b28-af73-2795c166dcc6",
+ "timestamp": "2026-12-08T22:02:00.000Z",
+ "artifactPath": "upgrades/side-effects/car-v-union-review.md",
+ "artifactSha256": "b58cbcdcc5a9e60fc60e686324a8110540e3fefe40e5e7a11f4badf8c11c7081",
+ "specPath": "docs/specs/local-verify-squash-main-credit.md",
+ "coveredFiles": [
+  "src/localVerify/LocalVerifyService.ts",
+  "src/localVerify/lineSteward/PeerSteward.ts",
+  "src/localVerify/lineSteward/lineStewardRoutes.ts",
+  "src/localVerify/lineSteward/wiring.ts",
+  "src/localVerify/mainHealth.ts",
+  "src/localVerify/peerTrust.ts",
+  "src/localVerify/serviceSeams.ts",
+  "tests/unit/localVerify/LocalVerifyService.test.ts",
+  "upgrades/side-effects/car-v-union-review.md"
+ ],
+ "phase": "complete",
+ "tier": 3,
+ "tierReasoning": "One record covering all seven flagged Local Verify paths of car V recut alone onto main fd22ba17 (tree 19ee6a29), whose flagged files are byte-identical to the tree the independent reviewer concurred on (CONCUR-WITH-NOTES, verbatim in the artifact). The same commit removes one never-green test (the flaky-retry refusal test) by the Chief of Staff's ruling; its source guard stays and its test returns as a later member.",
+ "secondPass": "true",
+ "reviewerConcurred": true
+}

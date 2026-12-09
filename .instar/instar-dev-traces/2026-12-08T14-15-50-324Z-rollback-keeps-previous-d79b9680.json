@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "rollback-keeps-previous",
+  "sessionId": "9d896d3f-f99c-4d29-b8c8-ef3fd3f590c5",
+  "timestamp": "2026-12-08T14:15:50.324Z",
+  "artifactPath": "upgrades/side-effects/rollback-keeps-previous.md",
+  "artifactSha256": "ca07cc5d67f6bdb4544d48e60bf04fd33407522797980a8aea72d48946bff0fb",
+  "specPath": "docs/specs/rollback-keeps-previous.md",
+  "coveredFiles": [
+    "docs/specs/rollback-keeps-previous.eli16.md",
+    "docs/specs/rollback-keeps-previous.md",
+    "src/commands/antigravityWiring.ts",
+    "src/commands/server.ts",
+    "src/core/AutoUpdater.ts",
+    "src/core/UpdateChecker.ts",
+    "src/core/types.ts",
+    "src/localVerify/lineSteward/PeerSteward.ts",
+    "src/localVerify/lineSteward/lineStewardRoutes.ts",
+    "src/localVerify/lineSteward/wiring.ts",
+    "tests/unit/AutoUpdater-custody-hold.test.ts",
+    "tests/unit/UpdateChecker.test.ts",
+    "tests/unit/line-steward-peer.test.ts",
+    "upgrades/next/rollback-keeps-previous.md",
+    "upgrades/side-effects/rollback-keeps-previous.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Behaviour change in the update and rollback path and the verify line steward: a rollback restores from a validated local copy, and a custody record beside the previous install holds updates and rollbacks. Safety-adjacent (install folders, self-triggered update and repair actions); reviewed by an independent reviewer over six rounds; no migration, config or state change.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The registered line-steward-repair controller only gains a wait (custody-hold returns before admission closes or a reservation is taken, one waiting record per code change), proven by the self-action convergence ratchet; the AutoUpdater custody notice is at most one per distinct hold, persisted across restarts (AutoUpdater-custody-hold test); a local-copy rollback is one swap per call with no retry."
+    }
+  }
+}

@@ -57,6 +57,8 @@ export interface LineStewardWiringOpts {
   };
   /** This machine's own memory pressure (machine care); true ⇒ the peer half applies nothing. */
   selfMemoryHold?: () => boolean;
+  /** The previous install here is under custody; true ⇒ the peer half installs nothing. */
+  selfCustodyHold?: () => boolean;
   /** The URL this machine reaches another machine's server at (the pool's own addresses). */
   peerUrl?: (machineId: string) => string | null;
   /** The agent-message sender; `delivered`/`read` is sent. */
@@ -264,7 +266,7 @@ export function buildLineSteward(o: LineStewardWiringOpts): LineStewardRuntime {
   const peer: PeerSteward | null = o.updater && o.lease ? new PeerSteward({
     stateDir: o.stateDir, machineId: o.machineId, config, now, lease: o.lease,
     leadBlock, selfComponents: () => components, installedVersion: o.installedVersion, runningVersion: o.runningVersion,
-    fences, memoryHold: () => o.selfMemoryHold?.() === true,
+    fences, memoryHold: () => o.selfMemoryHold?.() === true, custodyHold: () => o.selfCustodyHold?.() === true,
     drained: () => {
       const svc = o.service();
       if (!svc) return true; // no service: nothing can be running here
