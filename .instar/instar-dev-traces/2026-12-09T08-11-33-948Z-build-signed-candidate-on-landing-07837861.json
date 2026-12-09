@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "build-signed-candidate-on-landing",
+  "sessionId": "e46f958c-5e5b-4427-b75f-91d7ce213b1b",
+  "timestamp": "2026-12-09T08:11:33.948Z",
+  "artifactPath": "upgrades/side-effects/build-signed-candidate-on-landing.md",
+  "artifactSha256": "accd12fbe01368bcb31e245870e9adcf8c32fcc8f39c620c1ff74afbbfbeb506",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "docs/specs/build-signed-candidate-on-landing.eli16.md",
+    "upgrades/side-effects/build-signed-candidate-on-landing.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One new CI job that dispatches the existing signed-candidate run on each landing while the tier is hold; it installs nothing and publishes only to the signed-candidate dist-tag. Non-author harm pass: one independent review subagent read the whole publish.yml on 2026-12-09 00:08 PT and found no real harm (no loop, no wrong version to users, no injection, no cost).",
+  "eli16Path": "docs/specs/build-signed-candidate-on-landing.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/build-signed-candidate-on-landing.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "gate",
+      "citation": ".github/workflows/publish.yml#dispatch-candidate",
+      "howCaught": "No self-triggered loop: dispatch-candidate runs only when github.event_name is push, so a dispatched candidate never dispatches again; the only job that pushes to main adds [skip ci], which the job's if: excludes, and that job does not run while the tier is hold; a superseded landing dispatches nothing (head check)."
+    }
+  }
+}
