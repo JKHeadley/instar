@@ -22,6 +22,7 @@ import {
   changedFilesSince,
   summarizeVitestFilesOnlyJson,
   summarizeVitestListJson,
+  withoutGitEnv,
 } from '../../../scripts/lib/pre-push-scope.mjs';
 
 function fakeGit(outputs: Record<string, string | Error>) {
@@ -464,6 +465,32 @@ if (out) {
       expect(hasRuntimeExport('export type T = 1;\n// export const x = 1;\n')).toBe(false);
       expect(hasRuntimeExport('export declare const x: number;\nexport {};\nexport default interface I {}\n')).toBe(false);
       expect(hasRuntimeExport('export default function f() {}')).toBe(true);
+    });
+  });
+
+  describe('withoutGitEnv (the environment Vitest starts with)', () => {
+    it('drops every GIT_* variable a git hook exports', () => {
+      const env = withoutGitEnv({
+        GIT_DIR: '/repo/.git',
+        GIT_INDEX_FILE: '/repo/.git/index',
+        GIT_WORK_TREE: '/repo',
+        GIT_COMMON_DIR: '/repo/.git',
+        GIT_OBJECT_DIRECTORY: '/repo/.git/objects',
+        GIT_PREFIX: '',
+        GIT_CONFIG_PARAMETERS: "'core.hookspath'='x'",
+      });
+      expect(env).toEqual({});
+    });
+
+    it('keeps everything else, including names that only contain GIT', () => {
+      const env = withoutGitEnv({ PATH: '/bin', HOME: '/h', MY_GIT_DIR: 'kept', git_dir: 'kept', INSTAR_X: '1' });
+      expect(env).toEqual({ PATH: '/bin', HOME: '/h', MY_GIT_DIR: 'kept', git_dir: 'kept', INSTAR_X: '1' });
+    });
+
+    it('does not change the environment it was given', () => {
+      const input = { GIT_DIR: '/repo/.git', PATH: '/bin' };
+      withoutGitEnv(input);
+      expect(input).toEqual({ GIT_DIR: '/repo/.git', PATH: '/bin' });
     });
   });
 

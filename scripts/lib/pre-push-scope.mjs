@@ -262,6 +262,18 @@ export function classifySmokeInputs(changedFiles) {
   };
 }
 
+/**
+ * The environment Vitest starts with: every GIT_* variable removed.
+ * Git runs the pre-push hook with GIT_DIR, GIT_INDEX_FILE, GIT_WORK_TREE and
+ * friends set; a test that runs git in its own temp repo would inherit them and
+ * act on the repo being pushed instead (PRs #130, #277; a car refused at
+ * publish on 2026-12-08). Vitest's own `--changed` discovery finds the repo
+ * from cwd, which the hook sets to the worktree root.
+ */
+export function withoutGitEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_')));
+}
+
 export function readSmokeLimits(env = process.env) {
   return {
     maxChangedFiles: Number.parseInt(env.INSTAR_PRE_PUSH_SMOKE_MAX_CHANGED_FILES ?? '', 10) || DEFAULT_SMOKE_LIMITS.maxChangedFiles,
