@@ -18,6 +18,18 @@ import { computeCoverage } from '../../src/core/StandardsEnforcementAuditor.js';
 import { parseRegistryStructure } from '../../scripts/standards-registry-article-core.mjs';
 import { inventoryStandardsArticles } from '../../scripts/standards-direction-guard.mjs';
 import { stampConverged, validateAuditReport } from '../../scripts/write-audit-convergence.mjs';
+import { branchRatchetScope, type RatchetScope } from '../helpers/ratchetScope.js';
+
+/**
+ * The live article count below is one hand-updated number for the whole registry. On a
+ * branch that did not change docs/STANDARDS-REGISTRY.md the count is main's, not this
+ * branch's: when two article branches both bump the literal, every later branch is held
+ * red for a change it never made. Such a branch skips the literal; main (scope null) and
+ * any branch that edits the registry still check it.
+ */
+function articleCountIsMains(scope: RatchetScope | null): boolean {
+  return scope !== null && !scope.changed.includes('docs/STANDARDS-REGISTRY.md');
+}
 
 // The review step's EXACT wiring, shared by every workflow fixture below so the
 // pin's literal `run` contract is exercised rather than approximated. Kept in one
@@ -1302,8 +1314,10 @@ describe('standards-coverage ratchet script', () => {
     const presentTitles = new Set(report.measurement.articles.map(({ name }) => name));
     const presentRatifiedAdditions = ratifiedAdditions.filter(title => presentTitles.has(title));
     // 2026-11-29: 103 -> 104. Operator approval [source: telegram 144201 2026-11-29 13:43 PST, "yes"]: *A Design Composes With Instar's Shipped and In-Progress Designs*, a judgment-bound child of *Occam's Razor — Simplest Robust Route* (Building).
-    expect(presentTitles.has("A Design Composes With Instar's Shipped and In-Progress Designs")).toBe(true);
-    expect(report.total).toBe(104 + presentRatifiedAdditions.length);
+    if (!articleCountIsMains(branchRatchetScope())) {
+      expect(presentTitles.has("A Design Composes With Instar's Shipped and In-Progress Designs")).toBe(true);
+      expect(report.total).toBe(104 + presentRatifiedAdditions.length);
+    }
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([
       'Building', 'Interaction', 'Shipping', 'The Fractal', 'The Root', 'The Substrate',
@@ -1323,6 +1337,13 @@ describe('standards-coverage ratchet script', () => {
       auditCurrent: true,
     }));
     expect(report.areas['The Root'].byKind['documented-only']).toBe(1);
+  });
+
+  it('the article-count literal is skipped only on a branch that left the registry alone', () => {
+    const branch = (changed: string[]): RatchetScope => ({ base: 'b', changed });
+    expect(articleCountIsMains(null)).toBe(false); // main: the literal is checked
+    expect(articleCountIsMains(branch(['src/core/Foo.ts']))).toBe(true);
+    expect(articleCountIsMains(branch(['src/core/Foo.ts', 'docs/STANDARDS-REGISTRY.md']))).toBe(false);
   });
 
   it('the cadence workflow mutates only its bot-authored exact-marker issue', () => {
