@@ -937,9 +937,30 @@ function maybeShareNodeModules(
   const lst = fs.lstatSync(source);
   if (!lst.isDirectory()) return null;
   if (fs.existsSync(target)) return null;
+  // The shared install was built from the source checkout's lockfile. Reusing
+  // it in a branch whose lockfile differs gives that branch the wrong packages
+  // (30 Nov, 1 Dec, 6 Dec). On any difference share nothing; the caller then
+  // installs from the branch's own lockfile under the pinned Node.
+  if (!sameLockfile(instarRepo, worktreePath)) return null;
   if (mode === 'clone' && cloneNodeModules(source, target)) return 'clone';
   fs.symlinkSync(source, target);
   return 'symlink';
+}
+
+/** True when both checkouts have byte-identical package-lock.json files (or neither has one). */
+export function sameLockfile(sourceCheckout: string, targetCheckout: string): boolean {
+  const read = (dir: string): Buffer | null => {
+    try {
+      return fs.readFileSync(path.join(dir, 'package-lock.json'));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
+  };
+  const a = read(sourceCheckout);
+  const b = read(targetCheckout);
+  if (a === null || b === null) return a === b;
+  return a.equals(b);
 }
 
 /**

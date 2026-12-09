@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "worktree-shared-install-lockfile-match",
+  "sessionId": "a1beec77-7b11-4781-a5ba-e7a64ede9536",
+  "timestamp": "2026-12-09T10:58:00.793Z",
+  "artifactPath": "upgrades/side-effects/worktree-shared-install-lockfile-match.md",
+  "artifactSha256": "0ce5e29a9dead3e4fe8fe0685617913304ce44e0d749e910a700f9687f98d5b1",
+  "coveredFiles": [
+    "src/core/InstarWorktreeManager.ts",
+    "tests/integration/instar-worktree-create.test.ts",
+    "tests/unit/sameLockfile.test.ts",
+    "upgrades/eli16/worktree-shared-install-lockfile-match.md",
+    "upgrades/next/worktree-shared-install-lockfile-match.md",
+    "upgrades/side-effects/worktree-shared-install-lockfile-match.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: a revert fully undoes it. A new worktree reuses the shared node_modules only when its package-lock.json matches the source checkout's; otherwise the existing npm ci path installs its own. One non-author harm-only pass, CONCUR. Test cleanup uses SafeFsExecutor.",
+  "eli16Path": "upgrades/eli16/worktree-shared-install-lockfile-match.md",
+  "sideEffectsPath": "upgrades/side-effects/worktree-shared-install-lockfile-match.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
