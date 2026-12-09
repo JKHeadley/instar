@@ -239,7 +239,7 @@ import { SessionStartFailureTracker } from '../core/startFailureTracker.js';
 import { isClaudeForbidden } from '../core/claudeForbiddenGuard.js';
 import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
 import type { IntelligenceFramework } from '../core/intelligenceProviderFactory.js';
-import { flushInternalCodexCalls, lastInternalCodexAccountId, recordInternalCodexCall, resolveInternalCodexAccount, setInternalCodexAccountSource, setInternalCodexCallSink } from '../core/internalCodexAccount.js';
+import { flushInternalCodexCalls, isInternalCodexAccountHeld, lastInternalCodexAccountId, recordInternalCodexCall, resolveInternalCodexAccount, setInternalCodexAccountSource, setInternalCodexCallSink } from '../core/internalCodexAccount.js';
 import { FeedbackManager } from '../core/FeedbackManager.js';
 import { FeedbackAnomalyDetector } from '../monitoring/FeedbackAnomalyDetector.js';
 import { lifelineOwnsPoll as lifelineOwnsTelegramPoll } from '../lifeline/TelegramPollOwnerLease.js';
@@ -18147,11 +18147,13 @@ export async function startServer(options: StartOptions): Promise<void> {
           framework === 'codex-cli'
             ? process.env['CODEX_HOME'] || path.join(os.homedir(), '.codex')
             : null,
-      });
+      // A Codex account a call just found at its usage limit is no sibling (CMT-2876).
+      }).filter((sib) => framework !== CODEX_CLI_FRAMEWORK || !isInternalCodexAccountHeld(sib.accountId));
     // Internal Codex calls run on the Codex account with the most room, not only the ambient
     // login (fb-feb1652a-948). intelligence.codexAccountSelection.enabled=false ⇒ ambient.
     setInternalCodexAccountSource(config.intelligence?.codexAccountSelection?.enabled === false
-      ? null : () => pickInternalCallAccount(subscriptionPool.list(), CODEX_CLI_FRAMEWORK));
+      // isHeld: an account a call just found at its usage limit sits out the pick (CMT-2876).
+      ? null : (isHeld) => pickInternalCallAccount(subscriptionPool.list().filter((a) => !isHeld(a.id)), CODEX_CLI_FRAMEWORK));
     // One JSONL row per account per finished hour: which account served the internal calls
     // (/metrics/features counts them per component only). Bounded: ~accounts x 24 rows a day.
     {

@@ -40,6 +40,7 @@ import {
 } from '../providers/adapters/openai-codex/transport/codexSpawn.js';
 import { CodexUsageAccumulator } from '../providers/adapters/openai-codex/transport/codexUsageParser.js';
 import { scrubForStore } from './durableSecretScrub.js';
+import { AccountUsageLimitedError, NoEligibleLoginError } from './internalCallLogin.js';
 import { execFailureWithoutCommand } from './safeErrorDetail.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -350,8 +351,29 @@ export interface CodexCliIntelligenceProviderOptions {
    * invent a measurement. Must not throw; a throwing observer is swallowed
    * rather than allowed to break the call it is measuring.
    */
-  onCallObserved?: (sample: { accountId: string; latencyMs: number; ok: boolean }) => void;
+  onCallObserved?: (sample: CodexCallSample) => void;
 }
+
+/** One internal Codex call, as reported to `onCallObserved`. */
+export interface CodexCallSample {
+  accountId: string;
+  latencyMs: number;
+  ok: boolean;
+  /** True when the call failed because that account hit its Codex usage limit (CMT-2876). */
+  usageLimited?: boolean;
+}
+
+/**
+ * True when a failed Codex call's error text says the account hit its usage limit
+ * ("You've hit your usage limit…", `usage_limit_reached`). Narrow on purpose: a 429 or
+ * a timeout says nothing about the account being walled, so it never moves a call.
+ */
+export function isCodexUsageLimitMessage(message: string): boolean {
+  return /usage[ _-]?limit/i.test(message);
+}
+
+/** Below this much of the call's deadline left, a usage-limit retry is not attempted. */
+const USAGE_LIMIT_RETRY_MIN_MS = 5_000;
 
 /** Which pool account an internal Codex call should run under. */
 export interface CodexCallAccount {
@@ -359,6 +381,22 @@ export interface CodexCallAccount {
   accountId: string;
   /** That account's credential slot; becomes the child's `CODEX_HOME`. */
   configHome: string;
+  /**
+   * Force the subscription-only child (file credentials, no proxy or key escape hatch), as
+   * `requiredRoute` does. The provider sets it on its usage-limit failover attempt so that
+   * attempt runs on the selected account and nowhere else (CMT-2876).
+   */
+  subscriptionOnly?: boolean;
+}
+
+/** True when this attempt must use the subscription account's file credentials only. */
+function isSubscriptionOnly(options: IntelligenceOptions | undefined, account: CodexCallAccount | null): boolean {
+  return options?.requiredRoute !== undefined || account?.subscriptionOnly === true;
+}
+
+/** The neutral account-scoped wall: the breaker records it without opening (CMT-2876). */
+function poolAccountWalled(cause: unknown): AccountUsageLimitedError {
+  return Object.assign(new AccountUsageLimitedError(), { cause });
 }
 
 export class CodexCliIntelligenceProvider implements IntelligenceProvider {
@@ -367,9 +405,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
   /** @see CodexCliIntelligenceProviderOptions.resolveAccount */
   private readonly resolveAccount: (() => CodexCallAccount | null) | undefined;
   /** @see CodexCliIntelligenceProviderOptions.onCallObserved */
-  private readonly onCallObserved:
-    | ((sample: { accountId: string; latencyMs: number; ok: boolean }) => void)
-    | undefined;
+  private readonly onCallObserved: ((sample: CodexCallSample) => void) | undefined;
   private readonly sandboxMode: 'read-only' | 'workspace-write' | 'danger-full-access';
   private readonly resolveExecJson: () => boolean;
 
@@ -401,7 +437,11 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
       const a = this.resolveAccount();
       if (!a || typeof a.configHome !== 'string' || a.configHome.length === 0) return null;
       return a;
-    } catch {
+    } catch (error) {
+      // CMT-2876: every pool account is held after a usage-limit reply. That is a pooled
+      // wall, not "selection is off": running ambient would hit the same wall and open the
+      // shared breaker, so the neutral no-eligible refusal goes to the caller instead.
+      if (error instanceof NoEligibleLoginError) throw error;
       /* @silent-fallback-ok: degrade to ambient. Documented on the option; the
          alternative is failing calls that would otherwise have succeeded. */
       return null;
@@ -475,10 +515,17 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
     const model = options?.strictModelPin
       ? requestedModel
       : await codexModelForCliAsync(requestedModel, this.codexPath, 'keep');
-    // Observable Intelligence: surface the resolved provider/model up front so
-    // the metrics funnel attributes the call to codex on every path (including
-    // failures and the plain mode, which surfaces no token usage).
-    try { options?.onModel?.({ model, framework: 'codex-cli' }); } catch { /* @silent-fallback-ok: onModel is pure observability — a throw must never break the LLM path */ }
+    // Resolve the account ONCE and thread it down, rather than re-reading it at
+    // each spawn site. If the recorded account could differ from the account
+    // actually used, the health gauge would be quietly wrong — and a gauge that
+    // can disagree with reality is worse than no gauge, because a trigger would
+    // act on it with confidence.
+    const account = this.accountForCall(options);
+    // Observable Intelligence: surface the resolved provider/model (and the account
+    // that serves it, when one was named — CMT-2876) up front so the metrics funnel
+    // attributes the call on every path (including failures and the plain mode,
+    // which surfaces no token usage).
+    this.reportModel(options, model, account);
 
     let execJson: boolean;
     try {
@@ -487,24 +534,76 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
       execJson = execJsonEnvDefault(); // a throwing resolver must not take the call down
     }
 
-    // Resolve the account ONCE and thread it down, rather than re-reading it at
-    // each spawn site. If the recorded account could differ from the account
-    // actually used, the health gauge would be quietly wrong — and a gauge that
-    // can disagree with reality is worse than no gauge, because a trigger would
-    // act on it with confidence.
-    const account = this.accountForCall(options);
+    const startedAtMs = Date.now();
+    try {
+      return await this.observedAttempt(prompt, options, model, execJson, account);
+    } catch (error) {
+      // CMT-2876: a usage-limit reply on the account the resolver picked fails over ONCE
+      // to another account. The observer above has already been told this account is
+      // usage-limited (the server holds it out of the pick), so re-resolving names a
+      // different account or none. Without this a gate call on a walled account fails
+      // (and opens the shared breaker) while another Codex account has room.
+      // Never for a caller-named account (accountOverride / requiredRoute): that choice
+      // belongs to the caller. Never on ambient or the same account: same wall.
+      if (!account || options?.accountOverride || options?.signal?.aborted) throw error;
+      if (!isCodexUsageLimitMessage(error instanceof Error ? error.message : String(error))) throw error;
+      // From here the pooled account is walled. Every way out that is not a successful
+      // retry throws the neutral account-scoped error, so one account's limit never opens
+      // the shared breaker for every call.
+      const remainingMs = (options?.timeoutMs ?? DEFAULT_TIMEOUT_MS) - (Date.now() - startedAtMs);
+      if (remainingMs < USAGE_LIMIT_RETRY_MIN_MS) throw poolAccountWalled(error);
+      let next: CodexCallAccount | null = null;
+      try {
+        next = this.accountForCall(options);
+      } catch {
+        /* @silent-fallback-ok: every other account is held too; reported as the wall below. */
+      }
+      if (!next || next.accountId === account.accountId) throw poolAccountWalled(error);
+      // The retry runs on the selected account only: file credentials and no proxy or key
+      // escape hatch, exactly as a requiredRoute call (the metric names this account).
+      const retryAccount: CodexCallAccount = { ...next, subscriptionOnly: true };
+      this.reportModel(options, model, retryAccount);
+      try {
+        return await this.observedAttempt(prompt, { ...options, timeoutMs: remainingMs }, model, execJson, retryAccount);
+      } catch (retryError) {
+        if (!options?.signal?.aborted &&
+          isCodexUsageLimitMessage(retryError instanceof Error ? retryError.message : String(retryError))) {
+          throw poolAccountWalled(retryError);
+        }
+        throw retryError;
+      }
+    }
+  }
+
+  /** onModel with the serving account. Pure observability: a throw never breaks the call. */
+  private reportModel(
+    options: IntelligenceOptions | undefined,
+    model: string,
+    account: CodexCallAccount | null,
+  ): void {
+    try {
+      options?.onModel?.({ model, framework: 'codex-cli', ...(account ? { accountId: account.accountId } : {}) });
+    } catch { /* @silent-fallback-ok: onModel is pure observability — a throw must never break the LLM path */ }
+  }
+
+  /** One attempt on one account, reported to onCallObserved when an account was named. */
+  private async observedAttempt(
+    prompt: string,
+    options: IntelligenceOptions | undefined,
+    model: string,
+    execJson: boolean,
+    account: CodexCallAccount | null,
+  ): Promise<string> {
     const startedAtMs = Date.now();
     let ok = false;
+    let usageLimited = false;
     try {
-      const result = await this.evaluateWithModelObserved(
-        prompt,
-        options,
-        model,
-        execJson,
-        account,
-      );
+      const result = await this.evaluateWithModelObserved(prompt, options, model, execJson, account);
       ok = true;
       return result;
+    } catch (error) {
+      usageLimited = isCodexUsageLimitMessage(error instanceof Error ? error.message : String(error));
+      throw error;
     } finally {
       // Per-account health is recorded ONLY when an account was actually named.
       // With no account there is nothing to attribute the sample to, and
@@ -515,6 +614,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
             accountId: account.accountId,
             latencyMs: Date.now() - startedAtMs,
             ok,
+            ...(usageLimited ? { usageLimited: true } : {}),
           });
         } catch {
           /* @silent-fallback-ok: observation is a gauge. A throwing observer must
@@ -593,7 +693,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
     return new Promise((resolve, reject) => {
       const args = [
         'exec',
-        ...(account && options?.requiredRoute ? ['-c', 'cli_auth_credentials_store="file"'] : []),
+        ...(account && isSubscriptionOnly(options, account) ? ['-c', 'cli_auth_credentials_store="file"'] : []),
         ...this.hygieneArgs(model, scratchDir, options?.noLocalTools === true),
         // Pass the prompt as a positional arg. Codex CLI reads stdin
         // for very long prompts but the positional path is fine for the
@@ -614,7 +714,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
       // are dropped automatically — the prior explicit deletes are now
       // redundant but the hygiene intent is preserved by the allowlist.
       const childEnv = buildCodexChildEnv(
-        account ? { codexHome: account.configHome, subscriptionOnly: options?.requiredRoute !== undefined }
+        account ? { codexHome: account.configHome, subscriptionOnly: isSubscriptionOnly(options, account) }
           : { subscriptionOnly: options?.requiredRoute !== undefined },
       );
 
@@ -714,7 +814,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
     try {
       const args = [
         'exec',
-        ...(account && options?.requiredRoute ? ['-c', 'cli_auth_credentials_store="file"'] : []),
+        ...(account && isSubscriptionOnly(options, account) ? ['-c', 'cli_auth_credentials_store="file"'] : []),
         '--json',
         '--output-last-message',
         outFile,
@@ -734,7 +834,7 @@ export class CodexCliIntelligenceProvider implements IntelligenceProvider {
         timeoutMs: options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         signal: options?.signal,
         env: buildCodexChildEnv(
-          account ? { codexHome: account.configHome, subscriptionOnly: options?.requiredRoute !== undefined }
+          account ? { codexHome: account.configHome, subscriptionOnly: isSubscriptionOnly(options, account) }
             : { subscriptionOnly: options?.requiredRoute !== undefined },
         ), // Spec 12 Rule 1a — both modes
         prompt,
