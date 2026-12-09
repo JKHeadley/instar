@@ -148,6 +148,48 @@ describe('Memory privacy — real spawn path (integration)', () => {
     expect(lastLaunch()).toContain('dontAsk');
   });
 
+  it('keeps a legacy confirmed forum and its running sessions when the launch reader check fails', async () => {
+    // M5, 9 Dec: a machine with no Telegram token respawned one topic, the check threw,
+    // and the dropped confirmation retired every other session in the forum.
+    messaging = [{ type: 'telegram', config: { chatId: '-100124', ownerUserId: 8, authorizedUserIds: [8] } }];
+    const group = 'telegram:-100124';
+    const { tracker, privacy } = await wire();
+    expect(privacy.hasGroupConfirmation(group)).toBe(true);
+    const running = await manager.spawnInteractiveSession(undefined, 'running', { telegramTopicId: 52 });
+    const before = lastLaunch().includes('dontAsk');
+    const count = vi.fn().mockRejectedValue(new Error('Telegram configured but token missing'));
+    manager.setTelegramPrivacyLaunch({
+      placeKey: () => group,
+      refresh: (topicId, placeKey) => tracker.refreshTelegramReaders(
+        { telegramTopicId: topicId, memoryPlaceKey: placeKey }, placeKey, count, async () => 8,
+      ),
+      announceLimited: async () => {},
+    });
+    await manager.spawnInteractiveSession(undefined, 'respawned', { telegramTopicId: 51 });
+    expect(count).toHaveBeenCalledOnce();
+    expect(privacy.hasGroupConfirmation(group)).toBe(true);
+    expect(sessions.has(running)).toBe(true);
+    expect(lastLaunch().includes('dontAsk')).toBe(before);
+  });
+
+  it('still retires running sessions when the launch check counts a second reader in a legacy forum', async () => {
+    messaging = [{ type: 'telegram', config: { chatId: '-100124', ownerUserId: 8, authorizedUserIds: [8] } }];
+    const group = 'telegram:-100124';
+    const { tracker, privacy } = await wire();
+    const running = await manager.spawnInteractiveSession(undefined, 'running', { telegramTopicId: 52 });
+    manager.setTelegramPrivacyLaunch({
+      placeKey: () => group,
+      refresh: (topicId, placeKey) => tracker.refreshTelegramReaders(
+        { telegramTopicId: topicId, memoryPlaceKey: placeKey }, placeKey, async () => 2, async () => 8,
+      ),
+      announceLimited: async () => {},
+    });
+    await manager.spawnInteractiveSession(undefined, 'respawned', { telegramTopicId: 51 });
+    expect(privacy.hasGroupConfirmation(group)).toBe(false);
+    expect(sessions.has(running)).toBe(false);
+    expect(lastLaunch()).toContain('dontAsk');
+  });
+
   it('keeps a private forum limited when a live non-owner sender has no local profile', async () => {
     messaging = [{ type: 'telegram', config: { chatId: '-100124', ownerUserId: 8, authorizedUserIds: [8] } }];
     const group = 'telegram:-100124';
