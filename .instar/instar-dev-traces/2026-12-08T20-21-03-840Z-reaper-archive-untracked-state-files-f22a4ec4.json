@@ -1,0 +1,41 @@
+{
+  "version": 3,
+  "slug": "reaper-archive-untracked-state-files",
+  "sessionId": "8f1956a9-bdff-4e0b-b737-d46b705fc073",
+  "timestamp": "2026-12-08T20:21:03.840Z",
+  "artifactPath": "upgrades/side-effects/reaper-archive-untracked-state-files.md",
+  "artifactSha256": "dcfd27975da464d7c8ba1dbf4798c5d681a185da7866ee935370a222e7585285",
+  "specPath": "docs/specs/reaper-archive-untracked-state-files.md",
+  "coveredFiles": [
+    "docs/specs/reaper-archive-untracked-state-files.eli16.md",
+    "docs/specs/reaper-archive-untracked-state-files.md",
+    "docs/specs/reports/reaper-archive-untracked-state-files-convergence.md",
+    "src/data/awareness/reaper-archived-state-files.md",
+    "src/monitoring/AgentWorktreeReaper.ts",
+    "src/monitoring/agentWorktreeGit.ts",
+    "src/monitoring/agentWorktreeReclaimMain.ts",
+    "tests/unit/agent-worktree-reaper-untracked-state.test.ts",
+    "upgrades/side-effects/reaper-archive-untracked-state-files.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Widens what the worktree reaper may remove (untracked agent-state files, archived and verified first); irreversible-removal surface, so the full spec, convergence and an independent reader apply. Live removal stays behind the existing reaper switch.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "convergence": {
+      "reportPath": "docs/specs/reports/reaper-archive-untracked-state-files-convergence.md",
+      "iterations": 4,
+      "verified": true
+    }
+  },
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "No new self-triggered loop: the change runs inside the registered worktree-reclaim-run-spawn and worktree-reclaim-attempt controllers (one run per pass, per-run cap, per-path failure breaker). Put-back recovery reads each archive journal once per pass with no retry of its own; a kept journal makes the archive step refuse and isClean reports putback-journal-kept, so the archive-keep-put-back cycle cannot repeat on a path; archive growth is bounded by the cumulative per-checkout cap."
+    }
+  }
+}

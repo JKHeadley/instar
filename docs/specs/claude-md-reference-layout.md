@@ -87,9 +87,12 @@ A pure module, `src/scaffold/claudeMdLayout.ts`, splits a full document into:
    state-file map answers questions before any search, and the message, cross-agent
    and stand-down rules must be in context at the moment they apply.
    The block ends with **"Instar Reference — read on demand"**: a "when the work
-   touches X → read file Y" table, and **"Every capability in the reference files"**,
-   one line per topic naming every capability in it by its short name (Agent Awareness:
-   the agent sees every capability's name in every session).
+   touches X → read file Y" table, and **"Capabilities in the reference files"**,
+   one line per topic naming its capabilities by short name, bounded by a fixed budget
+   (amendment (a), section 2.6): allowlisted names first, then document order; a topic
+   that does not fit says how many more it holds and which part files list them in
+   INDEX.md, which names every one. The core still tells the agent to check INDEX.md and
+   `GET /capabilities` before concluding a capability does not exist.
 2. **Reference files** in `.instar/reference/`, one per topic, plus `INDEX.md` listing
    every section title and the file that holds it. A topic larger than
    `MAX_REFERENCE_FILE_CHARS` (a 40,000-character body target, about 10k tokens) is cut
@@ -279,11 +282,34 @@ sniffer and would stay only in the reference files and the backup. To roll back 
 `claudeMd.layout: "full"` before reverting. When the new code returns, the refresh
 removes the re-appended instar sections from below the end marker (2.4).
 
+### 2.6 Amendment (a): a bounded capability list (2026-12-08, CMT-3230)
+
+**Why.** Before this, the capability list named every reference unit. Each new awareness entry added its name to the always-loaded core, about 130 characters a day, with no core edit. Changes unrelated to the core then went red on the core-headroom test. The 2,628-character trim in #4430 was a one-time gain, worth about 20 days.
+
+**Rule.** The rendered list is capped at `CAPABILITY_LIST_BUDGET_CHARS` (6,000 characters, including topic prefixes and overflow lines):
+- **Shares.** Each topic gets a share in characters, proportional to its name count. Shares are in characters, not names, because names run up to 60 characters.
+- **Floor.** Every topic names at least `CAPABILITY_LIST_TOPIC_FLOOR` (3) names.
+- **Order.** Inside a topic, names on `CORE_NAMED_CAPABILITIES` come first and are always named. The allowlist wins over the share; a test keeps it well inside the budget. Then come the topic's names in the canonical template's order, never an agent's merged file, so every agent of one version gets the same list.
+- **Overflow line.** A topic that does not fit ends with "and N more, listed under `<every part file>` in INDEX.md". The number and the file names are computed.
+
+INDEX.md is unchanged and stays the complete list. Outside the list, the core grows only by routing-table entries for new part files (one per 40,000 characters of reference text).
+
+**Agent Awareness.** The guard against an agent never surfacing a feature was one name in a 400-name run-on list. It is now:
+- every topic line in every session, with an honest count of what it doesn't name;
+- the always-loaded rule to check INDEX.md and `GET /capabilities` before saying something doesn't exist;
+- the unchanged, complete routing table.
+
+**Who may add to the allowlist.** Any reviewed change. The fit test and the matches-a-unit test guard it.
+
+**Basis.** Chief ruling 1301002a, 14:13:01 PT: "as proposed on both: 6,000 characters; any reviewed change may add to the allowlist, with the fit test guarding it". One non-author read under the owner's one-round rule returned PROCEED, with no real harm. This amends an Agent Awareness standard in CLAUDE.md, not a constitution article, so it stays within the agent's approval delegation above.
+
+
 ## 3. Decision points touched
 
 | Decision point | Classification | Justification / floor |
 |---|---|---|
-| Core vs reference placement of a unit | `invariant` | A fixed heading allowlist in code. It decides only which file holds text; nothing is blocked, deleted, or hidden (every unit is in exactly one place, the core names every capability, INDEX.md lists every title). Deterministic placement is required so every agent of one version has the same core. |
+| Core vs reference placement of a unit | `invariant` | A fixed heading allowlist in code. It decides only which file holds text; nothing is blocked, deleted, or hidden (every unit is in exactly one place, the core names every topic and, within a fixed budget, its capabilities, counting the rest; INDEX.md lists every title). Deterministic placement is required so every agent of one version has the same core. |
+| Which reference capability names the core shows (amendment (a)) | `invariant` | Deterministic: the allowlist in code, then canonical document order, under a fixed character budget with per-topic shares and a floor of 3. Nothing is blocked or deleted: every name stays in INDEX.md, and every topic that does not fit says how many more it holds and where. |
 | Topic file for a reference unit | `invariant` | Fixed keyword order plus the ancestor rule. A wrong filing costs one extra INDEX lookup; no information is lost. |
 | Instar-owned vs operator-written unit during conversion and refresh | `judgment-candidate` | Predicate: the ownership rule in 2.4 step 2. Floor: the full file is backed up before anything changes; ambiguity resolves to keep; lines of moved units that differ from instar's text are listed in a review file the agent is pointed at; the fallback ladder ends at the deterministic rung "keep it in CLAUDE.md". Exemption from an LLM arbiter, argued: a wrong keep costs size only; a wrong move is bounded by the backup and the differing-lines file; the step runs inside an offline migrator where no model access is guaranteed; and an arbiter cannot tell old instar wording from a hand edit better than the line comparison without older instar versions, which the agent does not have. Keeping every modified instar section in the always-loaded file was rejected: measured on three real agents the differing lines are almost all older instar wording (stale ports, superseded bullets), so loading them every session would put wrong instructions in front of the agent. |
 | Below-marker cleanup of an older instar's append | `judgment-candidate` | Evidence: the fingerprint stamp plus the 10-section threshold (2.4). Floor: the whole file is backed up before a cleanup; a unit with an `instar:keep` line never moves; fewer than ten instar sections are never moved; the fallback rung is "leave the text below the block". |
@@ -368,7 +394,7 @@ removes the re-appended instar sections from below the end marker (2.4).
 - Unit (`tests/unit/claude-md-reference-layout.test.ts`): the parser round-trips the
   document exactly; every canonical unit lands in exactly one output; the generated
   CLAUDE.md is under the budget; the core holds each always-applied section and the dispatch
-  table; the core names every reference capability; INDEX lists every reference title and
+  table; the capability list stays within its budget (today and with 200 worst-length entries added), names every allowlisted capability, names at least the floor per topic, and accounts for every capability as named or counted; INDEX lists every reference title and
   every dispatch row points at a written file; big topics are cut into parts under the
   cap; a generic sub-heading follows its parent; no heading in the canonical document is
   nested in a core section without being core; a new template section lands in a

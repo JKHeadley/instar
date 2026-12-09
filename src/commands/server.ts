@@ -38036,7 +38036,11 @@ export async function startServer(options: StartOptions): Promise<void> {
       // No lease coordinator means a single-machine agent: this machine is the only review writer.
       holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
       emit: replicatedRecordEmitter ? ((store: string, key: string, build: unknown) => replicatedRecordEmitter!.emit(store, key, build as never)) as never : undefined,
-      loadReplicas: replicatedPeerStreamReader ? (store) => [...replicatedPeerStreamReader!.loadAllOriginRecords(store).values()].flat().map((r) => ({ origin: r.origin, data: r.data, hlcPhysical: r.envelope.hlc.physical })) : undefined,
+      // Peer streams only: the store keeps its own records locally, so the own stream adds nothing it does not
+      // already hold, and every own append emptied the reader's cache. (On a holder the own stream is most of the
+      // bytes; on a standby the peer streams are, so the saving there is smaller.) The full HLC is passed so the
+      // store's peer digest sees a same-millisecond rewrite.
+      loadReplicas: replicatedPeerStreamReader ? (store) => [...replicatedPeerStreamReader!.loadPeerOriginRecords(store).values()].flat().map((r) => ({ origin: r.origin, data: r.data, hlcPhysical: r.envelope.hlc.physical, hlcLogical: r.envelope.hlc.logical, hlcNode: r.envelope.hlc.node })) : undefined,
     });
     const _pm = await (await import('../server/projectMomentumRuntime.js')).startProjectMomentumForServer(() => ({
       journal: coherenceJournal, registry: replicatedKindRegistry, selfMachineId: _meshSelfId ?? 'local',

@@ -298,6 +298,31 @@ describe('ReplicatedPeerStreamReader', () => {
       expect((again[0].data as Record<string, unknown>).title).not.toBe('changed');
     });
 
+    it('loadPeerOriginRecords returns peer records only, never this machine\'s own', () => {
+      journal.emitReplicatedRecord(LEARNING_RECORD_KIND, buildLearningRecordData({ record: learning({ id: 'LRN-OWN', title: 'own' }), hlc: hlc(900, SELF), origin: SELF })!);
+      journal.flush();
+      write('LRN-001', 1000, 1);
+      const peers = [...reader.loadPeerOriginRecords(LEARNING_STORE_KEY).values()].flat();
+      expect(peers.map((r) => r.origin)).toEqual([PEER]);
+      // The full read still sees both, so callers that need the union are unchanged.
+      const all = [...reader.loadAllOriginRecords(LEARNING_STORE_KEY).values()].flat();
+      expect(all.map((r) => r.origin).sort()).toEqual([PEER, SELF].sort());
+    });
+
+    it('an own append does not make the peer-only read re-read the journal', () => {
+      write('LRN-001', 1000, 1);
+      const { c, r } = counted();
+      expect(r.loadPeerOriginRecords(LEARNING_STORE_KEY).size).toBe(1);
+      c.reset();
+      journal.emitReplicatedRecord(LEARNING_RECORD_KIND, buildLearningRecordData({ record: learning({ id: 'LRN-OWN', title: 'own' }), hlc: hlc(1100, SELF), origin: SELF })!);
+      journal.flush();
+      expect(r.loadPeerOriginRecords(LEARNING_STORE_KEY).size).toBe(1);
+      expect(c.reads()).toBe(0);
+      // A peer write is still seen by the very next peer-only read.
+      write('LRN-002', 2000, 2);
+      expect(r.loadPeerOriginRecords(LEARNING_STORE_KEY).size).toBe(2);
+    });
+
     it('a failed read is not remembered as an empty store', () => {
       write('LRN-001', 1000, 1);
       const io = { ...fs } as unknown as JournalFs;

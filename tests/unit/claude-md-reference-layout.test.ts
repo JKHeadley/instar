@@ -29,6 +29,10 @@ import {
   renderCoreRegion,
   renderReferenceFiles,
   splitAwareness,
+  capabilityListLines,
+  CAPABILITY_LIST_BUDGET_CHARS,
+  CAPABILITY_LIST_TOPIC_FLOOR,
+  CORE_NAMED_CAPABILITIES,
 } from '../../src/scaffold/claudeMdLayout.js';
 
 type Result = { upgraded: string[]; skipped: string[]; errors: string[] };
@@ -108,16 +112,68 @@ describe('claudeMdLayout — pure split', () => {
     for (const m of core.matchAll(/`\.instar\/reference\/([^`]+)`/g)) expect(files.has(m[1])).toBe(true);
   });
 
-  it('the core names every reference capability (Agent Awareness: the agent knows it exists)', () => {
-    const core = renderCoreRegion(full);
-    expect(core).toContain('### Every capability in the reference files');
+  // Spec amendment (a), CMT-3230: the capability list is bounded, so new
+  // awareness entries no longer grow the always-loaded core.
+  const synthetic = (n: number) => full.replace(/\n*$/, '\n\n') + '## Synthetic awareness entries\n\n'
+    + Array.from({ length: n }, (_, i) => `**Synthetic capability number ${String(i).padStart(4, '0')} with a deliberately long name past sixty** — body ${i}.\n\n`).join('');
+  const listText = (doc: string) => capabilityListLines(splitAwareness(doc)).map(l => l.line).join('\n');
+
+  it('the capability list stays within its budget, today and with 200 worst-length entries added', () => {
+    expect(listText(full).length).toBeLessThanOrEqual(CAPABILITY_LIST_BUDGET_CHARS);
+    expect(listText(synthetic(200)).length).toBeLessThanOrEqual(CAPABILITY_LIST_BUDGET_CHARS);
+    expect(renderCoreRegion(full)).toContain('### Capabilities in the reference files');
+  });
+
+  it('adding awareness entries no longer grows the core beyond the list budget and new part-file rows', () => {
+    const parts = (doc: string) => [...splitAwareness(doc).referenceParts.values()].reduce((n, p) => n + p.length, 0);
+    const outsideList = (doc: string) => renderCoreRegion(doc).length - listText(doc).length;
+    const doc = synthetic(50);
+    // The list itself is capped; it may use its own unused room but never more.
+    expect(listText(doc).length).toBeLessThanOrEqual(CAPABILITY_LIST_BUDGET_CHARS);
+    // Outside the list, only the routing table grows: one file path per new part file.
+    const newParts = parts(doc) - parts(full);
+    expect(outsideList(doc) - outsideList(full)).toBeLessThanOrEqual(60 * newParts);
+  });
+
+  it('every reference capability is named in the core or counted in its topic overflow', () => {
     const split = splitAwareness(full);
-    for (const titles of split.referenceTitles.values()) {
-      for (const t of titles) {
-        const name = t.split(/ \(| — | - |: /)[0].replace(/`/g, '').trim().slice(0, 57);
-        expect(core, t).toContain(name);
+    const lines = capabilityListLines(split);
+    for (const l of lines) {
+      const names = new Set((split.referenceTitles.get(l.topic.file) ?? []).map(t => t.split(/ \(| — | - |: /)[0].replace(/`/g, '').trim()).map(n => n.length > 60 ? n.slice(0, 57) + '...' : n));
+      expect(l.named.length + l.omitted.length, l.topic.file).toBe(names.size);
+      for (const n of l.named) expect(l.line, n).toContain(n);
+      if (l.omitted.length > 0) {
+        expect(l.line).toContain(`and ${l.omitted.length} more, listed under`);
+        expect(l.line).toContain('INDEX.md');
+        // A topic split across part files names every part.
+        for (const part of split.referenceParts.get(l.topic.file)!) expect(l.line).toContain(`\`${part.file}\``);
+      } else {
+        expect(l.line).not.toContain('more, listed under');
       }
     }
+  });
+
+  it('every allowlisted capability matches a unit and is always named, even with 200 entries added', () => {
+    for (const doc of [full, synthetic(200)]) {
+      const lines = capabilityListLines(splitAwareness(doc));
+      const named = new Set(lines.flatMap(l => l.named));
+      const all = new Set(lines.flatMap(l => [...l.named, ...l.omitted]));
+      for (const c of CORE_NAMED_CAPABILITIES) {
+        expect(all.has(c), `allowlist entry "${c}" matches no reference capability`).toBe(true);
+        expect(named.has(c), c).toBe(true);
+      }
+    }
+    // The allowlist alone fits the budget, so it can never push the list past it.
+    expect(CORE_NAMED_CAPABILITIES.reduce((sum, c) => sum + c.length + 2, 0)).toBeLessThan(CAPABILITY_LIST_BUDGET_CHARS / 2);
+  });
+
+  it('every topic line names at least the floor, and the absence rule stays in the core', () => {
+    for (const l of capabilityListLines(splitAwareness(synthetic(200)))) {
+      expect(l.named.length).toBeGreaterThanOrEqual(Math.min(CAPABILITY_LIST_TOPIC_FLOOR, l.named.length + l.omitted.length));
+    }
+    const core = renderCoreRegion(full);
+    expect(core).toContain('lists every one');
+    expect(core).toContain('before concluding');
   });
 
   it('reference files stay readable in one call: big topics are cut into parts', () => {
@@ -153,7 +209,9 @@ describe('claudeMdLayout — pure split', () => {
     const extended = full + '\n### Brand New Widget (POST /widget)\n\nA long new capability description.\n';
     const core = renderCoreRegion(extended);
     expect(core).not.toContain('A long new capability description.');
-    expect(core).toContain('Brand New Widget'); // named in the always-loaded capability list
+    // Named in the bounded capability list, or counted in its topic's overflow line (amendment (a)).
+    expect(core.includes('Brand New Widget') || /; and \d+ more, listed under /.test(core)).toBe(true);
+    expect(renderReferenceFiles(extended).get('INDEX.md')).toContain('Brand New Widget');
     expect([...renderReferenceFiles(extended).values()].some(b => b.includes('A long new capability description.'))).toBe(true);
   });
 

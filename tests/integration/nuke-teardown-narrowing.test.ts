@@ -72,7 +72,9 @@ function makeHome(name: string): string {
 beforeAll(() => {
   for (const k of ['HOME', 'TMUX', 'TMUX_TMPDIR', 'INSTAR_AUDIT_LOG_DIR', 'INSTAR_TEST_REGISTRY_DIR']) saved[k] = process.env[k];
   h.home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zz-nt-home-')));
-  tmuxTmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zz-nt-tmux-')));
+  // tmux builds <TMUX_TMPDIR>/tmux-<uid>/default itself, so the root must be short: a deep
+  // TMPDIR (Local Verify run folders) would pass the 104-byte socket limit.
+  tmuxTmp = fs.realpathSync(fs.mkdtempSync('/tmp/nt-tmux-'));
   process.env.HOME = h.home;
   process.env.TMUX_TMPDIR = tmuxTmp;
   delete process.env.TMUX;

@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "capability-list-budget",
+  "sessionId": "fafe34f4-3694-4933-bc3d-285bcba4ff61",
+  "timestamp": "2026-12-08T22:58:02.736Z",
+  "artifactPath": "upgrades/side-effects/capability-list-budget.md",
+  "artifactSha256": "25a8d7d4b552be05883f674e5170657fc894f7260418bf6a50bf742c24b698c2",
+  "specPath": "docs/specs/claude-md-reference-layout.md",
+  "coveredFiles": [
+    "docs/specs/claude-md-reference-layout.eli16.md",
+    "docs/specs/claude-md-reference-layout.md",
+    "src/scaffold/claudeMdLayout.ts",
+    "tests/e2e/claude-md-reference-layout-init-lifecycle.test.ts",
+    "tests/integration/claude-md-reference-layout-migration.test.ts",
+    "tests/unit/awareness-entry-registry-consumers.test.ts",
+    "tests/unit/claude-md-reference-layout.test.ts",
+    "upgrades/next/capability-list-budget.md",
+    "upgrades/side-effects/capability-list-budget.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Caps the always-loaded capability list at 6,000 characters for every agent (spec amendment (a), Chief ruling as proposed); deterministic selection, nothing deleted, INDEX.md stays complete, and existing agents get it through the existing rebuild path.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

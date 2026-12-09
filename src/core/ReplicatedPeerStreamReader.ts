@@ -184,6 +184,17 @@ export class ReplicatedPeerStreamReader {
     return out;
   }
 
+  /**
+   * Every PEER record the store holds, keyed by recordKey, read from the peer replica streams only.
+   * This machine's own stream is never read, so an own append does not invalidate the cache and a
+   * caller that already holds its own records pays only for the (usually small) peer streams.
+   */
+  loadPeerOriginRecords(store: string): Map<string, OriginRecord[]> {
+    const out = new Map<string, OriginRecord[]>();
+    for (const [recordKey, byOrigin] of this.materialize(store, true)) out.set(recordKey, structuredClone([...byOrigin.values()]));
+    return out;
+  }
+
   /** Every recordKey the store currently holds across ALL origins (for readAll). */
   listRecordKeys(store: string): string[] {
     return [...this.materialize(store).keys()];
@@ -379,25 +390,28 @@ export class ReplicatedPeerStreamReader {
   /**
    * Build `recordKey → (origin → latest OriginRecord)` for a store by reading the own
    * stream + every peer replica stream and folding by HLC-max per (origin, recordKey).
-   * Read FRESH each call (no cache) so a write-then-read is always consistent — the
-   * stores are small + bounded, so the scan is cheap.
+   * `peersOnly` reads the peer replica streams alone (no own stream). The public loaders cache
+   * the result by file stamp (see the callers), so an unchanged set of streams is not re-parsed;
+   * a changed stamp is always re-read, so a write-then-read stays consistent.
    */
-  private materialize(store: string): Map<string, Map<string, OriginRecord>> {
+  private materialize(store: string, peersOnly = false): Map<string, Map<string, OriginRecord>> {
     const out = new Map<string, Map<string, OriginRecord>>();
     const reg = this.registry.getByStore(store);
     if (!reg) return out;
     const kind = reg.kind as JournalKind;
     const schema = reg.schema;
 
-    const files = [
-      ...this.ownStreamFiles(this.selfMachineId, kind),
-      ...this.peerStreamFiles(kind),
-    ];
+    // peersOnly skips this machine's own stream: a caller that keeps its own records locally would
+    // otherwise re-read (and throw away) its whole own stream, and every own append would empty the cache.
+    const files = peersOnly
+      ? this.peerStreamFiles(kind)
+      : [...this.ownStreamFiles(this.selfMachineId, kind), ...this.peerStreamFiles(kind)];
+    const cacheKey = peersOnly ? `peers\u0000${store}` : store;
     // Per-key callers ask once per record, so without this a list rescans the store N times.
     const stamp = this.streamStamp(files);
-    const cached = this.foldCache.get(store);
+    const cached = this.foldCache.get(cacheKey);
     if (stamp && cached?.signature === stamp.signature) return cached.fold;
-    this.foldCache.delete(store);
+    this.foldCache.delete(cacheKey);
     let readFailed = false;
     for (const file of files) {
       const entries = this.readKindEntries([file]);
@@ -406,7 +420,7 @@ export class ReplicatedPeerStreamReader {
       this.foldEntries(out, entries, kind, schema);
     }
     if (stamp && !readFailed && stamp.bytes <= FOLD_CACHE_MAX_BYTES) {
-      this.foldCache.set(store, { signature: stamp.signature, fold: out });
+      this.foldCache.set(cacheKey, { signature: stamp.signature, fold: out });
     }
     return out;
   }
