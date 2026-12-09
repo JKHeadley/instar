@@ -215,6 +215,8 @@ export class JobScheduler {
   private promotionCatchUpStore: PromotionCatchUpStore;
   private promotionLeaseProvider: (() => { leaseEpoch: number; machineId: string; holdsLease: boolean; runOnceWitness?: boolean }) | null = null;
   private paused = false;
+  /** Set once by noteStopping(): the process is going down. */
+  private stopping = false;
 
   /** Last on-disk drift fingerprint warned for each agentmd job. */
   private bodyDriftWarnings: Map<string, string> = new Map();
@@ -1617,6 +1619,17 @@ export class JobScheduler {
   }
 
   /**
+   * The server is stopping. Start no further job, and treat a script run that
+   * fails from here on as cut by the stop, not as a failure of the job (a
+   * planned restart must not raise a job's failure streak). A run that
+   * succeeds from here on is still booked as a success.
+   */
+  noteStopping(): void {
+    this.stopping = true;
+    this.paused = true;
+  }
+
+  /**
    * Clear the pending job queue.
    */
   clearQueue(): void {
@@ -2104,7 +2117,11 @@ export class JobScheduler {
       const lastAssessment = parseInstrumentAssessment(rawOutput) ?? undefined;
       const result = errorMsg.includes('timed out') || errorMsg.includes('ETIMEDOUT') ? 'timeout' : 'failure';
       const previous = this.state.getJobState(job.slug);
-      const consecutiveFailures = (previous?.consecutiveFailures ?? 0) + 1;
+      // Cut by the server's own stop: the run is still booked (the boot census
+      // reads only `runner: script` rows, so nothing else would close this one),
+      // but the failure streak, the alert and the retry stay untouched.
+      const cutByStop = this.stopping;
+      const consecutiveFailures = (previous?.consecutiveFailures ?? 0) + (cutByStop ? 0 : 1);
       // Charter clause 1(c): durable job state first, then the run-history record.
       // `consecutiveFailures` is still read from the PRE-save state above.
       this.state.saveJobState({
@@ -2117,6 +2134,7 @@ export class JobScheduler {
         nextScheduled: this.getNextRun(job.slug),
       });
       this.runHistory.recordCompletion({ runId, result, error: errorMsg, outputSummary: output || undefined });
+      if (cutByStop) { this.releaseClaim(job.slug, 'failure'); return; }
       void this.alertOnConsecutiveFailures(job, consecutiveFailures, errorMsg);
       this.releaseClaim(job.slug, 'failure');
       this.scheduleRetry(job.slug, 'error');
@@ -2816,6 +2834,9 @@ export class JobScheduler {
           : { INSTAR_JOB_RUN_ID: runId });
         ({ parsed, scrubbed } = this.parseExec(job, exec));
       }
+      // Cut by the stop: the run stays pending and the next boot's census settles
+      // it as interrupted. A run that really finished (success or skipped) is booked.
+      if (this.stopping && parsed.result !== 'success' && parsed.result !== 'skipped') return;
       this.finishScriptRun(job, runId, supervisionId, parsed, scrubbed, startedAt, supervisionActiveAtStart);
     };
 
@@ -2823,6 +2844,7 @@ export class JobScheduler {
     const go = () => {
       run()
         .catch((err) => {
+          if (this.stopping) return;
           console.error(`[scheduler] Script runner for "${slug}" threw: ${err instanceof Error ? err.message : String(err)}`);
           try {
             this.finishScriptRun(job, runId, supervisionId, { ...this.untrustedParse(''), reason: 'script-runner-error', reasonCode: 'script-runner-error' }, '', startedAt, supervisionActiveAtStart);

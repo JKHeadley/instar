@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { UpdateChecker } from '../../src/core/UpdateChecker.js';
+import { olderBuild } from '../../src/core/poolSignedReads.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const dirs: string[] = [];
@@ -87,5 +88,58 @@ describe('explicit development artifact installs', () => {
     vi.spyOn(seam, 'execAsync').mockResolvedValue('1.3.1720');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false } as Response);
     expect((await f.checker.check()).updateAvailable).toBe(true);
+  });
+});
+
+describe('development artifacts and the Codex lifecycle downgrade floor', () => {
+  // fixture() offers 1.3.1719-dev.1794096000.123456789abc.
+  const NEWER_INSTALLED = '1.3.1719-dev.1794099999.abcdef123456';
+  const OLDER_INSTALLED = '1.3.1719-dev.1794000000.abcdef123456';
+  const passed = { success: true, previousVersion: 'x', newVersion: 'y', message: 'pipeline reached', restartNeeded: true };
+  function floorOn(dir: string) {
+    fs.mkdirSync(path.join(dir, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'state', 'codex-lifecycle-downgrade-floor.json'), JSON.stringify({ schemaVersion: 1, liveEvidence: 1, projectedAt: 1 }));
+  }
+  function installed(dir: string, version: string) {
+    const pkg = path.join(dir, 'shadow-install/node_modules/instar');
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ version }));
+  }
+  const pipeline = (checker: UpdateChecker) =>
+    vi.spyOn(checker as unknown as { applySelectedUpdate(): Promise<unknown> }, 'applySelectedUpdate').mockResolvedValue(passed);
+
+  it('refuses an older build while the floor file is present, before any install work', async () => {
+    const f = fixture();
+    floorOn(f.dir); installed(f.dir, NEWER_INSTALLED);
+    const reached = pipeline(f.checker);
+    const r = await f.checker.applyDevelopmentArtifact({ path: f.artifact, version: f.version, sha512: f.sha512 });
+    expect(r.success).toBe(false);
+    expect(r.message).toContain('older than the installed');
+    expect(r.newVersion).toBe(NEWER_INSTALLED);
+    expect(reached).not.toHaveBeenCalled();
+  });
+
+  it('lets a newer build through with the floor present, and an older build through without it', async () => {
+    const forward = fixture();
+    floorOn(forward.dir); installed(forward.dir, OLDER_INSTALLED);
+    const reachedForward = pipeline(forward.checker);
+    expect((await forward.checker.applyDevelopmentArtifact({ path: forward.artifact, version: forward.version, sha512: forward.sha512 })).message).toBe('pipeline reached');
+    expect(reachedForward).toHaveBeenCalledTimes(1);
+
+    const noFloor = fixture();
+    installed(noFloor.dir, NEWER_INSTALLED);
+    const reachedNoFloor = pipeline(noFloor.checker);
+    expect((await noFloor.checker.applyDevelopmentArtifact({ path: noFloor.artifact, version: noFloor.version, sha512: noFloor.sha512 })).message).toBe('pipeline reached');
+    expect(reachedNoFloor).toHaveBeenCalledTimes(1);
+  });
+
+  it('olderBuild orders by release first, then by development timestamp; a release is never newer than its own development build', () => {
+    expect(olderBuild('1.3.1718-dev.1794099999.abcdef123456', '1.3.1719')).toBe(true);
+    expect(olderBuild('1.3.1720', NEWER_INSTALLED)).toBe(false);
+    expect(olderBuild(OLDER_INSTALLED, NEWER_INSTALLED)).toBe(true);
+    expect(olderBuild(NEWER_INSTALLED, OLDER_INSTALLED)).toBe(false);
+    expect(olderBuild('1.3.1719', OLDER_INSTALLED)).toBe(true);
+    expect(olderBuild(OLDER_INSTALLED, '1.3.1719')).toBe(false);
+    expect(olderBuild(OLDER_INSTALLED, OLDER_INSTALLED)).toBe(false);
   });
 });

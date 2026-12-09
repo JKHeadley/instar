@@ -31990,6 +31990,82 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
   });
 
+  // Pool roll (scripts/development-release.mjs roll). Install one development build on this machine, or pass
+  // the same call to ONE named pool machine over the existing bearer peer route (poolPeerFetch behind the
+  // credential guard, so the token only goes where every other pool read already sends it). Harms prevented:
+  // hand installs on four machines with no order and no stop (server down); a swapped artifact (the build
+  // is the signed candidate that publish.yml puts on npm for every landing; the roll verified its provenance
+  // once on the lead and sends the sha512 of those exact bytes; every machine downloads the same registry
+  // tarball and the installer checks that sha512 on a private copy before npm sees it).
+  const CANDIDATE_TARBALL_BASE = 'https://registry.npmjs.org/instar/-';
+  const poolRollPeer = (machineId: string) => {
+    const peer = (ctx.resolvePeerUrls?.() ?? []).find((p) => p.machineId === machineId);
+    const allow = (ctx.config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist;
+    return peer && isPeerUrlAllowedForCredentials({ url: peer.url, kind: peer.kind }, allow).ok ? peer : null;
+  };
+  const poolRollBearer = () => ({ Authorization: `Bearer ${ctx.config.authToken}`, 'Content-Type': 'application/json' });
+
+  // @write-domain:none — machine-local: installs a build on this machine, or passes the same call to one named machine that installs it locally; no replicated agent state.
+  router.post('/updates/apply-development', async (req, res) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const version = typeof body.version === 'string' ? body.version : '';
+    const sha512 = typeof body.sha512 === 'string' ? body.sha512 : '';
+    const machineId = typeof body.machineId === 'string' ? body.machineId : '';
+    if (!/^\d+\.\d+\.\d+-dev\.\d+\.[a-f0-9]{12}$/.test(version) || !/^[a-f0-9]{128}$/.test(sha512)) { res.status(400).json({ ok: false, reason: 'bad-version-or-digest' }); return; }
+    if (machineId && machineId !== ctx.meshSelfId) {
+      const peer = poolRollPeer(machineId);
+      if (!peer) { res.status(404).json({ ok: false, reason: 'unknown-or-refused-machine' }); return; }
+      try {
+        // One hop only: the forwarded body names no machine, so the peer installs locally.
+        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/updates/apply-development', {
+          method: 'POST', headers: poolRollBearer(), body: JSON.stringify({ version, sha512 }), signal: AbortSignal.timeout(14 * 60_000),
+        });
+        res.status(r.status).json(await r.json().catch(() => ({ ok: false, reason: 'peer-answer-unreadable' }))); // @silent-fallback-ok: not silent, the caller gets ok:false with a reason
+      } catch (err) { // @silent-fallback-ok: not silent, the caller gets 502 with a reason and the roll stops
+        res.status(502).json({ ok: false, reason: err instanceof PoolPeerBootingError ? 'peer-starting' : 'peer-unreachable', detail: err instanceof Error ? err.name : 'Error' });
+      }
+      return;
+    }
+    if (!ctx.autoUpdater) { res.status(503).json({ ok: false, reason: 'updater-unavailable' }); return; }
+    const autoUpdater = ctx.autoUpdater;
+    // Already serving this exact build: nothing to do, so running the roll again resumes where it stopped.
+    if (ProcessIntegrity.getInstance()?.runningVersion === version) { res.json({ ok: true, alreadyRunning: true, newVersion: version }); return; }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-pool-roll-'));
+    try {
+      // The same registry address the install consoles stage from. The bytes are not trusted for where they
+      // came from: the installer refuses them unless they hash to the sha512 the roll verified.
+      const got = await fetch(`${CANDIDATE_TARBALL_BASE}/instar-${version}.tgz`, { signal: AbortSignal.timeout(5 * 60_000) });
+      if (!got.ok) throw new Error(`registry tarball instar-${version}.tgz: HTTP ${got.status}`);
+      const tarball = path.join(dir, 'instar.tgz');
+      fs.writeFileSync(tarball, Buffer.from(await got.arrayBuffer()));
+      const r = await autoUpdater.applyExactVersion(version, { reason: 'pool-roll', artifact: { path: tarball, sha512 } });
+      if (!r.ok) { res.status(r.reason === 'applier-busy' || r.reason === 'custody-hold' ? 409 : 500).json(r); return; }
+      // An install whose restart the gate deferred (in-flight work, active sessions) is not a failure. Say why,
+      // so the roll reports "installed, restart deferred because ..." instead of a red machine.
+      const deferral = r.restartRequested ? null : autoUpdater.getStatus().restartDeferral;
+      res.json({ ...r, restartDeferred: deferral?.active && deferral.targetVersion === version ? deferral.reason : null });
+    } catch (err) { // @silent-fallback-ok: not silent, the caller gets 500 with the reason and the roll stops
+      res.status(500).json({ ok: false, reason: 'install-failed', detail: operatorError(err, res.app?.locals?.stateDir) });
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'routes:/updates/apply-development:cleanup' });
+    }
+  });
+
+  // The version this server process runs, local or one named pool machine. "200 and the expected version" is
+  // the roll's whole health proof for a machine (harm: the lead is updated while a follower is not serving).
+  router.get('/updates/running-version', async (req, res) => {
+    const machineId = typeof req.query.machineId === 'string' ? req.query.machineId : '';
+    if (!machineId || machineId === ctx.meshSelfId) { res.json({ version: ProcessIntegrity.getInstance()?.runningVersion ?? null }); return; }
+    const peer = poolRollPeer(machineId);
+    if (!peer) { res.status(404).json({ version: null, reason: 'unknown-or-refused-machine' }); return; }
+    try {
+      const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, peer, '/updates/running-version', { headers: poolRollBearer(), signal: AbortSignal.timeout(8_000) });
+      res.status(r.status).json(await r.json().catch(() => ({ version: null }))); // @silent-fallback-ok: an unreadable answer is "version unknown", which the roll never counts as serving
+    } catch (err) { // @silent-fallback-ok: not silent, the caller gets 502 with a reason and keeps polling until its deadline
+      res.status(502).json({ version: null, reason: err instanceof PoolPeerBootingError ? 'starting' : 'peer-unreachable' });
+    }
+  });
+
   router.post('/updates/rollback', async (_req, res) => {
     if (!ctx.updateChecker) {
       res.status(503).json({ error: 'Update checker not configured' });
