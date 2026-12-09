@@ -1468,7 +1468,12 @@ export interface IntelligenceOptions {
    * callers are byte-identical. The wrapper CircuitBreakingIntelligenceProvider
    * sets it to feed model/framework into the metrics ledger.
    */
-  onModel?: (info: { model: string; framework?: string }) => void;
+  onModel?: (info: {
+    model: string;
+    framework?: string;
+    /** Pool account that served the call, when the provider named one (codex-cli, CMT-2876). */
+    accountId?: string;
+  }) => void;
   /** Provider-reported served model, when the CLI response exposes one. */
   onServedModel?: (info: { model: string; framework?: string }) => void;
   /**

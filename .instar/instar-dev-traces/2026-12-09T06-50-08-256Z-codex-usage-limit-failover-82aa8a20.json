@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "codex-usage-limit-failover",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:50:08.256Z",
+  "artifactPath": "upgrades/side-effects/codex-usage-limit-failover.md",
+  "artifactSha256": "bf22e1d77b4fcb747ddac0f3c5e85b2cdf85173c2bf8130a938db5dc5e94d273",
+  "specPath": "docs/specs/codex-usage-limit-failover.md",
+  "coveredFiles": [
+    "docs/specs/codex-usage-limit-failover.eli16.md",
+    "docs/specs/codex-usage-limit-failover.md",
+    "src/commands/server.ts",
+    "src/core/CircuitBreakingIntelligenceProvider.ts",
+    "src/core/CodexCliIntelligenceProvider.ts",
+    "src/core/intelligenceProviderFactory.ts",
+    "src/core/internalCodexAccount.ts",
+    "src/core/types.ts",
+    "src/monitoring/FeatureMetricsLedger.ts",
+    "tests/unit/core/codex-usage-limit-failover.test.ts",
+    "tests/unit/feature-metrics-account-id.test.ts",
+    "tests/unit/internal-codex-account-room.test.ts",
+    "upgrades/next/codex-usage-limit-failover.md",
+    "upgrades/side-effects/codex-usage-limit-failover.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Spec present (codex-usage-limit-failover) and src/core provider change; tier 2 per spec rule",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

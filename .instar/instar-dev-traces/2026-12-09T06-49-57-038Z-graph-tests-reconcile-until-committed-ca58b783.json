@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "graph-tests-reconcile-until-committed",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:49:57.038Z",
+  "artifactPath": "upgrades/side-effects/graph-tests-reconcile-until-committed.md",
+  "artifactSha256": "32ab15d00d3895a7cfe74ba2661f0c23eac685d76550e57f3885a9f04e857d3d",
+  "coveredFiles": [
+    "tests/helpers/graph-default-planned-transition.ts",
+    "tests/helpers/reconcile-until.ts",
+    "tests/integration/graph-default-nonmember-paired.test.ts",
+    "tests/integration/graph-default-peers.test.ts",
+    "tests/unit/reconcile-until.test.ts",
+    "upgrades/graph-tests-reconcile-until-committed.eli16.md",
+    "upgrades/next/graph-tests-reconcile-until-committed.md",
+    "upgrades/side-effects/graph-tests-reconcile-until-committed.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests and test helpers only; no product code, no spec",
+  "eli16Path": "upgrades/graph-tests-reconcile-until-committed.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/graph-tests-reconcile-until-committed.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

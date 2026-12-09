@@ -123,7 +123,7 @@ export interface BuildIntelligenceProviderOptions {
    */
   resolveAccount?: () => import('./CodexCliIntelligenceProvider.js').CodexCallAccount | null;
   /** codex-cli only: per-call account observation (see CodexCliIntelligenceProviderOptions.onCallObserved). */
-  onCallObserved?: (sample: { accountId: string; latencyMs: number; ok: boolean }) => void;
+  onCallObserved?: (sample: import('./CodexCliIntelligenceProvider.js').CodexCallSample) => void;
 }
 
 /**
