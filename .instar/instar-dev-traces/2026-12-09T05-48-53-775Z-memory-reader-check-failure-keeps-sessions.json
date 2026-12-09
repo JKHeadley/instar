@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "memory-reader-check-failure-keeps-sessions",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-09T05:48:53.775Z",
+  "artifactPath": "upgrades/side-effects/memory-reader-check-failure-keeps-sessions.md",
+  "artifactSha256": "bd5159be0826368980c597dde2e18911c515833def16e8a1b1b9913165f9726e",
+  "coveredFiles": [
+    "src/users/MemoryInboundTracker.ts",
+    "src/users/MemoryPrivacy.ts",
+    "tests/integration/memory-privacy-spawn.test.ts",
+    "upgrades/next/memory-reader-check-failure-keeps-sessions.md",
+    "upgrades/side-effects/memory-reader-check-failure-keeps-sessions.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: one guard-class narrowing approved by the Chief (20:55 PT, named harm: sessions closed); no new route, config default, migration or outbound call; it only removes a session retire on a failed check.",
+  "eli16Path": "upgrades/next/memory-reader-check-failure-keeps-sessions.md",
+  "sideEffectsPath": "upgrades/side-effects/memory-reader-check-failure-keeps-sessions.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
