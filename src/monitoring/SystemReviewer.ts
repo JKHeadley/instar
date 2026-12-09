@@ -205,22 +205,22 @@ export interface SystemReviewerDeps {
 /**
  * Translate doctor probe failures into human-readable, actionable messages.
  */
-function formatDoctorAlert(result: ProbeResult): string {
+export function formatDoctorAlert(result: ProbeResult): string {
   const error = result.error ?? 'unknown error';
   const remediations = result.remediation;
 
   // Map probe names to friendly descriptions
   const friendlyDescriptions: Record<string, string> = {
     'Lifeline Supervisor':
-      `My auto-restart safety net stopped working — if I crash, I won't come back on my own. Reply "fix lifeline" to get it running again.`,
+      `My auto-restart safety net stopped working — if I crash, I won't come back on my own.`,
     'Lifeline Process':
-      `My crash-recovery process isn't running. If I stop unexpectedly, I won't restart automatically. Reply "fix lifeline" to fix this.`,
+      `My crash-recovery process isn't running. If I stop unexpectedly, I won't restart automatically.`,
     'Session Health':
       `A session health check found a problem. I recorded the result.`,
     'Scheduler':
-      `The job scheduler isn't working properly, so scheduled tasks might not run. Reply "fix scheduler" to investigate.`,
+      `The job scheduler isn't working properly, so scheduled tasks might not run.`,
     'Telegram Messaging':
-      `Having trouble with the Telegram connection — messages might not be going through. Reply "fix telegram" to reconnect.`,
+      `Having trouble with the Telegram connection — messages might not be going through.`,
   };
 
   const description = friendlyDescriptions[result.name];

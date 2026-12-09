@@ -184,8 +184,8 @@ export interface PromiseBeaconConfig {
    * Default cycle count for auto-pause when a commitment doesn't specify
    * `beaconAutoPauseAfterUnchanged`. At default 10-min cadence, 4 cycles
    * ≈ 40 minutes of silence before the beacon stops firing. After this
-   * threshold the user gets one final "auto-paused — reply 'keep watching'
-   * to resume" message and the timer stops. Set to 0 to disable globally.
+   * threshold the user gets one final "paused" line and the timer stops
+   * (the agent resumes it through POST /commitments/:id/resume). Set to 0 to disable globally.
    * Default 4.
    */
   defaultAutoPauseAfterUnchanged?: number;
@@ -1060,8 +1060,7 @@ export class PromiseBeacon extends EventEmitter {
       // ── Auto-pause gate ───────────────────────────────────────────
       // After enough consecutive unchanged-snapshot heartbeats, emit one
       // final "auto-paused" message and stop firing. Non-terminal: status
-      // stays `pending`; resume via POST /commitments/:id/resume or a
-      // "keep watching" reply on the same topic.
+      // stays `pending`; the agent resumes via POST /commitments/:id/resume.
       const threshold = c.beaconAutoPauseAfterUnchanged ?? this.defaultAutoPauseAfterUnchanged;
       const isUnchangedThisCycle = !snapshot || unchanged;
       if (threshold > 0 && isUnchangedThisCycle && hot.consecutiveUnchanged >= threshold) {
@@ -1085,13 +1084,13 @@ export class PromiseBeacon extends EventEmitter {
 
   /**
    * Auto-pause a beacon after a run of unchanged heartbeats. Emits one final
-   * user-visible line telling them how to resume, mutates the commitment to
+   * user-visible line saying it paused (no ask), mutates the commitment to
    * set `beaconPaused`, and clears the timer. Non-terminal: status stays
    * `pending`. Resume re-arms via the `resumed` event handler.
    */
   private async autoPause(c: Commitment, excerpt: string): Promise<void> {
     const suffix = excerpt ? ` — re: ${excerpt}` : '';
-    const finalText = `${this.prefix} auto-paused after long quiet${suffix}\nReply "keep watching" on this topic to resume.`;
+    const finalText = `${this.prefix} paused these updates after a long quiet${suffix}`;
     try {
       await this.emitBeaconMessage(c, finalText, 'closeOut');
     } catch (err) {
