@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "convergence-report-flag-agent-home",
+  "sessionId": "102e74aa-da78-4b8c-8e30-e847e42d7a6d",
+  "timestamp": "2026-12-09T15:41:20.005Z",
+  "artifactPath": "upgrades/side-effects/convergence-report-flag-agent-home.md",
+  "artifactSha256": "0106a8e18f1b2cebe503943585151eda918090cc71ddadf0be37ef86b9fd6ca3",
+  "coveredFiles": [
+    ".husky/pre-commit",
+    "scripts/lib/convergence-report-flag.cjs"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Dev-time hook reads one more set of config locations for an existing switch; default unchanged; no runtime, agent or user-facing behaviour",
+  "eli16Path": "docs/specs/convergence-report-flag-agent-home.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/convergence-report-flag-agent-home.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}

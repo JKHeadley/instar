@@ -1,0 +1,108 @@
+{
+  "ts": "2026-12-09T15:47:55.406Z",
+  "slug": "convergence-report-flag-agent-home",
+  "headCommit": "46a859957cc615f3b42450a4fb19ded7d12863b8",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 95,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      ".husky/pre-commit",
+      "scripts/lib/convergence-report-flag.cjs"
+    ],
+    "addedLines": 91,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Dev-time hook reads one more set of config locations for an existing switch; default unchanged; no runtime, agent or user-facing behaviour",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T15-41-20-005Z-convergence-report-flag-agent-home-095064a8.json",
+      "hash": "a24939d0f3ab9c3df49056a7e5d35f39cdaf2a79",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/convergence-report-flag-agent-home.md",
+      "hash": "3de767fef91c77b6e2531d9c3f090ae754287d3c",
+      "stagedHash": "3de767fef91c77b6e2531d9c3f090ae754287d3c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 524
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 234
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 327
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 314
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 126
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 232
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 199
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 205
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 125
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 42
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 46
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 95
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": ".husky/pre-commit",
+        "added": 6,
+        "deleted": 4,
+        "baseBlob": "972beb5a724026f2ba0b9fc9b6f0244c9cef4340",
+        "stagedBlob": "8471b441e412df156d0cae95441c8878eaaa46d8"
+      },
+      {
+        "path": "scripts/lib/convergence-report-flag.cjs",
+        "added": 85,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "03f38fbe245df3c3892d7ab18d5bf62f439f37fb"
+      }
+    ]
+  }
+}
