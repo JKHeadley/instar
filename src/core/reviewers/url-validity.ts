@@ -7,7 +7,7 @@
  */
 
 import { CoherenceReviewer } from '../CoherenceReviewer.js';
-import type { ReviewContext, ReviewerOptions } from '../CoherenceReviewer.js';
+import type { ReviewContext, ReviewerOptions, ReviewResult } from '../CoherenceReviewer.js';
 
 /** Regex to extract URLs from message text. */
 const URL_REGEX = /https?:\/\/[^\s<>"')\]]+/g;
@@ -15,6 +15,17 @@ const URL_REGEX = /https?:\/\/[^\s<>"')\]]+/g;
 export class UrlValidityReviewer extends CoherenceReviewer {
   constructor(options?: ReviewerOptions) {
     super('url-validity', options);
+  }
+
+  /**
+   * A message with no URL has nothing this reviewer can flag: every rule below is about a URL in the message.
+   * So it passes without a model call (codex-fanout cheap half, CMT-3286). On 7 Dec all 68 url-validity calls in
+   * the busiest half hour judged an empty list. A message with any URL still gets the full review.
+   */
+  resultWithoutCall(context: ReviewContext): ReviewResult | null {
+    const urls = context.extractedUrls ?? extractUrls(context.message);
+    if (urls.length > 0) return null;
+    return { pass: true, severity: 'warn', issue: '', suggestion: '', reviewer: this.name, latencyMs: 0 };
   }
 
   protected buildPrompt(context: ReviewContext): string {
