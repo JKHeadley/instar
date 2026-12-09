@@ -1,0 +1,175 @@
+{
+  "ts": "2026-12-09T10:16:25.963Z",
+  "slug": "stop-gate-time-budget",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 10,
+  "loc": 512,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/gate.ts",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/StopGateDb.ts",
+      "src/core/UnjustifiedStopGate.ts",
+      "src/core/installCodexHooks.ts",
+      "src/core/stopGateTimeBudget.ts",
+      "src/core/types.ts",
+      "src/server/routes.ts",
+      "src/server/stopGateFailOpen.ts"
+    ],
+    "addedLines": 480,
+    "deletedLines": 32
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Touches PostUpdateMigrator (tier 2). Screen msgate GREEN (Turns e56bc70b); reviewer Increasing Throughput CONCUR 495e215f",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T10-04-11-506Z-stop-gate-time-budget-ea59e65c.json",
+      "hash": "7dcb78eab5df563686bb6ec9a46db5dbf89eee4d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/stop-gate-time-budget.md",
+      "hash": "37693d4252976d9cb6b6965c3c1713c250c4b256",
+      "stagedHash": "37693d4252976d9cb6b6965c3c1713c250c4b256"
+    },
+    "spec": {
+      "path": "docs/specs/stop-gate-time-budget.md",
+      "hash": "cf1357b92ef3cc7072eed623599995120ae95cb5",
+      "stagedHash": "cf1357b92ef3cc7072eed623599995120ae95cb5",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 354
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 627
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 344
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 221
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 61
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1066
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 493
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 434
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 175
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 647
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/gate.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "8bbbc006d3dfdc45917894a85817838cb491e3ea",
+        "stagedBlob": "53be056e428b81dac939b85fbb187284feb7ea19"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "63bd93ed1387d21488a1e327327ab042bbdd5e03",
+        "stagedBlob": "5b46aa006a35dd98023df3b80422a012645a0dbe"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "f77107c81c6be81b2cff69aba81d562e8b59221a",
+        "stagedBlob": "96389cf0fd7180e1dbb80dc29079f8ace826c5b9"
+      },
+      {
+        "path": "src/core/StopGateDb.ts",
+        "added": 20,
+        "deleted": 3,
+        "baseBlob": "1a72a871262b9932fda63945ce8fba5f97111e6c",
+        "stagedBlob": "f627d9722b4aeff6fe3ef68cee05354d332bf7f3"
+      },
+      {
+        "path": "src/core/UnjustifiedStopGate.ts",
+        "added": 160,
+        "deleted": 16,
+        "baseBlob": "59d497877b1059d03906bf0bdf77bbc6e8653132",
+        "stagedBlob": "9d31cc4e674889434a488863bf14bb7afc8b7d51"
+      },
+      {
+        "path": "src/core/installCodexHooks.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "1046a56ed5526f02801e2f2eeb0cbb3f97876e05",
+        "stagedBlob": "2e9e87635906b3f8f5a7782c81822c97063b6278"
+      },
+      {
+        "path": "src/core/stopGateTimeBudget.ts",
+        "added": 60,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "94e2c02be89fc3e740bec9febd9157e1aa8ac630"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "3885b206fffcd03eaa917e00148c03327509b7ae",
+        "stagedBlob": "97a5eb82a3c910479e13c897dc6841e9044fa712"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 84,
+        "deleted": 10,
+        "baseBlob": "53cab018b79f7128bcf45f0840e7ebd7285df4b3",
+        "stagedBlob": "78acd54387ef2eba48a53febeb37b4aa2ad2450f"
+      },
+      {
+        "path": "src/server/stopGateFailOpen.ts",
+        "added": 107,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "632b7116d7070e86cfe159a93792a4fc66f38187"
+      }
+    ]
+  }
+}

@@ -550,6 +550,10 @@ import {
 import {
   UnjustifiedStopGate,
   assembleReminder,
+  resolveStopGateTimeBudget,
+  stopGateFailOpenKind,
+  isStopGateShortCircuit,
+  type StopGateFailOpenKind,
   type EvaluateInput,
   type AuthorityOutcome,
   type EvidenceMetadata,
@@ -557,6 +561,7 @@ import {
 } from '../core/UnjustifiedStopGate.js';
 import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
+import { StopGateShortCircuitCoalescer } from './stopGateFailOpen.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
 import { execFile as execFileCb } from 'node:child_process';
@@ -7957,6 +7962,10 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json({
       ...state,
       breaker: ctx.unjustifiedStopGate?.breakerState() ?? null,
+      // The ONE stop-check time budget (CMT-2817). The Stop hook waits
+      // `hookTimeoutMs` on evaluate instead of a hardcoded number; with no
+      // authority the configured value is still reported.
+      timeBudget: ctx.unjustifiedStopGate?.timeBudget() ?? resolveStopGateTimeBudget(ctx.config),
     });
   });
 
@@ -8016,8 +8025,36 @@ export function createRoutes(ctx: RouteContext): Router {
   const STOP_GATE_SHADOW_MAX_IN_FLIGHT = 4;
   let stopGateShadowInFlight = 0;
   let stopGateShadowSkipped = 0;
+  // Every fail-open writes a row (CMT-2817), but a breaker short-circuit (no
+  // provider call) writes at most one row per breaker cooldown; the rest are
+  // counted here and in the breaker's own suppressedCount.
+  const stopGateShortCircuitRows = new StopGateShortCircuitCoalescer(
+    () => ctx.unjustifiedStopGate?.timeBudget().breakerCooldownMs ?? 5 * 60_000,
+  );
+  const stopGateBreakerJson = (extra: Record<string, unknown> = {}): string | null => {
+    try {
+      const b = ctx.unjustifiedStopGate?.breakerState();
+      if (!b) return Object.keys(extra).length ? JSON.stringify(extra) : null;
+      return JSON.stringify({
+        open: b.open,
+        consecutiveFailures: b.consecutiveFailures,
+        openUntil: b.openUntil,
+        firstOpenedAt: b.firstOpenedAt,
+        suppressedCount: b.suppressedCount,
+        ...extra,
+      });
+    } catch { /* @silent-fallback-ok — breaker telemetry is optional on a log row */
+      return null;
+    }
+  };
 
   const stopGateEvaluate = async (req: ExpressRequest, res: ExpressResponse): Promise<void> => {
+    // One row per stop (CMT-2817): every row this request writes marks it, so
+    // the outer route-error handler never adds a second row for the same stop.
+    const recordStopGateRow = (store: StopGateDb, event: Parameters<StopGateDb['recordEvent']>[0]): void => {
+      store.recordEvent(event);
+      res.locals.stopGateRowWritten = true;
+    };
     const body = (req.body ?? {}) as Partial<{
       sessionId: string;
       evidenceMetadata: EvaluateInput['evidenceMetadata'];
@@ -8134,7 +8171,7 @@ export function createRoutes(ctx: RouteContext): Router {
     if (priorCount >= CONTINUE_CEILING) {
       if (db) {
         db.setStuck(sessionId, ts);
-        db.recordEvent({
+        recordStopGateRow(db, {
           eventId,
           sessionId,
           agentId,
@@ -8248,7 +8285,7 @@ export function createRoutes(ctx: RouteContext): Router {
         );
         if (verifyFailure) {
           if (db) {
-            db.recordEvent({
+            recordStopGateRow(db, {
               eventId,
               sessionId,
               agentId,
@@ -8313,7 +8350,7 @@ export function createRoutes(ctx: RouteContext): Router {
           }
         : {};
       if (db) {
-        db.recordEvent({
+        recordStopGateRow(db, {
           eventId,
           sessionId,
           agentId,
@@ -8358,26 +8395,38 @@ export function createRoutes(ctx: RouteContext): Router {
         lastActivity: stopLastAgentMessage(body.untrustedContent.recentTurns, reasonPreview),
       });
     } else {
-      // Fail-open: allow. Log with the failure kind so guardian-pulse
-      // can surface patterns. A `breakerOpen` short-circuit is NOT a real
-      // evaluation failure (the breaker deliberately skipped the LLM after
-      // repeated provider failures), so it's excluded from the failure rollup
-      // and the degradation report — recording it would skew the gate's
+      // Fail-open: allow. EVERY fail-open writes a row (CMT-2817) with its
+      // precise kind and the breaker state, so a half-open probe or a long-open
+      // breaker leaves a trace in /internal/stop-gate/log. A breaker
+      // short-circuit (no provider call) is bounded: at most one row per
+      // cooldown window, carrying how many were coalesced since the last row.
+      // A `breakerOpen` outcome is still NOT a failure in the rollup or the
+      // per-event degradation report — counting it would skew the gate's
       // failure-rate analytics with the very churn the breaker exists to stop.
-      if (db && outcome.failure.kind !== 'breakerOpen') {
-        db.recordEvent({
+      const failOpenKind = stopGateFailOpenKind(outcome.failure);
+      const shortCircuit = isStopGateShortCircuit(outcome.failure);
+      const rowAdmission = shortCircuit ? stopGateShortCircuitRows.admit(ts, ctx.unjustifiedStopGate?.breakerState().firstOpenedAt) : { record: true, coalesced: 0 };
+      if (db && rowAdmission.record) {
+        recordStopGateRow(db, {
           eventId,
           sessionId,
           agentId,
           ts,
           mode,
+          // null (not 'allow'): a fail-open is not an authority verdict, and
+          // existing readers count decision='allow' as one. `failOpen` records
+          // that the stop was allowed and why.
           decision: null,
           rule: null,
           invalidKind: outcome.failure.kind,
           evidencePointerJson: null,
           latencyMs: outcome.failure.latencyMs,
           reasonPreview,
+          failOpen: failOpenKind,
+          breakerJson: stopGateBreakerJson(shortCircuit ? { coalesced: rowAdmission.coalesced } : {}),
         });
+      }
+      if (db && outcome.failure.kind !== 'breakerOpen') {
         db.rollupAggregate({
           agentId,
           dayKey: dayKeyFor(ts),
@@ -8428,6 +8477,31 @@ export function createRoutes(ctx: RouteContext): Router {
           impact: 'One Stop event was allowed and may not have been recorded.',
         });
       } catch { /* @silent-fallback-ok — reporting must not re-raise into the fatal handler */ }
+      // No silent fail-open: a route error also leaves a row (CMT-2817).
+      try {
+        const db = ctx.stopGateDb;
+        const body = (req.body ?? {}) as { sessionId?: unknown; untrustedContent?: { stopReason?: unknown } };
+        // Only when this stop has no row yet: a throw AFTER its row was written
+        // (rollup, degradation report, respond, deferred shadow) must not add a second.
+        if (db && res.locals.stopGateRowWritten !== true) {
+          const failOpen: StopGateFailOpenKind = 'routeError';
+          db.recordEvent({
+            eventId: cryptoRandomUUID(),
+            sessionId: typeof body.sessionId === 'string' && body.sessionId ? body.sessionId : 'unknown',
+            agentId: ctx.config.projectName ?? 'unknown',
+            ts: Date.now(),
+            mode: getMode() as EvalMode,
+            decision: null,
+            rule: null,
+            invalidKind: null,
+            evidencePointerJson: null,
+            latencyMs: 0,
+            reasonPreview: typeof body.untrustedContent?.stopReason === 'string' ? body.untrustedContent.stopReason.slice(0, 200) : '',
+            failOpen,
+            breakerJson: stopGateBreakerJson(),
+          });
+        }
+      } catch { /* @silent-fallback-ok — the row is best-effort; the degradation above already reported */ }
       if (!res.headersSent) res.json({ decision: 'allow', rule: null, reminder: '', failOpen: 'route-error' });
     });
   });

@@ -1,0 +1,7 @@
+# The stop check gets one sensible time limit and leaves a note every time it gives up (ELI16)
+
+When one of my sessions is about to stop working, a quick check asks a language model whether stopping is justified. If the check cannot answer in time, the session is simply allowed to stop; that safety rule does not change. On the M5 the check needed about two seconds, but it was only given exactly two seconds. Nearly every check ran out of time. After three failures in a row a "breaker" pauses the check and later tries one test call to see if things are better, but that test call had the same two-second limit, so it failed too and the breaker stayed open for six days. Worse, none of those give-ups were written down anywhere, so nobody could see it happening.
+
+Now there is one time budget, eight seconds by default, that can be set between one and twenty seconds. Every other limit is worked out from it: how long the server waits for the model, how long the stop hook waits for the server, and the test call. The hook asks the server how long to wait instead of keeping its own number, and the update process rewrites the hook so existing agents get this too. Every time the check gives up and lets the stop through, a log row now says why. If the breaker stays open for more than an hour, one notice is raised.
+
+The cost: on a slow or broken model, the end of a turn can wait up to about eight seconds instead of two and a half, only until the breaker opens. Nothing here can block a stop that was allowed before.
