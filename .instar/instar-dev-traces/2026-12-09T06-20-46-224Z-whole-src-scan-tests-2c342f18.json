@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "whole-src-scan-tests",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:20:46.224Z",
+  "artifactPath": "upgrades/side-effects/whole-src-scan-tests.md",
+  "artifactSha256": "97f24f5933ae5d94effaaa041aad56f462b29986781891da1507dc47bff08a7a",
+  "coveredFiles": [
+    "docs/specs/whole-src-scan-tests.eli16.md",
+    "tests/unit/whole-src-scan-tests-ratchet.test.ts",
+    "tests/whole-src-scan-tests.json",
+    "upgrades/next/whole-src-scan-tests.md",
+    "upgrades/side-effects/whole-src-scan-tests.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests and JSON only: whole-src scan test list plus ratchet; floor 1; Scaling CONCUR 6346c3be; Mini screen 383 green.",
+  "eli16Path": "docs/specs/whole-src-scan-tests.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/whole-src-scan-tests.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
