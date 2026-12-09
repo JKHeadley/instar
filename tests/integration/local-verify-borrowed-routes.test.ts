@@ -170,7 +170,8 @@ describe('borrowed-helper routes on a run machine (integration)', () => {
 
   it('"I am here": a valid signature restores asking; a bad one is refused and changes nothing', async () => {
     const s = await setup();
-    const here = (over: Record<string, unknown> = {}) => JSON.parse(JSON.stringify(signHelperHere(s.r.helperKeys.signer, { kind: 'here', helperMachineId: 'm_laptop', runMachineId: 'm_studio', why: 'wake', at: Date.now(), expiresAt: Date.now() + 60_000, runnerVersion: 'hr1:runner-one', ...over } as never))) as Record<string, unknown>;
+    // One clock read per body: two reads that straddle a millisecond exceed the 60,000 ms lifetime limit.
+    const here = (over: Record<string, unknown> = {}, at = Date.now()) => JSON.parse(JSON.stringify(signHelperHere(s.r.helperKeys.signer, { kind: 'here', helperMachineId: 'm_laptop', runMachineId: 'm_studio', why: 'wake', at, expiresAt: at + 60_000, runnerVersion: 'hr1:runner-one', ...over } as never))) as Record<string, unknown>;
     expect((await request(s.app).post('/local-verify/helper-here').send(here())).status).toBe(401); // no Bearer credential
     const bad = await request(s.app).post('/local-verify/helper-here').set(s.bearer).send({ ...here(), why: 'start' });
     expect(bad.status).toBe(401);
