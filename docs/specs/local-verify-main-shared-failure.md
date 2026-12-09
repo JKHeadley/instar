@@ -9,7 +9,7 @@ approved-by: "echo (agent approval under Rule 82: no CODEOWNERS path), on the Ch
 approved-via: "The Chief of Staff assigned the miss (2f74698e) and approved tree e36966c7 (821bdffb); Increasing Throughput gave the harm-only CONCUR (0ff190c9)."
 eli16-overview: local-verify-main-shared-failure.eli16.md
 parent-principle: "Observability — you can't tune what you can't see"
-related-work-review-sha256: 67ee472219066bff54be79b6312cca7f8cf02eecedf55d5ec39cc3780944fa1d
+related-work-review-sha256: 48cf97f05872039d65fe98ddeda459cad2cfb11f98ae99c76823adea290c3418
 ---
 
 # Main gone red without a merge raises an alert
@@ -55,18 +55,25 @@ changes nothing. The case lasts until a second change fails the same file on tha
 detector fires then), or until the next merge, whose post-merge `main` verify fails. With an idle
 line and no merges it is unbounded.
 
-This tree does not bound it. The next change bounds it: when ONE change fails finally on a `main`
-head this machine has seen unchanged for at least 2 hours, start a `main` verify, with no alert
-unless `main` itself then fails. A head newer than that was verified when it merged. Replayed on
-the same 526 records it costs 16 `main` verifies in 12 days and fires on 9 Dec at 06:53Z (#4446),
-54 minutes before the two-change rule. That change is built and goes to Turns on 9 Dec as its own
-car, behind this one.
+The stale-head trigger bounds it (second car, 9 Dec). `SharedFailureWatch.noteHead` records when this
+machine first saw the current `main` head; `LocalVerifyService.noteMainHead` calls it on every head
+read. When ONE change fails finally on a head unchanged for at least `STALE_HEAD_MS` (2 hours), the
+watcher returns `stale-head` once per head, and the service enqueues a `main` verify with no alert.
+If `main` itself then fails, main health's own path alerts. A head newer than 2 hours was verified
+when it merged. A restart restarts the head's age, so the verify can only come later, never sooner.
+The Chief's first shape, one change failing a file it does not touch, replayed to 81 `main`
+verifies in 12 days: 124 of 141 failed change runs fail a file they do not touch, through imports.
+Gating on the head's age instead costs 16, and the touched-file test changes nothing at that gate
+(the saved result holds no changed-file list), so it is left out. On an idle line the case is now
+bounded at 2 hours after the first failure on an unchanged head.
 
 ## Replay
 
 Over the 526 journal records from 27 Nov to 9 Dec, the rule fires on 9 Dec at 07:47:22Z (#4450 after
 #4446). That is 29 minutes before #4452 merged and well inside the red window. Across the 12 days
-it fires 7 times in all, so a `main` verify triggered this way is a rare, bounded cost.
+it fires 7 times in all, so a `main` verify triggered this way is a rare, bounded cost. The
+stale-head trigger fires on 9 Dec at 06:53Z (#4446 alone), 54 minutes earlier, and 16 times in 12
+days (9 with a 3-hour gate).
 `tests/unit/sharedFailureWatch.test.ts` replays 9 Dec and covers the no-fire cases: one change
 failing twice, different files, an older base, no known head.
 

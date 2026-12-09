@@ -1792,6 +1792,7 @@ export class LocalVerifyService {
     }
     const now = this.now();
     const o = this.mainObs;
+    this.sharedFailures.noteHead(sha, now);
     // A head different from the last one observed: queued PR entries resolved before now re-read their base at start.
     if (o.head !== null && o.head !== sha) this.mainMovedAt = now;
     noteHeadSuperseded(this.mainSupersededAt, o.head, sha, now);
@@ -1954,15 +1955,16 @@ export class LocalVerifyService {
 
   /* @self-action-controller: local-verify-main-schedule */
   /**
-   * Two different changes on the current `main` head failed the same file: raise one alert and verify
-   * `main` now, since no merge will trigger it (sharedFailureWatch.ts). The verify's own result moves
-   * main health through its usual two-strike path; this alert does not change merge admission.
+   * `main` is probably red with no merge to trigger a verify (sharedFailureWatch.ts): two different
+   * changes on the current head failed the same file (alert + verify), or one change failed on a head
+   * unchanged for hours (verify only). The verify's own result moves main health through its usual
+   * two-strike path; neither changes merge admission.
    */
   private onSharedFailure(shared: SharedFailure): void {
     const head = this.mainObs.head;
     if (head === null) return;
-    this.audit({ event: 'main-shared-failure', headSha: head, file: shared.file, prs: shared.prs });
-    try {
+    this.audit({ event: 'main-shared-failure', kind: shared.kind, headSha: head, file: shared.file, prs: shared.prs });
+    if (shared.kind === 'shared') try {
       this.seams.signal?.(`local-verify:main-shared-failure:${head.slice(0, 12)}`, {
         headSha: head, file: shared.file, prs: shared.prs,
         note: `Two different changes (#${shared.prs.join(', #')}) failed ${shared.file} on the current main head ${head.slice(0, 12)}. Main itself is probably red; a main verify has been started.`,
@@ -5937,7 +5939,7 @@ export class LocalVerifyService {
       const cut = new Set(record.rerunCutOff ?? []);
       const counted = record.failedFiles.filter((f) => !cut.has(f));
       if (counted.length > 0) this.likelyFailing.record({ pr: record.pr, files: counted, at: Date.parse(record.finishedAt) });
-      const shared = this.sharedFailures.note(this.mainObs.head, { pr: record.pr, baseSha: record.baseSha, files: counted });
+      const shared = this.sharedFailures.note(this.mainObs.head, { pr: record.pr, baseSha: record.baseSha, files: counted }, this.now());
       if (shared) this.onSharedFailure(shared);
     }
     this.seams.onRecord?.(record);

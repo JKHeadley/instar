@@ -6,4 +6,4 @@ Last night a test with a fixed date stopped working when that date passed. Nothi
 
 The fix: when two different changes, both tested on the current main, fail on the same test, that test is probably broken in main itself. The line then raises one high-priority alert and re-tests main straight away. If main really is broken, the usual "main is red" handling takes over. If it isn't, the only cost is one extra test run. Replaying last night, this would have raised the alarm 29 minutes before the fix merged.
 
-It still can't tell when only one change is waiting: one failure might be that change's own fault. A daily re-test of main would cover that case, and that's planned next.
+When only one change is waiting, one failure might be that change's own fault, so the line doesn't raise an alert. But if main hasn't changed for two hours, it quietly re-tests main anyway. A fresh main was just tested when it merged; an old one might have gone stale. Last night that would have caught it from the very first failure, almost an hour sooner.

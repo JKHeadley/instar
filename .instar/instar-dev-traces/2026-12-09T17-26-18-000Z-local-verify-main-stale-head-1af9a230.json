@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "local-verify-main-stale-head",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T17:26:18.000Z",
+  "artifactPath": "upgrades/side-effects/local-verify-main-stale-head.md",
+  "artifactSha256": "d2c48f5022b25683b8f796fb41889bc2e945e7613fb02d45d4de01873fac79f2",
+  "specPath": "docs/specs/local-verify-main-shared-failure.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-main-shared-failure.eli16.md",
+    "docs/specs/local-verify-main-shared-failure.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/sharedFailureWatch.ts",
+    "tests/unit/sharedFailureWatch.test.ts",
+    "upgrades/local-verify-main-stale-head.eli16.md",
+    "upgrades/next/local-verify-main-stale-head.md",
+    "upgrades/side-effects/local-verify-main-stale-head.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Size tier 2 (90+/46-), risk floor 1. Screen mredmain2; reviewer Increasing Throughput CONCUR e083e8e0",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
