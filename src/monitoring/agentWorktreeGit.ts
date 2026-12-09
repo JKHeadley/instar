@@ -1551,6 +1551,11 @@ export function makeAgentWorktreeReaperDeps(opts: {
       for (const lock of ['.session.lock', path.join('.git', 'index.lock')]) {
         try { if (fs.existsSync(path.join(p, lock))) return true; } catch { /* ignore */ }
       }
+      // An inbound-link index that was never built or failed to build keeps every
+      // checkout (see below), so answer before the whole-machine `lsof`: a caller
+      // that never runs preparePass (the OrphanedWorkSentinel, every 10 minutes)
+      // was blocking the server's main thread for seconds to get this fixed answer.
+      if (!inboundLinks) return true;
       // A running process whose cwd is inside the worktree — KEEP.
       let real: string;
       try {
@@ -1558,9 +1563,8 @@ export function makeAgentWorktreeReaperDeps(opts: {
         const cwds = cwdRootsCached();
         if (cwds === null || cwds.has(real)) return true;
       } catch { real = p; }
-      // Another checkout or a pipeline folder links into this one — KEEP. An
-      // index that was never built or failed to build keeps every checkout.
-      if (!inboundLinks || inboundLinks.has(real)) return true;
+      // Another checkout or a pipeline folder links into this one — KEEP.
+      if (inboundLinks.has(real)) return true;
       // A running process started from files inside the worktree (e.g.
       // `node <worktree>/dist/...` launched elsewhere) — KEEP. An unreadable
       // process list reads as in use (disk-steward §4).

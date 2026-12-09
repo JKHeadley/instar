@@ -59,12 +59,14 @@ export class DocumentService {
     if (!isUuid(docId)) return null;
     const s = this.ownerState(docId);
     if (!s.primary) return null;
+    // One audience read per conversation (it was two): each read resolves every peer's address.
+    const audiences = [...s.everSharedPrimaries, s.primary].map((p) => audienceOf(this.team, p));
     return {
       primary: s.primary, ownerPerson: s.ownerPerson,
       // Real sharing history only (CMT-2752): a conversation whose audience cannot be read right now is
       // kept apart in sharingUnknown, so a passing lookup failure never becomes permanent history.
-      everShared: [...s.everSharedPrimaries, s.primary].some((p) => audienceOf(this.team, p) === 'shared'),
-      sharingUnknown: [...s.everSharedPrimaries, s.primary].some((p) => audienceOf(this.team, p) === 'unknown'),
+      everShared: audiences.includes('shared'),
+      sharingUnknown: audiences.includes('unknown'),
       tombstoned: s.tombstoned, purged: s.purged || this.store.isPurged(docId),
     };
   }
@@ -433,12 +435,16 @@ export class DocumentService {
   waitingOnOwner(opts: { sharedTitles: boolean } = { sharedTitles: true }): Array<{ id: string; title: string | null; question: string | null; versionLabel: number | null; primary: ConversationRef }> {
     const out = [];
     for (const id of this.store.docIds()) {
-      const f = this.facts(id);
-      if (!f || f.tombstoned || f.purged) continue;
+      // The cheap in-memory checks run first: facts() asks the team model for each conversation's audience,
+      // which resolves every peer's address, and doing that for every stored document on each Needs-you
+      // poll held the server for seconds. Only documents that are really waiting pay for it now.
+      if (!isUuid(id)) continue;
       const s = this.ownerState(id);
       if (s.asks.size === 0) continue;
       const v = decisionView(s);
       if (!v.ask || !v.needsOwner) continue;
+      const f = this.facts(id);
+      if (!f || f.tombstoned || f.purged) continue;
       // Owner-reach sessions never read a shared document's text (viewer §3.3): metadata only for those.
       const textOk = opts.sharedTitles || (!f.everShared && !f.sharingUnknown);
       out.push({ id, title: textOk ? this.textOf(id, s.titleHash) : null, question: textOk ? this.textOf(id, v.ask.questionHash) : null, versionLabel: latestVersion(s)?.label ?? null, primary: f.primary });
