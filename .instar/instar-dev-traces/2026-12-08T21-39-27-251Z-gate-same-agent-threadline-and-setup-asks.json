@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "gate-same-agent-threadline-and-setup-asks",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-08T21:39:27.251Z",
+  "artifactPath": "upgrades/side-effects/gate-same-agent-threadline-and-setup-asks.md",
+  "artifactSha256": "56134f352862961e9c61f6b5bf1d6f0caf72e48182b9442700d18962837adaa7",
+  "coveredFiles": [
+    "src/core/sameAgentThreadlineSend.ts",
+    "src/core/trustJourney/AccountPathService.ts",
+    "src/server/routes.ts",
+    "tests/integration/trust-account-path-routes.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/approval-request-delivery.test.ts",
+    "tests/unit/same-agent-threadline-send.test.ts",
+    "upgrades/next/gate-same-agent-threadline-and-setup-asks.md",
+    "upgrades/side-effects/gate-same-agent-threadline-and-setup-asks.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: two guard-class narrowings ruled by the Chief (546e7628, 870aa878) with no new route, config default, migration or outbound call; both only add refusals and store less. Size exceeds the Tier-1 line because most lines are tests on both sides. Independent second pass concurred after two medium fixes; Gap Fixes concurred (990b05f7); Identity hold b276a66c fixed (setup refusal moved into the serialized proposal); Identity's exact-tree review and Gap Fixes' correctness read gate dispatch.",
+  "eli16Path": "upgrades/next/gate-same-agent-threadline-and-setup-asks.md",
+  "sideEffectsPath": "upgrades/side-effects/gate-same-agent-threadline-and-setup-asks.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

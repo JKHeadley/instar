@@ -119,6 +119,53 @@ describe('local approval evidence', () => {
     const gate = await r.svc.proposeForAdmission({ ...r.change, service: 'setup0' });
     expect(approvalPresentation(gate).action).toBe('block');
   });
+  it('Bug B: during app-approval setup a gate (tool-call) request is refused at once and stores nothing, so it cannot fill the shared cap', async () => {
+    const r = rig();
+    const phone = { deviceId: 'phone', name: 'phone', active: true, keyFingerprint: 'PHON-0000-0000-0000', presenceKeyHash: 'h', deviceKind: 'phone', localInstall: true, firstPairing: true };
+    r.svc.bindDevices({ get: (id: string) => (id === 'phone' ? phone : null), list: () => [phone], enabled: () => true } as never);
+    for (let i = 0; i < MAX_OPEN_REQUESTS + 2; i++) {
+      const gate = await r.svc.proposeForAdmission({ ...r.change, service: `tool${i}` }, 'owner', { raisedBy: `session-${i}` });
+      expect(gate.status).toBe('no-approver');
+      expect(approvalPresentation(gate).action).toBe('block');
+    }
+    expect(r.store.allRequests()).toHaveLength(0);
+    // An owner-raised proposal still waits through setup, so turning approvals on can show it.
+    expect(await r.svc.propose({ ...r.change, service: 'owner-raised' })).toMatchObject({ status: 'awaiting-acceptance', via: 'device' });
+    expect(r.store.openRequests()).toHaveLength(1);
+  });
+  it('Bug B race (Identity hold b276a66c): the setup refusal uses the same delivery read that chooses storage, so a state change cannot slip a setup-state request in', async () => {
+    for (const sequence of [['accepted', 'setup'], ['none', 'setup'], ['setup', 'accepted']] as const) {
+      const r = rig();
+      const phone = { deviceId: 'phone', name: 'phone', active: true, keyFingerprint: 'PHON-0000-0000-0000', presenceKeyHash: 'h', deviceKind: 'phone', localInstall: true, firstPairing: true };
+      r.svc.bindDevices({ get: (id: string) => (id === 'phone' ? phone : null), list: () => [phone], enabled: () => true } as never);
+      let reads = 0; let lastRead = '';
+      vi.spyOn(r.svc, 'approvalDelivery').mockImplementation(async () => {
+        lastRead = sequence[Math.min(reads++, sequence.length - 1)];
+        return { state: lastRead as 'accepted' | 'setup' | 'none', message: `state ${lastRead}` };
+      });
+      const original = r.store.write.bind(r.store);
+      const requestWrites: string[] = [];
+      vi.spyOn(r.store, 'write').mockImplementation((type, fields, key) => {
+        if (type === 'request') requestWrites.push(lastRead);
+        return original(type, fields, key);
+      });
+      const gate = await r.svc.proposeForAdmission({ ...r.change, service: `race-${sequence.join('-')}` });
+      // Exactly one delivery read decides the ask; a request is never written on a setup read.
+      expect(reads).toBe(1);
+      expect(requestWrites).not.toContain('setup');
+      if (sequence[0] === 'setup') {
+        expect(gate.status).toBe('no-approver');
+        expect(r.store.allRequests()).toHaveLength(0);
+      }
+      vi.restoreAllMocks();
+    }
+  });
+  it('Bug B, other side: outside app-approval setup (an accepted approval chat), a gate request is still saved and delivered (unchanged)', async () => {
+    const r = rig(); await r.accept();
+    const gate = await r.svc.proposeForAdmission({ ...r.change, service: 'after-accept' });
+    expect(gate.status).toBe('sent');
+    expect(r.store.openRequests()).toHaveLength(1);
+  });
   it('records the raising session as its own record, never as a request field; the first raiser stands (Chief 97f33cbd addition 2)', async () => {
     const r = rig(); await r.accept();
     const ask = await r.svc.proposeForAdmission(r.change, 'owner', { raisedBy: 'echo-build-one' });
