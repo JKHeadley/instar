@@ -54,6 +54,15 @@ function elapsedAckTimeout(type: MessageType, deliveredAt: string | undefined): 
     : null;
 }
 
+/**
+ * Rung 6 part B: a delivered message is checked against the recipient's transcript
+ * this long after it was typed in. Not there: one resend; still not there this long
+ * after the resend: failed, and the sender is told.
+ */
+export const READ_CHECK_AFTER_MS = 5 * 60_000;
+export const UNREAD_RESEND_REASON = 'not read 5 minutes after delivery: resending once';
+export const UNREAD_FAIL_REASON = 'not read: the recipient session did not take it in, even after one resend';
+
 /** Layer 1 retry backoff schedule (seconds). Doubles after each attempt. */
 const LAYER1_BACKOFF_BASE_MS = 5_000;
 const LAYER1_MAX_INTERVAL_MS = 30 * 60_000; // 30 minutes
@@ -117,6 +126,12 @@ export interface DeliveryRetryManagerConfig {
    * envelope ends with an explicit configuration failure notice.
    */
   redeliverUnresolved?: (envelope: MessageEnvelope, claim: DeliveryAttemptClaim) => Promise<DeliveryPhase>;
+  /**
+   * Rung 6 part B: did the recipient session's own transcript take this message in?
+   * true: read. false: not there. null: cannot tell (no transcript, another framework),
+   * which keeps today's behaviour. Absent ⇒ no read checking.
+   */
+  readByRecipient?: (envelope: MessageEnvelope) => boolean | null;
 }
 
 /** A message counts as typed once it reached 'delivered' (the paste succeeded). */
@@ -295,7 +310,8 @@ export class DeliveryRetryManager {
       if (snapshot.delivery.phase === 'sent' && !this.isExpired(snapshot)) continue;
       if (snapshot.delivery.phase === 'delivered' && 'lastDeliveredAt' in snapshot.delivery
         && !this.isExpired(snapshot)
-        && elapsedAckTimeout(snapshot.message.type, snapshot.delivery.lastDeliveredAt) === null) continue;
+        && elapsedAckTimeout(snapshot.message.type, snapshot.delivery.lastDeliveredAt) === null
+        && !this.readCheckDue(snapshot.message.type, snapshot.delivery.lastDeliveredAt)) continue;
       const claim = beginDeliveryAttempt(snapshot.message.id);
       if (!claim) continue;
       try {
@@ -503,6 +519,11 @@ export class DeliveryRetryManager {
           }
       }
 
+      // ── Rung 6 part B: delivered means read ──────────────
+      if (phase === 'delivered' && this.readCheckDue(envelope.message.type, getLastDeliveredAt(envelope.delivery))) {
+        if (await this.checkRead(envelope)) continue;
+      }
+
       // ── Layer 3 Timeout: unacknowledged delivered messages ─
       if (phase === 'delivered') {
         const timeout = elapsedAckTimeout(envelope.message.type, getLastDeliveredAt(envelope.delivery));
@@ -567,6 +588,52 @@ export class DeliveryRetryManager {
     }
 
     return { retried, expired, escalated };
+  }
+
+  /** A delivered message is due a read check once it has sat READ_CHECK_AFTER_MS. */
+  private readCheckDue(type: MessageType, deliveredAt: string | undefined): boolean {
+    if (!this.config.readByRecipient || type === 'delivery-notice' || !deliveredAt) return false;
+    const at = Date.parse(deliveredAt);
+    return Number.isFinite(at) && Date.now() - at >= READ_CHECK_AFTER_MS;
+  }
+
+  /**
+   * Rung 6 part B. Read in the transcript: 'read'. Not read and never resent:
+   * back to 'queued' so the Layer 2 path types it once more. Not read after that
+   * resend: 'failed', and the sender gets the existing dead-letter notice. Unknown:
+   * nothing changes. Returns true when the envelope was moved.
+   */
+  private async checkRead(envelope: MessageEnvelope): Promise<boolean> {
+    let seen: boolean | null;
+    try { seen = this.config.readByRecipient!(envelope); } catch { seen = null; } // @silent-fallback-ok: unknown keeps today's behaviour
+    if (seen === null) return false;
+    const at = new Date().toISOString();
+    const messageId = envelope.message.id;
+    if (seen) {
+      envelope.delivery.transitions.push({ from: 'delivered', to: 'read', at, reason: 'found in the recipient session transcript' });
+      envelope.delivery.phase = 'read';
+      await this.store.updateEnvelope(envelope);
+      this.retryState.delete(messageId);
+      return true;
+    }
+    // Accepted by the session's own delivery queue but not typed yet (CMT-2795): it
+    // is typed after the messages ahead of it, so a resend would only duplicate it.
+    const lastDelivered = envelope.delivery.transitions.filter((t) => t.to === 'delivered').at(-1);
+    if (lastDelivered?.reason?.includes('not typed yet')) return false;
+    if (!envelope.delivery.transitions.some((t) => t.reason === UNREAD_RESEND_REASON)) {
+      envelope.delivery.transitions.push({ from: 'delivered', to: 'queued', at, reason: UNREAD_RESEND_REASON });
+      envelope.delivery.phase = 'queued';
+      await this.store.updateEnvelope(envelope);
+      this.retryState.delete(messageId); // the resend goes on the next pass, not after a backoff
+      return true;
+    }
+    envelope.delivery.transitions.push({ from: 'delivered', to: 'failed', at, reason: UNREAD_FAIL_REASON });
+    envelope.delivery.phase = 'failed';
+    envelope.delivery.failureReason = UNREAD_FAIL_REASON;
+    await this.store.updateEnvelope(envelope);
+    this.retryState.delete(messageId);
+    this.notifyDeadLetter(envelope, UNREAD_FAIL_REASON);
+    return true;
   }
 
   /** Check if a message's delivery TTL has expired */

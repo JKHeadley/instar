@@ -1,0 +1,196 @@
+/**
+ * Rung 6 part B: a delivered message counts as read only once its id is in the
+ * recipient session's transcript. Not there after 5 minutes: one resend. Still
+ * not there 5 minutes after the resend: failed, and the sender is told. Unknown:
+ * today's behaviour.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { MessageStore } from '../../src/messaging/MessageStore.js';
+import { MessageDelivery, type TmuxOperations } from '../../src/messaging/MessageDelivery.js';
+import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
+import {
+  DeliveryRetryManager, READ_CHECK_AFTER_MS, UNREAD_RESEND_REASON, UNREAD_FAIL_REASON,
+} from '../../src/messaging/DeliveryRetryManager.js';
+import { transcriptHolds, findLiveClaudeTranscript } from '../../src/messaging/recipientTranscriptRead.js';
+import { resolveFrameworkTranscriptPath } from '../../src/core/FrameworkSessionStore.js';
+import type { MessageEnvelope, MessageType } from '../../src/messaging/types.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+
+const OP = 'tests/unit/delivered-means-read.test.ts';
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+function delivered(opts: { deliveredMsAgo?: number; type?: MessageType; resent?: boolean; reason?: string } = {}): MessageEnvelope {
+  const at = ago(opts.deliveredMsAgo ?? READ_CHECK_AFTER_MS + 60_000);
+  const transitions: MessageEnvelope['delivery']['transitions'] = [{ from: 'created', to: 'sent', at: ago(20 * 60_000) }];
+  if (opts.resent) {
+    transitions.push({ from: 'sent', to: 'delivered', at: ago(12 * 60_000) });
+    transitions.push({ from: 'delivered', to: 'queued', at: ago(11 * 60_000), reason: UNREAD_RESEND_REASON });
+    transitions.push({ from: 'queued', to: 'delivered', at, reason: 'Retry attempt 1' });
+  } else {
+    transitions.push({ from: 'sent', to: 'delivered', at, ...(opts.reason ? { reason: opts.reason } : {}) });
+  }
+  return {
+    schemaVersion: 1,
+    message: {
+      id: crypto.randomUUID(),
+      from: { agent: 'test-agent', session: 'sender-session', machine: 'm1' },
+      to: { agent: 'test-agent', session: 'target-session', machine: 'local' },
+      type: opts.type ?? 'handoff', priority: 'high', subject: 'GO', body: 'publish now',
+      createdAt: ago(20 * 60_000), ttlMinutes: 120,
+    },
+    transport: { relayChain: [], originServer: 'http://localhost:1', nonce: `${crypto.randomUUID()}:x`, timestamp: ago(20 * 60_000) },
+    delivery: { phase: 'delivered', transitions, attempts: 1 },
+  };
+}
+
+describe('delivered means read (rung 6 part B)', () => {
+  let dir: string;
+  let store: MessageStore;
+  let typed: number;
+  let deadLetters: Array<{ id: string; reason: string }>;
+  let readAnswer: boolean | null;
+  let readCalls: number;
+  let manager: DeliveryRetryManager;
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-read-test-'));
+    store = new MessageStore(dir);
+    await store.initialize();
+    typed = 0; deadLetters = []; readAnswer = null; readCalls = 0;
+    const tmux: TmuxOperations = {
+      getForegroundProcess: () => 'bash', isSessionAlive: () => true, hasActiveHumanInput: () => false,
+      sendKeys: () => { typed++; return true; }, getOutputLineCount: () => 100,
+    };
+    manager = new DeliveryRetryManager(store, new MessageDelivery(new MessageFormatter(), tmux), {
+      agentName: 'test-agent',
+      onDeadLetter: (e, reason) => deadLetters.push({ id: e.message.id, reason }),
+      readByRecipient: () => { readCalls++; return readAnswer; },
+    });
+  });
+  afterEach(() => {
+    manager.stop();
+    SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: OP });
+  });
+
+  it('marks a message read when its id is in the recipient transcript', async () => {
+    const env = delivered(); await store.save(env); readAnswer = true;
+    await manager.tick();
+    const got = (await store.get(env.message.id))!;
+    expect(got.delivery.phase).toBe('read');
+    expect(got.delivery.transitions.at(-1)?.reason).toBe('found in the recipient session transcript');
+    expect(deadLetters).toEqual([]);
+  });
+
+  it('resends once when the message is not in the transcript 5 minutes after delivery', async () => {
+    const env = delivered(); await store.save(env); readAnswer = false;
+    await manager.tick();
+    const queued = (await store.get(env.message.id))!;
+    expect(queued.delivery.phase).toBe('queued');
+    expect(queued.delivery.transitions.at(-1)?.reason).toBe(UNREAD_RESEND_REASON);
+    await manager.tick();
+    expect((await store.get(env.message.id))!.delivery.phase).toBe('delivered');
+    expect(typed).toBeGreaterThan(0);
+    expect(deadLetters).toEqual([]);
+  });
+
+  it('fails and tells the sender when it is still not read 5 minutes after the resend', async () => {
+    const env = delivered({ resent: true }); await store.save(env); readAnswer = false;
+    await manager.tick();
+    const got = (await store.get(env.message.id))!;
+    expect(got.delivery).toMatchObject({ phase: 'failed', failureReason: UNREAD_FAIL_REASON });
+    expect(deadLetters).toEqual([{ id: env.message.id, reason: UNREAD_FAIL_REASON }]);
+    expect(typed).toBe(0);
+  });
+
+  it('changes nothing when the transcript cannot be read', async () => {
+    const env = delivered(); await store.save(env); readAnswer = null;
+    await manager.tick();
+    expect((await store.get(env.message.id))!.delivery.phase).toBe('delivered');
+    expect(readCalls).toBe(1);
+    expect(deadLetters).toEqual([]);
+  });
+
+  it('does not check a message delivered less than 5 minutes ago', async () => {
+    const env = delivered({ deliveredMsAgo: 60_000 }); await store.save(env); readAnswer = false;
+    await manager.tick();
+    expect(readCalls).toBe(0);
+    expect((await store.get(env.message.id))!.delivery.phase).toBe('delivered');
+  });
+
+  it('never checks a delivery notice, so a bounce cannot bounce', async () => {
+    const env = delivered({ type: 'delivery-notice' }); await store.save(env); readAnswer = false;
+    await manager.tick();
+    expect(readCalls).toBe(0);
+  });
+
+  it('does not resend a message still waiting in the session queue (not typed yet)', async () => {
+    const env = delivered({ reason: 'queued for session target-session: accepted by its delivery queue, not typed yet' });
+    await store.save(env); readAnswer = false;
+    await manager.tick();
+    expect((await store.get(env.message.id))!.delivery.phase).toBe('delivered');
+    expect(typed).toBe(0);
+  });
+});
+
+describe('transcriptHolds', () => {
+  let dir: string;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-transcript-test-')); });
+  afterEach(() => { SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: OP }); });
+  const line = (t: string, text: string) => JSON.stringify({ type: 'user', timestamp: t, message: { content: text } }) + '\n';
+
+  it('finds the id in the transcript', () => {
+    const f = path.join(dir, 't.jsonl');
+    fs.writeFileSync(f, line(ago(60_000), 'hello') + line(ago(1000), '[AGENT MESSAGE] id: abc-123 GO'));
+    expect(transcriptHolds(f, 'abc-123', Date.now() - 120_000)).toBe(true);
+  });
+
+  it('answers false once it passes entries older than the delivery', () => {
+    const f = path.join(dir, 't.jsonl');
+    fs.writeFileSync(f, line(ago(3_600_000), 'old') + line(ago(1000), 'other work'));
+    expect(transcriptHolds(f, 'abc-123', Date.now() - 60_000)).toBe(false);
+  });
+
+  it('answers null when nothing was written to the file since delivery', () => {
+    const f = path.join(dir, 't.jsonl');
+    fs.writeFileSync(f, line(ago(3_600_000), 'old'));
+    const old = new Date(Date.now() - 3_600_000);
+    fs.utimesSync(f, old, old);
+    expect(transcriptHolds(f, 'abc-123', Date.now() - 60_000)).toBeNull();
+  });
+
+  it('finds an id carried in a queued_command attachment (input typed during a turn)', () => {
+    const f = path.join(dir, 't.jsonl');
+    const id = 'b60a820e-1111-4222-8333-944455556666';
+    const entry = { type: 'attachment', timestamp: ago(1000), attachment: { type: 'queued_command', prompt: `[AGENT MESSAGE] from: echo/x\ntype: handoff | id: ${id}\nGO` } };
+    fs.writeFileSync(f, line(ago(600_000), 'start') + JSON.stringify(entry) + '\n');
+    expect(transcriptHolds(f, id, Date.now() - 120_000)).toBe(true);
+  });
+
+  it('picks the most recently written copy when an account move left a stale one', () => {
+    const sid = 'd318c317-9bd6-4927-9eee-7b9aa8f7bde9';
+    const proj = path.join(dir, 'proj');
+    const stale = resolveFrameworkTranscriptPath({ framework: 'claude-code', sessionId: sid, projectDir: proj, homeDir: dir, configHome: path.join(dir, '.claude-a') });
+    const live = resolveFrameworkTranscriptPath({ framework: 'claude-code', sessionId: sid, projectDir: proj, homeDir: dir, configHome: path.join(dir, '.claude-b') });
+    for (const f of [stale, live]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, line(ago(1000), 'x')); }
+    const old = new Date(Date.now() - 5 * 86_400_000);
+    fs.utimesSync(stale, old, old);
+    expect(findLiveClaudeTranscript(sid, proj, dir)).toBe(live);
+  });
+
+  it('answers null for a missing file', () => {
+    expect(transcriptHolds(path.join(dir, 'none.jsonl'), 'abc-123', Date.now())).toBeNull();
+  });
+
+  it('finds an id that straddles a 1 MiB chunk boundary', () => {
+    const f = path.join(dir, 'big.jsonl');
+    const needle = 'id: 7b76f487-2e44-4493-b548-d8b874bb79eb';
+    const tail = 'x'.repeat(1024 * 1024 - 10);
+    fs.writeFileSync(f, `${line(ago(1000), 'start')}${needle}${tail}`);
+    // The needle begins 10 bytes before the last chunk's start.
+    expect(transcriptHolds(f, needle, Date.now() - 60_000)).toBe(true);
+  });
+});
+
