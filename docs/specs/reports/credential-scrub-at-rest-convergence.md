@@ -53,3 +53,11 @@ Each round's findings, with what was done about each, are kept in the security s
 ## Convergence verdict
 
 The review reached the Tier 2 cap at round 6. The only design findings left were in vault saving, which the Chief of Staff removed from part 1 (3d4ab7c7, option A). The other three round-6 design findings were fixed in the spec. The standards gate reports 0 flags on the final text. The spec is accepted for building on the Chief of Staff's decision, with the items above left behind and tracked.
+
+## Related-work review (2026-11-30, re-land of part 1d)
+
+The related-work gate (docs/specs/spec-related-work-preflight.md) landed after this spec converged, so the spec gained its `## Related work` section before its last slice (part 1d, the sweeper) could be committed. Sources: instar dev:claim-check over the sweeper's five paths and four keywords, the agent's initiatives and projects, open PRs, and merged PRs since 2026-11-27.
+
+An independent reviewer (Claude Sonnet subagent, read-only) challenged the first version: it found five missed open PRs (#4167, #4156, #4157, #4026, #3650), all set-aside, asked that the #4110 reason say its early return runs before storage, and that the #4018 reason name src/core/durableSecretScrub.ts. It found no wrong decisions. All five entries and both wording fixes were applied; no design change resulted. The spec body outside the new section is unchanged.
+
+related-work-review-sha256: 73d563a8dfe1f78aba5d5f7d3e615affffde97ecb55352cd556bfbf9243cf9ba
