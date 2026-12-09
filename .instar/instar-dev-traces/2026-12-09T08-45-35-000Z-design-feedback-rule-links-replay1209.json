@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "design-feedback-rule-links",
+  "sessionId": "fb13da5f-f345-49b0-ae95-e0ae56c0da39",
+  "timestamp": "2026-12-09T08:45:35.000Z",
+  "artifactPath": "upgrades/side-effects/design-feedback-rule-links.md",
+  "artifactSha256": "1daf29d96387137e166872f92a97727355a11eebb347e144c277b1b61e9c2531",
+  "specPath": "docs/specs/design-standard-enforcement.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-23T15-27-37-857Z-design-feedback-rule-links.json",
+    ".instar/instar-dev-traces/2026-11-23T15-27-01-911Z-design-feedback-rule-links-7f9f935c.json",
+    ".instar/instar-dev-traces/2026-11-28T02-38-02-017Z-design-feedback-rule-links-92e38413.json",
+    ".instar/instar-dev-traces/2026-12-09T08-45-35-000Z-design-feedback-rule-links-replay1209.json",
+    "docs/design-feedback/DF-0002-fixed-chief-of-staff.md",
+    "docs/design-feedback/DF-0003-native-context-menus.md",
+    "docs/design-feedback/DF-0004-generated-chat-parentage.md",
+    "src/designGate/feedbackRuleLinks.ts",
+    "tests/fixtures/designStandardForEntries.ts",
+    "tests/unit/design-feedback-rule-links.test.ts",
+    "upgrades/next/design-feedback-rule-links.md",
+    "upgrades/side-effects/design-feedback-rule-links.eli16.md",
+    "upgrades/side-effects/design-feedback-rule-links.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Replay of PR 3688's own delta (455855a59..7b443cbe6) onto main ae91dea7d after its parents were squash-merged; no code change. Non-author harm pass: fresh Claude Opus 5.5 reviewer (2026-12-09 00:40 PT) confirmed byte-identical delta and that imports resolve on main; two side-effects wording findings fixed. Screen id: mds3688 (Studio Turns screen on the Mini).",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

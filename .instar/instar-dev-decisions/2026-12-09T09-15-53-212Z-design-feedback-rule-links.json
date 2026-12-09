@@ -1,0 +1,47 @@
+{
+  "ts": "2026-12-09T09:15:53.212Z",
+  "slug": "design-feedback-rule-links",
+  "headCommit": "ae91dea7ddda8ccabf7b624a920a0b2ce40f2da3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 135,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/designGate/feedbackRuleLinks.ts"
+    ],
+    "addedLines": 135,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Replay of PR 3688's own delta (455855a59..7b443cbe6) onto main ae91dea7d after its parents were squash-merged; no code change. Non-author harm pass: fresh Claude Opus 5.5 reviewer (2026-12-09 00:40 PT) confirmed byte-identical delta and that imports resolve on main; two side-effects wording findings fixed. Screen id: mds3688 (Studio Turns screen on the Mini).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-45-35-000Z-design-feedback-rule-links-replay1209.json",
+      "hash": "f82d14dfba810f899e9da8ee51ad0e9727f59fad",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/designGate/feedbackRuleLinks.ts",
+        "added": 135,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8ac0ba07ae709810a22f661099779704ee02b3c4"
+      }
+    ]
+  }
+}
