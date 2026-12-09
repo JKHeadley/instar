@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import type { HlcTimestamp } from '../../src/core/HybridLogicalClock.js';
-import { chiefOfStaffRecordStoreSchema, buildBindingPut, foldBindingState, latestPerKey, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
+import { chiefOfStaffRecordStoreSchema, buildBindingPut, buildProjectPriorityPut, foldBindingState, foldProjectPriorities, latestPerKey, type UnionEntry } from '../../src/core/ChiefOfStaffStore.js';
 import { boundProjects } from '../../src/core/ChiefOfStaffLoop.js';
 
 const CK = 'telegram:102965';
@@ -91,6 +91,14 @@ describe('Chief of Staff validator: an unknown record type is stored and ignored
     // Known records under reserved prefixes, conversation keys and date keys are untouched.
     expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'tree', recordKey: 'telegram:555', conversationKey: 'telegram:555', parentConversationKey: null, op: 'put' }, ctx())).not.toBeNull();
     expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'tree', recordKey: 'telegram:555', op: 'delete' }, ctx())).not.toBeNull();
+  });
+
+  it('an owner priority record keeps its own reserved namespace: it validates, folds, and an unknown type cannot claim it', () => {
+    const data = buildProjectPriorityPut({ conversationKey: CK, priority: 'high', confirmedBy: 'owner', confirmedAt: '2026-11-29T00:00:00.000Z' })({ physical: 1, logical: 0, node: 'm_a' }, 'm_a');
+    expect(data).not.toBeNull();
+    expect(chiefOfStaffRecordStoreSchema.validate(data as never, ctx())).not.toBeNull();
+    expect(foldProjectPriorities([{ data: data as never, origin: 'm_a' }]).get(CK)?.priority).toBe('high');
+    expect(chiefOfStaffRecordStoreSchema.validate({ recordType: 'future-thing', recordKey: `priority:${CK}` }, ctx())).toBeNull();
   });
 
   it('a recordType that cannot be turned into text is rejected cleanly, never thrown', () => {
