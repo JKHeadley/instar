@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "rollback-sweep-after-validate",
+  "sessionId": "f8161707-48aa-4b34-8bd7-92b02e0baa6e",
+  "timestamp": "2026-12-09T05:48:57.035Z",
+  "artifactPath": "upgrades/side-effects/rollback-sweep-after-validate.md",
+  "artifactSha256": "76ad556bcc2f815cebcf6c75271f2e12aaf3c1ac37dde0d55ac4cb9c5a0fdda0",
+  "specPath": "docs/specs/rollback-keeps-previous.md",
+  "coveredFiles": [
+    "docs/specs/rollback-keeps-previous.eli16.md",
+    "docs/specs/rollback-keeps-previous.md",
+    "src/core/UpdateChecker.ts",
+    "tests/unit/UpdateChecker.test.ts",
+    "upgrades/next/rollback-keeps-previous.md",
+    "upgrades/side-effects/rollback-sweep-after-validate.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "UpdateChecker rollback path; the leftover sweep moves after validation so the only rollback copy survives a failed download; Throughput CONCUR 757d758f; Mini screen 378 green.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

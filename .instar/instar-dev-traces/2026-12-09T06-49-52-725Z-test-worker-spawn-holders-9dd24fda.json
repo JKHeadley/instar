@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "test-worker-spawn-holders",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:49:52.725Z",
+  "artifactPath": "upgrades/side-effects/test-worker-spawn-holders.md",
+  "artifactSha256": "8d8b0c2276400b375bbef310c6d4dbff0ef52f0de96b0bb4010a51ad06898d15",
+  "specPath": "docs/specs/test-worker-spawn-holders.md",
+  "coveredFiles": [
+    "docs/specs/test-worker-spawn-holders.eli16.md",
+    "docs/specs/test-worker-spawn-holders.md",
+    "src/core/hostSpawnSemaphore.ts",
+    "tests/unit/test-setup-hermetic-spawn-holders.test.ts",
+    "tests/vitest-setup.ts",
+    "upgrades/next/test-worker-spawn-holders.md",
+    "upgrades/side-effects/test-worker-spawn-holders.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Spec present (test-worker-spawn-holders) and src/core change; tier 2 per spec rule",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

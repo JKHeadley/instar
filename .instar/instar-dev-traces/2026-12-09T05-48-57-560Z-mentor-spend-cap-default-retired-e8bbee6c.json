@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "mentor-spend-cap-default-retired",
+  "sessionId": "f8161707-48aa-4b34-8bd7-92b02e0baa6e",
+  "timestamp": "2026-12-09T05:48:57.560Z",
+  "artifactPath": "upgrades/side-effects/mentor-spend-cap-default-retired.md",
+  "artifactSha256": "d1d69ddded004a1f15456e28da6cd7ddf5907445e389bac6a7fb922cb822d64c",
+  "specPath": "docs/specs/mentor-spend-cap-default-retired.md",
+  "coveredFiles": [
+    "docs/specs/mentor-spend-cap-default-retired.eli16.md",
+    "docs/specs/mentor-spend-cap-default-retired.md",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/PostUpdateMigrator-mentor-retire.test.ts",
+    "upgrades/next/mentor-spend-cap-default-retired.md",
+    "upgrades/side-effects/mentor-spend-cap-default-retired.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "PostUpdateMigrator floor 2; retired mentor spend cap default removed and retirement re-run as -v2; Throughput CONCUR 757d758f; Mini screen 379 green.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

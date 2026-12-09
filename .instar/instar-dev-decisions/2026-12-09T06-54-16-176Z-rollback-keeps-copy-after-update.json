@@ -1,0 +1,98 @@
+{
+  "ts": "2026-12-09T06:54:16.176Z",
+  "slug": "rollback-keeps-copy-after-update",
+  "headCommit": "d106a2444cf5342eebcfa1ea2e8097ccadea0fd7",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 32,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/UpdateChecker.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 17
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Touches UpdateChecker and ships a spec (rollback-keeps-previous); tier 2",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T06-51-28-498Z-rollback-keeps-copy-after-update-1892d048.json",
+      "hash": "e633d99c40e6af8f26832049b7c8265378a92748",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/rollback-keeps-copy-after-update.md",
+      "hash": "544ba5b157e20dc40ae5285ee29c18e6f8f6f4c9",
+      "stagedHash": "544ba5b157e20dc40ae5285ee29c18e6f8f6f4c9"
+    },
+    "spec": {
+      "path": "docs/specs/rollback-keeps-previous.md",
+      "hash": "429dca8dcb50e7b11b98c2823fcc23e319b28f0b",
+      "stagedHash": "429dca8dcb50e7b11b98c2823fcc23e319b28f0b",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 234
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 27
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 274
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 29
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 36
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1374
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 87
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 38
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 104
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 360
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 15,
+        "deleted": 17,
+        "baseBlob": "43f13c61006ed21b426523479084de50210c1249",
+        "stagedBlob": "9e66909eb9afb7a898573282677d677cdc557336"
+      }
+    ]
+  }
+}

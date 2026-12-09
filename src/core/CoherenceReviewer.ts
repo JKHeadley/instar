@@ -190,6 +190,10 @@ export abstract class CoherenceReviewer {
    */
   async review(context: ReviewContext): Promise<ReviewResult> {
     const start = Date.now();
+    // A result this reviewer can give without any model call (for example, the URL reviewer with no URL
+    // in the message). Not an abstain: the answer is certain (codex-fanout cheap half, CMT-3286).
+    const settledWithoutCall = this.resultWithoutCall(context);
+    if (settledWithoutCall) return settledWithoutCall;
     try {
       const prompt = this.buildPrompt(context);
       const timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -207,80 +211,114 @@ export abstract class CoherenceReviewer {
         ),
       ]);
 
-      const parsed = this.parseResponse(raw, this.name);
-      const latencyMs = Date.now() - start;
-      this.metrics.totalLatencyMs += latencyMs;
-
-      // An ABSTAIN (unparseable output) must NOT inflate passCount — else a
-      // degraded reviewer reads as healthy during an outage (spec §2). Count it
-      // as an error instead, and propagate the abstain flag to the gate.
-      if (parsed.abstained) {
-        this.metrics.errorCount++;
-        return {
-          pass: true, // inert placeholder — never trusted while abstained
-          severity: 'warn',
-          issue: '',
-          suggestion: '',
-          reviewer: this.name,
-          latencyMs,
-          abstained: true,
-          abstainCause: parsed.abstainCause ?? 'unparseable',
-        };
-      }
-
-      if (parsed.pass) {
-        this.metrics.passCount++;
-      } else {
-        this.metrics.failCount++;
-      }
-
-      return {
-        pass: parsed.pass,
-        severity: parsed.severity as 'block' | 'warn',
-        issue: parsed.issue,
-        suggestion: parsed.suggestion,
-        reviewer: this.name,
-        latencyMs,
-      };
+      return this.resultFromRaw(raw, start);
     } catch (err) {
-      const latencyMs = Date.now() - start;
-      this.metrics.totalLatencyMs += latencyMs;
+      // @silent-fallback-ok: resultFromError tags the abstain (or capacity hold) and counts it in metrics.errorCount.
+      return this.resultFromError(err, start);
+    }
+  }
+
+  /**
+   * The result this reviewer can give WITHOUT a model call, or null when it needs one. Default: always null.
+   * Overridden only where the answer is certain from the context alone (codex-fanout cheap half, CMT-3286).
+   */
+  resultWithoutCall(_context: ReviewContext): ReviewResult | null {
+    return null;
+  }
+
+  /** The prompt this reviewer would send, for the combined observe-only call (CombinedObserveReview). */
+  promptFor(context: ReviewContext): string {
+    return this.buildPrompt(context);
+  }
+
+  /** This reviewer's timeout in ms. */
+  get timeoutMs(): number {
+    return this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  /** This reviewer's model tier. */
+  get modelTier(): 'fast' | 'balanced' | 'capable' {
+    return this.mapModelToTier(this.options.model ?? 'haiku');
+  }
+
+  /** Turn a raw model answer into this reviewer's result, with the same parsing and metrics as review(). */
+  resultFromRaw(raw: string, start: number): ReviewResult {
+    const parsed = this.parseResponse(raw, this.name);
+    const latencyMs = Date.now() - start;
+    this.metrics.totalLatencyMs += latencyMs;
+
+    // An ABSTAIN (unparseable output) must NOT inflate passCount — else a
+    // degraded reviewer reads as healthy during an outage (spec §2). Count it
+    // as an error instead, and propagate the abstain flag to the gate.
+    if (parsed.abstained) {
       this.metrics.errorCount++;
-      // Fork-bomb P3 fail-CLOSED (forkbomb-prevention-simple §D-DISPOSITION):
-      // a capacity shed (host spawn cap saturated) is NOT a benign abstain. Tag
-      // the result so CoherenceGate._evaluate blocks the turn (pass=false)
-      // rather than letting an UN-reviewed outbound message fail open.
-      if (isCapacityUnavailable(err)) {
-        return {
-          pass: false,
-          severity: 'block',
-          issue: 'Outbound coherence review unavailable — host spawn capacity saturated.',
-          suggestion: 'Held (fail-closed) under load; retry shortly.',
-          reviewer: this.name,
-          latencyMs,
-          capacityUnavailable: true,
-        };
-      }
-      // ABSTAIN (reviewer-fail-closed-on-abstain, CMT-1794): a non-capacity LLM
-      // error/timeout = NO opinion, NOT a benign pass. Tag it so CoherenceGate
-      // counts it as an abstain (not a genuine pass) and consults criticality —
-      // a high-criticality abstain on an external channel then fails CLOSED via
-      // the existing highCritTimeout path. `pass:true` is an inert placeholder,
-      // never trusted while `abstained` is set. abstainCause is the STRUCTURED
-      // class (the call threw → 'provider-error'); never a string-match.
       return {
-        pass: true,
+        pass: true, // inert placeholder — never trusted while abstained
         severity: 'warn',
         issue: '',
         suggestion: '',
         reviewer: this.name,
         latencyMs,
         abstained: true,
-        // STRUCTURAL classification via the typed timeout .code — not a
-        // string-match of the message (the standard this work enforces).
-        abstainCause: (err as { code?: string })?.code === 'reviewer-timeout' ? 'timeout' : 'provider-error',
+        abstainCause: parsed.abstainCause ?? 'unparseable',
       };
     }
+
+    if (parsed.pass) {
+      this.metrics.passCount++;
+    } else {
+      this.metrics.failCount++;
+    }
+
+    return {
+      pass: parsed.pass,
+      severity: parsed.severity as 'block' | 'warn',
+      issue: parsed.issue,
+      suggestion: parsed.suggestion,
+      reviewer: this.name,
+      latencyMs,
+    };
+  }
+
+  /** The result for a failed or timed-out call, with the same classification and metrics as review(). */
+  resultFromError(err: unknown, start: number): ReviewResult {
+    const latencyMs = Date.now() - start;
+    this.metrics.totalLatencyMs += latencyMs;
+    this.metrics.errorCount++;
+    // Fork-bomb P3 fail-CLOSED (forkbomb-prevention-simple §D-DISPOSITION):
+    // a capacity shed (host spawn cap saturated) is NOT a benign abstain. Tag
+    // the result so CoherenceGate._evaluate blocks the turn (pass=false)
+    // rather than letting an UN-reviewed outbound message fail open.
+    if (isCapacityUnavailable(err)) {
+      return {
+        pass: false,
+        severity: 'block',
+        issue: 'Outbound coherence review unavailable — host spawn capacity saturated.',
+        suggestion: 'Held (fail-closed) under load; retry shortly.',
+        reviewer: this.name,
+        latencyMs,
+        capacityUnavailable: true,
+      };
+    }
+    // ABSTAIN (reviewer-fail-closed-on-abstain, CMT-1794): a non-capacity LLM
+    // error/timeout = NO opinion, NOT a benign pass. Tag it so CoherenceGate
+    // counts it as an abstain (not a genuine pass) and consults criticality —
+    // a high-criticality abstain on an external channel then fails CLOSED via
+    // the existing highCritTimeout path. `pass:true` is an inert placeholder,
+    // never trusted while `abstained` is set. abstainCause is the STRUCTURED
+    // class (the call threw → 'provider-error'); never a string-match.
+    return {
+      pass: true,
+      severity: 'warn',
+      issue: '',
+      suggestion: '',
+      reviewer: this.name,
+      latencyMs,
+      abstained: true,
+      // STRUCTURAL classification via the typed timeout .code — not a
+      // string-match of the message (the standard this work enforces).
+      abstainCause: (err as { code?: string })?.code === 'reviewer-timeout' ? 'timeout' : 'provider-error',
+    };
   }
 
   /**
@@ -429,7 +467,7 @@ export abstract class CoherenceReviewer {
    * Map a reviewer model string (e.g., 'haiku', 'sonnet', full ID) to an
    * IntelligenceProvider tier. Reviewers default to 'haiku' → 'fast'.
    */
-  private mapModelToTier(model: string): 'fast' | 'balanced' | 'capable' {
+  protected mapModelToTier(model: string): 'fast' | 'balanced' | 'capable' {
     const lower = model.toLowerCase();
     if (lower.includes('haiku')) return 'fast';
     if (lower.includes('opus')) return 'capable';

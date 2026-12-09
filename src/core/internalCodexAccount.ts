@@ -15,16 +15,44 @@
  */
 
 import type { CodexCallAccount } from './CodexCliIntelligenceProvider.js';
+import { NoEligibleLoginError } from './internalCallLogin.js';
 
-type Source = () => CodexCallAccount | null;
+/**
+ * The source is handed `isHeld`: true for an account a call just found at its usage limit
+ * (CMT-2876). The source must leave held accounts out of its pick.
+ */
+type Source = (isHeld: (accountId: string) => boolean) => CodexCallAccount | null;
 
 let source: Source | null = null;
 let lastPicked: string | null = null;
+
+// ── Accounts a call just found at their usage limit (CMT-2876) ──
+//
+// The pool's quota reading can say an account has room while Codex already answers
+// "usage limit" on it (the reading is minutes old). Every internal call then kept landing
+// on the walled account and failing until the next reading. A usage-limit reply holds the
+// account out of internal picks for USAGE_LIMIT_HOLD_MS; the next quota reading takes over
+// after that. In memory only: a restart forgets holds, and the worst case is one more
+// failed call per account. Nothing here changes the pool's stored status.
+
+/** How long a usage-limit reply keeps an account out of internal picks. */
+export const USAGE_LIMIT_HOLD_MS = 15 * 60_000;
+const heldUntil = new Map<string, number>();
+
+/** True while a recent usage-limit reply holds this account out of internal picks. */
+export function isInternalCodexAccountHeld(accountId: string, nowMs: number = Date.now()): boolean {
+  const until = heldUntil.get(accountId);
+  if (until === undefined) return false;
+  if (until > nowMs) return true;
+  heldUntil.delete(accountId);
+  return false;
+}
 
 /** Set (or clear, with null) where internal Codex calls get their account from. */
 export function setInternalCodexAccountSource(next: Source | null): void {
   source = next;
   lastPicked = null;
+  heldUntil.clear();
 }
 
 /**
@@ -40,19 +68,30 @@ export function lastInternalCodexAccountId(): string | null {
   return lastPicked;
 }
 
-/** The account for this call, or null for ambient. Never throws. */
+/**
+ * The account for this call, or null for ambient (no source, or a source that picks nothing
+ * for its own reasons). Throws NoEligibleLoginError('all-cooling-down') only when the pick is
+ * empty BECAUSE of usage-limit holds (CMT-2876): every pool account just answered "usage
+ * limit", so the ambient login would hit the same wall and open the shared breaker. That
+ * error is the existing neutral refusal: the breaker records a shed row and stays closed.
+ */
 export function resolveInternalCodexAccount(): CodexCallAccount | null {
   if (!source) return null;
+  let picked: CodexCallAccount | null;
+  let walledByHolds = false;
   try {
-    const picked = source() ?? null;
-    lastPicked = picked?.accountId ?? null;
-    return picked;
+    picked = source((id) => isInternalCodexAccountHeld(id)) ?? null;
+    // Only the holds emptied the pick when the same source, ignoring holds, finds one.
+    walledByHolds = picked === null && heldUntil.size > 0 && (source(() => false) ?? null) !== null;
   } catch {
     lastPicked = null;
     /* @silent-fallback-ok: ambient is the previous behavior; losing account
        selection for one call is better than failing the call. */
     return null;
   }
+  lastPicked = picked?.accountId ?? null;
+  if (walledByHolds) throw new NoEligibleLoginError('all-cooling-down');
+  return picked;
 }
 
 // ── Which account served the internal calls (fix 2 of the 2026-12-07 gate-timeout report) ──
@@ -64,7 +103,7 @@ export function resolveInternalCodexAccount(): CodexCallAccount | null {
 // hour change the finished hour is handed to the sink (the server appends it as JSONL rows,
 // one per account per hour, so the file grows by ~accounts x 24 rows a day).
 
-export interface InternalCodexCallSample { accountId: string; latencyMs: number; ok: boolean }
+export interface InternalCodexCallSample { accountId: string; latencyMs: number; ok: boolean; usageLimited?: boolean }
 export interface InternalCodexHourRow {
   hour: string; // ISO hour start, UTC
   accountId: string;
@@ -116,6 +155,8 @@ export function flushInternalCodexCalls(): void {
 /** The provider's onCallObserved for internal Codex calls. Never throws. */
 export function recordInternalCodexCall(sample: InternalCodexCallSample, nowMs: number = Date.now()): void {
   if (!sample || typeof sample.accountId !== 'string' || sample.accountId.length === 0) return;
+  // The call fails over to another account only if this one is out of the next pick.
+  if (sample.usageLimited === true) heldUntil.set(sample.accountId, nowMs + USAGE_LIMIT_HOLD_MS);
   const hour = hourOf(nowMs);
   if (tallyHour !== null && tallyHour !== hour) flushInternalCodexCalls();
   tallyHour = hour;

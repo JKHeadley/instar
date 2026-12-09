@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "feedback-harness-attempt-tmp-cleanup",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:20:46.605Z",
+  "artifactPath": "upgrades/side-effects/feedback-harness-attempt-tmp-cleanup.md",
+  "artifactSha256": "494ba009fa5b8c9cd098786159a1eab29ace752d7328a8ac384605d899ab729e",
+  "coveredFiles": [
+    "docs/specs/feedback-harness-attempt-tmp-cleanup.eli16.md",
+    "tests/fixtures/feedbackExecuteHarness.ts",
+    "tests/unit/feedback-factory/execute-attempt-tmp-cleanup.test.ts",
+    "upgrades/next/feedback-harness-attempt-tmp-cleanup.md",
+    "upgrades/side-effects/feedback-harness-attempt-tmp-cleanup.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test harness only: remove its own fb-* attempt temp folders at cleanup; floor 1; Scaling CONCUR 6346c3be; Mini screen 385 green.",
+  "eli16Path": "docs/specs/feedback-harness-attempt-tmp-cleanup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/feedback-harness-attempt-tmp-cleanup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

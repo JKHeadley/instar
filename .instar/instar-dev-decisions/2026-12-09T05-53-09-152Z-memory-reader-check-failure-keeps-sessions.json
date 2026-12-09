@@ -1,0 +1,73 @@
+{
+  "ts": "2026-12-09T05:53:09.152Z",
+  "slug": "memory-reader-check-failure-keeps-sessions",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/users/MemoryInboundTracker.ts",
+      "src/users/MemoryPrivacy.ts"
+    ],
+    "addedLines": 14,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: one guard-class narrowing approved by the Chief (20:55 PT, named harm: sessions closed); no new route, config default, migration or outbound call; it only removes a session retire on a failed check.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T05-48-53-775Z-memory-reader-check-failure-keeps-sessions.json",
+      "hash": "b8d570efaa3ec5a0429ddddafc3a6d6fdf38b16a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/memory-reader-check-failure-keeps-sessions.md",
+      "hash": "43a33178078301ba3218c84758ffc698caf836a2",
+      "stagedHash": "43a33178078301ba3218c84758ffc698caf836a2"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 614
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/users/MemoryInboundTracker.ts",
+        "added": 9,
+        "deleted": 6,
+        "baseBlob": "b9e17b61e28a96e8aa4ef822937b4f3ee1fe9f37",
+        "stagedBlob": "ddf667780e24f1c41ce2cf8919ee24b2d1f1146c"
+      },
+      {
+        "path": "src/users/MemoryPrivacy.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "aa73ce08b558734b804fb1e95ecde1c53b33c82a",
+        "stagedBlob": "b3d6c94051ff6fbbb30281669ebee6d933174b9b"
+      }
+    ]
+  }
+}

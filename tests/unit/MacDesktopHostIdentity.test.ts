@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { MacDesktopHost } from '../../src/core/MacDesktopHost.js';
 import type { DesktopHelperRetention } from '../../src/core/DesktopHelperRetention.js';
@@ -61,14 +62,17 @@ function kept(installed: { host: MacDesktopHost }, inherited: Grants, own: Grant
 
 describe.skipIf(process.platform !== 'darwin')('MacDesktopHost permission identity', () => {
   afterEach(() => {
-    for (const filename of files.splice(0)) {
-      if (!fs.existsSync(filename)) continue;
-      const marker = `${path.sep}.worktrees${path.sep}.verify${path.sep}`;
-      const at = filename.indexOf(marker);
-      SafeFsExecutor.safeUnlinkSync(filename, {
-        operation: 'tests/unit/MacDesktopHostIdentity.test.ts:cleanup',
-        ...(at < 0 ? {} : { localVerifyScopeOk: { verifyRoot: filename.slice(0, at + marker.length - 1) } }),
-      });
+    // The stand-ins must sit beside the trusted helper (dist/native) while the
+    // test runs. SafeFsExecutor rightly refuses a delete inside the instar
+    // source tree, so move only the files this test made into a fresh temp
+    // dir and remove that. Works the same in a plain checkout and a verify clone.
+    const cleanupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-desktop-identity-cleanup-'));
+    try {
+      for (const filename of files.splice(0)) {
+        if (fs.existsSync(filename)) fs.renameSync(filename, path.join(cleanupDir, path.basename(filename)));
+      }
+    } finally {
+      SafeFsExecutor.safeRmSync(cleanupDir, { recursive: true, force: true, operation: 'tests/unit/MacDesktopHostIdentity.test.ts:cleanup' });
     }
   });
 

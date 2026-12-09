@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "triage-retry-cap-reason",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:20:45.172Z",
+  "artifactPath": "upgrades/side-effects/triage-retry-cap-reason.md",
+  "artifactSha256": "4b032bdb2cc822db8575227ab7cc6cffede78463e5d998df25f617e85618dcc1",
+  "coveredFiles": [
+    "docs/specs/triage-retry-cap-reason.eli16.md",
+    "src/feedback-factory/triage/FeedbackTriageService.ts",
+    "tests/unit/feedback-factory/triage-service.test.ts",
+    "upgrades/next/triage-retry-cap-reason.md",
+    "upgrades/side-effects/triage-retry-cap-reason.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One-line stop-reason condition in FeedbackTriageService plus tests; risk floor 1; Scaling CONCUR 6346c3be; Mini screen 380 green.",
+  "eli16Path": "docs/specs/triage-retry-cap-reason.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/triage-retry-cap-reason.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

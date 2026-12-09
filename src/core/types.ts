@@ -1468,7 +1468,12 @@ export interface IntelligenceOptions {
    * callers are byte-identical. The wrapper CircuitBreakingIntelligenceProvider
    * sets it to feed model/framework into the metrics ledger.
    */
-  onModel?: (info: { model: string; framework?: string }) => void;
+  onModel?: (info: {
+    model: string;
+    framework?: string;
+    /** Pool account that served the call, when the provider named one (codex-cli, CMT-2876). */
+    accountId?: string;
+  }) => void;
   /** Provider-reported served model, when the CLI response exposes one. */
   onServedModel?: (info: { model: string; framework?: string }) => void;
   /**
@@ -6718,6 +6723,12 @@ export interface ResponseReviewConfig {
   reviewers?: Record<string, ReviewerConfig>;
   /** Observe-only mode — log violations without blocking */
   observeOnly?: boolean;
+  /**
+   * While observeOnly is on, send the reviewers that need a model call as ONE combined call instead of one call
+   * each (codex-fanout cheap half, CMT-3286). Default true; false restores one call per reviewer. Has no effect
+   * under enforcement, where every reviewer always makes its own call.
+   */
+  combineObserveOnlyReviewers?: boolean;
   /** Default timeout for reviewers in ms */
   timeoutMs?: number;
   /** Model to use for the gate reviewer */

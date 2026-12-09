@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "codex-fanout-cheap-half",
+  "sessionId": "61d624a1-2753-4227-96a0-44a6beaa43e5",
+  "timestamp": "2026-12-08T22:35:18.307Z",
+  "artifactPath": "upgrades/side-effects/codex-fanout-cheap-half.md",
+  "artifactSha256": "d34dc8a310ad847354bf2dd10750b65c767f23753776f2580e3e744befced566",
+  "coveredFiles": [
+    "docs/specs/codex-fanout-cheap-half.eli16.md",
+    "src/core/CoherenceGate.ts",
+    "src/core/CoherenceReviewer.ts",
+    "src/core/CombinedObserveReview.ts",
+    "src/core/reviewers/information-leakage.ts",
+    "src/core/reviewers/url-validity.ts",
+    "src/core/types.ts",
+    "tests/e2e/review-conversation-context-lifecycle.test.ts",
+    "tests/integration/review-conversation-context.test.ts",
+    "tests/unit/CoherenceGateE2E.test.ts",
+    "tests/unit/combined-observe-review.test.ts",
+    "tests/unit/response-review-decision-log.test.ts",
+    "tests/unit/reviewer-fail-closed-ratchet.test.ts",
+    "upgrades/next/codex-fanout-cheap-half.md",
+    "upgrades/side-effects/codex-fanout-cheap-half.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Observe-only cost reduction in the outbound response review; one config key restores the old transport; revert is a single commit.",
+  "eli16Path": "docs/specs/codex-fanout-cheap-half.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/codex-fanout-cheap-half.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

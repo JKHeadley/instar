@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import {
   INTENT_REQUEST_STORE, INTENT_RECEIPT_STORE, COVERAGE_RETENTION_DAYS, validateIntentRecord, recordKeyOf,
   buildIntentRecordData, isCoverageOnly,
@@ -28,7 +29,14 @@ export interface IntentStoreSeams {
   emit?: (store: string, recordKey: string, build: ReturnType<typeof buildIntentRecordData>) => { outcome: string };
   /** Every origin's replicated records for a store (absent: no journal). */
   loadReplicas?: (store: string) => Array<{ origin: string; data: Record<string, unknown>; hlcPhysical: number; hlcLogical?: number; hlcNode?: string }>;
+  /** Monotonic milliseconds for timing a fold (default `performance.now`); tests inject it. */
+  clock?: () => number;
+  /** Where a slow-fold warning goes (default `console.warn`, the server log). */
+  warn?: (line: string) => void;
 }
+
+/** A single fold slower than this blocks the server thread noticeably (CMT-2921 saw up to ~500 ms); it is recorded. */
+export const SLOW_FOLD_MS = 50;
 
 interface Row { k: string; at: number; rec: IntentRecord }
 
@@ -45,7 +53,7 @@ export class IntentStore {
   /** Rises on every change to the own or coverage maps, so the fold cache key never serialises records. */
   private ownGen = 0;
   private writes = 0;
-  readonly stats = { appended: 0, emitted: 0, emitRefused: 0, compactions: 0, invalidLines: 0, peerReads: 0, folds: 0 };
+  readonly stats = { appended: 0, emitted: 0, emitRefused: 0, compactions: 0, invalidLines: 0, peerReads: 0, folds: 0, slowFolds: 0, lastSlowFoldMs: 0 };
 
   constructor(private readonly s: IntentStoreSeams) {
     this.dir = path.join(s.stateDir, 'state', 'intent-alignment');
@@ -167,8 +175,18 @@ export class IntentStore {
     if (refreshPeers || !this.peers) this.peers = this.readPeers();
     const sig = `${this.ownGen}|${this.peers.sig}`;
     if (this.foldCache && this.foldCache.sig === sig) return this.foldCache.fold;
-    const fold = foldLedger(this.all(false));
+    const clock = this.s.clock ?? (() => performance.now());
+    const started = clock();
+    const records = this.all(false);
+    const fold = foldLedger(records);
     this.stats.folds++;
+    const ms = clock() - started;
+    if (ms > SLOW_FOLD_MS) {
+      // A slow fold means the CMT-2921 repair has regressed; record it so it is seen without anyone timing by hand.
+      this.stats.slowFolds++;
+      this.stats.lastSlowFoldMs = Math.round(ms);
+      try { (this.s.warn ?? console.warn)(`[intent] slow request-tracking fold: ${Math.round(ms)} ms over ${records.length} records (limit ${SLOW_FOLD_MS} ms)`); } catch { /* @silent-fallback-ok — a failing log line must never break a fold; the counter above still records it */ }
+    }
     this.foldCache = { sig, fold };
     return fold;
   }

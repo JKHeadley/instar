@@ -247,7 +247,8 @@ describe('UpdateChecker', () => {
       const result = await settle(checker.applyUpdate());
       expect(result.success).toBe(true);
       expect(checker.getShadowInstalledVersion()).toBe('1.0.1');
-      expect(fs.existsSync(leftover)).toBe(false);
+      // The partial leftover is gone; the install the update replaced is now the backup.
+      expect(fs.readFileSync(path.join(leftover, 'node_modules', 'instar', 'dist', 'cli.js'), 'utf-8')).toContain('1.0.0');
     });
 
     it('keeps the backup when the active install has no entry file', async () => {
@@ -378,6 +379,158 @@ describe('UpdateChecker', () => {
       expect(result.success).toBe(true);
       expect(npm).toHaveBeenCalled();
       expect(checker.getShadowInstalledVersion()).toBe('1.0.0');
+    });
+
+    it('a rollback keeps the local copy of its target when that copy fails validation and the registry is down', async () => {
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.1', true);
+      seedInstall(previous, '1.0.0', false); // fails validation here; may be fixable, and is the only local copy
+      (checker as any).saveRollbackInfo('1.0.0', '1.0.1');
+      fakeNpm((args) => {
+        if (args[0] === 'install') throw new Error('registry down');
+      });
+
+      const result = await checker.rollback();
+      expect(result.success).toBe(false);
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.1');
+      expect(fs.readFileSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'), 'utf-8')).toContain('1.0.0');
+      expect(fs.readdirSync(tmpDir).filter((n) => n.startsWith('shadow-install.pending-'))).toEqual([]);
+    });
+
+    it('a rollback retires that local copy only once a registry reinstall of its target has validated', async () => {
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.1', true);
+      seedInstall(previous, '1.0.0', false);
+      (checker as any).saveRollbackInfo('1.0.0', '1.0.1');
+      let previousAtInstall = false;
+      fakeNpm((args) => {
+        if (args[0] === 'install') {
+          previousAtInstall = fs.existsSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'));
+          seedInstall(args[args.indexOf('--prefix') + 1], '1.0.0', true);
+        }
+      });
+
+      const result = await checker.rollback();
+      expect(result.success).toBe(true);
+      expect(previousAtInstall).toBe(true);
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.0');
+      expect(fs.existsSync(previous)).toBe(false);
+    });
+
+    it('an update that cannot download keeps a runnable leftover backup', async () => {
+      vi.useFakeTimers();
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.0', true);
+      seedInstall(previous, '0.9.9', true); // left by an interrupted cleanup: the only local rollback copy
+      vi.spyOn(checker, 'check').mockResolvedValue({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      fakeNpm((args) => {
+        if (args[0] === 'install') throw new Error('registry down');
+      });
+
+      const result = await settle(checker.applyUpdate());
+      expect(result.success).toBe(false);
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.0');
+      expect(fs.readFileSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'), 'utf-8')).toContain('0.9.9');
+    });
+
+    it('an update whose candidate validates replaces a runnable backup of another version and lands', async () => {
+      vi.useFakeTimers();
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      seedInstall(live, '1.0.0', true);
+      seedInstall(previous, '0.9.9', true);
+      vi.spyOn(checker, 'check').mockResolvedValue({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      fakeNpm((args) => {
+        if (args[0] === 'install') seedInstall(args[args.indexOf('--prefix') + 1], '1.0.1', true);
+      });
+
+      const result = await settle(checker.applyUpdate());
+      expect(result.success).toBe(true);
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.1');
+      // 0.9.9 was not the rollback target and is gone; the install the update replaced takes its place.
+      expect(fs.readFileSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'), 'utf-8')).toContain('1.0.0');
+    });
+
+    it('a successful update keeps the install it replaced, and a rollback restores it with the registry down', async () => {
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      let running = '1.0.0';
+      vi.spyOn(checker, 'getInstalledVersion').mockImplementation(() => running);
+      seedInstall(live, '1.0.0', true);
+      vi.spyOn(checker, 'check').mockResolvedValue({ currentVersion: '1.0.0', latestVersion: '1.0.1', updateAvailable: true, checkedAt: new Date().toISOString() });
+      let registryUp = true;
+      let installs = 0;
+      fakeNpm((args) => {
+        if (args[0] !== 'install') return;
+        installs++;
+        if (!registryUp) throw new Error('registry down');
+        seedInstall(args[args.indexOf('--prefix') + 1], '1.0.1', true);
+      });
+
+      expect((await checker.applyUpdate()).success).toBe(true);
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.1');
+      expect(checker.getRollbackInfo()?.previousVersion).toBe('1.0.0');
+      expect(fs.readFileSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'), 'utf-8')).toContain('1.0.0');
+
+      running = '1.0.1';
+      registryUp = false;
+      const result = await checker.rollback();
+      expect(result.success).toBe(true);
+      expect(result.restoredVersion).toBe('1.0.0');
+      expect(installs).toBe(1); // only the update's install; the rollback used the kept copy
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.0');
+    });
+
+    it('a second successful update replaces the kept copy with the install it replaced, and lands', async () => {
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      let running = '1.0.0';
+      let next = '1.0.1';
+      vi.spyOn(checker, 'getInstalledVersion').mockImplementation(() => running);
+      seedInstall(live, '1.0.0', true);
+      vi.spyOn(checker, 'check').mockImplementation(async () => ({ currentVersion: running, latestVersion: next, updateAvailable: true, checkedAt: new Date().toISOString() }));
+      fakeNpm((args) => {
+        if (args[0] === 'install') seedInstall(args[args.indexOf('--prefix') + 1], next, true);
+      });
+
+      expect((await checker.applyUpdate()).success).toBe(true);
+      running = '1.0.1';
+      next = '1.0.2';
+      const second = await checker.applyUpdate();
+      expect(second.success).toBe(true);
+      expect(second.message).not.toContain('Previous install backup still exists');
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.2');
+      expect(checker.getRollbackInfo()?.previousVersion).toBe('1.0.1');
+      expect(fs.readFileSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'), 'utf-8')).toContain('1.0.1');
+      expect(fs.readdirSync(tmpDir).filter((n) => n.startsWith('shadow-install.'))).toEqual(['shadow-install.previous']);
+    });
+
+    it('the next update whose candidate fails validation keeps the rollback copy', async () => {
+      vi.useFakeTimers();
+      const live = path.join(tmpDir, 'shadow-install');
+      const previous = path.join(tmpDir, 'shadow-install.previous');
+      let running = '1.0.0';
+      let next = '1.0.1';
+      let nativeWorks = true;
+      vi.spyOn(checker, 'getInstalledVersion').mockImplementation(() => running);
+      seedInstall(live, '1.0.0', true);
+      vi.spyOn(checker, 'check').mockImplementation(async () => ({ currentVersion: running, latestVersion: next, updateAvailable: true, checkedAt: new Date().toISOString() }));
+      fakeNpm((args) => {
+        if (args[0] === 'install') seedInstall(args[args.indexOf('--prefix') + 1], next, nativeWorks);
+      });
+
+      expect((await settle(checker.applyUpdate())).success).toBe(true);
+      running = '1.0.1';
+      next = '1.0.2';
+      nativeWorks = false;
+      const failed = await settle(checker.applyUpdate());
+      expect(failed.success).toBe(false);
+      expect(checker.getShadowInstalledVersion()).toBe('1.0.1');
+      expect(checker.getRollbackInfo()?.previousVersion).toBe('1.0.0');
+      expect(fs.readFileSync(path.join(previous, 'node_modules', 'instar', 'dist', 'cli.js'), 'utf-8')).toContain('1.0.0');
     });
 
     it('a rollback still retires a runnable backup of a different version', async () => {
