@@ -185,7 +185,7 @@ describe('ExternalOperationGate', () => {
       autonomyDefaults: AUTONOMY_PROFILES.collaborative,
       blockedServices: ['banking'],
     });
-    const canonicalActions: GateAction[] = ['proceed', 'show-plan', 'suggest-alternative', 'block'];
+    const canonicalActions: GateAction[] = ['proceed', 'suggest-alternative', 'block'];
     expect(canonicalActions).not.toContain('allow' as GateAction);
 
     const read = await gate.evaluate({
@@ -360,7 +360,7 @@ describe('ExternalOperationGate', () => {
       expect(result.action).toBe('block');
     });
 
-    it('collaborative requires approval for high risk', async () => {
+    it('collaborative refuses high risk, naming that the person must approve (no show-plan, D-031)', async () => {
       const gate = createGate({
         autonomyDefaults: AUTONOMY_PROFILES.collaborative,
       });
@@ -371,8 +371,10 @@ describe('ExternalOperationGate', () => {
         description: 'Delete important email',
         itemCount: 1,
       });
-      // Single irreversible delete = high risk, collaborative high = approve
-      expect(result.action).toBe('show-plan');
+      // Single irreversible delete = high risk, collaborative high = approve → refused here
+      expect(result.action).toBe('block');
+      expect(result.needsPerson).toBe(true);
+      expect(result.reason).toMatch(/needs the person's approval/);
     });
 
     it('requireApproval overrides autonomy to approve', async () => {
@@ -392,12 +394,13 @@ describe('ExternalOperationGate', () => {
         reversibility: 'reversible',
         description: 'Send email',
       });
-      expect(result.action).toBe('show-plan');
+      expect(result.action).toBe('block');
+      expect(result.needsPerson).toBe(true);
     });
   });
 
   describe('evaluate — bulk operations', () => {
-    it('bulk operations always require plan even with autonomous profile', async () => {
+    it('bulk operations always need the person even with autonomous profile', async () => {
       const gate = createGate({
         autonomyDefaults: AUTONOMY_PROFILES.autonomous,
       });
@@ -408,8 +411,9 @@ describe('ExternalOperationGate', () => {
         description: 'Archive old emails',
         itemCount: 100,
       });
-      // Bulk = critical risk. Even autonomous profile requires approval for critical.
-      expect(result.action).toBe('show-plan');
+      // Bulk = critical risk. Even autonomous profile requires approval for critical → refused here.
+      expect(result.action).toBe('block');
+      expect(result.needsPerson).toBe(true);
       expect(result.checkpoint).toBeDefined();
     });
 
@@ -452,22 +456,31 @@ describe('ExternalOperationGate', () => {
     });
   });
 
-  describe('evaluate — plan generation', () => {
-    it('generates a plan when action is show-plan', async () => {
+  describe('evaluate — no show-plan (One Decision Card D-031)', () => {
+    it('never answers show-plan, and a configured block is not marked as needing the person', async () => {
       const gate = createGate({
-        autonomyDefaults: AUTONOMY_PROFILES.collaborative,
+        autonomyDefaults: AUTONOMY_PROFILES.supervised,
       });
-      const result = await gate.evaluate({
+      const approve = await gate.evaluate({
         service: 'gmail',
         mutability: 'delete',
         reversibility: 'irreversible',
         description: 'Permanently delete old newsletters',
         itemCount: 5,
       });
-      expect(result.plan).toBeDefined();
-      expect(result.plan).toContain('delete');
-      expect(result.plan).toContain('gmail');
-      expect(result.plan).toContain('Approve');
+      expect(approve.action).toBe('block');
+      expect(approve.needsPerson).toBe(true);
+      expect(approve).not.toHaveProperty('plan');
+      const blocked = await gate.evaluate({
+        service: 'gmail',
+        mutability: 'modify',
+        reversibility: 'reversible',
+        description: 'Archive everything',
+        itemCount: 100,
+      });
+      // supervised critical = block: a real refusal, not an approval wait
+      expect(blocked.action).toBe('block');
+      expect(blocked.needsPerson).toBeUndefined();
     });
   });
 
@@ -525,12 +538,13 @@ describe('ExternalOperationGate', () => {
         description: 'Send mass email',
         itemCount: 1,
       });
-      // LLM said block → escalates from proceed to show-plan (approval)
-      expect(result.action).toBe('show-plan');
+      // LLM said block → escalates from proceed to approve → refused, needing the person
+      expect(result.action).toBe('block');
+      expect(result.needsPerson).toBe(true);
       expect(result.llmEvaluated).toBe(true);
     });
 
-    it('LLM failure FAILS CLOSED to show-plan (never silently proceeds)', async () => {
+    it('LLM failure FAILS CLOSED to a refusal (never silently proceeds)', async () => {
       // Regression for "No Silent Degradation to Brittle Fallback": when the LLM
       // (the proportionality-escalation layer) is unavailable, the gate must NOT
       // return 'proceed' — it requires a plan/approval. Silent 'proceed' on LLM
@@ -546,7 +560,7 @@ describe('ExternalOperationGate', () => {
         reversibility: 'irreversible',
         description: 'Send email',
       });
-      expect(result.action).toBe('show-plan'); // fail-CLOSED, not 'proceed'
+      expect(result.action).toBe('block'); // fail-CLOSED, not 'proceed'
       expect(result.action).not.toBe('proceed');
       expect(result.llmEvaluated).toBe(true);
     });
