@@ -1,0 +1,78 @@
+{
+  "ts": "2026-12-09T21:43:20.394Z",
+  "slug": "momentum-peer-address-policy",
+  "headCommit": "5eb9c75a26efe9fb2f3c609328aaee5385c3212f",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 20,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/server/projectMomentumS12bWiring.ts"
+    ],
+    "addedLines": 14,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Focused Mini verification passed. One non-author harm review by whole_tree_harm_review concurred on the implementation and tests. Applies the existing peer-address policy to a Project Momentum caller.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T21-39-42-827Z-momentum-peer-address-policy-ca8fb46f.json",
+      "hash": "a2a52b61a848d1f71a35228b5da86e882f9f1946",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/momentum-peer-address-policy.md",
+      "hash": "6424aaa404d5ef5d8316126180beb195c7879a10",
+      "stagedHash": "6424aaa404d5ef5d8316126180beb195c7879a10"
+    },
+    "spec": {
+      "path": "docs/specs/project-momentum-s12-states.md",
+      "hash": "946b86a8c1be0fc0cf7c0ea20be8418b015c69b8",
+      "stagedHash": "946b86a8c1be0fc0cf7c0ea20be8418b015c69b8",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-momentum-s12-states-convergence.md",
+        "stagedHash": "15780d54253bf8a23d810051e0d7fa2ee6d25134"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "e3426caab93251297c3ebc96244a73d273abab1e",
+        "stagedBlob": "2e91e22bc6861514950f14c6866bbfce2df232b5"
+      },
+      {
+        "path": "src/server/projectMomentumS12bWiring.ts",
+        "added": 12,
+        "deleted": 5,
+        "baseBlob": "76e0577fe5f32ef6e8c698ee6a510c48910c167f",
+        "stagedBlob": "c492e6db172d6035d8972e78fa3bdc5ae1545198"
+      }
+    ]
+  }
+}
