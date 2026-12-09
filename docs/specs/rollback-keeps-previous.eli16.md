@@ -28,6 +28,16 @@ the agent was stuck on the version it was trying to leave.
 - If the note is damaged, or names a different version from the folder, the folder is
   still kept and the agent reports the mismatch.
 
+## Keeps the copy after a successful update
+
+Before, a successful update deleted the backup of the version it replaced, while still
+writing down that version as the one to go back to. So after a bad update there was no copy
+on the machine to go back to, and going back needed a download. If the download failed, or
+the bad version kept crashing, the machine was stuck. Now the update keeps that backup.
+Going back after a bad update uses it straight away, with no download. The next update
+replaces it with the version it replaces, so there is only ever one backup. The cost is
+disk space for one extra copy of Instar on each machine.
+
 ## What does not change
 
 Leftover half-deleted backups and backups of unrelated versions are still cleaned up,
