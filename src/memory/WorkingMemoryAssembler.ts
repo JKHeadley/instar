@@ -134,6 +134,7 @@ export class WorkingMemoryAssembler {
    * simply empty — no errors thrown.
    */
   assemble(trigger: AssemblyTrigger): WorkingMemoryAssembly {
+    const t0 = Date.now();
     const queryTerms = this.extractQueryTerms(trigger);
     const query = queryTerms.join(' ');
 
@@ -148,6 +149,7 @@ export class WorkingMemoryAssembler {
         totalTokens += knowledgeSection.tokens;
       }
     }
+    const t1 = Date.now();
 
     // 2. Recent episodes (what happened recently — continuity)
     if (this.episodicMemory) {
@@ -163,6 +165,7 @@ export class WorkingMemoryAssembler {
         }
       }
     }
+    const t2 = Date.now();
 
     // 3. Relationships (people context — only if person-related entities found)
     if (this.semanticMemory && query) {
@@ -178,6 +181,7 @@ export class WorkingMemoryAssembler {
         }
       }
     }
+    const t3 = Date.now();
 
     // 4. Unified working set (rung 2): topic-intent refs + Playbook items, ranked
     //    together by blended relevance×recency. Appended AFTER the existing
@@ -189,12 +193,22 @@ export class WorkingMemoryAssembler {
         this.budgets.total - totalTokens,
       );
       if (remainingBudget > 50) {
-        const workingSetSection = this.assembleWorkingSet(trigger.topicId, queryTerms, remainingBudget);
+        // Playbook items are trigger-gated and `session-start` is a documented
+        // load trigger: the hook words stay as playbook terms, only the searches drop them.
+        const promptLower = (trigger.prompt ?? '').toLowerCase();
+        const workingSetTerms = [...queryTerms, ...HOOK_PROMPT_WORDS.filter(w => promptLower.includes(w))];
+        const workingSetSection = this.assembleWorkingSet(trigger.topicId, workingSetTerms, remainingBudget);
         if (workingSetSection.content) {
           sections.push(workingSetSection);
           totalTokens += workingSetSection.tokens;
         }
       }
+    }
+    // This call is synchronous on the server's main thread. Without the split, a
+    // freeze here is recorded only as one total and cannot be attributed.
+    const t4 = Date.now();
+    if (t4 - t0 > 1000) {
+      console.warn(`[working-memory] slow assemble ${t4 - t0}ms: knowledge=${t1 - t0} episodes=${t2 - t1} relationships=${t3 - t2} workingSet=${t4 - t3} terms=${queryTerms.length}`);
     }
 
     // Build final context string
@@ -525,6 +539,10 @@ export class WorkingMemoryAssembler {
     if (trigger.prompt) {
       const words = trigger.prompt
         .toLowerCase()
+        // The session-start hook prefixes `topic:<id>`. Keep the id, drop the
+        // label: as a term, "topic" matched most digests and entities on an agent
+        // whose work is about topics, and every match was read on each start.
+        .replace(/\btopic:(\d+)/g, '$1')
         .replace(/[^a-z0-9\s-]/g, ' ')
         .split(/\s+/)
         .filter(w => w.length > 3)
@@ -618,6 +636,7 @@ export class WorkingMemoryAssembler {
 
 // ─── Stop Words ─────────────────────────────────────────────────────
 
+const HOOK_PROMPT_WORDS = ['session-start', 'compaction-recovery', 'context-restoration'];
 const STOP_WORDS = new Set([
   'about', 'after', 'also', 'been', 'before', 'between', 'both',
   'came', 'come', 'could', 'does', 'each', 'even', 'every',
@@ -633,4 +652,7 @@ const STOP_WORDS = new Set([
   // Task-generic words that don't help search
   'please', 'should', 'implement', 'build', 'create', 'update',
   'check', 'write', 'test', 'help', 'start', 'begin',
+  // The hooks' own fixed prompt text (the tokenizer keeps hyphens, so each is one
+  // token). It says nothing about the session, yet cost theme scans and searches.
+  ...HOOK_PROMPT_WORDS,
 ]);
