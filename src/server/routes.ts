@@ -24987,11 +24987,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
 
     // waiting-on-you-links §2: each row carries the link to its message when this chat has message links.
-    const results = ctx.telegram.searchLog({ query, topicId, since, limit }).map((row) => {
+    const found = ctx.telegram.searchLogWithCoverage({ query, topicId, since, limit });
+    const results = found.entries.map((row) => {
       const messageLink = askTelegramLink(row.topicId, row.messageId);
       return messageLink ? { ...row, messageLink } : row;
     });
-    res.json({ results, count: results.length });
+    // A text search reads only the newest part of a large log; say so rather than imply "nothing older".
+    res.json({
+      results, count: results.length, complete: found.complete, searchedBytes: found.searchedBytes, totalBytes: found.totalBytes,
+      ...(found.complete ? {} : { note: `Searched the newest ${Math.round(found.searchedBytes / 1048576)} MB of ${Math.round(found.totalBytes / 1048576)} MB; older messages were not searched.` }),
+    });
   });
 
   router.get('/telegram/log-stats', (req, res) => {

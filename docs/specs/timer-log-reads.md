@@ -38,6 +38,15 @@ The message log itself is not changed, moved or rotated: it is the owner's histo
 - with no `since`, the newest `limit` entries come back, and an empty log returns none;
 - multi-byte text beyond the first chunk decodes.
 
+## Second change (2026-12-08, Chief message 15df605d)
+
+A capture of the stalled server at 19:15 showed the main thread inside an HTTP request doing a whole-file read. Token Pacing's route table named two:
+
+1. **Text search** (`GET /telegram/search?q=`). A query with few hits read backwards through the whole log. It now stops after the newest 16 MB (`TelegramAdapter.SEARCH_TEXT_BYTE_CAP`). `searchLogWithCoverage` reports `complete`, `searchedBytes` and `totalBytes`, and the route returns them with a plain `note` when it stopped early, so "not in the recent part" is never shown as "nothing". Topic and `since` reads have no cap and behave as in the first change, which matters for ResumeValidator's topic history.
+2. **Log stats** (`GET /telegram/log-stats` and the Telegram status row). They read the whole log to count lines. The count is now taken from the newest 1 MB and scaled to the file size, with `totalMessagesEstimated: true`; a log under 1 MB is counted exactly. The field stays a number.
+
+Acceptance, in the same test file: a text search past the cap returns `complete: false` and claims no older match; one that fills inside the cap is complete; a topic read still finds a quiet topic's oldest entry; log stats are exact for a small log, labelled and within 5% for a large one, and never read the whole file.
+
 ## Rollback
 
 Revert the one commit. No data or config migration.

@@ -4880,7 +4880,25 @@ export class TelegramAdapter implements MessagingAdapter {
     since?: Date;
     limit?: number;
   } = {}): LogEntry[] {
-    if (!fs.existsSync(this.messageLogPath)) return [];
+    return this.searchLogWithCoverage(opts).entries;
+  }
+
+  /** Newest bytes a text search reads before it stops and says so (the log can be tens of MB). */
+  static readonly SEARCH_TEXT_BYTE_CAP = 16 * 1024 * 1024;
+
+  /**
+   * `searchLog` plus how much of the log it read. A text query (`query`) stops after the newest
+   * SEARCH_TEXT_BYTE_CAP bytes; when it stops there, `complete` is false, so a caller can say
+   * "not in the recent part" instead of "nothing". Topic or `since` reads stop once their page is
+   * full or they pass `since`, and are complete in every case they would have been before.
+   */
+  searchLogWithCoverage(opts: {
+    query?: string;
+    topicId?: number;
+    since?: Date;
+    limit?: number;
+  } = {}): { entries: LogEntry[]; complete: boolean; searchedBytes: number; totalBytes: number } {
+    if (!fs.existsSync(this.messageLogPath)) return { entries: [], complete: true, searchedBytes: 0, totalBytes: 0 };
 
     const limit = Math.min(opts.limit ?? 50, 500);
     const queryLower = opts.query?.toLowerCase();
@@ -4892,12 +4910,18 @@ export class TelegramAdapter implements MessagingAdapter {
     // an older entry is finished, so a slightly out-of-order line inside it is still found.
     const matches: LogEntry[] = [];
     const CHUNK = 1024 * 1024;
+    let totalBytes = 0;
+    let searchedTo = 0;
+    let capped = false;
     const fd = fs.openSync(this.messageLogPath, 'r');
     try {
-      let pos = fs.fstatSync(fd).size;
+      totalBytes = fs.fstatSync(fd).size;
+      let pos = totalBytes;
       let carry = Buffer.alloc(0);
       let reachedOlder = false;
+      const byteCap = queryLower ? TelegramAdapter.SEARCH_TEXT_BYTE_CAP : Infinity;
       while (pos > 0 && matches.length < limit && !reachedOlder) {
+        if (totalBytes - pos >= byteCap) { capped = true; break; }
         const size = Math.min(CHUNK, pos);
         pos -= size;
         const read = Buffer.alloc(size);
@@ -4924,11 +4948,12 @@ export class TelegramAdapter implements MessagingAdapter {
           } catch { /* @silent-fallback-ok: a malformed log line is skipped, as before */ }
         }
       }
+      searchedTo = pos;
     } finally {
       fs.closeSync(fd);
     }
 
-    return this.authorshipJoin.join(matches);
+    return { entries: this.authorshipJoin.join(matches), complete: !capped, searchedBytes: totalBytes - searchedTo, totalBytes };
   }
 
   /** The message log's path, without reading the file (timers that only need the path call this). */
@@ -4937,14 +4962,27 @@ export class TelegramAdapter implements MessagingAdapter {
   /**
    * Get message log statistics.
    */
-  getLogStats(): { totalMessages: number; logSizeBytes: number; logPath: string } {
+  getLogStats(): { totalMessages: number; totalMessagesEstimated: boolean; logSizeBytes: number; logPath: string } {
     if (!fs.existsSync(this.messageLogPath)) {
-      return { totalMessages: 0, logSizeBytes: 0, logPath: this.messageLogPath };
+      return { totalMessages: 0, totalMessagesEstimated: false, logSizeBytes: 0, logPath: this.messageLogPath };
     }
-    const stat = fs.statSync(this.messageLogPath);
-    const content = fs.readFileSync(this.messageLogPath, 'utf-8');
-    const lineCount = content.split('\n').filter(Boolean).length;
-    return { totalMessages: lineCount, logSizeBytes: stat.size, logPath: this.messageLogPath };
+    // The line count is ESTIMATED from the newest 1 MB (reading the whole log to count lines held
+    // the server's main thread on every call); `totalMessagesEstimated` says so.
+    const size = fs.statSync(this.messageLogPath).size;
+    const sample = Math.min(size, 1024 * 1024);
+    let sampleLines = 0;
+    if (sample > 0) {
+      const fd = fs.openSync(this.messageLogPath, 'r');
+      try {
+        const buf = Buffer.alloc(sample);
+        fs.readSync(fd, buf, 0, sample, size - sample);
+        for (let i = 0; i < sample; i++) if (buf[i] === 0x0a) sampleLines++;
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    const totalMessages = sample === size ? sampleLines : Math.round((sampleLines / sample) * size);
+    return { totalMessages, totalMessagesEstimated: sample !== size, logSizeBytes: size, logPath: this.messageLogPath };
   }
 
   /**

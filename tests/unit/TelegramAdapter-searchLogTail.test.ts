@@ -97,4 +97,48 @@ describe('TelegramAdapter timer-path log reads', () => {
     const got = adapter.searchLog({ query: 'boundary', limit: 5 });
     expect(got.map((e) => e.text.slice(0, 13))).toEqual(['é€😀 boundary']);
   });
+
+  describe('second car: labelled text-search cap and estimated line count', () => {
+    // 17,500 lines of ~1 KB = ~17.4 MB, past the 16 MB text-search cap.
+    function writeBigLog(): void {
+      const rows: string[] = [];
+      for (let id = 1; id <= 17500; id++) rows.push(line(id, id === 1 ? 5 : 7, id === 1 ? 'oldest-needle' : id === 17500 ? 'newest-needle' : `m${id}`));
+      fs.writeFileSync(adapter.getLogPath(), rows.join('\n') + '\n');
+    }
+
+    it('a text search that reaches the cap says so: complete is false, and no older match is claimed', () => {
+      writeBigLog();
+      const r = adapter.searchLogWithCoverage({ query: 'oldest-needle', limit: 5 });
+      expect(r.entries).toEqual([]);
+      expect(r.complete).toBe(false);
+      expect(r.searchedBytes).toBeGreaterThanOrEqual(TelegramAdapter.SEARCH_TEXT_BYTE_CAP);
+      expect(r.searchedBytes).toBeLessThan(r.totalBytes);
+    });
+
+    it('a text search whose page fills inside the cap is complete', () => {
+      writeBigLog();
+      const r = adapter.searchLogWithCoverage({ query: 'newest-needle', limit: 1 });
+      expect(r.entries.map((e) => e.messageId)).toEqual([17500]);
+      expect(r.complete).toBe(true);
+    });
+
+    it('a topic read is not capped: it still finds the oldest entry of a quiet topic', () => {
+      writeBigLog();
+      const r = adapter.searchLogWithCoverage({ topicId: 5, limit: 10 });
+      expect(r.entries.map((e) => e.messageId)).toEqual([1]);
+      expect(r.complete).toBe(true);
+    });
+
+    it('getLogStats counts a small log exactly, and labels a large log estimate, without reading the whole file', () => {
+      writeLog(40);
+      expect(adapter.getLogStats()).toMatchObject({ totalMessages: 40, totalMessagesEstimated: false });
+      writeLog(3000);
+      const readFile = vi.spyOn(fs, 'readFileSync');
+      const stats = adapter.getLogStats();
+      expect(readFile).not.toHaveBeenCalled();
+      expect(stats.totalMessagesEstimated).toBe(true);
+      expect(Math.abs(stats.totalMessages - 3000)).toBeLessThan(150);
+      expect(stats.logSizeBytes).toBe(fs.statSync(adapter.getLogPath()).size);
+    });
+  });
 });
