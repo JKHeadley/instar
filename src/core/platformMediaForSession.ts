@@ -464,3 +464,14 @@ export function buildTelegramSessionText(
   void tail.then(() => { if (chains.get(topicId) === tail) chains.delete(topicId); });
   return run;
 }
+
+/**
+ * CMT-2681: put the agent's own earlier message (already bounded by the Telegram adapter) in front of
+ * the session text, so the session answers the message the person replied to. Session text only:
+ * the message content used for confirmations, commands and the stop check never carries it.
+ */
+export function withRepliedAgentMessage(sessionText: string, replyToText: unknown): string {
+  return typeof replyToText === 'string' && replyToText
+    ? `[replying to your earlier message: "${replyToText}"]\n${sessionText}`
+    : sessionText;
+}

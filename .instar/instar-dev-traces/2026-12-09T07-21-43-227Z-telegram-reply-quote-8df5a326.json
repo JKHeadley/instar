@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "telegram-reply-quote",
+  "sessionId": "297eff05-d687-43b5-878d-fbc9f231c42b",
+  "timestamp": "2026-12-09T07:21:43.227Z",
+  "artifactPath": "upgrades/side-effects/telegram-reply-quote.md",
+  "artifactSha256": "8f4cc6e9491ea2dc7ba6008ca7ed1b1b596015d8e1fd432953834053ba6db438",
+  "coveredFiles": [
+    "docs/specs/telegram-reply-quote.eli16.md",
+    "src/commands/server.ts",
+    "src/core/platformMediaForSession.ts",
+    "src/messaging/TelegramAdapter.ts",
+    "tests/unit/platform-media-for-session.test.ts",
+    "tests/unit/telegram-adapter.test.ts",
+    "upgrades/next/telegram-reply-quote.md",
+    "upgrades/side-effects/telegram-reply-quote.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Adds a bounded quote of the bot's own replied-to message to the session text only; no gate reads it, content unchanged, one revert undoes it.",
+  "eli16Path": "docs/specs/telegram-reply-quote.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/telegram-reply-quote.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "screen": "s2681 (M5, GREEN-FOCUSED 8 Dec, tree 0cdb91c3: changed test files, platformMediaForSession readers, rule files)",
+  "harmReview": "echo-bugs-codex-sessions-refuse-agent-me, harm-only, CONCUR at 0cdb91c3, 22:52 PT 8 Dec (message 588cf7a6)"
+}

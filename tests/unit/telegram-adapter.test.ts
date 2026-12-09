@@ -46,6 +46,39 @@ describe('TelegramAdapter', () => {
     await adapter.stop();
   });
 
+  it('CMT-2681: quotes only the bot\'s own replied-to message, capped, and leaves the content unchanged', async () => {
+    const adapter = new TelegramAdapter({ ...fakeConfig, token: '123456:fake', authorizedUserIds: [777] }, project.stateDir, { suppressLifelineAutoCreate: true });
+    const seen = vi.fn(async (_message: any) => {}); adapter.onTopicMessage = seen;
+    const process = adapter as unknown as { processUpdate(update: unknown): Promise<void> };
+    const base = { message_thread_id: 42, date: 1, from: { id: 777, first_name: 'Fixture' },
+      chat: { id: -1001234567890, type: 'supergroup' }, text: 'yes' };
+    const long = `Shall I   restart\nthe server? ${'x'.repeat(400)}`;
+    await process.processUpdate({ update_id: 1, message: { ...base, message_id: 600,
+      reply_to_message: { message_id: 590, from: { id: 123456, is_bot: true }, text: long } } });
+    const own = seen.mock.calls.at(-1)![0];
+    expect(own.content).toBe('yes');
+    expect(own.metadata.replyToText.startsWith('Shall I restart the server? x')).toBe(true);
+    expect(own.metadata.replyToText).toHaveLength(300);
+    expect(own.metadata.replyToText.endsWith('…')).toBe(true);
+    // A caption on the bot's own photo is quoted too.
+    await process.processUpdate({ update_id: 2, message: { ...base, message_id: 601,
+      reply_to_message: { message_id: 591, from: { id: 123456, is_bot: true }, caption: 'Here is the chart' } } });
+    expect(seen.mock.calls.at(-1)![0].metadata.replyToText).toBe('Here is the chart');
+    // Another person's message, or another bot's, is never quoted.
+    await process.processUpdate({ update_id: 3, message: { ...base, message_id: 602,
+      reply_to_message: { message_id: 592, from: { id: 888, is_bot: false }, text: 'my key is abc' } } });
+    expect(seen.mock.calls.at(-1)![0].metadata.replyToText).toBeUndefined();
+    await process.processUpdate({ update_id: 4, message: { ...base, message_id: 603,
+      reply_to_message: { message_id: 593, from: { id: 999, is_bot: true }, text: 'peer bot' } } });
+    expect(seen.mock.calls.at(-1)![0].metadata.replyToText).toBeUndefined();
+    // No reply: nothing added.
+    await process.processUpdate({ update_id: 5, message: { ...base, message_id: 604 } });
+    const plain = seen.mock.calls.at(-1)![0];
+    expect(plain.content).toBe('yes');
+    expect(plain.metadata.replyToText).toBeUndefined();
+    await adapter.stop();
+  });
+
   describe('Topic-Session Registry', () => {
     it('registers and retrieves topic-session mapping', () => {
       const adapter = createAdapter();

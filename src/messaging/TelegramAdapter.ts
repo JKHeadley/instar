@@ -282,6 +282,27 @@ export interface DashboardBroadcastResult {
   warnings: string[];
 }
 
+/** Longest quote of the agent's own earlier message carried with a reply (CMT-2681). */
+export const REPLY_QUOTE_MAX_CHARS = 300;
+
+/**
+ * CMT-2681: when a person replies to one of THIS bot's own messages, the text (or caption) of that
+ * message, whitespace collapsed and cut to REPLY_QUOTE_MAX_CHARS, so the session knows which message
+ * is being answered. Session context only, never authority. Another person's or another bot's message
+ * is never quoted (it could carry a credential the masker never saw, or someone else's words).
+ */
+function ownMessageReplyQuote(
+  reply: { from?: { id: number; is_bot?: boolean }; text?: string; caption?: string } | undefined,
+  token: unknown,
+): string | null {
+  const ownId = typeof token === 'string' ? Number(token.split(':', 1)[0]) : NaN;
+  if (!reply?.from || reply.from.is_bot !== true || !Number.isSafeInteger(ownId) || ownId <= 0 || reply.from.id !== ownId) return null;
+  const raw = typeof reply.text === 'string' ? reply.text : typeof reply.caption === 'string' ? reply.caption : '';
+  const flat = raw.replace(/\s+/g, ' ').trim();
+  if (!flat) return null;
+  return flat.length > REPLY_QUOTE_MAX_CHARS ? `${flat.slice(0, REPLY_QUOTE_MAX_CHARS - 1)}…` : flat;
+}
+
 interface TelegramUpdate {
   update_id: number;
   message?: {
@@ -297,6 +318,9 @@ interface TelegramUpdate {
     date: number;
     reply_to_message?: {
       message_id: number;
+      from?: { id: number; is_bot?: boolean };
+      text?: string;
+      caption?: string;
       forum_topic_created?: { name: string };
     };
     voice?: {
@@ -7059,6 +7083,7 @@ export class TelegramAdapter implements MessagingAdapter {
       if (handled) return;
     }
 
+    const replyToText = ownMessageReplyQuote(msg.reply_to_message, this.config.token);
     const message: Message = {
       id: `tg-${msg.message_id}`,
       userId: msg.from.id.toString(),
@@ -7074,6 +7099,8 @@ export class TelegramAdapter implements MessagingAdapter {
         // Native platform receipt only; quoted text never establishes a reply target.
         ...(Number.isSafeInteger(msg.reply_to_message?.message_id) && Number(msg.reply_to_message?.message_id) > 0
           ? { replyToMessageId: msg.reply_to_message!.message_id } : {}),
+        // CMT-2681: bounded quote of the agent's own message being answered; kept out of `content`.
+        ...(replyToText ? { replyToText } : {}),
         // A new poller sends `media` on every message (empty here), so a receiver can tell it from an old one.
         media: [],
         // TOPIC-PROFILE-SPEC §10.1 round-5: forwarded content never matches
