@@ -11,6 +11,12 @@
  * The test uses a ratchet pattern: it tracks a baseline count of known silent fallbacks.
  * New code must not add more. As existing ones get fixed, the baseline decreases.
  *
+ * On a branch (see tests/helpers/ratchetScope.ts) the ratchet judges only the
+ * files the branch changed: each must not count more silent fallbacks than the
+ * same file at the merge-base with origin/main. Another branch's catch block,
+ * pulled in by a rebase, no longer holds this branch red. On main (or with
+ * INSTAR_RATCHET_FULL=1, or without git) the whole-tree BASELINE below applies.
+ *
  * Born from the insight: "Fallbacks should only and always be associated
  * with a bug report back to Instar." — Justin, 2026-02-25
  */
@@ -18,6 +24,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { branchRatchetScope, readAtCommit } from '../helpers/ratchetScope.js';
 
 const SRC_DIR = path.resolve(__dirname, '../../src');
 
@@ -75,7 +82,10 @@ interface CatchBlock {
  * Extract catch blocks from a file.
  */
 function extractCatchBlocks(filePath: string): CatchBlock[] {
-  const content = fs.readFileSync(filePath, 'utf-8');
+  return extractCatchBlocksFromText(fs.readFileSync(filePath, 'utf-8'), path.relative(SRC_DIR, filePath));
+}
+
+function extractCatchBlocksFromText(content: string, file: string): CatchBlock[] {
   const lines = content.split('\n');
   const blocks: CatchBlock[] = [];
 
@@ -83,7 +93,7 @@ function extractCatchBlocks(filePath: string): CatchBlock[] {
     if (/\}\s*catch\s*(\(|{)|\bcatch\s*(\(|{)/.test(lines[i])) {
       const blockLines = lines.slice(i, Math.min(i + 20, lines.length));
       blocks.push({
-        file: path.relative(SRC_DIR, filePath),
+        file,
         line: i + 1,
         content: blockLines.join('\n'),
       });
@@ -132,9 +142,51 @@ function isTrueFallback(block: CatchBlock): boolean {
   return hasFallbackReturn || hasExplicitFallbackComment || hasStateReset;
 }
 
+interface FileRegression {
+  /** Repo-relative path, e.g. src/server/routes.ts */
+  file: string;
+  before: number;
+  after: number;
+}
+
+function countSilentFallbacks(content: string, file: string): number {
+  return extractCatchBlocksFromText(content, file).filter(isTrueFallback).length;
+}
+
+/**
+ * Branch mode: of the files the branch changed, the runtime files whose
+ * silent-fallback count grew compared with the same file at the merge-base.
+ * A file absent at the base counts zero there; a file deleted now is skipped.
+ */
+function findBranchRegressions(
+  changed: string[],
+  runtimeRepoPaths: Set<string>,
+  readCurrent: (repoPath: string) => string | null,
+  readBase: (repoPath: string) => string | null,
+): FileRegression[] {
+  const out: FileRegression[] = [];
+  for (const file of changed) {
+    if (!runtimeRepoPaths.has(file)) continue;
+    const now = readCurrent(file);
+    if (now === null) continue;
+    const then = readBase(file);
+    const after = countSilentFallbacks(now, file);
+    const before = then === null ? 0 : countSilentFallbacks(then, file);
+    if (after > before) out.push({ file, before, after });
+  }
+  return out;
+}
+
+const REPO_ROOT = path.resolve(SRC_DIR, '..');
+
+function toRepoPath(absPath: string): string {
+  return path.relative(REPO_ROOT, absPath).split(path.sep).join('/');
+}
+
 describe('No Silent Fallbacks', () => {
   const runtimeFiles = getRuntimeFiles();
   const allCatchBlocks = runtimeFiles.flatMap(extractCatchBlocks);
+  const scope = branchRatchetScope();
 
   it('found runtime files to analyze', () => {
     expect(runtimeFiles.length).toBeGreaterThan(10);
@@ -144,7 +196,25 @@ describe('No Silent Fallbacks', () => {
     expect(allCatchBlocks.length).toBeGreaterThan(20);
   });
 
+  it('a branch adds no silent fallbacks to the files it changed', () => {
+    if (scope === null) return; // main: the whole-tree baseline below judges it
+    const regressions = findBranchRegressions(
+      scope.changed,
+      new Set(runtimeFiles.map(toRepoPath)),
+      (p) => {
+        const abs = path.join(REPO_ROOT, p);
+        return fs.existsSync(abs) ? fs.readFileSync(abs, 'utf-8') : null;
+      },
+      (p) => readAtCommit(scope.base, p),
+    );
+    const report = regressions
+      .map((r) => `  ${r.file}: ${r.before} -> ${r.after} (add DegradationReporter or an in-window @silent-fallback-ok)`)
+      .join('\n');
+    expect(regressions, `[SILENT FALLBACKS] this branch added silent fallbacks:\n${report}`).toEqual([]);
+  });
+
   it('no new silent fallbacks beyond tracked baseline', () => {
+    if (scope !== null) return; // branch: judged per changed file above
     const silentFallbacks = allCatchBlocks.filter(isTrueFallback);
 
     // ═══════════════════════════════════════════════════════════
@@ -475,5 +545,69 @@ describe('No Silent Fallbacks', () => {
     expect(content).toContain('connectDownstream(');
     expect(content).toContain('getEvents()');
     expect(content).toContain('hasDegradations()');
+  });
+});
+
+describe('No Silent Fallbacks: branch mode judges only the branch\'s own files', () => {
+  const OLD = [
+    'export function a() {',
+    '  try { return work(); } catch (err) {',
+    '    throw err;',
+    '  }',
+    '}',
+  ].join('\n');
+  const SILENT = [
+    'export function b() {',
+    '  try { return work(); } catch {',
+    '    return null;',
+    '  }',
+    '}',
+  ].join('\n');
+  const MARKED = [
+    'export function c() {',
+    '  try { return work(); } catch {',
+    '    // @silent-fallback-ok: absent cache is the normal first-run state',
+    '    return null;',
+    '  }',
+    '}',
+  ].join('\n');
+  const runtime = new Set(['src/core/Mine.ts', 'src/core/Theirs.ts', 'src/server/New.ts']);
+
+  function files(map: Record<string, string | null>) {
+    return (p: string) => (p in map ? map[p] : null);
+  }
+
+  it('passes when the new silent catch sits in a file the branch did not change', () => {
+    const base = files({ 'src/core/Mine.ts': OLD, 'src/core/Theirs.ts': OLD });
+    const current = files({ 'src/core/Mine.ts': OLD + '\n// edited', 'src/core/Theirs.ts': OLD + '\n' + SILENT });
+    expect(findBranchRegressions(['src/core/Mine.ts'], runtime, current, base)).toEqual([]);
+  });
+
+  it('fails when a file the branch changed gains a silent catch', () => {
+    const base = files({ 'src/core/Mine.ts': OLD });
+    const current = files({ 'src/core/Mine.ts': OLD + '\n' + SILENT });
+    expect(findBranchRegressions(['src/core/Mine.ts'], runtime, current, base)).toEqual([
+      { file: 'src/core/Mine.ts', before: 0, after: 1 },
+    ]);
+  });
+
+  it('keeps the marker rule: an @silent-fallback-ok catch is not a regression', () => {
+    const base = files({ 'src/core/Mine.ts': OLD });
+    const current = files({ 'src/core/Mine.ts': OLD + '\n' + MARKED });
+    expect(findBranchRegressions(['src/core/Mine.ts'], runtime, current, base)).toEqual([]);
+  });
+
+  it('counts a file the branch added from zero, and ignores non-runtime and deleted files', () => {
+    const base = files({ 'src/core/Mine.ts': SILENT });
+    const current = files({ 'src/server/New.ts': SILENT, 'src/commands/init.ts': SILENT });
+    expect(
+      findBranchRegressions(['src/server/New.ts', 'src/commands/init.ts', 'src/core/Mine.ts'], runtime, current, base),
+    ).toEqual([{ file: 'src/server/New.ts', before: 0, after: 1 }]);
+  });
+
+  it('passes when the branch fixes a silent catch in its file', () => {
+    const base = files({ 'src/core/Mine.ts': SILENT });
+    const current = files({ 'src/core/Mine.ts': OLD });
+    expect(findBranchRegressions(['src/core/Mine.ts'], runtime, current, base)).toEqual([]);
   });
 });
