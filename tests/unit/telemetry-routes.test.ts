@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import request from 'supertest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -198,10 +198,24 @@ describe('Telemetry Routes', () => {
   });
 
   describe('POST /telemetry/disable', () => {
+    // The disable route sends a signed DELETE to the live telemetry worker. A stand-in answers it,
+    // so no request from this file reaches production (it used to delete a real installation
+    // record on every run). Each test can swap in a failing answer.
+    const TELEMETRY_DELETE_URL = 'https://instar-telemetry.sagemind-ai.workers.dev/v1/telemetry/';
+    let fetchStub: Mock<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>;
+    beforeEach(() => {
+      fetchStub = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => new Response(null, { status: 200 }));
+      vi.stubGlobal('fetch', fetchStub);
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
     it('should deprovision identity and update config', async () => {
       // First enable
       await request(app).post('/telemetry/enable');
       expect(heartbeat.getAuth().isProvisioned()).toBe(true);
+      const installationId = heartbeat.getAuth().getInstallationId();
 
       // Then disable
       const res = await request(app).post('/telemetry/disable');
@@ -211,6 +225,14 @@ describe('Telemetry Routes', () => {
 
       // Verify identity files were deleted
       expect(heartbeat.getAuth().isProvisioned()).toBe(false);
+
+      // The remote deletion went to the stand-in, addressed to this installation, signed
+      expect(fetchStub).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchStub.mock.calls[0];
+      expect(url).toBe(`${TELEMETRY_DELETE_URL}${installationId}`);
+      expect(init?.method).toBe('DELETE');
+      expect((init?.headers as Record<string, string>)['X-Instar-Signature']).toMatch(/^hmac-sha256=/);
+      expect(res.body.remoteDeletion).toBe('success');
 
       // Verify config was updated
       const configPath = path.join(project.dir, '.instar', 'config.json');
@@ -222,12 +244,19 @@ describe('Telemetry Routes', () => {
       // Enable first
       await request(app).post('/telemetry/enable');
 
+      fetchStub.mockResolvedValueOnce(new Response(null, { status: 500 }));
       const res = await request(app).post('/telemetry/disable');
-      expect(res.body).toHaveProperty('remoteDeletion');
-      // Remote deletion may succeed (worker returns 200 for non-existent IDs),
-      // fail with network_error, or return failed_* depending on environment
-      expect(['network_error', 'not_attempted', 'success'].includes(res.body.remoteDeletion) ||
-             res.body.remoteDeletion.startsWith('failed_')).toBe(true);
+      expect(res.body.remoteDeletion).toBe('failed_500');
+    });
+
+    it('should not attempt remote deletion when never provisioned', async () => {
+      await request(app).post('/telemetry/enable');
+      await request(app).post('/telemetry/disable');
+      fetchStub.mockClear();
+
+      const res = await request(app).post('/telemetry/disable');
+      expect(res.body.remoteDeletion).toBe('not_attempted');
+      expect(fetchStub).not.toHaveBeenCalled();
     });
 
     it('should clear submissions log', async () => {
@@ -248,13 +277,16 @@ describe('Telemetry Routes', () => {
       // Enable first
       await request(app).post('/telemetry/enable');
 
-      // Disable (remote will fail)
-      await request(app).post('/telemetry/disable');
-
-      // Check for pending-deletion file
+      const installationId = heartbeat.getAuth().getInstallationId();
       const pendingPath = path.join(project.stateDir, 'telemetry', 'pending-deletion.json');
-      // May or may not exist depending on how the network error is handled
-      // but the endpoint should still return success
+
+      // Disable (remote fails at the network)
+      fetchStub.mockRejectedValueOnce(new TypeError('fetch failed'));
+      const res = await request(app).post('/telemetry/disable');
+
+      expect(res.status).toBe(200);
+      expect(res.body.remoteDeletion).toBe('network_error');
+      expect(JSON.parse(fs.readFileSync(pendingPath, 'utf-8'))).toMatchObject({ installationId, retryCount: 0 });
     });
   });
 

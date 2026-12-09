@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "test-no-telemetry-delete-one-clock-read",
+  "sessionId": "f8161707-48aa-4b34-8bd7-92b02e0baa6e",
+  "timestamp": "2026-12-09T05:48:58.314Z",
+  "artifactPath": "upgrades/side-effects/test-no-telemetry-delete-one-clock-read.md",
+  "artifactSha256": "197fa6d17ea1a8635ea6d905abc2623166da1f8467ad1f423b861c1eb970ae3e",
+  "coveredFiles": [
+    "docs/specs/test-no-telemetry-delete-one-clock-read.eli16.md",
+    "tests/integration/local-verify-borrowed-routes.test.ts",
+    "tests/unit/localVerify/borrowedWiring.test.ts",
+    "tests/unit/telemetry-routes.test.ts",
+    "upgrades/next/test-no-telemetry-delete-one-clock-read.md",
+    "upgrades/side-effects/test-no-telemetry-delete-one-clock-read.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: stub the live telemetry DELETE and read the clock once in two tests; Throughput CONCUR 757d758f; Mini screen 377 green.",
+  "eli16Path": "docs/specs/test-no-telemetry-delete-one-clock-read.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-no-telemetry-delete-one-clock-read.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

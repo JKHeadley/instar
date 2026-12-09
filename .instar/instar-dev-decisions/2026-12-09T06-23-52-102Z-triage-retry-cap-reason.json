@@ -1,0 +1,92 @@
+{
+  "ts": "2026-12-09T06:23:52.102Z",
+  "slug": "triage-retry-cap-reason",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 5,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/feedback-factory/triage/FeedbackTriageService.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One-line stop-reason condition in FeedbackTriageService plus tests; risk floor 1; Scaling CONCUR 6346c3be; Mini screen 380 green.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T06-20-45-172Z-triage-retry-cap-reason-91937452.json",
+      "hash": "511eaeccba881aade096f9aadc64e58a0308e485",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/triage-retry-cap-reason.md",
+      "hash": "a60bd39d48fe42dbc143673278475e025178d03c",
+      "stagedHash": "a60bd39d48fe42dbc143673278475e025178d03c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 114
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 318
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 184
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 94
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 18
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 417
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 119
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 44
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 38
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 220
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/feedback-factory/triage/FeedbackTriageService.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "36700fed4e282635e4f9c9d0b15cae31aa0d6602",
+        "stagedBlob": "9dc7611159c4a33f36276a9ced65e8ac1ceeb309"
+      }
+    ]
+  }
+}

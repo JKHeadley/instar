@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "rollback-keeps-copy-after-update",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:51:28.498Z",
+  "artifactPath": "upgrades/side-effects/rollback-keeps-copy-after-update.md",
+  "artifactSha256": "19fbe58e022d58753605d509848cc835bc63371fffc51bf39278492b3052fc64",
+  "specPath": "docs/specs/rollback-keeps-previous.md",
+  "coveredFiles": [
+    "docs/specs/rollback-keeps-previous.eli16.md",
+    "docs/specs/rollback-keeps-previous.md",
+    "src/core/UpdateChecker.ts",
+    "tests/integration/development-artifact-update.test.ts",
+    "tests/unit/UpdateChecker.test.ts",
+    "upgrades/next/rollback-keeps-previous.md",
+    "upgrades/side-effects/rollback-keeps-copy-after-update.md",
+    "upgrades/side-effects/rollback-sweep-after-validate.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Touches UpdateChecker and ships a spec (rollback-keeps-previous); tier 2",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

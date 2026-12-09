@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHarness, type Harness } from './feedbackTriageHarness.js';
+import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { FeedbackExecuteStore } from '../../src/feedback-factory/execute/FeedbackExecuteStore.js';
 import { FeedbackExecutorService, type ConfinedSessionPort } from '../../src/feedback-factory/execute/FeedbackExecutorService.js';
 import { RESULT_FILE, type ExecuteLiveConfig } from '../../src/feedback-factory/execute/executePolicy.js';
@@ -308,6 +309,17 @@ export async function createExecHarness(opts: { config?: Partial<ExecuteLiveConf
       }
       fs.writeFileSync(path.join(workspace, RESULT_FILE), JSON.stringify({ outcome: 'fixed', testFiles: ['tests/fix.test.ts'], testName: 'fixes it', notes: 'fixed the crash', ...result }));
     };
+  };
+  // Attempt temp folders live under the shared system temp root (/private/tmp), outside base.dir, so
+  // removing base.dir never reached them: an attempt a test left running or held kept its fb-* folder
+  // until the executor's 14-day sweep (2,872 of them on the Studio, 2026-12-08, with the disk at its
+  // refuse line). Each name is scoped to THIS harness's agent home, so only folders it made are removed.
+  const baseCleanup = h.cleanup;
+  h.cleanup = () => {
+    let tmpDirs: string[] = [];
+    try { tmpDirs = h.execStore.all().map((row) => h.exec.attemptPaths(row).tmpDir); } catch { tmpDirs = []; } // a second cleanup: the store is already closed and the folders gone
+    for (const dir of tmpDirs) SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'feedbackExecuteHarness:attempt-tmp' });
+    baseCleanup();
   };
   return h;
 }

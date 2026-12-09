@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { PostUpdateMigrator } from '../../src/core/PostUpdateMigrator.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { applyDefaults, getMigrationDefaults } from '../../src/config/ConfigDefaults.js';
 
 function buildMigrator(projectDir: string): PostUpdateMigrator {
   const stateDir = path.join(projectDir, '.instar');
@@ -56,7 +57,7 @@ describe('PostUpdateMigrator.migrateRetireDeadMentorConfig', () => {
     expect(result.errors).toEqual([]);
     expect(result.skipped.some((s) => s.includes('never present'))).toBe(true);
     // Marker set so subsequent runs short-circuit.
-    expect((readConfig(stateDir)._instar_migrations as string[])?.some((m) => m.startsWith('mentor-dailySpendCapUsd-retire-v1'))).toBe(true);
+    expect((readConfig(stateDir)._instar_migrations as string[])?.some((m) => m.startsWith('mentor-dailySpendCapUsd-retire-v2'))).toBe(true);
   });
 
   it('SILENTLY deletes the default value (0.5) — no LOUD warning when the user never changed it', () => {
@@ -91,6 +92,83 @@ describe('PostUpdateMigrator.migrateRetireDeadMentorConfig', () => {
 
     const r2: { upgraded: string[]; skipped: string[]; errors: string[] } = { upgraded: [], skipped: [], errors: [] };
     (m as unknown as { migrateRetireDeadMentorConfig: (r: typeof r2) => void }).migrateRetireDeadMentorConfig(r2);
+    expect(r2.upgraded).toEqual([]);
+    expect(r2.skipped.some((s) => s.includes('already migrated'))).toBe(true);
+  });
+});
+
+// CMT-2936: ConfigDefaults used to carry mentor.dailySpendCapUsd: 0.5, so the
+// defaults pass (migrateConfig → applyDefaults, add-missing) put the field back
+// after the retirement deleted it, and the v1 marker then kept it there forever.
+describe('mentor.dailySpendCapUsd stays retired across the defaults pass (CMT-2936)', () => {
+  type R = { upgraded: string[]; skipped: string[]; errors: string[] };
+  let projectDir: string;
+  let stateDir: string;
+
+  beforeEach(() => {
+    projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-mentor-retire-defaults-'));
+    stateDir = path.join(projectDir, '.instar');
+  });
+  afterEach(() => {
+    SafeFsExecutor.safeRmSync(projectDir, { recursive: true, force: true, operation: 'mentor-retire-defaults test' });
+  });
+
+  const retire = (m: PostUpdateMigrator): R => {
+    const r: R = { upgraded: [], skipped: [], errors: [] };
+    (m as unknown as { migrateRetireDeadMentorConfig: (x: R) => void }).migrateRetireDeadMentorConfig(r);
+    return r;
+  };
+  const defaultsPass = (): void => {
+    const config = readConfig(stateDir);
+    applyDefaults(config, getMigrationDefaults('managed-project'));
+    writeConfig(stateDir, config);
+  };
+
+  it('the shipped migration defaults no longer carry mentor.dailySpendCapUsd', () => {
+    const mentor = getMigrationDefaults('managed-project').mentor as Record<string, unknown>;
+    expect('dailySpendCapUsd' in mentor).toBe(false);
+  });
+
+  it('retire then defaults, twice over: the field stays absent and the other mentor defaults still apply', () => {
+    const m = buildMigrator(projectDir);
+    writeConfig(stateDir, { mentor: { enabled: true, dailySpendCapUsd: 0.5 } });
+
+    for (let run = 0; run < 2; run++) {
+      const r = retire(m);
+      expect(r.errors).toEqual([]);
+      defaultsPass();
+      const mentor = readConfig(stateDir).mentor as Record<string, unknown>;
+      expect('dailySpendCapUsd' in mentor).toBe(false);
+      // Operator value kept; the remaining defaults are still added.
+      expect(mentor.enabled).toBe(true);
+      expect(mentor.mode).toBe('off');
+      expect(mentor.maxRoundsPerDay).toBe(24);
+      expect(mentor.minIntervalMs).toBe(600000);
+      expect((mentor.autonomousFix as Record<string, unknown>).enabled).toBe(false);
+    }
+  });
+
+  it('a config with NO mentor block gets the mentor defaults without the retired field', () => {
+    buildMigrator(projectDir);
+    writeConfig(stateDir, {});
+    defaultsPass();
+    const mentor = readConfig(stateDir).mentor as Record<string, unknown>;
+    expect(mentor.maxRoundsPerDay).toBe(24);
+    expect('dailySpendCapUsd' in mentor).toBe(false);
+  });
+
+  it('an agent already marked v1 whose field was re-added gets swept once by v2, then v2 is a no-op', () => {
+    const m = buildMigrator(projectDir);
+    writeConfig(stateDir, {
+      mentor: { enabled: false, dailySpendCapUsd: 0.5 },
+      _instar_migrations: ['mentor-dailySpendCapUsd-retire-v1-2026-05-28T00:00:00.000Z'],
+    });
+    const r1 = retire(m);
+    expect('dailySpendCapUsd' in (readConfig(stateDir).mentor as Record<string, unknown>)).toBe(false);
+    expect(r1.upgraded[0]).toMatch(/dailySpendCapUsd retired/);
+    expect(r1.upgraded[0]).not.toMatch(/REVIEW:/);
+
+    const r2 = retire(m);
     expect(r2.upgraded).toEqual([]);
     expect(r2.skipped.some((s) => s.includes('already migrated'))).toBe(true);
   });

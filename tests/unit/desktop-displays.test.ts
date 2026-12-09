@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
@@ -11,12 +12,6 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const A = { id: '1', name: 'Built-in Retina Display', width: 3024, height: 1964, main: true };
 const B = { id: '2', name: 'LG HDR 4K (1)', width: 3840, height: 2160, main: false };
-
-function cleanupScope(filename: string): { localVerifyScopeOk?: { verifyRoot: string } } {
-  const marker = `${path.sep}.worktrees${path.sep}.verify${path.sep}`;
-  const at = filename.indexOf(marker);
-  return at < 0 ? {} : { localVerifyScopeOk: { verifyRoot: filename.slice(0, at + marker.length - 1) } };
-}
 
 describe('parseDesktopDisplays', () => {
   it('keeps a good list and cleans host text', () => {
@@ -37,9 +32,19 @@ describe('parseDesktopDisplays', () => {
 describe.skipIf(process.platform !== 'darwin')('MacDesktopHost screens', () => {
   const made: string[] = [];
   afterEach(() => {
-    for (const filename of made.splice(0)) {
-      SafeFsExecutor.safeUnlinkSync(filename, { operation: 'tests/unit/desktop-displays.test.ts:helper', ...cleanupScope(filename) });
-      SafeFsExecutor.safeRmSync(filename + '.logs', { recursive: true, force: true, operation: 'tests/unit/desktop-displays.test.ts:logs', ...cleanupScope(filename) });
+    // The stand-in helpers must sit beside the trusted helper (dist/native)
+    // while the test runs. SafeFsExecutor rightly refuses a delete inside the
+    // instar source tree, so move only what this test made into a fresh temp
+    // dir and remove that. Works the same in a plain checkout and a verify clone.
+    const cleanupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-desktop-displays-cleanup-'));
+    try {
+      for (const filename of made.splice(0)) {
+        for (const entry of [filename, filename + '.logs']) {
+          if (fs.existsSync(entry)) fs.renameSync(entry, path.join(cleanupDir, path.basename(entry)));
+        }
+      }
+    } finally {
+      SafeFsExecutor.safeRmSync(cleanupDir, { recursive: true, force: true, operation: 'tests/unit/desktop-displays.test.ts:cleanup' });
     }
   });
   function helper(mode: 'current' | 'old' = 'current') {

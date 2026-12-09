@@ -74,7 +74,8 @@ describe('development artifact through the real npm installation pipeline', () =
       expect(checker.getShadowInstalledVersion()).toBe(version);
       expect(fs.readFileSync(path.join(agentHome, 'development-migration-ran'), 'utf8')).toBe(version);
       expect(checker.getRollbackInfo()?.previousVersion).toBe('1.3.1700');
-      expect(fs.existsSync(path.join(stateDir, 'shadow-install.previous'))).toBe(false);
+      // The replaced install stays as the local rollback copy of the version the rollback info names.
+      expect(JSON.parse(fs.readFileSync(path.join(stateDir, 'shadow-install.previous', 'node_modules', 'instar', 'package.json'), 'utf8')).version).toBe('1.3.1700');
       const installedRequire = createRequire(path.join(active, 'dist', 'cli.js'));
       const Database = installedRequire('better-sqlite3');
       const db = new Database(':memory:');

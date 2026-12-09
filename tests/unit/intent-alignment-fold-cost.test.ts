@@ -12,7 +12,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { IntentStore } from '../../src/intentAlignment/IntentStore.js';
+import { IntentStore, SLOW_FOLD_MS } from '../../src/intentAlignment/IntentStore.js';
 import { INTENT_REQUEST_STORE } from '../../src/intentAlignment/IntentRecords.js';
 import { foldLedger } from '../../src/intentAlignment/IntentLedger.js';
 import type { ReceiptRecord, IntentRecord } from '../../src/intentAlignment/types.js';
@@ -145,5 +145,50 @@ describe('IntentStore fold cost', () => {
       const finalFresh = new IntentStore({ stateDir: roundDir, machineId: 'm1', loadReplicas: peers.loadReplicas });
       expect(JSON.stringify([...s.fold(true).requests.entries()])).toBe(JSON.stringify([...foldLedger(finalFresh.all(true)).requests.entries()]));
     }
+  });
+});
+
+/**
+ * Slow-fold warning (CMT-3248): a single fold over SLOW_FOLD_MS (50 ms) is counted and logged once,
+ * so a regression of the CMT-2921 repair shows up without anyone timing by hand. The clock is injected:
+ * each real fold reads it exactly twice (start, end); a cached fold reads it not at all.
+ */
+describe('IntentStore slow-fold warning', () => {
+  function steppedClock(...ticks: number[]) {
+    let i = 0;
+    return () => ticks[Math.min(i++, ticks.length - 1)];
+  }
+
+  it('a fold at or under 50 ms records nothing', () => {
+    const lines: string[] = [];
+    const s = new IntentStore({ stateDir: dir, machineId: 'm1', clock: steppedClock(1000, 1010, 2000, 2050), warn: (l) => lines.push(l) });
+    s.put(receipt(1));
+    s.fold(false); // 10 ms
+    s.put(receipt(2));
+    s.fold(false); // exactly 50 ms: not over the limit
+    expect(SLOW_FOLD_MS).toBe(50);
+    expect(s.stats.folds).toBe(2);
+    expect(s.stats.slowFolds).toBe(0);
+    expect(s.stats.lastSlowFoldMs).toBe(0);
+    expect(lines).toEqual([]);
+  });
+
+  it('a fold over 50 ms records exactly once with its duration, and a cached repeat adds nothing', () => {
+    const lines: string[] = [];
+    const s = new IntentStore({ stateDir: dir, machineId: 'm1', clock: steppedClock(100, 175.4), warn: (l) => lines.push(l) });
+    s.put(receipt(1));
+    const first = s.fold(false); // 75.4 ms
+    for (let i = 0; i < 3; i++) expect(s.fold(false)).toBe(first); // cached: not timed, not recorded again
+    expect(s.stats.slowFolds).toBe(1);
+    expect(s.stats.lastSlowFoldMs).toBe(75);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('75 ms');
+  });
+
+  it('a throwing warn never breaks the fold', () => {
+    const s = new IntentStore({ stateDir: dir, machineId: 'm1', clock: steppedClock(0, 500), warn: () => { throw new Error('log down'); } });
+    s.put(receipt(1));
+    expect(s.fold(false).requests.has('ir-1')).toBe(true);
+    expect(s.stats.slowFolds).toBe(1);
   });
 });
