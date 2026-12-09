@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-09T11:07:29.315Z",
+  "slug": "pre-push-smoke-git-env",
+  "headCommit": "c013db354368cfda5bdb5b06fdf7ec2d35ccd4b7",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 17,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/pre-push-scope.mjs",
+      "scripts/pre-push-smoke.mjs"
+    ],
+    "addedLines": 16,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "classifyTier: suggestedTier 1 (17 LOC, 2 in-scope scripts files, no risk-floor reasons). Screen mgitenv GREEN 689/689 (Turns fb3815f2); reviewer Echo session 'echo' CONCUR 1e16d0f9",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T10-58-19-928Z-pre-push-smoke-git-env-d5d937d3.json",
+      "hash": "7a85a616d379d28457950e576fc71b3adc778877",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pre-push-smoke-git-env.md",
+      "hash": "6143bc459ec3d0671a0c5c1f477bea7926d1ce60",
+      "stagedHash": "6143bc459ec3d0671a0c5c1f477bea7926d1ce60"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 144
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 271
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 147
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 41
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 18
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 364
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 46
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 28
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 426
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/pre-push-scope.mjs",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "9218af6eb83152c89302445a36a7ce741e5f145a",
+        "stagedBlob": "c4011442ef3238a7d654c301e2ab2d21dbccacce"
+      },
+      {
+        "path": "scripts/pre-push-smoke.mjs",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "994c9c242a0356834c17d92b87f8b3df63057a79",
+        "stagedBlob": "f37b7d0bdff1e2f27329758eb24608d396a3ff71"
+      }
+    ]
+  }
+}

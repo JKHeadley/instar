@@ -17,12 +17,15 @@ import {
   smokeListBase,
   summarizeVitestFilesOnlyJson,
   summarizeVitestListJson,
+  withoutGitEnv,
 } from './lib/pre-push-scope.mjs';
 
+// Every caller of run() starts Vitest, so this is the one place the hook's GIT_*
+// variables are dropped before any test can run git with them.
 function run(command, args, opts = {}) {
   return spawnSync(command, args, {
     cwd: opts.cwd ?? process.cwd(),
-    env: opts.env ?? process.env,
+    env: withoutGitEnv(opts.env ?? process.env),
     encoding: 'utf-8',
     stdio: opts.stdio ?? ['ignore', 'pipe', 'pipe'],
     timeout: opts.timeout,
