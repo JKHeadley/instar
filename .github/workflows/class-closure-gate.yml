@@ -4,9 +4,8 @@
 # configs, skills, standards text) is supposed to declare, in its committed
 # instar-dev decision-audit entry, WHAT CLASS of defect it is an instance of and
 # HOW the class is closed (a live guard, or a tracked gap). This lint validates
-# those declarations. In increment 1 it is REPORT-ONLY: it prints findings and
-# ALWAYS exits 0 (the script only fails the build when
-# prGate.classClosure.enabled && !dryRun AND a hard structural violation exists).
+# those declarations. It is REPORT-ONLY: it prints findings and ALWAYS exits 0
+# (its prGate.classClosure enforcing mode was deleted on 2026-12-08).
 #
 # Mirrors decision-audit-gate.yml. Repo-gated: on a checkout without
 # docs/defect-classes.json the script prints a skip line and exits 0.

@@ -542,7 +542,12 @@ describe('lint-dev-agent-dark-gate', () => {
       // no dark row is added, and every later attribution shifts by +10.
       // undatedResurfacer adds a further 15-line dev-gated block that omits
       // `enabled`, so it also shifts later rows without adding a dark default.
-      '1240': 'prGate.classClosure.enabled',
+      // retire-unharmful-gates (2026-12-08): the 9-line prGate.classClosure default
+      // block is DELETED (its row is removed: nothing reads the flag any more), so
+      // every row below it shifts -9; the 7-line sessionPool.commitmentCustodyTransfer
+      // block (no `enabled:` literal, never read by runtime code) is also deleted, so
+      // rows below it shift a further -7 (-16 total). RE-VERIFIED with
+      // `grep -n 'enabled: false' src/config/ConfigDefaults.ts` on the edited file.
       // +21 lines below: spec #3's multiMachine.seamlessOrchestrator dev-gated
       // sub-block (docs/specs/llm-seamlessness-orchestrator.md) was inserted at the
       // TOP of the multiMachine block; it OMITS `enabled` (rides resolveDevAgentGate),
@@ -553,21 +558,21 @@ describe('lint-dev-agent-dark-gate', () => {
       // ACT-897 peerExecution adds an 8-line dev-gated dry-run block.
       // Server-down recovery adds four tuning/comment lines with enabled omitted.
       // Hand-checked each affected enabled:false line below in ConfigDefaults.
-      '1360': 'multiMachine.leaseSelfHeal.staleHolderTakeover.enabled',
-      '1364': 'multiMachine.leaseSelfHeal.silentStandbyRelinquish.enabled',
-      '1371': 'multiMachine.leaseSelfHeal.soloCaptainHold.enabled',
-      '1381': 'multiMachine.leaseSelfHeal.preferredCaptainHandback.enabled',
+      '1351': 'multiMachine.leaseSelfHeal.staleHolderTakeover.enabled',
+      '1355': 'multiMachine.leaseSelfHeal.silentStandbyRelinquish.enabled',
+      '1362': 'multiMachine.leaseSelfHeal.soloCaptainHold.enabled',
+      '1372': 'multiMachine.leaseSelfHeal.preferredCaptainHandback.enabled',
       // job-claim cutover readiness adds two explanatory lines above sessionPool.
-      '1620': 'multiMachine.sessionPool.enabled',
+      '1611': 'multiMachine.sessionPool.enabled',
       // #1367's moveIntent dev-gated sub-block was inserted under sessionPool
       // (docs/specs/nickname-move-intent-llm-rebuild.md); it OMITS `enabled` (rides
       // resolveDevAgentGate), adds no map row, and shifts the subsequent lines.
-      '1655': 'multiMachine.sessionPool.ownershipCheckedSpawn.enabled',
-      '1665': 'multiMachine.sessionPool.inboundQueue.enabled',
-      '1694': 'multiMachine.sessionPool.holdForStability.enabled',
+      '1646': 'multiMachine.sessionPool.ownershipCheckedSpawn.enabled',
+      '1656': 'multiMachine.sessionPool.inboundQueue.enabled',
+      '1685': 'multiMachine.sessionPool.holdForStability.enabled',
       // native-conversation-any-machine-access §3f: the 7-line `stateSync.sessionTranscripts` block
       // (an explicit dark default, a DARK_GATE_EXCLUSIONS entry) adds this row and shifts every row below by +7.
-      '1863': 'multiMachine.stateSync.sessionTranscripts.enabled',
+      '1847': 'multiMachine.stateSync.sessionTranscripts.enabled',
       // replicated-journal-compaction adds a 5-line compaction default block
       // above stateSync. It uses `run:false` (not an `enabled` gate), so the
       // attributed path set is unchanged and the four rows below shift by +5.
@@ -581,7 +586,7 @@ describe('lint-dev-agent-dark-gate', () => {
       // +32 lines, no `enabled:` literals) shift the cartographer rows below.
       // +15 below the #1561 baseline: this row is BELOW the failoverRunner insert,
       // so it carries both the +10 (missingLogin) and +15 (failoverRunner) shifts.
-      '1962': 'multiMachine.stateSync.threadlinePairing.enabled',
+      '1946': 'multiMachine.stateSync.threadlinePairing.enabled',
       // commitment-auto-expiry (2026-07-10): a 6-line `commitments.autoExpiry`
       // default sub-block was inserted above `promiseBeacon`/`cartographer`.
       // Its `enabled: true` literal is an explicit fleet-on default, not a dark
@@ -590,17 +595,17 @@ describe('lint-dev-agent-dark-gate', () => {
       // PromiseBeacon's four-line default-silent user-output boundary adds no
       // `enabled:` row, so only the three cartographer rows below it shift +4.
       // Below the failoverRunner insert → both +10 (missingLogin) and +15 shifts.
-      '2029': 'autonomousSessions.codexTaskContinuation.enabled',
+      '2013': 'autonomousSessions.codexTaskContinuation.enabled',
       // promise-review-and-priority: a 13-line `commitments.promiseReview` block
       // (enabled omitted for the dev gate) shifts the two rows below by +13.
-      '2170': 'cartographer.freshnessSweep.enabled',
+      '2154': 'cartographer.freshnessSweep.enabled',
       // Assisted relogin is intentionally fleet-dark until a per-agent
       // promotion; the exclusion registry classifies it as action-bearing.
       // The default-on subscriptionPool.wallRescue block above it (+9 lines,
       // `enabled: true`, no dark-gate row) shifts it down. Attribution adds
       // seven more lines, without a new enabled:false row: 2202 + 7 = 2209,
       // then +13 for the promiseReview block.
-      '2285': 'subscriptionPool.assistedRelogin.enabled',
+      '2269': 'subscriptionPool.assistedRelogin.enabled',
     };
     const actual = attributeRealConfigDefaults();
     expect(actual).toEqual(EXPECTED);

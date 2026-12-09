@@ -41,9 +41,10 @@ describe('wireParallelDev', () => {
     expect(result!.shimRoot).toBe(path.join(tmp, 'session-shims'));
   });
 
-  it('returns a WorktreeManager when phase="enforce"', async () => {
+  it('a stale phase="enforce" from an old config still wires exactly like shadow (no load break)', async () => {
     const result = await wireParallelDev({
-      config: { phase: 'enforce', headlessAllowed: true },
+      // The 'enforce' phase was deleted from the type; an old config can still carry it.
+      config: { phase: 'enforce' as unknown as 'shadow', headlessAllowed: true },
       projectDir: tmp,
       stateDir: tmp,
       passphraseResolver: () => 'wiring-test-passphrase-xyz',
