@@ -22,7 +22,7 @@ export const SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS = [
   'correction-class-review-backstop',
   'doorway-scan', 'feedback-factory-action-list', 'feedback-factory-execute',
   'feedback-factory-process', 'feedback-factory-triage', 'health-check',
-  'jev-completion-audit', 'mentor-onboarding', 'release-readiness-check',
+  'mentor-onboarding', 'release-readiness-check',
   'review-canary-battery', 'routing-price-refresh',
   'routing-price-web-verify', 'stall-matrix-live-check',
 ] as const;
@@ -1232,15 +1232,6 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   // 404 until explicitly flipped by Phase B+. Runtime kill-switch.
   prGate: {
     phase: 'off' as const,
-    // Class-Closure Gate (docs/specs/class-closure-gate.md) — ships dark +
-    // report-only (the CI lint logs findings and always exits 0 until an
-    // operator flips enabled+!dryRun). backfilled to existing agents via the
-    // add-missing applyDefaults path, exactly like prGate.phase.
-    classClosure: {
-      enabled: false,
-      dryRun: true,
-      escalatorDrafting: false,
-    },
   },
   // Restart-cascade dampener — minimum ms between two update-driven restart
   // requests. AutoUpdater batches a new restart that lands within this window
@@ -1748,13 +1739,6 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
       judgmentArbiters: {
         dryRun: true,
         shadowMode: true,
-      },
-      // Commitment custody transfer on reconciled/moved closeout (same spec
-      // §3.2.4a — Increment 2b, independently reversible). `enabled` OMITTED
-      // (dev gate; DEV_GATED_FEATURES). While unavailable, an open-commitment
-      // duplicate ESCALATES rather than auto-closes (the safe degradation).
-      commitmentCustodyTransfer: {
-        dryRun: true,
       },
       // SessionPoolFailoverRunner boot-wiring (§Rollout, Track H — the in-agent
       // PRODUCER of a real failover-E2E green). `enabled` DELIBERATELY OMITTED

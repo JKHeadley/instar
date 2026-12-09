@@ -580,26 +580,26 @@ export class ApprenticeshipProgram {
       if (!this.deps.detectorAuditExists(instance)) missing.push('detectorAudit:absent');
     }
 
-    // ── Stall-coverage matrix branch (stall-coverage spec §2.3 full gate) ──
+    // ── Stall-coverage matrix (REPORT-ONLY) ──
+    // The stall-coverage gate's enforcing mode was deleted on 2026-12-08: it
+    // held apprenticeship sign-off without preventing a named real harm. The
+    // matrix is still evaluated and its verdict is returned as a warning and
+    // the stallMatrix report, but it never refuses a transition.
     let warnings: string[] | undefined;
     let stallMatrix: StallGateReport | undefined;
-    let stallReason: string | null = null;
     if (this.stallGate) {
       const verdict = await this.stallGate.evaluateForTransition(instance, 'full');
       stallMatrix = verdict.report;
-      if (verdict.report.warnings.length > 0) warnings = [...verdict.report.warnings];
-      if (!verdict.allow) {
-        missing.push(`stallMatrix:${verdict.report.verdict}`);
-        stallReason = verdict.reason; // class ids + rule names only (Decision 16)
-      }
+      const notes = [...verdict.report.warnings];
+      // Class ids + rule names only (Decision 16).
+      if (!verdict.allow) notes.push(`stall-coverage (report-only, not refused): ${verdict.reason}`);
+      if (notes.length > 0) warnings = notes;
     }
 
     if (missing.length > 0) {
       return {
         allow: false,
-        reason: `completion blocked — missing live artifacts: ${missing.join(', ')}${
-          stallReason ? ` (stall-coverage: ${stallReason})` : ''
-        }`,
+        reason: `completion blocked — missing live artifacts: ${missing.join(', ')}`,
         missing,
         ...(warnings ? { warnings } : {}),
         ...(stallMatrix ? { stallMatrix } : {}),
@@ -645,15 +645,11 @@ export class ApprenticeshipProgram {
       const verdict = this.evaluateStartGate(instance);
       this.recordDecision({ gate: 'start', instanceId: id, allow: verdict.allow, reason: verdict.reason });
       if (!verdict.allow) return { ok: false, reason: `start gate refused: ${verdict.reason}` };
-      // Sibling branch (stall-coverage spec §2.3): a PROVISIONAL matrix must
-      // exist before live/on-task operation — hermetic depth only. dryRun
-      // suppresses identically to the completion arm (would-refuse logged by
-      // the gate itself).
+      // Provisional stall-coverage matrix check — REPORT-ONLY (its enforcing
+      // mode was deleted on 2026-12-08). The gate records its own decision row;
+      // the transition is never refused on it.
       if (this.stallGate) {
-        const matrix = await this.stallGate.evaluateForTransition(instance, 'provisional');
-        if (!matrix.allow) {
-          return { ok: false, reason: `provisional stall-coverage matrix gate refused: ${matrix.reason}` };
-        }
+        await this.stallGate.evaluateForTransition(instance, 'provisional');
       }
     }
     if (instance.status === 'blocked' && to === 'active') {

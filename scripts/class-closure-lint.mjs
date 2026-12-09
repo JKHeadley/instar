@@ -39,9 +39,11 @@
  *   - for an in-scope PR with NO declaration, LOG "missing class declaration
  *     (report-only)" (the flip criterion measures population rate during dryRun).
  *
- * Exit codes: 0 in report-only ALWAYS. Nonzero ONLY when
- * `prGate.classClosure.enabled && !dryRun` AND a hard structural violation exists
- * (malformed registry, or a novel class with no semantics).
+ * Exit code: ALWAYS 0. The lint is report-only. Its enforcing mode (the
+ * `prGate.classClosure` flag) was deleted on 2026-12-08: it held ordinary PRs
+ * on paperwork without preventing a named real harm, and the flag never
+ * reached CI (no committed .instar/config.json). Hard structural violations
+ * are still listed in the output.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -58,8 +60,6 @@ import {
 } from './lib/defect-class-registry.mjs';
 import { evaluateGuardClosure } from './lib/class-closure-grader.mjs';
 import { isSelfActionControllerFile } from './lib/self-action-detect.mjs';
-
-const DEFAULT_CONFIG = { enabled: false, dryRun: true, escalatorDrafting: false };
 
 // The self-action class id + the convergence-argument regex (Part E2). A
 // `defectClass: unbounded-self-action` + `closure: guard` declaration's
@@ -122,25 +122,6 @@ export function isGateSourceFile(file) {
     f === 'docs/specs/self-action-convergence.md' ||
     /^tests\/(unit|integration)\/self-action-/.test(f)
   );
-}
-
-/** Load prGate.classClosure config from a repo checkout, or the report-only default. */
-export function loadClassClosureConfig(repoRoot) {
-  try {
-    const raw = fs.readFileSync(path.join(repoRoot, '.instar', 'config.json'), 'utf-8');
-    const cfg = JSON.parse(raw);
-    const cc = cfg && cfg.prGate && cfg.prGate.classClosure;
-    if (cc && typeof cc === 'object') {
-      return {
-        enabled: cc.enabled === true,
-        dryRun: cc.dryRun !== false, // default true (report-only) unless explicitly false
-        escalatorDrafting: cc.escalatorDrafting === true,
-      };
-    }
-  } catch {
-    // no config / unreadable → report-only default
-  }
-  return { ...DEFAULT_CONFIG };
 }
 
 /** Validate one classClosure declaration's shape. Returns { findings, hardViolations }. */
@@ -219,11 +200,11 @@ function validateDeclaration(repoRoot, decl, knownClassIds) {
 
 /**
  * Pure evaluation over a prepared repo checkout — exported for tests.
- * @param {{ repoRoot: string, changedFiles?: string[]|null, config: {enabled:boolean,dryRun:boolean,escalatorDrafting:boolean}, thresholds?: object }} input
+ * @param {{ repoRoot: string, changedFiles?: string[]|null, thresholds?: object }} input
  * @returns {{ exitCode: number, repoGated?: boolean, findings: string[], hardViolations: string[], escalations: object[], inScope: boolean, exempt?: string, declarationCount: number }}
  */
 export function runClassClosureLint(input) {
-  const { repoRoot, config } = input;
+  const { repoRoot } = input;
   const thresholds = input.thresholds ?? {};
   const changedFiles = Array.isArray(input.changedFiles) ? input.changedFiles : null;
   const findings = [];
@@ -319,9 +300,8 @@ export function runClassClosureLint(input) {
         if (declarations.length === 0) {
           findings.push('missing class declaration (report-only) — this PR touches agent-authored artifacts or self-action controllers but carries no classClosure declaration');
         }
-        // Enforcement condition (i) (Part E2): an in-scope SELF-ACTION diff with
-        // no unbounded-self-action declaration is a hard violation when
-        // enforcing (report-only until prGate.classClosure.dryRun:false).
+        // Part E2: an in-scope SELF-ACTION diff with no unbounded-self-action
+        // declaration is listed as a hard violation (report-only).
         if (selfActionFiles.length > 0) {
           const hasSelfActionDecl = declarations.some((d) => d.defectClass === SELF_ACTION_CLASS_ID);
           if (!hasSelfActionDecl) {
@@ -334,13 +314,9 @@ export function runClassClosureLint(input) {
     }
   }
 
-  // Exit code: report-only ALWAYS exits 0. Nonzero ONLY when enforcing AND a
-  // hard structural violation exists.
-  const enforcing = config.enabled && !config.dryRun;
-  const exitCode = enforcing && hardViolations.length > 0 ? 1 : 0;
-
+  // Report-only: the exit code is always 0.
   return {
-    exitCode,
+    exitCode: 0,
     findings,
     hardViolations,
     escalations,
@@ -410,8 +386,6 @@ if (invokedDirectly) {
     process.exit(0);
   }
 
-  const config = loadClassClosureConfig(repoRoot);
-
   // Compute changed files from git when the PR SHAs are present; otherwise run
   // scope-blind (still grades all committed declarations — the count host).
   let changedFiles = null;
@@ -430,10 +404,9 @@ if (invokedDirectly) {
     }
   }
 
-  const res = runClassClosureLint({ repoRoot, changedFiles, config });
+  const res = runClassClosureLint({ repoRoot, changedFiles });
 
   console.log('class-closure gate: report-only lint');
-  console.log(`  mode: ${config.enabled ? (config.dryRun ? 'enabled+dryRun (report-only)' : 'ENFORCING') : 'disabled (report-only)'}`);
   console.log(`  declarations scanned: ${res.declarationCount}`);
   if (changedFiles) console.log(`  changed files: ${changedFiles.length} (in-scope: ${res.inScope}${res.exempt ? `, exempt: ${res.exempt}` : ''})`);
   for (const f of res.findings) console.log(`  - ${f}`);
@@ -441,11 +414,7 @@ if (invokedDirectly) {
     console.log('  HARD STRUCTURAL VIOLATIONS:');
     for (const h of res.hardViolations) console.log(`    ! ${h}`);
   }
-  if (res.exitCode !== 0) {
-    console.error('class-closure gate: FAIL (enforcing mode + hard structural violation)');
-  } else {
-    console.log('class-closure gate: OK (report-only — no build failure)');
-  }
+  console.log('class-closure gate: OK (report-only — no build failure)');
   if (process.argv.includes('--report-evidence')) await postEvidence(classClosureEvidence(res, process.env.CLASS_CLOSURE_PR_KEY, process.env.CLASS_CLOSURE_IS_FIX === '1'));
-  process.exit(res.exitCode);
+  process.exit(0);
 }

@@ -221,14 +221,6 @@ export const COHERENCE_CRITICAL_FLAGS: CoherenceCriticalFlag[] = [
     guarantee: 'duplicate sessions converge to the owner instead of living forever',
   },
   {
-    key: 'sessionPool.commitmentCustodyTransfer',
-    configPath: 'multiMachine.sessionPool.commitmentCustodyTransfer.enabled',
-    resolution: 'dev-gate+dryRun',
-    dryRunConfigPath: 'multiMachine.sessionPool.commitmentCustodyTransfer.dryRun',
-    readSource: 'boot',
-    guarantee: 'commitments ride ownership moves (custody skew degrades escalate-safe, still visible)',
-  },
-  {
     key: 'exactlyOnceIngress',
     configPath: 'multiMachine.exactlyOnceIngress',
     resolution: 'raw',

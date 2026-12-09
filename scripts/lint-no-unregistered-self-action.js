@@ -24,16 +24,14 @@
  *     genuine one-shot / user-driven action, not a self-triggered loop.
  * Anything else is a violation.
  *
- * ROLLOUT (matches the class-closure gate it composes with): REPORT-ONLY by
- * default — it prints the population of unregistered controllers and ALWAYS
- * exits 0. It exits nonzero ONLY when `prGate.classClosure.enabled && !dryRun`
- * (the enforcing flip the operator makes on measured population). This is
- * "enforcement first, report-only, graduate after a clean soak."
+ * REPORT-ONLY: it prints the population of unregistered controllers and ALWAYS
+ * exits 0. Its enforcing mode (the `prGate.classClosure` flag) was deleted on
+ * 2026-12-08 — it held ordinary work without preventing a named real harm.
  *
  * SCOPE (report-only): controller-SHAPE files only (the E1 predicate) — the
  * exact files the class is about — so the telemetry is actionable rather than a
- * repo-wide wall of every `retry(` in src/. Widening to ALL src/ emits is gated
- * behind the enforcing flip + the obfuscation-resistant funnel (Part B).
+ * repo-wide wall of every `retry(` in src/. Widening to ALL src/ emits would
+ * need the obfuscation-resistant funnel (Part B).
  * <!-- tracked: CMT-1911 -->
  *
  * HONEST COVERAGE LIMIT (both reviewers, recorded): a string-based lint deters
@@ -72,20 +70,6 @@ const ALLOWLIST = new Set([
   // The controller-registration harness itself names verbs + the marker.
   'src/testing/selfActionRegistry.ts',
 ]);
-
-/** Read the prGate.classClosure config, or the report-only default. */
-export function loadEnforcementConfig(repoRoot) {
-  try {
-    const cfg = JSON.parse(fs.readFileSync(path.join(repoRoot, '.instar', 'config.json'), 'utf-8'));
-    const cc = cfg && cfg.prGate && cfg.prGate.classClosure;
-    if (cc && typeof cc === 'object') {
-      return { enabled: cc.enabled === true, dryRun: cc.dryRun !== false };
-    }
-  } catch {
-    /* no config → report-only default */
-  }
-  return { enabled: false, dryRun: true };
-}
 
 /** Parse the registered controller ids out of the registry source (greppable `id: '...'`). */
 export function loadRegistryIds(registrySource) {
@@ -187,21 +171,13 @@ if (invokedDirectly) {
       try { return fs.readFileSync(path.join(ROOT, rel), 'utf-8'); } catch { return null; }
     },
   });
-  const { enabled, dryRun } = loadEnforcementConfig(ROOT);
-  const enforcing = enabled && !dryRun;
-
-  console.log(`lint-no-unregistered-self-action: ${enforcing ? 'ENFORCING' : 'report-only'} — ` +
+  console.log(`lint-no-unregistered-self-action: report-only — ` +
     `${considered} controller-shape emitter(s) scanned, ${violations.length} unregistered.`);
   for (const v of violations) {
-    console[enforcing ? 'error' : 'log'](`  ${v.file}:${v.line} — ${v.reason}`);
-  }
-  if (enforcing && violations.length > 0) {
-    console.error(`\nlint-no-unregistered-self-action: ${violations.length} violation(s). ` +
-      `See docs/specs/self-action-convergence.md (Part D4).`);
-    process.exit(1);
+    console.log(`  ${v.file}:${v.line} — ${v.reason}`);
   }
   if (violations.length > 0) {
-    console.log('  (report-only — no build failure; the enforcing flip is gated on prGate.classClosure.dryRun:false after a measured clean soak.)');
+    console.log('  (report-only — no build failure. See docs/specs/self-action-convergence.md (Part D4).)');
   }
   process.exit(0);
 }

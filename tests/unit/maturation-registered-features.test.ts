@@ -67,7 +67,6 @@ describe('the review\'s unregistered features are on the ladder', () => {
   it.each([
     ['intelligence.selfActionGovernor', 'ladder'],
     ['benchmarkDivergence', 'ladder'],
-    ['intelligence.jevJobCompletionAudit', 'ladder'],
     ['sessions.dynamicMcp', 'ladder'],
     ['feedbackFactory.receiverPersistence', 'composed'],
     ['gitBackup', 'finished'],
@@ -96,7 +95,7 @@ describe('the review\'s unregistered features are on the ladder', () => {
     expect(deriveLadderRung(entry('sessions.dynamicMcp'), dev, {}).rung).toBe('dark');
     expect(deriveLadderRung(entry('monitoring.principalCoherence'), dev, {}).rung).toBe('dark');
     // These read their switch directly, with no dev gate: absent must read dark, never live.
-    for (const id of ['responseReview', 'intelligence.jevJobCompletionAudit', 'monitoring.collaborationRedrive']) {
+    for (const id of ['responseReview', 'monitoring.collaborationRedrive']) {
       expect(deriveLadderRung(entry(id), dev, {}).rung, id).toBe('dark');
     }
     expect(deriveLadderRung(entry('responseReview'), { ...dev, responseReview: { enabled: true, observeOnly: true } }, {}).rung).toBe('dry-run');

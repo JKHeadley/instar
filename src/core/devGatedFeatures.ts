@@ -276,12 +276,6 @@ export const DEV_GATED_FEATURES: DevGatedFeature[] = [
     justification: 'Ships dryRun:true AND shadowMode:true (double canary): the arbiters decide-and-log to the judgment-provenance log but every runtime path takes the deterministic floor default while either flag holds. The floors are complete without them (Increment 2 runs deterministic-only), so an arbiter failure/timeout/nonsense answer degrades to the same static behavior. Bounded per-episode invocation caps; rides buildIntelligenceProvider as non-gating traffic (spawn-cap + attribution + bench obligations enforced by the existing ratchets).',
   },
   {
-    name: 'commitmentCustodyTransfer',
-    configPath: 'multiMachine.sessionPool.commitmentCustodyTransfer.enabled',
-    description: 'Record-level commitment custody transfer after a duplicate-reconciled/topic-moved closeout (same spec §3.2.4a — Increment 2b): the owner machine mints a successor commitment (existing POST /commitments, idempotent externalKey custody:<topic>:<origin-id>), and on ACK the origin machine terminal-supersedes its record (superseded-by-ownership-move) through its own single-writer CAS — a promise to the user is never silently dropped.',
-    justification: 'Ships dryRun:true (the dry-run canary): the custody path computes + logs the successor mint and supersede it WOULD perform, but mutates nothing while dryRun holds. While the flag is dark/unavailable, an open-commitment duplicate is NOT auto-closed — it escalates (custody-transfer-unavailable), the safe degradation, so no promise can be lost by the flag being off. The supersede verb is fenced to a VERIFIED successor (externalKey + owner machineId + authenticated mesh-read existence check) — no bare Bearer caller can terminal-supersede a live commitment. Idempotent on externalKey; no-ACK leaves origin records untouched + escalates once.',
-  },
-  {
     name: 'sessionPoolFailoverRunner',
     configPath: 'multiMachine.sessionPool.failoverRunner.enabled',
     description: 'SessionPoolFailoverRunner boot-wiring (Multi-Machine Session Pool §Rollout, Track H) — the in-agent PRODUCER of a real failover-E2E green. A DEPLOYED dev agent had no green of its OWN, so its sessionPool stayed at "shadow" forever (the merged store is written only by CI). On a slow cadence the runner runs the REAL merged two-node failover E2E (tests/e2e/sessionpool-failover-two-node.test.ts) as a bounded subprocess and records its verdict HONESTLY (green→green, red→red, THROW→record nothing) so the StageAdvancer/driver have a self-earned proof to promote.',
@@ -1246,11 +1240,6 @@ export const DARK_GATE_EXCLUSIONS: DarkGateExclusion[] = [
     configPath: 'monitoring.agentSleep.enabled',
     category: 'structural-stub',
     reason: 'sleep/respawn mechanism is a later slice; not wired',
-  },
-  {
-    configPath: 'prGate.classClosure.enabled',
-    category: 'structural-stub',
-    reason: 'class-closure gate increment 1 is CI-only report-only tooling (scripts/class-closure-lint.mjs) read at build time, NOT a runtime server feature — resolveDevAgentGate does not apply; enabled:false + dryRun:true is the intended report-only ship state (spec rollout step 1), enforcing is a later opt-in; no runtime consumer wired (route/escalator are increment 3), repo-gated no-op off the maintainer repo',
   },
   // ── optional-integration — opt-in per deployment ──
   {

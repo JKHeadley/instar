@@ -3665,16 +3665,6 @@ export interface SessionPoolConfig {
     shadowMode?: boolean;
   };
   /**
-   * Commitment custody transfer on reconciled/moved closeouts (same spec
-   * §3.2.4a — Increment 2b, independently reversible sub-flag). `enabled`
-   * OMITTED (dev gate; DEV_GATED_FEATURES). While unavailable, an
-   * open-commitment duplicate escalates rather than auto-closes.
-   */
-  commitmentCustodyTransfer?: {
-    enabled?: boolean;
-    dryRun?: boolean;
-  };
-  /**
    * SessionPoolFailoverRunner boot-wiring (§Rollout, Track H) — the in-agent
    * PRODUCER of a real failover-E2E green so a DEPLOYED dev agent can promote its
    * own sessionPool stage instead of sitting at `shadow` forever. `enabled` is
@@ -4852,27 +4842,6 @@ export interface InstarConfig {
       maxChecksPerDay?: number;
       /** The Luna referee for unsure answers; on unless `enabled: false`. */
       referee?: { enabled?: boolean; timeoutMs?: number };
-    };
-    /**
-     * Jev job-completion audit (docs/specs/jev-job-supervision.md). DARK by
-     * default. Observe-only: captures an evidence pack when a scheduled job
-     * completes, and a batch job asks Jev whether the evidence shows the
-     * promised work happened. Records only; acts on nothing. Inert unless
-     * enabled AND soakEndsAt is a future ISO instant AND the vault holds
-     * `typesafe_api_key`. Read live per candidate (no restart).
-     */
-    jevJobCompletionAudit?: {
-      enabled?: boolean;
-      /** Pinned model id — never an alias (default "jev-1.13.0"). */
-      model?: string;
-      /** Hard abort per call (default 2500). */
-      timeoutMs?: number;
-      /** The mechanical soak bound: inert at or after this instant, and when null. */
-      soakEndsAt?: string | null;
-      /** Daily budget over ATTEMPTED calls (default 1500). */
-      dailyCallCap?: number;
-      /** Batch cadence for the built-in job (default 6). */
-      batchIntervalHours?: number;
     };
     /**
      * Jev memory picker (docs/specs/jev-memory-picker.md). Ranks the Claude Code
@@ -6084,9 +6053,9 @@ export interface InstarConfig {
   prGate?: PrGateConfig;
   /**
    * PARALLEL-DEV-ISOLATION rollout phase. Default 'off' (no WorktreeManager
-   * instantiated, sessions share one working tree). Flipping to 'shadow' or
-   * 'enforce' spins up the WorktreeManager and gives each topic session its
-   * own isolated worktree — see docs/specs/PARALLEL-DEV-ISOLATION-SPEC.md.
+   * instantiated, sessions share one working tree). Flipping to 'shadow'
+   * spins up the WorktreeManager and gives each topic session its own
+   * isolated worktree — see docs/specs/PARALLEL-DEV-ISOLATION-SPEC.md.
    */
   parallelDev?: ParallelDevConfig;
 }
@@ -6098,12 +6067,13 @@ export interface ParallelDevConfig {
    * Rollout phase.
    *   'off'      — no WorktreeManager; sessions share one working tree (legacy).
    *   'shadow'   — WorktreeManager active locally; sessions spawn in isolated
-   *                worktrees, but the GitHub workflow check is advisory only.
-   *   'enforce'  — WorktreeManager active AND the push gate at GitHub Actions
-   *                blocks unsigned commits. Requires a working OIDC verifier
-   *                and installed GH rulesets.
+   *                worktrees.
+   * The 'enforce' phase was deleted on 2026-12-08: no runtime code treated it
+   * differently from 'shadow', and the push gate it named would hold merges
+   * pipeline-wide without preventing a named real harm. A stale 'enforce' in an
+   * old config still loads and behaves exactly as 'shadow' (it is not 'off').
    */
-  phase: 'off' | 'shadow' | 'enforce';
+  phase: 'off' | 'shadow';
   /**
    * Allow the headless AES-GCM + scrypt flat-file fallback when no OS keychain
    * is reachable. When true, `INSTAR_WORKTREE_PASSPHRASE` (≥12 chars) must be
@@ -6131,19 +6101,6 @@ export interface PrGateConfig {
   primaryMachineId?: string;
   /** Machine IDs paired for replication / cross-tunnel failover. */
   pairedMachineIds?: string[];
-  /**
-   * Class-Closure Gate (docs/specs/class-closure-gate.md). Ships dark +
-   * report-only: `enabled:false, dryRun:true` means the CI lint logs findings
-   * and always exits 0. `enabled && !dryRun` lets the lint fail on a hard
-   * structural violation (malformed registry / a novel class with no
-   * semantics). `escalatorDrafting` is the dark-staged LLM drafting arm's own
-   * key (increment 3) — the deterministic trigger rides `enabled`.
-   */
-  classClosure?: {
-    enabled?: boolean;
-    dryRun?: boolean;
-    escalatorDrafting?: boolean;
-  };
 }
 
 // ── Integrated-Being Ledger (v1) ────────────────────────────────────
@@ -6716,7 +6673,12 @@ export interface ResponseReviewConfig {
   enabled: boolean;
   /** Per-reviewer configuration */
   reviewers?: Record<string, ReviewerConfig>;
-  /** Observe-only mode — log violations without blocking */
+  /**
+   * Observe-only mode — log violations without blocking. The agent server
+   * always sets this to true (the LLM reviewers' enforcing mode was deleted on
+   * 2026-12-08); a value in `.instar/config.json` is ignored. Kept on the type
+   * for direct CoherenceGate construction.
+   */
   observeOnly?: boolean;
   /** Default timeout for reviewers in ms */
   timeoutMs?: number;

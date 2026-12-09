@@ -193,10 +193,10 @@ describe('Stall-coverage matrix gate E2E lifecycle (feature is alive)', () => {
     }
   }, 20_000);
 
-  it('active→complete: refused for acceptance, then completes after the REAL PIN-bound whole-set acceptance', async () => {
-    const refused = await request(app).post('/apprenticeship/instances/complete-me/transition').set(auth()).send({ to: 'complete' });
-    expect(refused.status).toBe(409);
-    expect(refused.body.reason).toContain('acceptance-missing');
+  it('active→complete: acceptance-missing is reported (never refused), then clears after the REAL PIN-bound whole-set acceptance', async () => {
+    const preview = await request(app).post('/apprenticeship/instances/complete-me/can-complete').set(auth()).expect(200);
+    expect(preview.body.allow).toBe(true);
+    expect(JSON.stringify(preview.body.warnings ?? [])).toContain('acceptance-missing');
 
     const enumRes = await request(app)
       .post('/apprenticeship/instances/complete-me/matrix-acceptance/enumerate')
@@ -214,13 +214,13 @@ describe('Stall-coverage matrix gate E2E lifecycle (feature is alive)', () => {
     expect(done.body.instance.status).toBe('complete');
   }, 20_000);
 
-  it('removing one class row BLOCKS completion (409 naming class id + rule)', async () => {
+  it('removing one class row is REPORTED on can-complete (class id + rule) but never blocks (report-only)', async () => {
     writeMatrix(fullMatrixRows().slice(1)); // drop the first class — worktree now dirty too
-    const res = await request(app).post('/apprenticeship/instances/block-me/transition').set(auth()).send({ to: 'complete' });
-    expect(res.status).toBe(409);
-    expect(res.body.reason).toContain('stallMatrix:invalid');
-    expect(res.body.reason).toContain("rule 'class-row-missing'");
-    expect(res.body.reason).toContain(`class '${STALL_CLASSES[0].id}'`);
+    const res = await request(app).post('/apprenticeship/instances/block-me/can-complete').set(auth());
+    expect(res.status).toBe(200);
+    expect(res.body.allow).toBe(true);
+    expect(JSON.stringify(res.body.warnings ?? [])).toContain("rule 'class-row-missing'");
+    expect(JSON.stringify(res.body.warnings ?? [])).toContain(`class '${STALL_CLASSES[0].id}'`);
   }, 20_000);
 
   it('the gate decision record carries the validated contentHash + checkout HEAD SHA + dirty flag', () => {
