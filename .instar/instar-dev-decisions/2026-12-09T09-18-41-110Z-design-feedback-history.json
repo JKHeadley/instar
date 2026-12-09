@@ -1,0 +1,55 @@
+{
+  "ts": "2026-12-09T09:18:41.110Z",
+  "slug": "design-feedback-history",
+  "headCommit": "b46f02e715dfcccfceb5690123ee0f2f812093b4",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 116,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/designGate/feedbackHistory.ts",
+      "src/designGate/feedbackRuleLinks.ts"
+    ],
+    "addedLines": 107,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Replay of PR 3690's own delta (7b443cbe6..66f83c00e) onto the replayed 3688 (8204a2349) after its parents were squash-merged; only the DESIGN-STANDARD changelog resolution differs (main's DF-0007 row kept). Non-author harm pass: fresh Claude Opus 5.5 reviewer (2026-12-09 00:46 PT), verdict PASS, two wording notes fixed. Screen id: mds3688 (Studio Turns screen on the Mini, covering the whole stack).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-49-55-148Z-design-feedback-history-replay1209.json",
+      "hash": "7e258a1285718ecce6926aa8e7bd59737707c705",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/designGate/feedbackHistory.ts",
+        "added": 87,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "d3f06ec68f8533b782ff467a4a638bcb3703bf8f"
+      },
+      {
+        "path": "src/designGate/feedbackRuleLinks.ts",
+        "added": 20,
+        "deleted": 9,
+        "baseBlob": "8ac0ba07ae709810a22f661099779704ee02b3c4",
+        "stagedBlob": "f2fef342c1e2b1cb4c24fe3c368a9df73c500c35"
+      }
+    ]
+  }
+}
