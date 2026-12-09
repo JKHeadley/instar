@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "browser-test-lane",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T10:38:29.625Z",
+  "artifactPath": "upgrades/side-effects/browser-test-lane.md",
+  "artifactSha256": "69b4a7539f9a17c8889a480f8698701e026008bbaf0b6e1e1cdf2af30fab9203",
+  "coveredFiles": [
+    "tests/e2e/web-chat-durable-outbox-alive.test.ts",
+    "tests/integration/chrome-cdp-relogin-browser.test.ts",
+    "tests/integration/console-chat-outbox-browser.test.ts",
+    "tests/integration/passkey-browser-fixture.test.ts",
+    "tests/integration/passkey-cold-proof-fixture.test.ts",
+    "tests/integration/passkey-page-classes-fixture.test.ts",
+    "tests/integration/plain-chrome-relogin-browser.test.ts",
+    "tests/setup/browserLane.ts",
+    "tests/unit/browser-lane.test.ts",
+    "upgrades/browser-test-lane.eli16.md",
+    "upgrades/next/browser-test-lane.md",
+    "upgrades/side-effects/browser-test-lane.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only. Screen: Mini mbrowser RED matched plain-main baseline mbrmain RED (Turns 6df2bbef), proof is the group's Local Verify full run; reviewer Echo session 'echo' CONCUR 5c300c1f",
+  "eli16Path": "upgrades/browser-test-lane.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/browser-test-lane.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

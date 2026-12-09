@@ -19,6 +19,9 @@ import { PlaywrightSeatLease } from '../../src/core/PlaywrightSeatLease.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
+import { useBrowserLane } from '../setup/browserLane.js';
+
+useBrowserLane();
 
 const HAS_CHROME = resolveChromeExecutable() !== null;
 const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 } as const;
