@@ -226,7 +226,7 @@ export function nodeHeldSince(raws: ReadonlyArray<RawRevision>, rows: ReadonlyAr
   return run.end >= now ? run.start : null;
 }
 
-export type WaitNotCounting = 'ended' | 'root-idle' | 'not-settled' | 'not-blocking' | 'owner-wait' | 'horizon' | 'unknown' | 'node-held-too-long';
+export type WaitNotCounting = 'ended' | 'root-idle' | 'not-settled' | 'not-blocking' | 'owner-wait' | 'owner-unconfirmed' | 'horizon' | 'unknown' | 'node-held-too-long';
 
 export interface WaitFacetState {
   waitId: string;
@@ -274,8 +274,12 @@ function judgeBasis(entries: ReadonlyArray<MomentumUnionEntry>, key: string, w: 
   return before[before.length - 1] ?? null;
 }
 
-/** Fold one project's wait states (§1, §4, §5). `view` is that project's `foldProjectMomentum` at the same `now`. */
-export function computeWaitStates(view: ProjectMomentumView, entries: ReadonlyArray<MomentumUnionEntry>, now: number, limits: WaitStateLimits = WAIT_STATE_LIMITS): ProjectWaitStates {
+/**
+ * Fold one project's wait states (§1, §4, §5) using its momentum view at the same `now`.
+ * An owner wait contributes only when the caller opts in and the standing judgment
+ * confirms it. A self-judged keep carries forward the prior judge's confirmation.
+ */
+export function computeWaitStates(view: ProjectMomentumView, entries: ReadonlyArray<MomentumUnionEntry>, now: number, limits: WaitStateLimits = WAIT_STATE_LIMITS, options: { confirmedOwnerWaits?: boolean } = {}): ProjectWaitStates {
   const key = view.conversationKey;
   const raws = rawRevisions(entries, key);
   const rows = judgeRows(entries, key);
@@ -320,8 +324,12 @@ export function computeWaitStates(view: ProjectMomentumView, entries: ReadonlyAr
     // Held with a blocking disposition by the standing ruling, and (for a self-judged keep) by the judge before it.
     const covers = w.standing.blockedNodes.filter((n) => unfinished.has(n) && standing.dispositions[n] === 'blocks' && basis.dispositions[n] === 'blocks');
     if (!covers.length) return no('not-blocking');
-    // S12a does not handle owner waits, including confirmations received from another writer or replay.
-    if (w.accountableParty === 'owner') return no('owner-wait');
+    if (w.accountableParty === 'owner') {
+      // The S12a caller never owns an owner wait; only the gated S12b pass opts into confirmed waits.
+      if (!options.confirmedOwnerWaits) return no('owner-wait');
+      const answers = standing.selfJudged ? basis.answers : standing.answers;
+      if (answers?.ownerConfirm !== 'confirmed') return no('owner-unconfirmed');
+    }
     const rd = Date.parse(w.reviewDeadline);
     const lastSettled = basis.hlc.physical;
     const firstFiled = w.synthetic ? Math.min(w.hlc.physical, ...rows.filter((j) => j.waitId === w.waitId).map((j) => j.at)) : (lineageFirstFiled.get(lineage) ?? w.hlc.physical);
