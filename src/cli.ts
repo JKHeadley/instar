@@ -718,6 +718,25 @@ worktreeCmd
     }
   });
 
+worktreeCmd
+  .command('provision <path>')
+  .description(
+    'Set up a checkout that was made some other way (git worktree add, a lane script) ' +
+      'exactly as `worktree create` does: active hooks, the hook Node pin, and dependencies ' +
+      'that load under that Node. Keeps an existing node_modules folder if it passes the check; ' +
+      'refuses a node_modules link. The instar repo is resolved as for `worktree create`.',
+  )
+  .option('--no-share-node-modules', 'Do not reuse the shared install when node_modules is missing')
+  .action(async (target: string, opts: { shareNodeModules?: boolean }) => {
+    const { provisionWorktree } = await import('./commands/worktree.js');
+    try {
+      provisionWorktree({ worktreePath: path.resolve(target), shareNodeModules: opts.shareNodeModules });
+    } catch (err) {
+      console.error(pc.red(`worktree provision failed: ${(err as Error).message}`));
+      process.exit(1);
+    }
+  });
+
 // ── Codex (hand-started Codex CLI) ────────────────────────────────
 
 const codexCmd = program

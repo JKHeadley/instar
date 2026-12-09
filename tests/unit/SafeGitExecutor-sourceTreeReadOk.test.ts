@@ -183,6 +183,29 @@ describe('SafeGitExecutor.sourceTreeReadOk', () => {
     )).toThrow(SourceTreeGuardError);
   });
 
+  it('sourceTreeWorktreeManagerOk allows only the exact husky hooksPath repair', () => {
+    const ok = { cwd: srcTree, sourceTreeWorktreeManagerOk: true };
+    expect(() => SafeGitExecutor.run(
+      ['config', 'core.hooksPath', '.husky/_'], { ...ok, operation: 't:hooks-path-set' },
+    )).not.toThrow();
+    expect(() => SafeGitExecutor.run(
+      ['config', '--worktree', 'core.hooksPath', '.husky/_'], { ...ok, operation: 't:hooks-path-wt-set' },
+    )).toThrow(SourceTreeGuardError);
+    expect(() => SafeGitExecutor.run(
+      ['config', 'core.hooksPath', '/tmp/hostile-hooks'], { ...ok, operation: 't:hooks-path-other' },
+    )).toThrow(SourceTreeGuardError);
+    expect(() => SafeGitExecutor.run(
+      ['config', '--unset', 'core.hooksPath'], { ...ok, operation: 't:hooks-path-unset-shared' },
+    )).toThrow(SourceTreeGuardError);
+    expect(() => SafeGitExecutor.run(
+      ['config', '--worktree', '--unset', 'user.name'], { ...ok, operation: 't:wt-unset-other-key' },
+    )).toThrow(SourceTreeGuardError);
+    // Without the manager flag the repair is still refused.
+    expect(() => SafeGitExecutor.run(
+      ['config', 'core.hooksPath', '.husky/_'], { cwd: srcTree, operation: 't:hooks-path-no-flag' },
+    )).toThrow(SourceTreeGuardError);
+  });
+
   // ── AgentWorktreeReaper source-tree read/remove bypass ──────────────
   // The reaper runs against the agent home (which IS a source tree): it needs
   // `status --porcelain` (cleanliness), `cherry` (merged-detection), `worktree

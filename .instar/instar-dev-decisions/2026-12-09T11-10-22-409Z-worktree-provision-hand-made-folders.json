@@ -1,0 +1,142 @@
+{
+  "ts": "2026-12-09T11:10:22.409Z",
+  "slug": "worktree-provision-hand-made-folders",
+  "headCommit": "c013db354368cfda5bdb5b06fdf7ec2d35ccd4b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/core/SafeGitExecutor.ts matches SafeGitExecutor (destructive-git funnel)"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 300,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/cli.ts",
+      "src/commands/worktree.ts",
+      "src/core/InstarWorktreeManager.ts",
+      "src/core/SafeGitExecutor.ts",
+      "src/data/awareness/worktree-provision.md",
+      "src/templates/scripts/instar-worktree-create.sh"
+    ],
+    "addedLines": 215,
+    "deletedLines": 85
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: a revert fully undoes it. Adds instar worktree provision for hand-made folders, repairs a hooksPath that does not resolve to the folder's own .husky/_, stops the helper's hookless fallback (declared non-blocking: a precondition exit), and admits exactly the two hooksPath repair shapes in the worktree-manager source-tree carve-out. Two non-author harm-only passes, both CONCUR.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T11-07-45-269Z-worktree-provision-hand-made-folders-601813e6.json",
+      "hash": "c713637308fa2aff75379fbb751a80d97df7063f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/worktree-provision-hand-made-folders.md",
+      "hash": "ea6ab27da5206351b81be2422bbf487a11f9850b",
+      "stagedHash": "ea6ab27da5206351b81be2422bbf487a11f9850b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 248
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 690
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 152
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 29
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 36
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 508
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 71
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 114
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 117
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1244
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "69085c88d28cd3cb758de70935d07ca0af5db41e",
+        "stagedBlob": "4d7a57fe599bb8424711ab59f89a83ddd58cf0b4"
+      },
+      {
+        "path": "src/cli.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "94df25e7279b023dd6cd9d29de6da8cc8cc0558c",
+        "stagedBlob": "28c0d433e8b91e045ea287c7128b8d3a899677b8"
+      },
+      {
+        "path": "src/commands/worktree.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "dbbc98e9f7ad93e0b5d6ab9162b4ba535bed601d",
+        "stagedBlob": "ec06468f4600d893cf01e523bd103fb057a7d4a9"
+      },
+      {
+        "path": "src/core/InstarWorktreeManager.ts",
+        "added": 152,
+        "deleted": 44,
+        "baseBlob": "35c254560eee53e0c9c9b0d91ac0a7b084878b3e",
+        "stagedBlob": "87104f542a9291849920a99fb97a94ecfd5629b8"
+      },
+      {
+        "path": "src/core/SafeGitExecutor.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "7f91c2043bf6ff4f11aea1bdf8b554858515667f",
+        "stagedBlob": "b69b3b94f4fd3fbee2cad0497ee2f3586455efd1"
+      },
+      {
+        "path": "src/data/awareness/worktree-provision.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9ad3db52aede48c33b00df85d817f241d4f9f7da"
+      },
+      {
+        "path": "src/templates/scripts/instar-worktree-create.sh",
+        "added": 7,
+        "deleted": 38,
+        "baseBlob": "c0d4a2104e8bbd1ef6f93683ceb466d6648e463b",
+        "stagedBlob": "3cd4536e29fa272b7c378eac49bde61f49bf4fcf"
+      }
+    ]
+  }
+}
