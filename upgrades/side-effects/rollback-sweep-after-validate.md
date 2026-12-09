@@ -32,7 +32,7 @@ No LLM judgment is added or changed.
 
 - Interrupted-promotion recovery (active install missing, backup present) still runs first, unchanged.
 - A rollback whose local copy of its target fails validation keeps that copy if the registry download or the reinstall's validation fails, so the crash path can try again instead of being left with a broken current version and no local way back.
-- Disk: during a download the machine briefly holds three install folders (active, previous, candidate) instead of two. The candidate was already the largest of these, and the previous folder exists only after an interrupted cleanup.
+- Disk: during a download the machine briefly holds three install folders (active, previous, candidate) instead of two. The candidate was already the largest of these. Since a successful update now keeps the install it replaced (upgrades/side-effects/rollback-keeps-copy-after-update.md), the previous folder is normally present.
 
 ## 6. External surfaces
 

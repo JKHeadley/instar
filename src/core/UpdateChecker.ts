@@ -363,9 +363,10 @@ export class UpdateChecker {
     const previousDir = path.join(this.stateDir, 'shadow-install.previous');
     // Recover an interrupted promotion before touching either install. The
     // supervisor and boot wrapper perform the same recovery before startup.
-    // A leftover backup is retired only once a validated candidate is ready to
-    // take its place: deleting it first lost the only rollback copy whenever the
-    // registry was unreachable (docs/specs/rollback-keeps-previous.md).
+    // The previous install (the rollback copy) is replaced only once a validated
+    // candidate is ready to take its place: deleting it first lost the only
+    // rollback copy whenever the registry was unreachable
+    // (docs/specs/rollback-keeps-previous.md).
     if (!fs.existsSync(shadowDir) && fs.existsSync(previousDir)) {
       fs.renameSync(previousDir, shadowDir);
     }
@@ -441,13 +442,9 @@ export class UpdateChecker {
     }
 
     const success = newVersion === targetVersion;
-    if (success && fs.existsSync(previousDir) && !this.previousCustodyHold(previousDir)) {
-      try {
-        SafeFsExecutor.safeRmSync(previousDir, { recursive: true, force: true, operation: 'UpdateChecker.applyUpdate:retire-previous' });
-      } catch (err) {
-        console.warn(`[UpdateChecker] Could not retire previous install: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
+    // The install just replaced stays in shadow-install.previous: it is the rollback target that
+    // saveRollbackInfo names below, and the only local way back when the new version crashes or the
+    // registry is unreachable. The next update's promotion replaces it (docs/specs/rollback-keeps-previous.md).
     if (fs.existsSync(candidateDir) && fs.existsSync(shadowDir)) {
       SafeFsExecutor.safeRmSync(candidateDir, { recursive: true, force: true, operation: 'UpdateChecker.applyUpdate:cleanup-candidate' });
     }
@@ -587,12 +584,13 @@ export class UpdateChecker {
   }
 
   /**
-   * A backup beside a usable active install is left over from an update whose cleanup was interrupted;
-   * a restart mid-delete leaves it partial. Promotion refuses to overwrite a backup, so keeping it would
-   * fail every later update and rollback until someone removed it by hand. Without the active install's
-   * entry file the backup may be the only good copy, so it stays. A backup under custody always stays.
-   * Callers run it only after a candidate has validated, just before promotion, so a failed download or
-   * validation never costs the backup.
+   * A backup beside a usable active install is the rollback copy kept after the last successful update,
+   * or one left over from an interrupted cleanup (a restart mid-delete leaves it partial). Promotion
+   * refuses to overwrite a backup, so it must go before promotion. Callers run this only after a candidate
+   * has validated, directly before promotion: the active install is about to become the new backup, so a
+   * kept rollback copy is replaced, not lost, and a failed download or validation never costs it. Without
+   * the active install's entry file the backup may be the only good copy, so it stays. A backup under
+   * custody always stays.
    */
   private retireLeftoverPrevious(): void {
     const shadowDir = path.join(this.stateDir, 'shadow-install');
@@ -607,7 +605,7 @@ export class UpdateChecker {
       console.warn('[UpdateChecker] Keeping the previous install: the active install has no entry file');
       return;
     }
-    console.warn('[UpdateChecker] Retiring a leftover previous install from an interrupted update');
+    console.warn('[UpdateChecker] Retiring the previous install; the active install takes its place as the rollback copy');
     try {
       withSyncOp(() => SafeFsExecutor.safeRmSync(previousDir, { recursive: true, force: true, operation: 'UpdateChecker:retire-leftover-previous' }));
     } catch (err) {
