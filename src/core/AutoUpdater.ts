@@ -391,11 +391,6 @@ export class AutoUpdater {
     }
   }
 
-  /** The typed refusal of the last apply attempt (null when it was not refused that way). */
-  getLastInstallRefusal(): InstallRefusal | null {
-    return this.lastInstallRefusal;
-  }
-
   /**
    * Get current auto-updater status.
    */
@@ -791,9 +786,11 @@ export class AutoUpdater {
 
     const targetVersion = this.pendingUpdate;
 
-    if (policyRefusalSkip(this.policyRefusedVersion, targetVersion, this.hostRestrictedNow())) {
+    if (policyRefusalSkip(this.policyRefusedVersion, targetVersion, () => this.hostRestrictedNow())) {
       // Refused already, and nothing that decided it has changed: no second download, no second notice.
+      // The reason stays in the status: a later check clears lastError, and this cycle sets it again.
       this.lastInstallRefusal = { code: MACHINE_PAIRING_POLICY_REFUSAL, httpStatus: 403 };
+      this.lastError = `v${targetVersion} is refused by this machine's pairing policy: it does not carry the policy`;
       console.warn(`[AutoUpdater] v${targetVersion} stays refused by this machine's pairing policy (it does not carry the policy); waiting for a release that does`);
       return this.lastInstallRefusal;
     }
@@ -828,14 +825,17 @@ export class AutoUpdater {
       if (!result.success && this.lastInstallRefusal?.code === MACHINE_PAIRING_POLICY_REFUSAL) {
         // Deliberate and final for this release: say so once, and do not reinstall it next cycle.
         this.updateActivationPendingSince = null;
-        const announce = policyRefusalAnnounceDue(this.policyRefusedVersion, targetVersion);
-        this.policyRefusedVersion = targetVersion;
+        // Record the release the install refused: the registry may have moved past the pending one.
+        const reported = (result as { refusedVersion?: unknown }).refusedVersion;
+        const refusedVersion = typeof reported === 'string' && reported ? reported : targetVersion;
+        const announce = policyRefusalAnnounceDue(this.policyRefusedVersion, refusedVersion);
+        this.policyRefusedVersion = refusedVersion;
         this.lastError = result.message;
         this.saveState();
         console.warn(`[AutoUpdater] Update refused: ${result.message}`);
         if (announce) {
           await this.notify(
-            `Heads up — v${targetVersion} is available, but this machine's agent-network policy only accepts versions that carry that policy, ` +
+            `Heads up — v${refusedVersion} is available, but this machine's agent-network policy only accepts versions that carry that policy, ` +
             `and this one doesn't. I'm staying on v${result.previousVersion}, which is running fine, and I'll update when a release that carries it comes out.`
           );
         }

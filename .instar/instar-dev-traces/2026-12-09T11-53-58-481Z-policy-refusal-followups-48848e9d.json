@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "slug": "policy-refusal-followups",
+  "sessionId": "297eff05-d687-43b5-878d-fbc9f231c42b",
+  "timestamp": "2026-12-09T11:53:58.481Z",
+  "artifactPath": "upgrades/side-effects/policy-refusal-followups.md",
+  "artifactSha256": "58cf6b0d9d4f9a9be63cf419439b9ae0a9d135958f3c6e77e0385fbe70772f1a",
+  "coveredFiles": [
+    "docs/specs/policy-refusal-followups.eli16.md",
+    "src/core/AutoUpdater.ts",
+    "src/core/UpdateChecker.ts",
+    "src/core/policyRefusalBrake.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/unit/AutoUpdater-policy-refusal.test.ts",
+    "upgrades/next/policy-refusal-followups.md",
+    "upgrades/side-effects/policy-refusal-followups.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four small corrections inside the merged pairing-policy refusal path (record source, status text, read order, a removed unused getter) plus tests; no new gate, one revert.",
+  "eli16Path": "docs/specs/policy-refusal-followups.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/policy-refusal-followups.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "citation": "tests/unit/self-action-convergence.test.ts",
+    "enforcement": "ratchet",
+    "howCaught": "steady-state bound: the refused release is skipped while the host stays restricted and announced once per release (policyRefusalAnnounceDue); the record is persisted in state/auto-updater.json, so a restart keeps the brake"
+  },
+  "screen": "Mini GREEN-FOCUSED on code tree 23424ade (m3136, 03:32 PT: AutoUpdater*/UpdateChecker*, AutoUpdater-policy-refusal, self-action-convergence + rule files; 137 unit files)",
+  "harmReview": "echo-bugs-codex-sessions-refuse-agent-me, harm-only, CONCUR at 23424ade, 03:26 PT 9 Dec (message 23dd5656)"
+}

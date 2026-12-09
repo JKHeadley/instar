@@ -542,7 +542,8 @@ const ownerRecordFenceNotice: SelfActionController = {
 /** auto-updater-policy-refusal (threadline-machine-local-pairing-policy item 6): a restricted host's newest
  * release lacks the policy capability, so every update cycle finds the same pending release. The refused
  * version is recorded: the release is installed and refused once, announced once, then skipped while the host
- * stays restricted. Under sustained pressure: one install attempt and one notice, never repeated. */
+ * stays restricted. Under sustained pressure: one notice, never repeated. The model counts notices; that
+ * the refused release is installed only once is proven on the real class in tests/unit/AutoUpdater-policy-refusal.test.ts. */
 const autoUpdaterPolicyRefusal: SelfActionController = {
   id: 'auto-updater-policy-refusal',
   actionVerb: 'notify',
@@ -559,7 +560,7 @@ const autoUpdaterPolicyRefusal: SelfActionController = {
     return {
       tick() {
         sink.considered += 1;
-        if (policyRefusalSkip(refused, pending, true)) return;
+        if (policyRefusalSkip(refused, pending, () => true)) return;
         // The install runs and the policy refuses it.
         const announce = policyRefusalAnnounceDue(refused, pending);
         refused = pending;

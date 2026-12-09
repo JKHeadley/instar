@@ -10,10 +10,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-const restricted = { value: true };
+const restricted = { value: true, reads: 0, throws: false };
 vi.mock('../../src/threadline/MachineLocalPairingPolicy.js', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../../src/threadline/MachineLocalPairingPolicy.js')>();
-  return { ...orig, isHostRestricted: () => restricted.value };
+  return {
+    ...orig,
+    isHostRestricted: () => {
+      restricted.reads += 1;
+      if (restricted.throws) throw new Error('policy state unreadable');
+      return restricted.value;
+    },
+  };
 });
 
 const { AutoUpdater } = await import('../../src/core/AutoUpdater.js');
@@ -50,6 +57,8 @@ describe('AutoUpdater: a release the pairing policy refuses', () => {
 
   beforeEach(() => {
     restricted.value = true;
+    restricted.reads = 0;
+    restricted.throws = false;
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-updater-policy-'));
     fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
     stateFile = path.join(tmpDir, 'state', 'auto-updater.json');
@@ -77,7 +86,6 @@ describe('AutoUpdater: a release the pairing policy refuses', () => {
     expect(notify.mock.calls[0][0]).not.toContain("didn't work out");
     expect(notify.mock.calls[0][0]).not.toContain('try again next cycle');
     expect(results).toEqual([REFUSAL, REFUSAL, REFUSAL]);
-    expect(updater.getLastInstallRefusal()).toEqual(REFUSAL);
   });
 
   it('the refusal record survives a restart: a new process does not download or announce the same release again', async () => {
@@ -126,5 +134,96 @@ describe('AutoUpdater: a release the pairing policy refuses', () => {
     expect(await updater.applyPendingUpdate({ bypassWindow: true })).toBeUndefined();
     release(refused);
     expect(await running).toEqual(REFUSAL);
+  });
+
+  // CMT-3136 / CMT-3137 follow-ups. Each guards against a repeated download or a repeated notice to the person.
+  const saved = () => JSON.parse(fs.readFileSync(stateFile, 'utf-8'));
+  const make = (apply: ReturnType<typeof vi.fn>) => {
+    const updater = new AutoUpdater(checker(apply), state(), tmpDir, { autoApply: true, autoRestart: false });
+    const notify = vi.spyOn(updater as unknown as Notifier, 'notify').mockResolvedValue(undefined);
+    return { updater, notify };
+  };
+  const setPending = (u: unknown, v: string) => { (u as { pendingUpdate: string }).pendingUpdate = v; };
+
+  it('records the release the install refused when the registry moved past the pending one, and names it in the notice', async () => {
+    const apply = vi.fn().mockResolvedValue({ ...refused, refusedVersion: '1.3.2402' });
+    const { updater, notify } = make(apply);
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    expect(saved().policyRefusedVersion).toBe('1.3.2402');
+    expect(notify.mock.calls[0][0]).toContain('v1.3.2402');
+    // The next check makes 1.3.2402 the pending release: skipped, not installed or announced again.
+    setPending(updater, '1.3.2402');
+    expect(await updater.applyPendingUpdate({ bypassWindow: true })).toEqual(REFUSAL);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the restriction only when the pending release is the refused one', async () => {
+    const apply = vi.fn().mockResolvedValue({ ...refused, refusal: undefined, success: true, newVersion: '1.3.2401', restartNeeded: false });
+    const { updater } = make(apply);
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    expect(restricted.reads).toBe(0);
+  });
+
+  it('keeps the refusal reason in the status on later cycles, after a check cleared it', async () => {
+    const { updater } = make(vi.fn().mockResolvedValue(refused));
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    (updater as unknown as { lastError: string | null }).lastError = null; // what a later check does
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    expect(updater.getStatus().lastError).toContain('pairing policy');
+  });
+
+  it('a successful update clears the record in memory and in the state file', async () => {
+    const ok = { ...refused, refusal: undefined, success: true, newVersion: '1.3.2402', restartNeeded: false };
+    const apply = vi.fn().mockResolvedValueOnce(refused).mockResolvedValueOnce(ok);
+    const { updater } = make(apply);
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    expect(saved().policyRefusedVersion).toBe('1.3.2401');
+    setPending(updater, '1.3.2402');
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    expect((updater as unknown as { policyRefusedVersion: string | null }).policyRefusedVersion).toBeNull();
+    expect(saved().policyRefusedVersion).toBeNull();
+  });
+
+  it.each([
+    ['an older state file with no record', JSON.stringify({ pendingUpdate: '1.3.2401' })],
+    ['a non-string record', JSON.stringify({ pendingUpdate: '1.3.2401', policyRefusedVersion: 2401 })],
+  ])('%s: the release is tried once and announced once', async (_label, body) => {
+    fs.writeFileSync(stateFile, body);
+    const apply = vi.fn().mockResolvedValue(refused);
+    const { updater, notify } = make(apply);
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('a corrupt state file does not stop the updater from starting', () => {
+    fs.writeFileSync(stateFile, '{ not json');
+    expect(() => make(vi.fn())).not.toThrow();
+  });
+
+  it('an unreadable policy state counts as restricted: the refused release is not installed again', async () => {
+    const apply = vi.fn().mockResolvedValue(refused);
+    const { updater, notify } = make(apply);
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    restricted.throws = true;
+    expect(await updater.applyPendingUpdate({ bypassWindow: true })).toEqual(REFUSAL);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it('restricted, then unrestricted (a custody hold), then restricted again: the same release is never announced twice', async () => {
+    const custody = { success: false, previousVersion: '1.3.2400', newVersion: '1.3.2400', message: 'custody hold', restartNeeded: false, healthCheck: 'skipped', refused: 'custody' };
+    const apply = vi.fn().mockResolvedValueOnce(refused).mockResolvedValueOnce(custody).mockResolvedValue(refused);
+    const { updater, notify } = make(apply);
+    await updater.applyPendingUpdate({ bypassWindow: true });
+    restricted.value = false;
+    await updater.applyPendingUpdate({ bypassWindow: true }); // custody hold: announced once as a hold
+    restricted.value = true;
+    expect(await updater.applyPendingUpdate({ bypassWindow: true })).toEqual(REFUSAL);
+    expect(apply).toHaveBeenCalledTimes(2);
+    const policyNotices = notify.mock.calls.filter(([m]) => String(m).includes('agent-network policy'));
+    expect(policyNotices).toHaveLength(1);
   });
 });
