@@ -22833,8 +22833,26 @@ export async function startServer(options: StartOptions): Promise<void> {
       }
     }
 
+    // Rung 6 part B: a delivered message counts as read once its id is in the
+    // recipient session's own transcript. Claude Code sessions only for now; any
+    // other framework, or no transcript, answers "cannot tell" (null), which keeps
+    // today's behaviour.
+    const { transcriptHolds, findLiveClaudeTranscript } = await import('../messaging/recipientTranscriptRead.js');
+    const { getLastDeliveredAt: lastDeliveredAt } = await import('../messaging/types.js');
+    const readByRecipient = (envelope: import('../messaging/types.js').MessageEnvelope): boolean | null => {
+      const name = envelope.delivery.resolvedSession ?? envelope.message.to.session;
+      const pin = envelope.delivery.resolvedSessionId;
+      const s = sessionManager.listRunningSessions().find((x) => x.tmuxSession === name && (!pin || x.id === pin));
+      if (!s || (s.framework ?? CLAUDE_CODE_FRAMEWORK) !== CLAUDE_CODE_FRAMEWORK || !s.claudeSessionId) return null;
+      const file = findLiveClaudeTranscript(s.claudeSessionId, s.cwd ?? config.projectDir);
+      if (!file) return null;
+      const since = Date.parse(lastDeliveredAt(envelope.delivery) ?? envelope.message.createdAt);
+      return transcriptHolds(file, envelope.message.id, since);
+    };
+
     // Start delivery retry manager for automatic retries, watchdog, and TTL expiry
     const retryManager = new DeliveryRetryManager(messageStore, messageDelivery, {
+      readByRecipient,
       agentName: config.projectName,
       currentSessionGeneration: (name) => sessionManager.listRunningSessions().find((s) => s.tmuxSession === name)?.id ?? null,
       generationEvidence: (kind, reason, messageId) => featureEvidence.record('multiMachine.messageSessionGeneration', { kind, reason, context: { messageId } }),

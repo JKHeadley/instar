@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-09T07:57:36.205Z",
+  "slug": "delivered-message-must-be-read",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 187,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/DeliveryRetryManager.ts",
+      "src/messaging/recipientTranscriptRead.ts"
+    ],
+    "addedLines": 186,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: an optional read check in the delivery retry manager (read / one resend / fail with the existing sender notice / unknown leaves today's behaviour), wired for Claude Code sessions only (Chief ba6cf1f1, rung 6 part B; named harm: go-aheads reported delivered that the recipient never saw). No new route, config, migration or outbound call to a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T07-32-35-569Z-delivered-message-must-be-read.json",
+      "hash": "5ecfbcfb074028e9e379f2828613fcbcf1917b09",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/delivered-message-must-be-read.md",
+      "hash": "cb42fcc804d7a1d681d13d79848d0bc4484ef254",
+      "stagedHash": "cb42fcc804d7a1d681d13d79848d0bc4484ef254"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 418
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 181
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 332
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 141
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 154
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1283
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "63bd93ed1387d21488a1e327327ab042bbdd5e03",
+        "stagedBlob": "60cc67823ac31a5762e90c10cbb74f2bcdbc40a3"
+      },
+      {
+        "path": "src/messaging/DeliveryRetryManager.ts",
+        "added": 68,
+        "deleted": 1,
+        "baseBlob": "6544e9736f39c258bef6f6d62ce2a15226a1811f",
+        "stagedBlob": "5f90eee0fdb0488cf0439b2e71a84240255098fa"
+      },
+      {
+        "path": "src/messaging/recipientTranscriptRead.ts",
+        "added": 100,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "aa808fa2d0a5da160f95f15fcf74305ef6a3b467"
+      }
+    ]
+  }
+}
