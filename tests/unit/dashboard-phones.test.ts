@@ -104,6 +104,30 @@ describe('Phones card', () => {
     expect([...doc.querySelectorAll('.phone-approval button')].some((b) => /^Approve/.test(b.textContent ?? ''))).toBe(false);
   });
 
+  it('D-017: Remove says "Removed." only on a real removal; a 202 (waiting for confirmation) shows the server\'s wording', async () => {
+    const pendingDetail = 'This device approves changes, so the owner confirms removing it in their private chat. It keeps working until then.';
+    for (const [answer, expected, notExpected] of [
+      [() => json(202, { pending: 'pending-owner-confirm', detail: pendingDetail }), pendingDetail, 'Removed.'],
+      [() => json(202, { pending: true }), 'Not removed yet. That phone keeps working until the removal is confirmed.', 'Removed.'],
+      [() => json(200, { revoked: true }), 'Removed.', 'Not removed yet'],
+    ] as Array<[() => Response, string, string]>) {
+      const t = mount({
+        'GET /mobile/pairing-approvals': () => json(200, { approval: 'dashboard', approvals: [] }),
+        'GET /mobile/devices': () => json(200, { devices: [{ id: 'dev-0', deviceName: 'Old phone', deviceKind: 'phone', status: 'active', approvedAt: '2026-10-01T00:00:00Z' }] }),
+        'POST /mobile/devices/dev-0/revoke': answer,
+      });
+      (t.root.ownerDocument.defaultView as unknown as { confirm: () => boolean }).confirm = () => true;
+      await t.panel.refresh();
+      (t.root.querySelector('[data-glance-tile="paired"]') as HTMLButtonElement).click();
+      const remove = [...t.root.querySelectorAll('button')].find((b) => b.textContent === 'Remove')!;
+      remove.click();
+      await new Promise((r) => setTimeout(r, 10));
+      const notice = t.root.querySelector('[role="status"]')!.textContent ?? '';
+      expect(notice).toBe(expected);
+      expect(notice).not.toContain(notExpected);
+    }
+  });
+
   it('pairing off: says so', async () => {
     const t = mount({ 'GET /mobile/pairing-approvals': () => json(503, {}), 'GET /mobile/devices': () => json(503, {}) });
     await t.panel.refresh();

@@ -126,13 +126,16 @@ describe('framework list drift', () => {
       expect(Object.fromEntries(derived)).toEqual(expected);
     });
 
-    it('the route CLI derives its known-framework list from the canonical one', () => {
+    it('the route CLI keeps no hand-written framework list of its own', () => {
+      // The route CLI no longer detects a framework in free text (its ask path was
+      // removed), so it holds no framework list at all; it resolves --framework
+      // through resolveFrameworkAlias. A list that comes back must not be hand-written.
       const routeSource = fs.readFileSync(
         path.resolve(__dirname, '../../src/commands/route.ts'),
         'utf-8',
       );
-      expect(routeSource).not.toMatch(/KNOWN_FRAMEWORKS\s*=\s*\['claude-code', 'codex-cli', 'gemini-cli'\]/);
-      expect(routeSource).toContain('SUPPORTED_FRAMEWORKS');
+      expect(routeSource).not.toMatch(/KNOWN_FRAMEWORKS\s*(:[^=]*)?=\s*\[/);
+      expect(routeSource).toContain('resolveFrameworkAlias');
     });
   });
 });

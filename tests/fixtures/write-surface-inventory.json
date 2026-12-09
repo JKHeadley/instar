@@ -335,7 +335,6 @@
     "POST /watchdog/toggle",
     "POST /whatsapp/send/:jid",
     "PUT /homeostasis/thresholds",
-    "PUT /prompt-gate/topic/:topicId/override",
     "PUT /publish/:path",
     "PUT /reflection/thresholds",
     "PUT /view/:id"

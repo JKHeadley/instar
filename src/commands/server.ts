@@ -619,6 +619,25 @@ export function telegramSenderEnvelope(
   };
 }
 
+/**
+ * One Decision Card D-061: the admin's notice for a Telegram join request under the
+ * `admin-only` registration policy. It used to offer "/approve CODE" and "/deny CODE",
+ * but no handler exists for either command (JoinRequestManager.resolveRequest has no
+ * caller), so the admin's reply did nothing and the person waited forever. The notice
+ * now says only what is true: the request is recorded, there is no approve or deny
+ * command yet, and the person gets access once their Telegram ID is on the agent's
+ * allowed Telegram users list. Doing nothing keeps them out.
+ */
+export function buildJoinRequestNotice(userLabel: string, telegramUserId: number): string {
+  return (
+    `👤 **Join Request** from ${userLabel} (Telegram ID: ${telegramUserId})\n\n` +
+    `This person asked to use the agent. They do not have access, and the request is recorded.\n\n` +
+    `There is no approve or deny command for this yet, so do not reply with one. ` +
+    `To let them in, ask the agent to add Telegram ID ${telegramUserId} to its allowed Telegram users. ` +
+    `If you do nothing, they stay without access.`
+  );
+}
+
 export function shouldInterceptFixCommand(
   text: string,
   topicId: number,
@@ -10643,7 +10662,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       telegram.onNotifyAdminJoinRequest = async (request) => {
         const { JoinRequestManager } = await import('../users/UserOnboarding.js');
         const joinManager = new JoinRequestManager(config.stateDir);
-        const joinRequest = joinManager.createRequest(
+        // The request is still recorded (join-requests.json) for the approval
+        // card that will replace this notice (One Decision Card D-061).
+        joinManager.createRequest(
           request.name,
           request.telegramUserId,
           null, // agentAssessment — could be enhanced later with LLM evaluation
@@ -10654,9 +10675,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (lifelineTopicId) {
           const userLabel = request.username ? `@${request.username}` : request.name;
           await withNotificationEnvelope(stampNotification(), async () => (telegram!)!.sendToTopic(lifelineTopicId,
-            `\ud83d\udc64 **Join Request** from ${userLabel} (ID: ${request.telegramUserId})\n\n` +
-            `To approve: \`/approve ${joinRequest.approvalCode}\`\n` +
-            `To deny: \`/deny ${joinRequest.approvalCode}\``
+            buildJoinRequestNotice(userLabel, request.telegramUserId),
           )).catch(() => {});
         }
       };
@@ -21214,9 +21233,13 @@ export async function startServer(options: StartOptions): Promise<void> {
           console.log(pc.green('  Presence Proxy wired to Slack'));
 
           // Wire standby commands for Slack (unstick, quiet, resume, restart)
-          _slackAdapter.onStandbyCommand = async (channelId, command, userId) => {
+          _slackAdapter.onStandbyCommand = async (channelId, command, _userId) => {
             const syntheticId = slackChannelToSyntheticId(channelId);
-            return presenceProxy!.handleCommand(syntheticId, command, parseInt(userId, 10) || 0);
+            // The Slack adapter calls this only after its fail-closed allowlist accepted
+            // the sender (SlackAdapter isAuthorized, checked before onStandbyCommand).
+            // A Slack id is not a number: parseInt gave 0, which the numeric Telegram
+            // allowlist never contains, so every command was silently ignored (D-067).
+            return presenceProxy!.handleCommand(syntheticId, command, 0, { senderAuthorizedByChannel: true });
           };
 
           // Wire triage status for Slack !triage command

@@ -164,7 +164,11 @@ export function mountPhonesPanel(root, { request, unlock, now = () => Date.now()
       revoke.disabled = true;
       try {
         const res = await request(`/mobile/devices/${encodeURIComponent(r.id)}/revoke`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-        notice.textContent = res.ok ? 'Removed.' : `Could not remove that ${r.what}. Try again.`;
+        // A 202 means the removal is waiting for a confirmation: the device still works, so never say "Removed." (D-017).
+        if (res.status === 202) {
+          let body = {}; try { body = await res.json(); } catch { body = {}; }
+          notice.textContent = typeof body.detail === 'string' && body.detail ? body.detail : `Not removed yet. That ${r.what} keeps working until the removal is confirmed.`;
+        } else notice.textContent = res.ok ? 'Removed.' : `Could not remove that ${r.what}. Try again.`;
       } catch { notice.textContent = 'Could not reach the agent.'; }
       await refresh();
     };

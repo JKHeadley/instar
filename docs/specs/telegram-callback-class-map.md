@@ -43,11 +43,11 @@ count):
   dispatch entry point, whatever value it branches on — the data itself or a record looked up from it —
   because in three of the four Telegram handlers the action is chosen on server-side state. Entry points
   today: `TelegramAdapter.processCallbackQuery`, the `/internal/telegram-callback` route handler,
-  `PairingInviteTelegram.onCallback`, `BurnAlertButtons.handle`, `SlackAdapter._handleInteraction`.
+  `PairingInviteTelegram.onCallback`, `SlackAdapter._handleInteraction`.
 A P action carries either an exception record — reason, ending **event**, granted date — or the status
 `unwired`, defined as: a handler exists but **no button-building site produces the action and no production
-code calls its entry point** (today burn-alert Release and Snooze: `BurnAlertButtons.handle` exists, nothing
-constructs the class). Branches inside an `unwired` handler are annotated like any other and do not fail;
+code calls its entry point** (none today: the burn-alert Release and Snooze handler, `BurnAlertButtons`, was
+deleted unwired). Branches inside an `unwired` handler are annotated like any other and do not fail;
 the test fails the moment a button-building site produces an `unwired` action or a production caller of its
 entry point appears. Exceptions: `pi:` approve/finish and `tc:g` until dashboard-pin-structural item 2;
 prompt-gate answers (Telegram and Slack, every authority-bearing prompt type) until sibling item 7, which
@@ -97,7 +97,7 @@ Repository files only (map, annotations, test); no runtime state on any machine.
   branch inside a listed entry point, a map id without an annotation, an annotation without a map entry, a P
   action neither `unwired` nor excepted, an `unwired` action with a button site, a listed entry point missing
   from the code) and expects each to fail, seeds a 91-day-old exception and expects a warning without failure,
-  and expects the annotated current tree — including `BurnAlertButtons.handle`'s branches — to pass.
+  and expects the annotated current tree to pass.
 - **Integration / E2E:** not applicable — no route, job or runtime path changes.
 
 ## Frontloaded Decisions

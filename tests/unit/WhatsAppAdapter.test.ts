@@ -664,6 +664,8 @@ describe('WhatsAppAdapter', () => {
       );
 
       expect(sent.some(s => s.includes('consent revoked'))).toBe(true);
+      // /stop deletes only the consent record; it must not promise the data stops being processed.
+      expect(sent.some(s => /no longer be processed/i.test(s))).toBe(false);
       expect(adapter.getPrivacyConsent().hasConsent('+14155552671')).toBe(false);
     });
 

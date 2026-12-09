@@ -11238,7 +11238,6 @@ export class AgentServer {
     }
     this.desktopMeshBroker?.close();
     this.directDesktopAccess?.killSwitch();
-    if (this.directDesktopAccess) this.telegramAdapter?.setDesktopApprovalHandler?.(null);
     this.desktopStreamManager?.closeAll();
     this.desktopHelperNotice?.stop();
     this.desktopTunnelListenerOff?.();

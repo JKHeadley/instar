@@ -1294,7 +1294,7 @@ Beyond the tone gate, a response-review pipeline (nine specialist reviewers driv
 }
 
 /** The one `google-passkey` bullet inside the Playwright Profile Registry section (also patched into existing CLAUDE.md files). */
-export const PASSKEY_LOGIN_METHOD_CLAUDEMD_BULLET = `- **Passkey login method (\`google-passkey\`, ⚗️ dark)**: an account may carry \`loginMethod: "google-passkey"\` with a \`vaultBindings.passkey\` entry KEY (a machine-local passkey store key, never material; refused unless that store exists on this machine). The registry records the method it REPLACED as \`priorLoginMethod\`. Rollback lever: \`POST /passkeys/revert-method\` with the dashboard PIN (\`{"pin":"…"}\`, optional \`accounts:[{profileId,service,identity}]\`; default = every passkey account) restores the prior method and lists accounts with none as \`noPriorMethod\` — it never guesses a method. Repair for a passkey account is admitted ONLY when its cell is \`ready\`; on this build the cell always reads unknown, so the path is inert.\n- **Passkey grants + issuers (per account × machine, ⚗️ dark)**: a passkey may be minted/loaded on a machine only under a GRANT written on that machine. Read them: \`GET /passkeys/grants\` (grants, issued peer-grant copies, confirmed issuers, revoke high-water, \`issuerBootstrapRequired\`). PIN levers: \`POST /passkeys/grant\` \`{"pin":"…","email":"…"}\`, \`POST /passkeys/revoke\` \`{"pin":"…","email":"…"}\` (stops THIS agent's passkey path only — live sessions and stored passwords remain), \`POST /passkeys/issuer-add\` / \`issuer-remove\` \`{"pin":"…","machineId":"…"}\`. Add \`targetMachineId\` to act on a PEER: the op is signed with this machine's identity key as a \`passkey-cell\` mandate and delivered to the peer's \`POST /passkeys/cell-action\`, which accepts it only from a machine the operator confirmed as an issuer on THAT machine's own dashboard (no trust-on-first-use), once per nonce, within 15 minutes (revokes never expire). On a multi-machine agent the first grant is refused with \`issuer-bootstrap-required\` until a peer issuer is confirmed. NEVER ask the user to paste the PIN into chat — point them at the dashboard.\n`;
+export const PASSKEY_LOGIN_METHOD_CLAUDEMD_BULLET = `- **Passkey login method (\`google-passkey\`, ⚗️ dark)**: an account may carry \`loginMethod: "google-passkey"\` with a \`vaultBindings.passkey\` entry KEY (a machine-local passkey store key, never material; refused unless that store exists on this machine). The registry records the method it REPLACED as \`priorLoginMethod\`. Rollback lever: \`POST /passkeys/revert-method\` with the dashboard PIN (\`{"pin":"…"}\`, optional \`accounts:[{profileId,service,identity}]\`; default = every passkey account) restores the prior method and lists accounts with none as \`noPriorMethod\` — it never guesses a method. Repair for a passkey account is admitted ONLY when its cell is \`ready\`; on this build the cell always reads unknown, so the path is inert.\n- **Passkey grants + issuers (per account × machine, ⚗️ dark)**: a passkey may be minted/loaded on a machine only under a GRANT written on that machine. Read them: \`GET /passkeys/grants\` (grants, issued peer-grant copies, confirmed issuers, revoke high-water, \`issuerBootstrapRequired\`). PIN levers: \`POST /passkeys/grant\` \`{"pin":"…","email":"…"}\`, \`POST /passkeys/revoke\` \`{"pin":"…","email":"…"}\` (stops THIS agent's passkey path only — live sessions and stored passwords remain), \`POST /passkeys/issuer-add\` / \`issuer-remove\` \`{"pin":"…","machineId":"…"}\`. Add \`targetMachineId\` to act on a PEER: the op is signed with this machine's identity key as a \`passkey-cell\` mandate and delivered to the peer's \`POST /passkeys/cell-action\`, which accepts it only from a machine the operator confirmed as an issuer on THAT machine's own dashboard (no trust-on-first-use), once per nonce, within 15 minutes (revokes never expire). On a multi-machine agent the first grant is refused with \`issuer-bootstrap-required\` until a peer issuer is confirmed. NEVER ask the user to paste the PIN into chat. No dashboard screen offers these passkey levers yet, so never send the user to one.\n`;
 
 /**
  * Codex device-limit tripwire (docs/specs/codex-device-limit-tripwire.md §11): the one bullet
@@ -11545,7 +11545,7 @@ setTimeout(() => process.exit(0), 2000);
     // dashboard screen that does not exist. Each stale instruction is matched
     // on its own, but only on the line that carries it (the arm-route line;
     // the "only watching" line), so an edited neighbouring sentence does not
-    // stop the fix and the passkey section's own pointer (row D-100) is untouched.
+    // stop the fix and the passkey section's own pointer (row D-100, fixed by its own step) is untouched.
     {
       const staleHogPointer = /^(.*\/external-hog\/arm.*?)NEVER ask the user to paste the PIN into chat — point them at the dashboard\./m;
       if (staleHogPointer.test(content)) {
@@ -11660,6 +11660,17 @@ setTimeout(() => process.exit(0), 2000);
       else content += `\n${addition}`;
       patched = true;
       result.upgraded.push('CLAUDE.md: added passkey login method + revert-method awareness');
+    }
+    // One Decision Card D-100: the passkey bullet sent the user to the dashboard, but no dashboard
+    // screen calls the passkey PIN routes. Matched only on the line that carries the passkey
+    // issuer levers, so another section's pointer is untouched. Idempotent: the new text has no pointer.
+    {
+      const stalePasskeyPointer = /^(.*\/passkeys\/issuer-add.*?)NEVER ask the user to paste the PIN into chat — point them at the dashboard\./m;
+      if (stalePasskeyPointer.test(content)) {
+        content = content.replace(stalePasskeyPointer, (_m, lead: string) => `${lead}NEVER ask the user to paste the PIN into chat. No dashboard screen offers these passkey levers yet, so never send the user to one.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: passkey instruction no longer points at a dashboard screen that does not exist');
+      }
     }
 
     // Session Listing Hygiene (CMT-1936) — Agent Awareness Standard + Migration

@@ -14,8 +14,6 @@
  *   - StaticCatalogProvider (hand-curated Phase 5a fitness picks).
  *   - CostStateTracker with a stub readSdkCredit (returns null until
  *     Tier 3.C plumbs UsageMeterProvider).
- *   - TelegramConfirmer with a no-op transport — the CLI never asks; it
- *     short-circuits at the `no-topic` branch.
  *
  * Output: human-readable summary by default, JSON when `--json` is set.
  */
@@ -32,12 +30,9 @@ import { createCodexExecJsonConfigResolver } from '../core/CodexCliIntelligenceP
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
 import { PreferenceStore } from '../providers/uxConfirm/PreferenceStore.js';
 import { TaskClassifier } from '../providers/uxConfirm/TaskClassifier.js';
-import { OverrideDetector } from '../providers/uxConfirm/OverrideDetector.js';
-import { TelegramConfirmer } from '../providers/uxConfirm/TelegramConfirmer.js';
 import { StaticCatalogProvider } from '../providers/uxConfirm/StaticCatalogProvider.js';
 import { FrameworkModelRouter } from '../providers/uxConfirm/FrameworkModelRouter.js';
 import { CostStateTracker } from '../providers/costAwareRouting.js';
-import { SUPPORTED_FRAMEWORKS } from '../core/TopicFrameworksStore.js';
 import { CLAUDE_CODE_FRAMEWORK, PI_CLI_FRAMEWORK, resolveFrameworkAlias } from '../core/frameworkFacts.js';
 import { agentFrameworkAsServerSees, fallbackBinaryPath, internalFallbackNote, messageFramework, noInternalProviderMessage, resolveCliInternalProvider } from '../core/internalCommandProvider.js';
 
@@ -48,28 +43,6 @@ export interface RouteCommandOptions {
   json?: boolean;
   dir?: string;
 }
-
-/**
- * Round-22: this was the literal `['claude-code', 'codex-cli', 'gemini-cli']` —
- * an unannotated hand-written list, which is precisely the shape
- * `lint-framework-list-completeness` documents that it CANNOT see. Found by
- * grepping for the fixed defect's siblings rather than by the lint, which is the
- * honest reason to record the gap in that lint's header rather than paper over it.
- *
- * The consequence was small but the class is the recurring one: this feeds
- * OverrideDetector, so an operator saying "run it on grok" was not recognised as
- * naming a framework at all, and the request fell through to the default.
- */
-const KNOWN_FRAMEWORKS: ReadonlyArray<string> = SUPPORTED_FRAMEWORKS;
-const KNOWN_MODELS = [
-  'opus-4.7',
-  'sonnet-4.6',
-  'haiku-4.5',
-  'gpt-5.3-codex',
-  'gemini-2.5-flash',
-  'gemini-2.5-pro',
-  'deepseek-v4',
-];
 
 /**
  * Round-22: the alias table listed three frameworks, so `--framework grok-build`
@@ -186,29 +159,9 @@ export async function route(taskPrompt: string, options: RouteCommandOptions): P
   });
 
   const classifier = new TaskClassifier({ intelligence });
-  const overrideDetector = new OverrideDetector({
-    intelligence,
-    knownFrameworks: KNOWN_FRAMEWORKS,
-    knownModels: KNOWN_MODELS,
-  });
-
-  // No-op transport — the CLI flow never reaches awaitReply because we pass
-  // telegramTopicId: null below, which short-circuits at the no-topic gate
-  // before the confirmer is consulted. The transport is here for type
-  // soundness only.
-  const noopTransport = {
-    async send(): Promise<void> { /* no-op */ },
-    async awaitReply(): Promise<string | null> { return null; },
-  };
-  const confirmer = new TelegramConfirmer({
-    transport: noopTransport,
-    overrideDetector,
-  });
-
   const router = new FrameworkModelRouter({
     classifier,
     store,
-    confirmer,
     costStateTracker,
     catalog,
   });

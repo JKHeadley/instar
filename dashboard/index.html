@@ -4635,7 +4635,9 @@
             if (typeof startPairingPanel === 'function') startPairingPanel();
             loadTopicProfileOptions();
           } else {
-            showAuthError('Incorrect PIN');
+            // token !== pin means the PIN was accepted and a session token came back, so a failed
+            // health check is an outage, not a wrong PIN (D-089).
+            showAuthError(token !== pin ? 'Cannot reach the agent. Your PIN was accepted; try again in a moment.' : 'Incorrect PIN');
           }
         })
         .catch(err => showAuthError(err.message || 'Cannot connect to server'));
