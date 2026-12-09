@@ -20,7 +20,8 @@ describe('server-side GitHub runtime wiring', () => {
     expect(green).toContain('createAuthenticatedGitHubCliRuntimeResolver({ stateDir: opts.stateDir })');
     expect(green).toContain('resolveRuntime: githubRuntime');
     expect(green).toContain('resolveGitHubEnv: () =>');
-    expect(ci).toContain('createAuthenticatedGhSyncExec({');
+    expect(ci).toContain('createAuthenticatedGhExec({');
+    expect(ci).not.toContain('createAuthenticatedGhSyncExec');
     expect(ci).toContain('resolveRuntime: opts.githubRuntime');
     expect(green).not.toContain("execFile('gh'");
     expect(ci).not.toContain("execFileSync('gh'");
