@@ -17,7 +17,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { MessageRouter } from '../../src/messaging/MessageRouter.js';
+import { MessageRouter, UNKNOWN_AGENT_REASON } from '../../src/messaging/MessageRouter.js';
 import { MessageStore } from '../../src/messaging/MessageStore.js';
 import { MessageDelivery } from '../../src/messaging/MessageDelivery.js';
 import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
@@ -295,8 +295,10 @@ describe('MessageRouter', () => {
       expect(tmux.sendKeys).not.toHaveBeenCalled();
     });
 
-    it('sets delivery phase to queued for cross-agent messages to offline agent', async () => {
-      // Different agent on same machine → cross-agent routing → dropped (agent not registered)
+    it('fails at send time, with plain words, when no agent is registered under the name (rung 6)', async () => {
+      // Different agent on same machine, never registered: nobody would ever read a drop,
+      // so the sender hears it now instead of a silent 'queued'. (A registered agent that
+      // is not running still gets the drop: tests/unit/a2a-local-route-signed-envelope.test.ts.)
       const result = await router.send(
         { agent: 'my-agent', session: 's', machine: 'my-machine' },
         { agent: 'target', session: 'best', machine: 'local' },
@@ -306,7 +308,18 @@ describe('MessageRouter', () => {
         'Body',
       );
 
-      expect(result.phase).toBe('queued');
+      expect(result).toMatchObject({ phase: 'failed', delivered: false, failureReason: UNKNOWN_AGENT_REASON });
+      expect(result.notice).toContain('put a session name in to.session');
+    });
+
+    it('names the fix when to.agent holds one of this agent\'s session names', async () => {
+      const result = await router.send(
+        { agent: 'my-agent', session: 's', machine: 'my-machine' },
+        { agent: 'my-agent-chief', session: 'best', machine: 'local' },
+        'info', 'medium', 'Test', 'Body',
+      );
+      expect(result.phase).toBe('failed');
+      expect(result.notice).toContain('Send with to.agent "my-agent" and to.session "my-agent-chief"');
     });
 
     it('populates transport metadata', async () => {

@@ -20,6 +20,10 @@ For a closer look at the two paths, see the [wait pipeline](/architecture/projec
 - `MomentumJudgeService` evaluates wait and progress evidence. `MomentumJudgment` represents its result, and `MomentumJudgmentFold` derives the current judgment from stored results.
 - `MomentumSmallModelCheck` handles checks that need a model. `MomentumSpendLedger` tracks spending. `MomentumOutageRecorder` records judge availability, and `MomentumSelfJudge` handles the bounded fallback permitted during an outage.
 
+- `MomentumWaitStates` folds recorded waits into the current blocking state. The owner-wait pass can include an owner wait only when the standing judgment explicitly confirms it. See [how Momentum counts a wait](/features/project-momentum-wait-states/).
+
+The [wait pipeline](/architecture/project-momentum-wait-pipeline/) follows a reported wait through evidence collection, judgment, and a possible wake.
+
 ## Wakes and priorities
 
 - `MomentumStall` assesses whether a project with runnable work has stopped moving. `MomentumWakeLedger` tracks wakes so repeated checks do not send duplicate nudges. `MomentumStopgapBridge` coordinates coverage with the existing idle checker as projects enter rollout.

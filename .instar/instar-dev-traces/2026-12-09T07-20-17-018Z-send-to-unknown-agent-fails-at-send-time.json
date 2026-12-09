@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "send-to-unknown-agent-fails-at-send-time",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-09T07:20:17.018Z",
+  "artifactPath": "upgrades/side-effects/send-to-unknown-agent-fails-at-send-time.md",
+  "artifactSha256": "5e594abcd5c39cfdd183c07cbd988605975c532f8560d0c9972fe5e1829d862a",
+  "coveredFiles": [
+    "src/messaging/MessageRouter.ts",
+    "tests/e2e/messaging-lifecycle.test.ts",
+    "tests/e2e/messaging-multi-agent.test.ts",
+    "tests/integration/messaging-routes.test.ts",
+    "tests/unit/a2a-local-route-signed-envelope.test.ts",
+    "tests/unit/message-router.test.ts",
+    "upgrades/next/send-to-unknown-agent-fails-at-send-time.md",
+    "upgrades/side-effects/send-to-unknown-agent-fails-at-send-time.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: one router branch that turns a silent drop into a send-time failure for names no agent is registered under (Chief ba6cf1f1, rung 6, named harm: a hold or restore notice vanishing). No new route, config, migration or outbound call to a person.",
+  "eli16Path": "upgrades/next/send-to-unknown-agent-fails-at-send-time.md",
+  "sideEffectsPath": "upgrades/side-effects/send-to-unknown-agent-fails-at-send-time.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

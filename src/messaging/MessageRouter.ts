@@ -149,6 +149,18 @@ export interface HolderRefusalAuditRow {
 /** The refusal audit rolls over to `<file>.1` past this size (same shape as the a2a sweep audit). */
 const REFUSAL_AUDIT_MAX_BYTES = 5 * 1024 * 1024;
 
+/** failureReason for a send whose to.agent names no agent registered on this machine. */
+export const UNKNOWN_AGENT_REASON = 'unknown-agent';
+
+/** Plain words for that failure. A session name in to.agent is the usual cause, so say so. */
+export function unknownAgentNotice(requested: string, localAgent: string): string {
+  const looksLikeSession = requested.startsWith(`${localAgent}-`);
+  return `Not delivered: no agent named "${requested}" is registered on this machine, so nobody would ever read it. `
+    + (looksLikeSession
+      ? `"${requested}" looks like a session name. Send with to.agent "${localAgent}" and to.session "${requested}".`
+      : 'to.agent must be an agent name; put a session name in to.session.');
+}
+
 /** Optional cross-machine crypto dependencies. Only needed when multi-machine is enabled. */
 export interface CrossMachineDeps {
   identityManager: MachineIdentityManager;
@@ -621,6 +633,12 @@ export class MessageRouter implements IMessageRouter {
         result.notice = this.lastFailureNotice.get(messageId) ?? `The message was not delivered: ${result.failureReason}.`;
         this.lastFailureNotice.delete(messageId);
       }
+    } else if (!isLocalAgent && delivery?.phase === 'failed' && delivery.failureReason === UNKNOWN_AGENT_REASON) {
+      // delivered:false makes POST /messages/send answer 502, so a sender that
+      // reads only the status code still learns the message went nowhere.
+      result.delivered = false;
+      result.failureReason = delivery.failureReason;
+      result.notice = unknownAgentNotice(to.agent, this.config.localAgent);
     } else if (isLocalAgent && delivery?.phase === 'failed' && delivery.failureReason === 'no-session-holds-this-role') {
       result.failureReason = delivery.failureReason;
       result.notice = 'No session holds this role on this machine. If the recipient is on another machine, set to.machine to the destination machine ID.';
@@ -1166,7 +1184,17 @@ export class MessageRouter implements IMessageRouter {
     const targetEntry = agents.find(a => a.name === targetAgent);
 
     if (!targetEntry) {
-      // Agent not registered — drop to filesystem
+      // A name no agent on this machine was ever registered under has no drop
+      // reader: parking it only told the sender "queued" while nobody would
+      // ever read it (rung 6, 8 Dec 2026: 48 answers, including "M5 restored",
+      // vanished this way because to.agent held a session name). Fail it so
+      // the sender hears it at send time. A registered agent that is not
+      // running still gets the drop, which it reads when it starts.
+      if (!listAgents().some(a => a.name === targetAgent)) {
+        await this.setPhase(envelope, 'failed', UNKNOWN_AGENT_REASON);
+        this.reportTerminalFailure(envelope, `no agent named "${targetAgent}" on this machine`);
+        return;
+      }
       await this.dropMessage(envelope, targetAgent, 'agent not registered');
       return;
     }
