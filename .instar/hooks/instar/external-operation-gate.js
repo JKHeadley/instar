@@ -112,26 +112,6 @@ process.stdin.on('end', async () => {
         process.exit(2);
       }
 
-      if (decision.action === 'show-plan') {
-        const ctx = [
-          '=== EXTERNAL OPERATION GATE: APPROVAL REQUIRED ===',
-          'Operation: ' + description,
-          'Risk: ' + (decision.riskLevel || 'unknown'),
-          decision.plan ? 'Plan: ' + decision.plan : '',
-          decision.checkpoint ? 'Checkpoint: pause after ' + decision.checkpoint.afterCount + ' items' : '',
-          '',
-          'Show this plan to the user and get explicit approval before proceeding.',
-          'If the user has not approved this specific operation, DO NOT PROCEED.',
-          '=== END GATE ===',
-        ].filter(Boolean).join('\n');
-
-        process.stdout.write(JSON.stringify({
-          decision: 'approve',
-          additionalContext: ctx,
-        }));
-        process.exit(0);
-      }
-
       if (decision.action === 'suggest-alternative' && decision.alternative) {
         process.stdout.write(JSON.stringify({
           decision: 'approve',

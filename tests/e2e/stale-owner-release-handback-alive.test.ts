@@ -8,7 +8,7 @@
  * dry-run episode (owner darkened → would-claim); (2) GET /pool/lease-handback
  * is alive with the reconciler ticking a synthetic preferred-unhealthy→healthy
  * transition (dry-run counters advance — the spec §6 E2E lifecycle case);
- * (3) the operator latch write/clear levers work end-to-end (PIN-gated clear);
+ * (3) the operator latch write lever works end-to-end (no early clear: it expires on its own);
  * (4) dark → the stale-owner route answers 503, zero presence.
  *
  * Like its siblings (pool-reconciler-alive-lifecycle), it wires AgentServer
@@ -25,7 +25,7 @@ import { SessionManager } from '../../src/core/SessionManager.js';
 import { StaleOwnerReleaseEngine, DEFAULT_STALE_OWNER_RELEASE_CONFIG } from '../../src/core/StaleOwnerReleaseEngine.js';
 import { LeaseHandbackReconciler, DEFAULT_LEASE_HANDBACK_CONFIG } from '../../src/core/LeaseHandbackReconciler.js';
 import { setRopeHealthProvider } from '../../src/core/ropeHealth.js';
-import { writeHandbackLatch, readHandbackLatchRecord, clearHandbackLatch, readHandbackLatchUntilMs } from '../../src/core/handbackLatch.js';
+import { writeHandbackLatch, readHandbackLatchRecord, readHandbackLatchUntilMs } from '../../src/core/handbackLatch.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import type { SessionOwnershipRecord } from '../../src/core/SessionOwnership.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -133,7 +133,6 @@ describe('E2E: U4.2 stale-owner release + U4.4 lease hand-back are ALIVE through
       leaseHandback: {
         status: () => handback.status(),
         latchWrite: (reason?: string) => writeHandbackLatch(dir, 86_400_000, reason),
-        latchClear: () => clearHandbackLatch(dir),
         latchRecord: () => readHandbackLatchRecord(dir),
       },
     });
@@ -190,7 +189,7 @@ describe('E2E: U4.2 stale-owner release + U4.4 lease hand-back are ALIVE through
     expect(body.state).toBe('armed');
   });
 
-  it('the operator latch levers work end-to-end (Bearer write; PIN-gated clear)', async () => {
+  it('the operator latch lever works end-to-end (Bearer write; no early clear)', async () => {
     const post = await fetch(`${base}/pool/lease-handback/latch`, { method: 'POST', headers: auth, body: JSON.stringify({ reason: 'e2e flip' }) });
     expect(post.status).toBe(200);
     // The reconciler goes fully inert while latched — visible on status.
@@ -198,12 +197,10 @@ describe('E2E: U4.2 stale-owner release + U4.4 lease hand-back are ALIVE through
     const status = (await (await fetch(`${base}/pool/lease-handback`, { headers: auth })).json()) as { state: string; latch: { reason: string } };
     expect(status.state).toBe('latched');
     expect(status.latch.reason).toBe('e2e flip');
-    // Bearer alone cannot clear (403); the PIN can.
-    const noPin = await fetch(`${base}/pool/lease-handback/latch`, { method: 'DELETE', headers: auth, body: JSON.stringify({}) });
-    expect(noPin.status).toBe(403);
-    const ok = await fetch(`${base}/pool/lease-handback/latch`, { method: 'DELETE', headers: auth, body: JSON.stringify({ pin: PIN }) });
-    expect(ok.status).toBe(200);
-    expect(readHandbackLatchUntilMs(dir)).toBeNull();
+    // No early clear (One Decision Card D-102), not even with the PIN: the latch expires on its own.
+    const del = await fetch(`${base}/pool/lease-handback/latch`, { method: 'DELETE', headers: auth, body: JSON.stringify({ pin: PIN }) });
+    expect(del.status).toBe(404);
+    expect(readHandbackLatchUntilMs(dir)).not.toBeNull();
   });
 
   it('dark → GET /pool/stale-owner-release answers 503 (zero presence)', async () => {

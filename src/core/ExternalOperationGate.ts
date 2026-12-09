@@ -30,7 +30,14 @@ export type OperationMutability = 'read' | 'write' | 'modify' | 'delete';
 export type OperationReversibility = 'reversible' | 'partially-reversible' | 'irreversible';
 export type OperationScope = 'single' | 'batch' | 'bulk';
 export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
-export type GateAction = 'proceed' | 'show-plan' | 'suggest-alternative' | 'block';
+/**
+ * One Decision Card D-031: there is no 'show-plan' any more. It told the agent that
+ * approval was required while the hook let the call run, so nothing waited for the
+ * person. An action that needs approval on this path is refused with a plain reason.
+ */
+export type GateAction = 'proceed' | 'suggest-alternative' | 'block';
+/** The model's one-word answer; 'show-plan' there means "this needs the person". */
+type LlmSuggestion = GateAction | 'show-plan';
 export type TrustLevel = 'blocked' | 'approve-always' | 'approve-first' | 'log' | 'autonomous';
 export type TrustSource = 'default' | 'config' | 'user-explicit' | 'earned' | 'revoked';
 export type AutonomyBehavior = 'proceed' | 'log' | 'approve' | 'block';
@@ -59,12 +66,13 @@ export interface GateDecision {
   reason: string;
   /** The operation classification that led to this decision */
   classification: OperationClassification;
-  /** If show-plan: what to present to user */
-  plan?: string;
   /** If suggest-alternative: safer approach */
   alternative?: string;
   /** If batch/bulk: checkpoint config */
   checkpoint?: CheckpointConfig;
+  /** True when the refusal is only because the person's approval is needed: a caller that
+   *  already holds the person's recorded approval for this exact act may go ahead. */
+  needsPerson?: boolean;
   /** Whether LLM was consulted */
   llmEvaluated: boolean;
   /** Timestamp */
@@ -374,7 +382,7 @@ export class ExternalOperationGate {
 
     // Step 6: LLM evaluation for medium+ risk (if available)
     let llmEvaluated = false;
-    let llmSuggestion: GateAction | null = null;
+    let llmSuggestion: LlmSuggestion | null = null;
 
     if (
       this.config.intelligence &&
@@ -395,6 +403,7 @@ export class ExternalOperationGate {
     // Step 7: Map autonomy behavior to gate action
     let action: GateAction;
     let reason: string;
+    let needsPerson = false;
 
     switch (behavior) {
       case 'proceed':
@@ -406,8 +415,9 @@ export class ExternalOperationGate {
         reason = `Risk level "${classification.riskLevel}" allows proceeding with logging under current autonomy settings.`;
         break;
       case 'approve':
-        action = 'show-plan';
-        reason = `Risk level "${classification.riskLevel}" requires approval under current autonomy settings.`;
+        action = 'block';
+        needsPerson = true;
+        reason = `Risk level "${classification.riskLevel}" needs the person's approval, and this path cannot ask for it, so the action is refused. It can run once the person allows this kind of action.`;
         break;
       case 'block':
         action = 'block';
@@ -418,12 +428,13 @@ export class ExternalOperationGate {
     // Override with LLM suggestion if it provided an alternative
     if (llmSuggestion === 'suggest-alternative') {
       action = 'suggest-alternative';
+      needsPerson = false;
       reason = 'LLM evaluation suggests a safer alternative approach.';
     }
 
     // Step 8: Add checkpoint for batch/bulk operations
     let checkpoint: CheckpointConfig | undefined;
-    if (classification.scope !== 'single' && action !== 'block') {
+    if (classification.scope !== 'single' && (action !== 'block' || needsPerson)) {
       const batchConfig = this.config.batchCheckpoint ?? DEFAULT_BATCH_CONFIG;
       const itemCount = params.itemCount ?? 0;
 
@@ -439,26 +450,21 @@ export class ExternalOperationGate {
           totalExpected: itemCount,
           completedSoFar: 0,
         };
-        // Bulk operations always require plan even if autonomy says proceed
+        // Bulk operations always need the person, even if autonomy says proceed
         if (action === 'proceed') {
-          action = 'show-plan';
-          reason = `Bulk operations (${itemCount} items) always require a plan before proceeding.`;
+          action = 'block';
+          needsPerson = true;
+          reason = `Bulk operations (${itemCount} items) need the person's approval, and this path cannot ask for it, so the action is refused.`;
         }
       }
-    }
-
-    // Build plan text for show-plan actions
-    let plan: string | undefined;
-    if (action === 'show-plan') {
-      plan = this.buildPlan(classification, checkpoint);
     }
 
     const decision: GateDecision = {
       action,
       reason,
       classification,
-      plan,
       checkpoint,
+      ...(needsPerson ? { needsPerson } : {}),
       llmEvaluated,
       evaluatedAt: now,
     };
@@ -483,7 +489,7 @@ export class ExternalOperationGate {
   private async consultLLM(
     classification: OperationClassification,
     userRequest?: string
-  ): Promise<GateAction> {
+  ): Promise<LlmSuggestion> {
     if (!this.config.intelligence) return 'proceed';
 
     const prompt = [
@@ -521,7 +527,7 @@ export class ExternalOperationGate {
 
       const cleaned = response.trim().toLowerCase();
       if (['proceed', 'show-plan', 'suggest-alternative', 'block'].includes(cleaned)) {
-        return cleaned as GateAction;
+        return cleaned as LlmSuggestion;
       }
       // If LLM response is unparseable, default to cautious
       return 'show-plan';
@@ -538,37 +544,12 @@ export class ExternalOperationGate {
       DegradationReporter.getInstance().report({
         feature: 'ExternalOperationGate.consultLLM',
         primary: 'LLM proportionality judgment for a medium/high-risk operation',
-        fallback: 'fail-closed to show-plan (require operator approval)',
+        fallback: 'fail-closed: the operation is refused',
         reason: `LLM unavailable: ${err instanceof Error ? err.message : 'unknown'}`,
-        impact: 'risky operations require a plan/approval while the LLM is down instead of silently proceeding',
+        impact: 'risky operations are refused while the LLM is down instead of silently proceeding',
       });
       return 'show-plan';
     }
-  }
-
-  /**
-   * Build a human-readable plan for the user.
-   */
-  private buildPlan(classification: OperationClassification, checkpoint?: CheckpointConfig): string {
-    const lines: string[] = [];
-
-    lines.push(`I'd like to ${classification.mutability} on ${classification.service}: ${classification.description}`);
-    lines.push('');
-    lines.push(`Risk: ${classification.riskLevel} (${classification.reversibility}, ${classification.scope})`);
-
-    if (classification.itemCount) {
-      lines.push(`Items affected: ${classification.itemCount}`);
-    }
-
-    if (checkpoint) {
-      lines.push('');
-      lines.push(`I'll check in after every ${checkpoint.afterCount} items with a progress report.`);
-    }
-
-    lines.push('');
-    lines.push('Approve to proceed, or tell me to adjust the approach.');
-
-    return lines.join('\n');
   }
 
   /**

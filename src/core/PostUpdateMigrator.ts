@@ -1262,7 +1262,7 @@ Two reconcilers keep a multi-machine mesh from drifting into the wrong shape. Bo
 - **Stale-owner release (U4.2):** when a topic's owner machine is provably dead/dark, the serving-lease holder force-claims its topics behind a fail-closed evidence bar (observer-stamped death evidence + unreachable on EVERY owner-authenticated transport + quorum + claimant self-connectivity proof + side-effect recency over a fresh mirror). Every verdict INCLUDING refusals lands in \`logs/stale-owner-release.jsonl\`; ambiguity past the ceiling raises ONE deduped attention item ("your call: demote or wait") — an operator "no" durably blocks the episode's claims on every machine.
 - **Is auto-failover healthy? / soak telemetry:** \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/pool/stale-owner-release\` → attempts, would-claims (dry-run), refusals BY REASON, evidence classes, P19 give-ups, probe-breaker state, open episodes (503 when dark).
 - **Lease hand-back (U4.4):** after a failover, the serving lease is handed BACK to the F4 preferred captain (\`preferredAwakeMachineId\`) once it is continuously healthy (10m hysteresis), at a clean boundary, claim-before-release via a holder-signed single-use consent token — a failed claim leaves the holder holding (zero-holder impossible). Status: \`GET /pool/lease-handback\`.
-- **The human always wins:** an operator captain-flip writes the latch (\`POST /pool/lease-handback/latch\`) and the reconciler goes fully inert for 24h — a lease move WITHOUT the marker is just a lease move. Clearing early is PIN-gated (\`DELETE /pool/lease-handback/latch\`); NEVER clear the latch to route around a human decision.
+- **The human always wins:** an operator captain-flip writes the latch (\`POST /pool/lease-handback/latch\`) and the reconciler goes fully inert for 24h — a lease move WITHOUT the marker is just a lease move. It expires on its own; there is no early clear.
 - **When to use** (PROACTIVE — these are the triggers): user asks "why did my conversation move machines by itself?" → read the claim trace (\`logs/stale-owner-release.jsonl\`) + \`GET /pool/placement?topic=N\` and explain the episode honestly. "why did serving move back to the Mini by itself?" → the hand-back reconciler; \`GET /pool/lease-handback\` names the episode + latch state. "is auto-failover healthy?" → \`GET /pool/stale-owner-release\`.
 `;
 }
@@ -17074,7 +17074,7 @@ How it works:
 1. The \`external-operation-gate.js\` hook intercepts all \`mcp__*\` tool calls
 2. It classifies the operation by mutability (read/write/modify/delete) and reversibility
 3. For non-read operations, it calls the gate API: \`POST http://localhost:${port}/operations/evaluate\`
-4. The gate returns: \`proceed\`, \`block\`, \`show-plan\` (requires user approval), or \`suggest-alternative\`
+4. The gate returns: \`proceed\`, \`block\` (an action that needs the person's approval is refused with a plain reason), or \`suggest-alternative\`
 
 **If an operation is blocked**, you'll see an error message with the reason. Do NOT try to bypass it.
 **If an operation requires a plan**, show the plan to the user and get explicit approval before proceeding.
@@ -25992,26 +25992,6 @@ process.stdin.on('end', async () => {
         process.stderr.write('WAITING FOR APPROVAL: ' + (decision.reason || 'This action needs approval from the person.') + '\\n');
         process.stderr.write('Service: ' + service + ', Action: ' + action + '\\n');
         process.exit(2);
-      }
-
-      if (actionDecision === 'show-plan') {
-        const ctx = [
-          '=== EXTERNAL OPERATION GATE: APPROVAL REQUIRED ===',
-          'Operation: ' + description,
-          'Risk: ' + (decision.riskLevel || 'unknown'),
-          decision.plan ? 'Plan: ' + decision.plan : '',
-          decision.checkpoint ? 'Checkpoint: pause after ' + decision.checkpoint.afterCount + ' items' : '',
-          '',
-          'Show this plan to the user and get explicit approval before proceeding.',
-          'If the user has not approved this specific operation, DO NOT PROCEED.',
-          '=== END GATE ===',
-        ].filter(Boolean).join('\\n');
-
-        process.stdout.write(JSON.stringify({
-          decision: 'approve',
-          additionalContext: ctx,
-        }));
-        process.exit(0);
       }
 
       if (actionDecision === 'suggest-alternative' && decision.alternative) {
