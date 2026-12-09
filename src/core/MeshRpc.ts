@@ -369,6 +369,13 @@ export type MeshCommand =
       pick?: 'both' | 'skew' | 'episodes';
     }
   | {
+      // pool-account-view-signed-read. Read/observe class: a registered same-operator peer asks for
+      // this machine's own plain account list (GET /subscription-pool, never scope=pool), so the
+      // pool account view and the sibling reach need no shared API token. Bearer fallback only on
+      // a definite "cannot serve" (poolSignedReads).
+      type: 'subscription-pool-pull';
+    }
+  | {
       type: 'session-transcript-pull';
       mode: 'transcript' | 'list';
       session?: string;
@@ -792,6 +799,7 @@ export function checkCommandRBAC(command: MeshCommand, sender: MachineId, deps: 
     case 'topic-profile-token-check':
     case 'session-transcript-pull':
     case 'line-episodes-pull':
+    case 'subscription-pool-pull':
     case 'topic-history-pull':
     case 'topic-row-pull':
     case 'session-live-probe':

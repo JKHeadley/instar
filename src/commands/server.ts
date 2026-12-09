@@ -31901,7 +31901,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // token, so the signed answer carries exactly what the bearer answer did. A transcript is
         // read directly: the verb serves the agent's own machines, and each answer names the
         // conversations the session served so the machine answering a person applies the audience.
-        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler> } | null = null;
+        let _poolReadServers: { history: ReturnType<typeof createTopicHistoryPoolHandler>; transcript: ReturnType<typeof createSessionTranscriptPullHandler>; subscriptionPool: () => Promise<{ ok: true; pool: unknown } | { ok: false; reason: string }> } | null = null;
         const _servePoolReads = () => {
           if (_poolReadServers) return _poolReadServers;
           const clean = (t: string) => redactForDevice(t, [config.authToken, config.dashboardPin]);
@@ -31947,6 +31947,14 @@ export async function startServer(options: StartOptions): Promise<void> {
                 return Array.isArray(body) ? body : null;
               },
             }),
+            // pool-account-view-signed-read: this machine's own plain account list, the same
+            // body the bearer hop returned, so the signed answer carries exactly what it did.
+            subscriptionPool: async () => {
+              const body = await ownRead('/subscription-pool') as { accounts?: unknown } | null;
+              return body && typeof body === 'object' && Array.isArray(body.accounts)
+                ? { ok: true as const, pool: body }
+                : { ok: false as const, reason: 'pool-unavailable' };
+            },
           };
           return _poolReadServers;
         };
@@ -32337,6 +32345,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             // session list over the signed mesh, so no read needs a shared API token.
             'session-transcript-pull': (cmd) => _servePoolReads().transcript(cmd as import('../core/sessionTranscriptPull.js').SessionTranscriptPullCommand),
             // test-machine-version-self-heal A3: the lead's skew rows and out-of-line episodes for a takeover or a pool view.
+            // pool-account-view-signed-read: this machine's account list for a peer's pool view.
+            'subscription-pool-pull': () => _servePoolReads().subscriptionPool(),
             'line-episodes-pull': (cmd) => _lineSteward ? _lineSteward.pullHandler(cmd as import('../localVerify/lineSteward/lineEpisodesPull.js').LineEpisodesPullCommand) : Promise.resolve({ ok: false as const, reason: 'line-steward-off' as const }),
             'session-live-probe': async (cmd) => {
               const { platform, platformId } = cmd as { platform?: unknown; platformId?: unknown };
