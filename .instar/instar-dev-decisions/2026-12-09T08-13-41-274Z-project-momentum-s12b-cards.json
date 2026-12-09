@@ -1,0 +1,265 @@
+{
+  "ts": "2026-12-09T08:13:41.274Z",
+  "slug": "project-momentum-s12b-cards",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 24,
+  "loc": 2806,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ChiefOfStaffEvidence.ts",
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/core/ChiefOfStaffWaitCards.ts",
+      "src/core/MomentumCaptureService.ts",
+      "src/core/MomentumHeldAccess.ts",
+      "src/core/MomentumJudgeService.ts",
+      "src/core/MomentumJudgment.ts",
+      "src/core/MomentumJudgmentFold.ts",
+      "src/core/MomentumOwnerFix.ts",
+      "src/core/MomentumOwnerFixService.ts",
+      "src/core/MomentumWaitCheckService.ts",
+      "src/core/MomentumWaitStates.ts",
+      "src/core/ProjectMomentumFold.ts",
+      "src/core/ProjectMomentumRecords.ts",
+      "src/core/ProjectMomentumSessionBinding.ts",
+      "src/data/awareness/project-momentum.md",
+      "src/server/AgentServer.ts",
+      "src/server/projectMomentumCaptureRuntime.ts",
+      "src/server/projectMomentumRoutes.ts",
+      "src/server/projectMomentumRuntime.ts",
+      "src/server/projectMomentumS12bWiring.ts",
+      "src/server/projectMomentumWriteRoutes.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 2751,
+    "deletedLines": 55
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Board writes and wakes are fenced to the serving lease and run once per pass; no new loop or self-triggered retry."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Project Momentum S12b owner cards (#4132 carried to current main). Green screen: m4132b GREEN-FOCUSED on the Mini at exact b9bb60be. Non-author harm pass: whole_tree_harm_review CONCUR at exact b9bb60be (ed1af8b2): lease fence and idempotent card write rechecked.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-13-05-016Z-project-momentum-s12b-cards-ee0f482c.json",
+      "hash": "8806ba75bab5e981e77bb6a7a4d8b06af58f9ad5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/project-momentum-s12b-cards.md",
+      "hash": "8f2debb545608d1e940a9ffb299da48bf2e41833",
+      "stagedHash": "8f2debb545608d1e940a9ffb299da48bf2e41833"
+    },
+    "spec": {
+      "path": "docs/specs/project-momentum-s12-states.md",
+      "hash": "946b86a8c1be0fc0cf7c0ea20be8418b015c69b8",
+      "stagedHash": "946b86a8c1be0fc0cf7c0ea20be8418b015c69b8",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/project-momentum-s12-states-convergence.md",
+        "stagedHash": "15780d54253bf8a23d810051e0d7fa2ee6d25134"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 1774
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 26,
+        "deleted": 2,
+        "baseBlob": "63bd93ed1387d21488a1e327327ab042bbdd5e03",
+        "stagedBlob": "f749785d2227bf26df1b864d7daa6b5ecc6f8f4d"
+      },
+      {
+        "path": "src/core/ChiefOfStaffEvidence.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "be7187a8fc8ce91b8de5983361b83f785eba5786",
+        "stagedBlob": "80c04a872d9a1c6f8359f77a794856eefa6d0a5c"
+      },
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 32,
+        "deleted": 4,
+        "baseBlob": "586dc9bceff20ed6a1ce9b42711f858d2a456794",
+        "stagedBlob": "befd583972daaf832b7883ed3e2aabb6e3f8bfae"
+      },
+      {
+        "path": "src/core/ChiefOfStaffWaitCards.ts",
+        "added": 174,
+        "deleted": 3,
+        "baseBlob": "fbdc2bad1a192cd3c4d4793c6dbfde5457e7bdda",
+        "stagedBlob": "b20a3fa6cb03d008644bbf9d180eb2c74576ba97"
+      },
+      {
+        "path": "src/core/MomentumCaptureService.ts",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "5d88d261052f4110f47e357b34f17002ba7e180c",
+        "stagedBlob": "2b80a395537af7ceb0185f72dec9bdc94408e7b8"
+      },
+      {
+        "path": "src/core/MomentumHeldAccess.ts",
+        "added": 263,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2948bd917bbb0165fe803647f8901af9148c9cbf"
+      },
+      {
+        "path": "src/core/MomentumJudgeService.ts",
+        "added": 105,
+        "deleted": 7,
+        "baseBlob": "6abad4102edc5817c3d34fa9454e28f467851d60",
+        "stagedBlob": "dfe84230092c2052a708fbccf2df31ed6d7f623c"
+      },
+      {
+        "path": "src/core/MomentumJudgment.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "6b58bb3459cf912472004a3129b8b1212a395673",
+        "stagedBlob": "d8aae7096505a82c9c1076364633fa3fe831396e"
+      },
+      {
+        "path": "src/core/MomentumJudgmentFold.ts",
+        "added": 12,
+        "deleted": 4,
+        "baseBlob": "2f7312261f16bdc971d23d6f50fb964ac0c7ba8e",
+        "stagedBlob": "c950e9c32d69c7daf613d4476fdea9f688f5786e"
+      },
+      {
+        "path": "src/core/MomentumOwnerFix.ts",
+        "added": 816,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6bc3a13008c8d2d0425b7fb9c9f8bbd697be6421"
+      },
+      {
+        "path": "src/core/MomentumOwnerFixService.ts",
+        "added": 733,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "756f7112b9402b83a59ddf132236a965d3c391fe"
+      },
+      {
+        "path": "src/core/MomentumWaitCheckService.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "79fb79dc46d83c272cd6da5ba7ea574a0375e851",
+        "stagedBlob": "e4eaed3e799a911a45db5feab44ae17a07ec7868"
+      },
+      {
+        "path": "src/core/MomentumWaitStates.ts",
+        "added": 13,
+        "deleted": 5,
+        "baseBlob": "8a45654b26a8d044ea0e75de93b26bc6fd961cba",
+        "stagedBlob": "ba980dd0050701b1d80a3102b7e80b24e4244cb2"
+      },
+      {
+        "path": "src/core/ProjectMomentumFold.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "ea37a41cffcdbd7b7d79b5b57cc26c76ae2adfda",
+        "stagedBlob": "3013bb12fe9d80e8268e6a28c09918900d8a8652"
+      },
+      {
+        "path": "src/core/ProjectMomentumRecords.ts",
+        "added": 117,
+        "deleted": 16,
+        "baseBlob": "0434a65a89e461e13ad26009b3bb6cbcd756b2fd",
+        "stagedBlob": "108d2856de06bd021b96bdaeb6be516521890006"
+      },
+      {
+        "path": "src/core/ProjectMomentumSessionBinding.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "544624e3612f795df026aa75cc597c52723ebbf1",
+        "stagedBlob": "bb01f67ff6069c6921675e981b0dcc97f8696e78"
+      },
+      {
+        "path": "src/data/awareness/project-momentum.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "afb00b6bc61987d0745973c999f8f9777e4e560c",
+        "stagedBlob": "f41a064024c9c3543c7e95e0d00e8e986712da3e"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "c46d5f732a9f21121574cc69de5c60639de355d7",
+        "stagedBlob": "bf53070db75de2e528dfbef0985c9008b67f99c8"
+      },
+      {
+        "path": "src/server/projectMomentumCaptureRuntime.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "ea0de6e41692961d086142bfde689ee4b7c33eb0",
+        "stagedBlob": "b4058634d34597779d70d7cd3287115cce5c353b"
+      },
+      {
+        "path": "src/server/projectMomentumRoutes.ts",
+        "added": 47,
+        "deleted": 0,
+        "baseBlob": "085bcf651262c854cc44c87fd6aea3532027f497",
+        "stagedBlob": "4a05b3d5a19672e9662f02f739cac86603c947af"
+      },
+      {
+        "path": "src/server/projectMomentumRuntime.ts",
+        "added": 127,
+        "deleted": 7,
+        "baseBlob": "8dc5bc8f6851e8e8422c882f8f3880ebfebfca72",
+        "stagedBlob": "1702a0a613c9cebadbc21b429b21791035a02cfd"
+      },
+      {
+        "path": "src/server/projectMomentumS12bWiring.ts",
+        "added": 168,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "76e0577fe5f32ef6e8c698ee6a510c48910c167f"
+      },
+      {
+        "path": "src/server/projectMomentumWriteRoutes.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "6fb6519155ef463868dcfad825e542191e61c865",
+        "stagedBlob": "17b8f8fa21ffe38feae8fd9edb71d0b93060566a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 18,
+        "deleted": 0,
+        "baseBlob": "53cab018b79f7128bcf45f0840e7ebd7285df4b3",
+        "stagedBlob": "e09ed296e60716d54be4a9c107517e01c922069e"
+      }
+    ]
+  }
+}
