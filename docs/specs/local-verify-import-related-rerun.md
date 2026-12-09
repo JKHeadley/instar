@@ -20,6 +20,7 @@ single-run-completable: true
 frontloaded-decisions: 18
 cheap-to-change-tags: 1
 contested-then-cleared: 1
+related-work-review-sha256: 700d609a193b6d4271ef460ce2b87652402f5a9d68a10e613e30f05c9f16e003
 ---
 
 # A failed test file that imports a changed file may be re-run alone when the same test has already failed and passed on main
@@ -466,3 +467,119 @@ Review was capped at 6 rounds. The first six items were accepted at the cap; non
 ## Open questions
 
 *(none)*
+
+## Related work
+
+```related-work-json
+{
+  "observedAt": "2026-12-09T05:20:09Z",
+  "paths": [
+    "src/localVerify/policy.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/laneReport.ts",
+    "src/localVerify/record.ts",
+    "src/testing/selfActionRegistry.ts"
+  ],
+  "keywords": [
+    "import-related",
+    "main evidence",
+    "solo re-run",
+    "flaky",
+    "Local Verify"
+  ],
+  "semanticScope": "Local Verify's second try for a failed test file that imports changed code, allowed only on named main-flaky evidence and three solo passes.",
+  "mergedLookbackHours": 5000,
+  "sources": {
+    "open-projects": {
+      "coverage": "checked",
+      "evidence": "GET /projects on the development agent (33 items) read 2026-12-09 05:20Z; projects whose purpose touches the test line were considered.",
+      "locator": "evidence:get-projects-20261209",
+      "matchCount": 2,
+      "matches": [
+        {
+          "ref": "project:small-failures-big-delays",
+          "decision": "reuse",
+          "reason": "Owns small test failures that cost whole verify runs, the class this rule addresses."
+        },
+        {
+          "ref": "project:pipeline-strategy",
+          "decision": "set-aside",
+          "reason": "Sets throughput targets for the pipeline; does not define re-run rules."
+        }
+      ]
+    },
+    "open-specs": {
+      "coverage": "checked",
+      "evidence": "git grep -l -i for import-related, named retry, named main evidence and focused preflight on origin/main 9652a7e03a under docs/specs.",
+      "locator": "repo:docs/specs",
+      "matchCount": 4,
+      "matches": [
+        {
+          "ref": "docs/specs/local-verify-merge-authority.md",
+          "decision": "extend",
+          "reason": "The parent spec whose re-run rules (a), (b) and (c) this spec amends for rule (b)."
+        },
+        {
+          "ref": "docs/specs/local-verify-named-flake-retry.md",
+          "decision": "set-aside",
+          "reason": "Named retry for files unrelated to the change; this spec covers only import-related files."
+        },
+        {
+          "ref": "docs/specs/local-verify-fast-focused-preflight.md",
+          "decision": "set-aside",
+          "reason": "A focused preflight before the full run; independent of re-run eligibility."
+        },
+        {
+          "ref": "docs/specs/local-verify-rule-tests-first.md",
+          "decision": "set-aside",
+          "reason": "Orders rule tests first; does not change which failures may be re-run."
+        }
+      ]
+    },
+    "open-prs": {
+      "coverage": "partial",
+      "evidence": "gh pr list --state open --limit 50 with changed files, filtered for local-verify-import and src/localVerify policy, orchestrator, record and laneReport paths; plus title searches for import-related rerun and Local Verify second try.",
+      "limit": "Only the 50 most recent open pull requests were scanned by file; older open pull requests were checked by title search only.",
+      "locator": "https://github.com/JKHeadley/instar/pulls",
+      "matchCount": 1,
+      "matches": [
+        {
+          "ref": "PR 4442",
+          "decision": "extend",
+          "reason": "Adds the 2026-12-08 file-level main evidence amendment to this spec (Chief ruling fb699b1b); when it lands, this related-work stamp must be recomputed because the spec body changes."
+        }
+      ]
+    },
+    "recently-merged-prs": {
+      "coverage": "checked",
+      "evidence": "gh pr list --state all title searches and git log origin/main for the spec and src/localVerify, read 2026-12-09 05:20Z.",
+      "locator": "https://github.com/JKHeadley/instar/pulls?q=is%3Amerged",
+      "matchCount": 3,
+      "matches": [
+        {
+          "ref": "PR 3455",
+          "decision": "reuse",
+          "reason": "Landed this spec, its convergence report and the switch, off by default."
+        },
+        {
+          "ref": "PR 4375",
+          "decision": "set-aside",
+          "reason": "Whole-file fallback for the named flake retry, a sibling rule."
+        },
+        {
+          "ref": "PR 2496",
+          "decision": "set-aside",
+          "reason": "Bounded focused preflight; no change to re-run eligibility."
+        }
+      ]
+    },
+    "project-registry": {
+      "coverage": "checked",
+      "evidence": "Same GET /projects read; no other registered project owns Local Verify re-run rules.",
+      "locator": "evidence:get-projects-20261209",
+      "matchCount": 0,
+      "matches": []
+    }
+  }
+}
+```
