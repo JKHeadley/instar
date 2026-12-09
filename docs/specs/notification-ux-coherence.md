@@ -68,13 +68,6 @@ HIGH/URGENT is reserved for genuinely user-actionable events. D1's lane routing 
 backstop; D2 is the intent fix. (The genuine global "tmux control plane unreachable" item stays
 HIGH — it is already deduped to ONE global item and is a real degradation.)
 
-**D3 — Names + next-step envelope.** A shared builder `buildHealthNotice({ sessionName, topicId,
-what, nextStep })` resolves `topicId → human topic name` via the existing registry, and produces a
-notice whose title/summary names the topic and ends with a plain-language, reply-able next step.
-Example: title `Heads-up on the "EXO 3.0" session`, summary `It hasn't shown visible progress for
-~30 min. It's still running — reply "check EXO 3.0" and I'll look, or ignore this if you know it's
-fine.` Never emits `topic-<n>`.
-
 **D4 — Per-entity suppression dedup (NOT edit-in-place).** The Agent-Health lane keys notices by a
 stable entity key (`healthKey`, e.g. the session id — independent of the attention-store `id`, so
 episode semantics in the store are untouched). When the same `healthKey` re-escalates while its
@@ -119,8 +112,7 @@ often the detector fires.
 
 ## Testing (all three tiers, per Testing Integrity Standard)
 - **Unit**: lane routing (self-health item never spawns a per-item topic; reuses one lane topic);
-  per-entity dedup (same key updates, different keys append); `buildHealthNotice` resolves names +
-  always includes a next step + never emits `topic-<n>`; severity reclassification; PR2
+  per-entity dedup (same key updates, different keys append); severity reclassification; PR2
   `hasForwardProgress`/threshold logic for conversational vs job vs protected.
 - **Integration**: `createAttentionItem` with `lane:'agent-health'` → routes to the lane topic,
   not a new per-item topic; HTTP path intact.
