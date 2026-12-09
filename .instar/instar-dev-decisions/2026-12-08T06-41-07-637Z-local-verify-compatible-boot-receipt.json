@@ -1,0 +1,97 @@
+{
+  "ts": "2026-12-08T06:41:07.637Z",
+  "slug": "local-verify-compatible-boot-receipt",
+  "headCommit": "c6426e753175cc24abdce342b185b619e03a6975",
+  "suggestedTier": 2,
+  "declaredTier": 3,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 54,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peerTrust.ts"
+    ],
+    "addedLines": 52,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Changes protected main scheduling and the conditions for reusing local full verification evidence across a restart.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T06-39-35-399Z-local-verify-compatible-boot-receipt-3733ccdc.json",
+      "hash": "30150869e9f29c7a0e2405b8637716954701265a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-compatible-boot-receipt.md",
+      "hash": "9689582817e96f4b2857c7c37e9f271b73443f77",
+      "stagedHash": "9689582817e96f4b2857c7c37e9f271b73443f77"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-squash-main-credit.md",
+      "hash": "46aa50ec1855ec6f237ffead96ee4a65fabbc888",
+      "stagedHash": "46aa50ec1855ec6f237ffead96ee4a65fabbc888",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-squash-main-credit-convergence.md",
+        "stagedHash": "976b5942f22c22de2bd8202391ad1dac7d372db3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 149
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 189
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 265
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 155
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 131
+      },
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 343
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 34,
+        "deleted": 1,
+        "baseBlob": "e5816729627b7f0d3580c209a895b161ac866abb",
+        "stagedBlob": "7c1ea56bb9f9735de34e98159f14a08de2cb7388"
+      },
+      {
+        "path": "src/localVerify/peerTrust.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "32fcac6274c64b45efe1930e8f08ad85e48b2176",
+        "stagedBlob": "79d8b1e6d1b158abab57bd1c3fc5083f50b0f830"
+      }
+    ]
+  }
+}

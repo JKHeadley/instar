@@ -49,7 +49,9 @@ const LABEL_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 /** What the steward is waiting on this tick (one record per change, never per tick). */
 export type WaitingCode =
   | 'components-unavailable' | 'lead-unstable-block' | 'manual-fence' | 'unknown-fence' | 'memory' | 'qualification' | 'parked'
-  | 'lead-update-pending' | 'lead-row-missing' | 'budget-exhausted' | 'breaker' | 'attempt-spacing' | 'draining' | 'restart-held' | 'applier-busy' | 'restart-pending' | 'standby' | 'nothing-to-do';
+  | 'lead-update-pending' | 'lead-row-missing' | 'budget-exhausted' | 'breaker' | 'attempt-spacing' | 'draining' | 'restart-held' | 'applier-busy' | 'restart-pending' | 'standby' | 'nothing-to-do'
+  // The previous install on this machine is under custody (docs/specs/rollback-keeps-previous.md): installs are held on purpose.
+  | 'custody-hold';
 
 export interface PendingRepair {
   episodeId: string;
@@ -91,6 +93,8 @@ export interface PeerStewardDeps {
   fences: FenceStore;
   /** This machine's own memory pressure (machine care); true ⇒ apply nothing. */
   memoryHold: () => boolean;
+  /** The previous install here is under custody (docs/specs/rollback-keeps-previous.md); true ⇒ install nothing. */
+  custodyHold?: () => boolean;
   /** No Local Verify run in flight or starting, no peer run, no diagnosis, no wrapper holder, no wrapped push. */
   drained: () => boolean;
   /** Close/open admission through the same pending-update pause the updater uses. */
@@ -324,6 +328,9 @@ export class PeerSteward {
       // protected-path differences are alarm-only (the lead names them).
       const repairable = causes.includes('instar-version') && causes.every((x) => x === 'instar-version' || x === 'verifier-files');
       if (skew && !repairable) return this.waiting('nothing-to-do', episodeId, { alarmOnly: causes });
+      // A custody hold refuses every install: wait before closing admission or taking a reservation. A restart-only
+      // repair (no skew) moves nothing, so it still proceeds.
+      if (skew && this.d.custodyHold?.() === true) return this.waiting('custody-hold', episodeId);
 
       // B5: budget, breakers, acks, spacing, rungs.
       const busy = this.busy && this.busy.episodeId === episodeId ? this.busy : null;
@@ -366,6 +373,12 @@ export class PeerSteward {
             return this.waiting('applier-busy', episodeId, { retries });
           }
           this.busy = null;
+          // Custody appeared after the precondition (a race): close the reservation without charging a failed
+          // repair rung, and wait (giving the line back); the precondition holds every later tick.
+          if (r.reason === 'custody-hold') {
+            await this.report(episodeId, 'outcome', 'superseded', 'custody-hold', { targetVersion: target, reservationId });
+            return this.waiting('custody-hold', episodeId, { detail: r.detail });
+          }
           this.releasePause();
           await this.report(episodeId, 'outcome', 'failed', r.reason === 'bad-version' ? 'bad-target-version' : 'install-failed', { targetVersion: target, reservationId });
           return { acted: true, action: 'install-failed' };

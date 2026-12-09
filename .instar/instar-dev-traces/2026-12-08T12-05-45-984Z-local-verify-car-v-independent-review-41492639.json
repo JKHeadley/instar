@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "local-verify-car-v-independent-review",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-08T12:05:45.984Z",
+  "artifactPath": "upgrades/side-effects/local-verify-car-v-independent-review.md",
+  "artifactSha256": "dcec781aae5ae0388078d1c3693002da6a800009ba826f23ed5a49175f569042",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/mainHealth.ts",
+    "src/localVerify/peerTrust.ts",
+    "src/localVerify/serviceSeams.ts",
+    "upgrades/side-effects/local-verify-car-v-independent-review.md"
+  ],
+  "phase": "complete",
+  "tier": 3,
+  "tierReasoning": "This record covers the verifier’s exact authority paths and carries their independent review.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

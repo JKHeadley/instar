@@ -1769,6 +1769,8 @@ export interface UpdateResult {
   restartNeeded: boolean;
   /** Health check result after update */
   healthCheck?: 'healthy' | 'degraded' | 'unhealthy' | 'skipped';
+  /** Set when the update was refused on purpose rather than failing: 'custody' = the previous install is under custody */
+  refused?: 'custody';
 }
 
 // ── Evolution System ────────────────────────────────────────────────

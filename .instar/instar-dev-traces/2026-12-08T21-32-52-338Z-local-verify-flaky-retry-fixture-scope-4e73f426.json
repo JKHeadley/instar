@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "slug": "local-verify-flaky-retry-fixture-scope",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-08T21:32:52.338Z",
+  "artifactPath": "upgrades/side-effects/local-verify-flaky-retry-fixture-scope.md",
+  "artifactSha256": "4cfe2409f86f234582cfac2b7da5ffe86a2caf42834a3c74c0f916dd703607b9",
+  "coveredFiles": [
+    "tests/unit/localVerify/LocalVerifyService.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This is a narrowly scoped, reversible test-only fixture correction; no production source or runtime decision changes.",
+  "eli16Path": "docs/specs/local-verify-flaky-retry-fixture-scope.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-flaky-retry-fixture-scope.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    }
+  }
+}
