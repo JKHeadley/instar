@@ -11,11 +11,44 @@ on:
         type: string
 
 # Only one publish at a time
+# Signed candidates (workflow_dispatch) queue in their own group, so a later
+# push run cannot cancel a waiting candidate. Inside a group GitHub keeps the
+# running run plus the newest waiting one: a burst of landings builds the newest.
 concurrency:
-  group: publish
+  group: ${{ github.event_name == 'workflow_dispatch' && 'publish-candidate' || 'publish' }}
   cancel-in-progress: false
 
 jobs:
+  # While the stable tier is hold, the push path below publishes nothing, so a
+  # landing had no installable build until a person dispatched one (60 minutes
+  # lost on 2026-12-08). This job starts the signed candidate for the landing.
+  # The candidate itself is unchanged: same jobs, same event, same provenance.
+  dispatch-candidate:
+    name: Start the signed candidate for this landing
+    runs-on: ubuntu-latest
+    if: "github.event_name == 'push' && github.repository == 'JKHeadley/instar' && !contains(github.event.head_commit.message, '[skip ci]')"
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch the signed candidate when the stable tier is hold
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tier="$(gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/.instar/release-tier.json?ref=$GITHUB_SHA" | jq -r .tier)"
+          if [[ "$tier" != hold ]]; then
+            echo "Stable tier is '$tier': the stable publish job delivers this landing."
+            exit 0
+          fi
+          head="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "main moved to $head: that push starts its own candidate."
+            exit 0
+          fi
+          gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main -f "source-sha=$GITHUB_SHA"
+          echo "Signed candidate dispatched for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
   build-desktop-host:
     name: Build universal macOS desktop host
     runs-on: macos-latest
