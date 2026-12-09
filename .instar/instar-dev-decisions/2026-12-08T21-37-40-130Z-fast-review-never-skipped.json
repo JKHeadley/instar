@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-08T21:37:40.130Z",
+  "slug": "fast-review-never-skipped",
+  "headCommit": "0bb3cc33d637bec43eed113400ec612b4b2ee9d7",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/fast-review-never-skipped.md"
+    ],
+    "addedLines": 4,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Guidance text only: one awareness entry and its finished design document, no code path, no flag; reversible by deleting one file.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T21-25-58-478Z-fast-review-never-skipped-5cf709dc.json",
+      "hash": "aef2f49c430bdcee8d3e267b2e48326e649bc50c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/fast-review-never-skipped.md",
+      "hash": "85ff3f84a844c2c8f57d41d97e319fc81890e604",
+      "stagedHash": "85ff3f84a844c2c8f57d41d97e319fc81890e604"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 56
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 436
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 330
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 430
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 181
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 534
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 210
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 399
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 144
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 42
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 143
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 108
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/fast-review-never-skipped.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f1d82f8d572d11eee2421b758a27e252f9d4d31a"
+      }
+    ]
+  }
+}
