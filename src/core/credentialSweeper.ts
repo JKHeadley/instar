@@ -80,8 +80,28 @@ function readHead(p: string, bytes = 64 * 1024): string {
   } catch { return ''; } finally { if (fd !== null) try { fs.closeSync(fd); } catch { /* @silent-fallback-ok — closing a read handle */ } }
 }
 
+/** Gives the server's event loop a turn once ~20 ms of synchronous sweep work has run. */
+export function makeYielder(sliceMs = 20): () => Promise<void> {
+  let last = performance.now();
+  return async () => {
+    if (performance.now() - last < sliceMs) return;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    last = performance.now();
+  };
+}
+
+// A transcript's first recorded cwd never changes, so it is read once per file per process, not every pass.
+const cwdCache = new Map<string, string | null>();
+
 /** The first `cwd` recorded in a transcript's first lines, or null. */
 function recordedCwd(p: string): string | null {
+  if (cwdCache.has(p)) return cwdCache.get(p)!;
+  const cwd = readCwd(p);
+  if (cwd !== null) cwdCache.set(p, cwd); // a not-yet-written head is read again next pass
+  return cwd;
+}
+
+function readCwd(p: string): string | null {
   const m = readHead(p).match(/"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"/);
   if (!m) return null;
   try { return JSON.parse(`"${m[1]}"`) as string; } catch { return null; }
@@ -121,7 +141,7 @@ export interface ListTargetsInput {
 }
 
 /** Every file on the fixed list (§4.1). Directories are never followed through links. */
-export function listSweepTargets(input: ListTargetsInput): SweepTarget[] {
+export async function listSweepTargets(input: ListTargetsInput, yieldTurn: () => Promise<void> = makeYielder()): Promise<SweepTarget[]> {
   const out: SweepTarget[] = [];
   const add = (p: string, rootClass: RootClass) => out.push({ path: p, rootClass, jsonl: p.endsWith('.jsonl') });
   const encoded = encodedProjectName(input.projectDir);
@@ -129,6 +149,7 @@ export function listSweepTargets(input: ListTargetsInput): SweepTarget[] {
   for (const homeDir of input.configHomes) {
     const projects = path.join(homeDir, 'projects');
     for (const dir of listDirs(projects)) {
+      await yieldTurn();
       const name = path.basename(dir);
       if (name !== encoded && !name.startsWith(`${encoded}--worktrees-`)) continue;
       try { if (fs.lstatSync(dir).isSymbolicLink()) continue; } catch { continue; }
@@ -139,6 +160,7 @@ export function listSweepTargets(input: ListTargetsInput): SweepTarget[] {
       if (!confirmed) continue;
       for (const f of top) add(f, 'claude-transcripts');
       for (const sub of listDirs(dir)) {
+        await yieldTurn();
         if (path.basename(sub) === 'memory') continue; // the memory link is never entered
         try { if (fs.lstatSync(sub).isSymbolicLink()) continue; } catch { continue; }
         for (const f of listFiles(path.join(sub, 'subagents'), (n) => n.endsWith('.jsonl'))) add(f, 'claude-transcripts');
@@ -150,6 +172,7 @@ export function listSweepTargets(input: ListTargetsInput): SweepTarget[] {
   if (input.codexHome) {
     const sessions = path.join(input.codexHome, 'sessions');
     for (const y of listDirs(sessions)) for (const m of listDirs(y)) for (const d of listDirs(m)) {
+      await yieldTurn();
       for (const f of listFiles(d, (n) => n.endsWith('.jsonl'))) {
         const cwd = recordedCwd(f);
         if (cwd !== null && isInsideDir(cwd, input.projectDir)) add(f, 'codex-transcripts');
@@ -166,6 +189,7 @@ export function listSweepTargets(input: ListTargetsInput): SweepTarget[] {
   const lv = path.join(input.stateDir, 'state', 'local-verify');
   for (const f of listFiles(lv, (n) => n.endsWith('.log'))) add(f, 'local-verify-logs');
   for (const d of listDirs(lv)) {
+    await yieldTurn();
     for (const f of listFiles(d, (n) => n.endsWith('.log'))) add(f, 'local-verify-logs');
     for (const d2 of listDirs(d)) for (const f of listFiles(d2, (n) => n.endsWith('.log'))) add(f, 'local-verify-logs');
   }
