@@ -59,11 +59,15 @@ setMacDesktopHelperBudgetScale(10);
 // failure that produced the "# Test Project" README clobber on main
 // (PR #130, PR #277). Clearing these vars here closes the failure class
 // for every test, no matter how the test spawns git.
-delete process.env.GIT_DIR;
-delete process.env.GIT_WORK_TREE;
-delete process.env.GIT_INDEX_FILE;
-delete process.env.GIT_OBJECT_DIRECTORY;
-delete process.env.GIT_COMMON_DIR;
+//
+// Every GIT_* name goes, not a list: a five-name list left GIT_PREFIX,
+// GIT_CONFIG_PARAMETERS, GIT_ALTERNATE_OBJECT_DIRECTORIES and the rest in
+// place, and the full-suite push path (npm run test:push) and the e2e scope
+// runner rely on this file alone (the smoke runner also strips, #4471).
+// The test git identity is set again further down.
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith('GIT_')) delete process.env[key];
+}
 
 // Strip INSTAR_* environment inherited from a LIVE agent session — the same
 // failure class as the git vars above, with a different variable family.

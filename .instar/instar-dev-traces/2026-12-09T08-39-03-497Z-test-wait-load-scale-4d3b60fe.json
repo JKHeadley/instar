@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "test-wait-load-scale",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T08:39:03.497Z",
+  "artifactPath": "upgrades/side-effects/test-wait-load-scale.md",
+  "artifactSha256": "da7047d62d0f586b0ee6c01cac3480386c556439e27d86392ad0b000e6d6f0b9",
+  "coveredFiles": [
+    "tests/helpers/loadScale.ts",
+    "tests/helpers/setup.ts",
+    "tests/unit/test-load-scale.test.ts",
+    "upgrades/next/test-wait-load-scale.md",
+    "upgrades/side-effects/test-wait-load-scale.md",
+    "upgrades/test-wait-load-scale.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests and test helpers only; no product code, no spec",
+  "eli16Path": "upgrades/test-wait-load-scale.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-wait-load-scale.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
