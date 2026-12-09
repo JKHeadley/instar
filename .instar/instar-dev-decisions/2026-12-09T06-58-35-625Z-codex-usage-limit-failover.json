@@ -1,0 +1,143 @@
+{
+  "ts": "2026-12-09T06:58:35.625Z",
+  "slug": "codex-usage-limit-failover",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 263,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/CircuitBreakingIntelligenceProvider.ts",
+      "src/core/CodexCliIntelligenceProvider.ts",
+      "src/core/intelligenceProviderFactory.ts",
+      "src/core/internalCodexAccount.ts",
+      "src/core/types.ts",
+      "src/monitoring/FeatureMetricsLedger.ts"
+    ],
+    "addedLines": 222,
+    "deletedLines": 41
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Spec present (codex-usage-limit-failover) and src/core provider change; tier 2 per spec rule",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T06-50-08-256Z-codex-usage-limit-failover-82aa8a20.json",
+      "hash": "c116eed5aa00e61b8fe0b9309124fed08fb421c3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/codex-usage-limit-failover.md",
+      "hash": "ad0b6d5ee50ca32be55cf0dd53487e59f02f4c59",
+      "stagedHash": "ad0b6d5ee50ca32be55cf0dd53487e59f02f4c59"
+    },
+    "spec": {
+      "path": "docs/specs/codex-usage-limit-failover.md",
+      "hash": "e598cb93100bda1bfd46c89bc0dc850c04ca3cb3",
+      "stagedHash": "e598cb93100bda1bfd46c89bc0dc850c04ca3cb3",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 345
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 296
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 204
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 157
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 65
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1310
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 61
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 83
+      },
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 617
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "63bd93ed1387d21488a1e327327ab042bbdd5e03",
+        "stagedBlob": "56f69816a0a1174dea321095e0d302fed64ed9f1"
+      },
+      {
+        "path": "src/core/CircuitBreakingIntelligenceProvider.ts",
+        "added": 8,
+        "deleted": 2,
+        "baseBlob": "43306036d6247c24874897a3de91ce0358d8186b",
+        "stagedBlob": "be27d56012f3c25b59b74ca57159015134a516e3"
+      },
+      {
+        "path": "src/core/CodexCliIntelligenceProvider.ts",
+        "added": 126,
+        "deleted": 26,
+        "baseBlob": "337a90829a716df551c6636f32672bd11db65798",
+        "stagedBlob": "82674195ef380cd365f987d9f0408ce7e4b968fb"
+      },
+      {
+        "path": "src/core/intelligenceProviderFactory.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "de4ac116002ab198908aeb2ca0216a3cd674e9be",
+        "stagedBlob": "d7dce69d3a62020b6f1d614ec155bc4327c867b3"
+      },
+      {
+        "path": "src/core/internalCodexAccount.ts",
+        "added": 47,
+        "deleted": 6,
+        "baseBlob": "76920fd3c88fed6a36487e61588802139fd80b20",
+        "stagedBlob": "6d06477f39692746dca8358cee8db5ffa6109ed8"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 1,
+        "baseBlob": "3885b206fffcd03eaa917e00148c03327509b7ae",
+        "stagedBlob": "62c5b86068b1ef30827cd583fecc2104752846a1"
+      },
+      {
+        "path": "src/monitoring/FeatureMetricsLedger.ts",
+        "added": 29,
+        "deleted": 2,
+        "baseBlob": "afe2188f2c92990d9809eedf19cc373cea9e4681",
+        "stagedBlob": "bb5bf3f07a240064b721ebeb12c0bef34d1ada34"
+      }
+    ]
+  }
+}
