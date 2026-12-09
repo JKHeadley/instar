@@ -23,7 +23,7 @@ import {
   type OrderBlock, type OrderView, type DigestOrder,
 } from './orderModel.js';
 import type { OrderStore } from './OrderStore.js';
-import type { SentLedger, SentRow } from './SentLedger.js';
+import type { SentLedger } from './SentLedger.js';
 
 export interface PoolOrderCopy {
   block: OrderBlock;
@@ -48,9 +48,13 @@ export interface FollowThroughDeps {
   /** Where the session serving a conversation runs right now. */
   locateSession: (conversationKey: string) => Promise<SessionLocation>;
   /** The other machines' sent-ledger rows, absorbed before sending (spec: Record of sending). */
-  readPeerLedgers?: () => Promise<SentRow[]>;
+  readPeerLedgers?: () => Promise<unknown[]>;
   /** One inter-session message. Never person-facing. */
-  send: (to: { session: string; machineId: string }, msg: { subject: string; body: string }) => Promise<{ ok: boolean; reason?: string }>;
+  /**
+   * Send one inter-session message. `refused: true` means nothing was delivered (the
+   * router answered "not delivered"); a failure without it may have been delivered.
+   */
+  send: (to: { session: string; machineId: string }, msg: { subject: string; body: string }) => Promise<{ ok: boolean; reason?: string; refused?: boolean }>;
   /** Start the conversation's session with a brief; refusals carry a plain reason. */
   startConversation?: (conversationKey: string, brief: string, opts?: { since?: string }) => Promise<{ started: boolean; reason: string }>;
   /** Why no session may be started right now (quota pause, owner pause), or null. */
@@ -241,6 +245,8 @@ export class FollowThroughPass {
       body: renderAssigneeNotice(moment, block, view),
     });
     if (res.ok) { this.d.ledger.markSent(key); report.noticesSent++; return true; }
+    // A refused send delivered nothing: it waits and tries again instead of using up an attempt.
+    if (res.refused) this.d.ledger.recordFailure(key);
     report.failures++;
     report.errors.push(`${block.orderId} ${moment} notice: ${res.reason ?? 'send failed'}`);
     return null;
@@ -308,7 +314,10 @@ export class FollowThroughPass {
       if (!this.d.ledger.beginAttempt(key)) continue;
       const res = await this.d.send({ session: where.session, machineId: where.machineId }, { subject: 'Orders you gave: morning list', body: renderIssuerDigest(digest) });
       if (res.ok) { this.d.ledger.markSent(key); report.digestsSent++; }
-      else { report.failures++; report.errors.push(`digest for ${issuer}: ${res.reason ?? 'send failed'}`); }
+      else {
+        if (res.refused) this.d.ledger.recordFailure(key);
+        report.failures++; report.errors.push(`digest for ${issuer}: ${res.reason ?? 'send failed'}`);
+      }
     }
 
     if (cos && hourReached && (stoppedIssuerOrders.length || louder.length)) {
@@ -342,6 +351,7 @@ export class FollowThroughPass {
           for (const k of copiedKeys) this.d.ledger.markSent(k);
           report.digestsSent++;
         } else {
+          if (res.refused) this.d.ledger.recordFailure(key);
           report.failures++;
           report.errors.push(`Chief of Staff copy: ${res.reason ?? 'send failed'}`);
         }

@@ -88,7 +88,9 @@ export class OrderService {
   private nowMs(): number { return (this.d.now ?? Date.now)(); }
   private text(raw: unknown): string {
     const t = cleanOrderText(raw);
-    return this.d.redact ? this.d.redact(t) : t;
+    // Clean again after redacting: a redaction marker longer than the secret could push the
+    // text past the stored cap, and the holder machine would then store a different text.
+    return this.d.redact ? cleanOrderText(this.d.redact(t)) : t;
   }
 
   actorOf(caller: OrderCaller): OrderActor {
@@ -201,7 +203,7 @@ export class OrderService {
         const patch = validatePeerPatch(p.patch);
         if (!patch.ok) return { kind: 'refused', code: 'order-write-bad-patch', message: `patch refused: ${patch.reason}`, status: 400 };
         const events = checkedEvents.map((e) => (e.actor.verified && !proven ? { ...e, actor: { ...e.actor, verified: false } } : e));
-        const r = await this.d.store.appendEvents(p.orderId, events, patch.value);
+        const r = await this.d.store.appendEvents(p.orderId, events, patch.value, { patchOnlyWithNewEvents: true });
         return { kind: 'applied', block: r.block };
       }
       if (p.op === 'adopt-mark') {
@@ -230,8 +232,11 @@ export class OrderService {
    * holder, else every reachable copy.
    */
   async act(orderId: string, kind: Exclude<OrderEventKind, 'create' | 'adopt' | 'expire-unconfirmed'>, body: Record<string, unknown>, caller: OrderCaller): Promise<{ block: OrderBlock; view: OrderView }> {
+    const callerEventId = typeof body.eventId === 'string' && /^[\w:-]{4,120}$/.test(body.eventId) ? body.eventId : null;
+    // `adopt:` ids are written by the server; a caller holding one could make a later adoption a no-op.
+    if (callerEventId && callerEventId.startsWith('adopt:')) throw new OrderError('order-event-id-reserved', 'eventId may not start with "adopt:"', 400);
     const ev: OrderEvent = {
-      eventId: typeof body.eventId === 'string' && /^[\w:-]{4,120}$/.test(body.eventId) ? body.eventId : newEventId(),
+      eventId: callerEventId ?? newEventId(),
       originMachineId: this.d.selfMachineId(),
       kind,
       at: new Date(this.nowMs()).toISOString(),
@@ -267,6 +272,23 @@ export class OrderService {
 
     const current = await this.read(orderId);
     if (!current) throw new OrderError('order-not-found', `no order ${orderId}`, 404);
+    if (callerEventId) {
+      // Events are kept by id, so a repeated id is dropped as a retry. A real retry (same
+      // action, same caller, same details) answers with the order as it stands; any other event
+      // holding that id is refused, so this action is never silently lost.
+      const existing = current.block.history.find((e) => e.eventId === callerEventId);
+      if (existing) {
+        const sameCaller = existing.kind === kind
+          && !existing.actor.server
+          && existing.actor.conversationKey === ev.actor.conversationKey
+          && existing.actor.session === ev.actor.session
+          && existing.to === ev.to && existing.reason === ev.reason && existing.evidence === ev.evidence
+          // A confirm's details live on the order, not the event: a retry must carry the same ones.
+          && (kind !== 'confirm' || (current.block.expectedResult === patch.expectedResult && current.block.kind === patch.kind));
+        if (!sameCaller) throw new OrderError('order-event-id-taken', `eventId ${callerEventId} already names a different event on order ${orderId}`, 409);
+        return { block: current.block, view: current.view };
+      }
+    }
     if (isClosed(current.view)) throw new OrderError('order-closed', `order ${orderId} is ${current.view.state}`, 409);
     if ((kind === 'confirm' || kind === 'dismiss') && !current.view.unconfirmed) {
       throw new OrderError('order-not-unconfirmed', 'only an order recorded from a message can be confirmed or dismissed', 409);
@@ -275,7 +297,8 @@ export class OrderService {
     const local = this.d.store.findLocal(orderId);
     const extra = kind === 'confirm' ? { ...patch, creationNotice: 'pending' as const } : undefined;
     if (local && !local.block.adoptedBy) {
-      const r = await this.d.store.appendEvents(orderId, [ev], extra as never);
+      const r = await this.d.store.appendEvents(orderId, [ev], extra as never, { patchOnlyWithNewEvents: true });
+      if (callerEventId) this.assertStoredIsOurs(r.block, ev, orderId, kind === 'confirm' ? patch : null);
       this.d.triggerPass?.();
       return { block: r.block, view: r.view };
     }
@@ -290,7 +313,23 @@ export class OrderService {
       else unreachable.push(m);
     }
     if (!last) throw new OrderError('order-holder-unreachable', `order ${orderId} is held on ${unreachable.join(', ')}, which cannot be reached right now`, 503);
+    if (callerEventId) this.assertStoredIsOurs(last, ev, orderId, kind === 'confirm' ? patch : null);
     return { block: last, view: replayOrder(last) };
+  }
+
+  /**
+   * Two calls with one caller id can both pass the retry check; the store keeps the
+   * first event under that id. The call whose event was not the one stored is told
+   * (409), never answered as if it applied. An id trimmed out of the history passes.
+   */
+  private assertStoredIsOurs(block: OrderBlock, ev: OrderEvent, orderId: string, confirm: { expectedResult?: string; kind?: OrderKind } | null): void {
+    const stored = block.history.find((e) => e.eventId === ev.eventId);
+    if (stored && (stored.kind !== ev.kind || stored.actor.session !== ev.actor.session || stored.actor.conversationKey !== ev.actor.conversationKey
+      || stored.to !== ev.to || stored.reason !== ev.reason || stored.evidence !== ev.evidence
+      // A confirm's details live on the order: the losing confirm's details were not written.
+      || (confirm && (block.expectedResult !== confirm.expectedResult || block.kind !== confirm.kind)))) {
+      throw new OrderError('order-event-id-taken', `eventId ${ev.eventId} already names a different event on order ${orderId}`, 409);
+    }
   }
 
   /** The merged view of one order across machines, with the machines that hold a live copy. */

@@ -42401,7 +42401,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   ctx.checkInReminderTicker = ctx.commitmentTracker ? checkInReminderTicker : null;
 
   /** Set below: records an unconfirmed order from a dated handoff/request message (spec, proposal 1 item 2). */
-  let orderCaptureFromSend: ((m: { messageId: string; type: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string }) => Promise<string | null>) | null = null;
+  // Returns null when the message is not an order, else the record in flight and whether the
+  // send's answer may wait for it (only when the recipient was found on this machine).
+  let orderCaptureFromSend: ((m: { messageId: string; type: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string }) => { waitForAnswer: boolean; record: Promise<string | null> } | null) | null = null;
   // ── Orders come back (docs/specs/orders-come-back.md, proposal 1) ──
   // Built whenever a commitment store exists; every route and the timer read
   // `followThrough.enabled` live, so turning it off takes effect without a restart.
@@ -42493,16 +42495,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           }
         },
         send: async (to, msg) => {
-          if (!ctx.messageRouter) return { ok: false, reason: 'messaging not available' };
+          if (!ctx.messageRouter) return { ok: false, reason: 'messaging not available', refused: true };
           try {
             const r = await ctx.messageRouter.send(
               ctx.messageRouter.forceLocalSender({ agent: ctx.config.projectName ?? 'self', session: 'order-pass', machine: 'local' } as never),
               { agent: ctx.config.projectName ?? 'self', session: to.session, machine: to.machineId } as never,
               'info' as MessageType, 'medium' as MessagePriority, msg.subject, msg.body, undefined,
             ) as { phase?: string; delivered?: boolean; failureReason?: string };
-            if (r.phase === 'failed' && r.delivered === false) return { ok: false, reason: r.failureReason ?? 'delivery failed' };
+            if (r.phase === 'failed' && r.delivered === false) return { ok: false, reason: r.failureReason ?? 'delivery failed', refused: true };
             return { ok: true };
-          } catch (err) { return { ok: false, reason: err instanceof Error ? err.message : String(err) }; }
+          } catch (err) {
+            // A thrown send may have left this machine, so it is not marked refused: it counts as an attempt.
+            return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+          }
         },
         startConversation: ordersBridge?.startConversation ? (k, brief, o) => ordersBridge.startConversation!(k, brief, o) : undefined,
         startBlocked: (key) => {
@@ -42539,7 +42544,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         },
       });
       ctx.orderRuntime = runtime;
-      orderCaptureFromSend = async (m) => {
+      orderCaptureFromSend = (m) => {
         if (ftCfg<boolean>('enabled', true) === false) return null;
         if (m.type !== 'handoff' && m.type !== 'request') return null;
         if (!m.to.session || m.to.session === m.fromSession) return null;
@@ -42548,24 +42553,27 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (!found || found.dueAtMs <= Date.now()) return null;
         const issuer = conversationOfTmux(m.fromSession);
         if (!issuer) return null;
-        let assignee: string | null = null;
-        if (!m.to.machine || m.to.machine === 'local' || m.to.machine === selfId()) assignee = conversationOfTmux(m.to.session);
-        if (!assignee) {
-          const listing = await poolListing().catch((err: unknown) => {
-            // The send itself is unaffected; only the order record is skipped. Reported so a lost order is visible.
-            DegradationReporter.getInstance().report({ feature: 'FollowThrough.capture', primary: 'Record a dated hand-off to a session on another machine as an order', fallback: 'The message was sent but no order was recorded for it', reason: `The pool session listing failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'One dated hand-off will not come back if it goes overdue.' });
-            return null;
-          }) as { sessions?: Array<Record<string, unknown>> } | null;
-          const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === m.to.session && (!m.to.machine || m.to.machine === 'local' || r.machineId === m.to.machine));
-          assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
-        }
-        if (!assignee) return null;
-        const out = await runtime.service.create(
-          { assignee, softDeadlineAt: new Date(found.dueAtMs).toISOString(), expectedResult: m.subject, kind: 'routine', retryId: m.messageId, body: found.sentence },
-          { session: m.fromSession, conversationKey: issuer, verified: false },
-          { unconfirmed: true, sourceMessageId: m.messageId, localOnly: true },
-        );
-        return out.block.orderId;
+        const localAssignee = (!m.to.machine || m.to.machine === 'local' || m.to.machine === selfId()) ? conversationOfTmux(m.to.session) : null;
+        const record = (async (): Promise<string | null> => {
+          let assignee: string | null = localAssignee;
+          if (!assignee) {
+            const listing = await poolListing().catch((err: unknown) => {
+              // The send itself is unaffected; only the order record is skipped. Reported so a lost order is visible.
+              DegradationReporter.getInstance().report({ feature: 'FollowThrough.capture', primary: 'Record a dated hand-off to a session on another machine as an order', fallback: 'The message was sent but no order was recorded for it', reason: `The pool session listing failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'One dated hand-off will not come back if it goes overdue.' });
+              return null;
+            }) as { sessions?: Array<Record<string, unknown>> } | null;
+            const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === m.to.session && (!m.to.machine || m.to.machine === 'local' || r.machineId === m.to.machine));
+            assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
+          }
+          if (!assignee) return null;
+          const out = await runtime.service.create(
+            { assignee, softDeadlineAt: new Date(found.dueAtMs).toISOString(), expectedResult: m.subject, kind: 'routine', retryId: m.messageId, body: found.sentence },
+            { session: m.fromSession, conversationKey: issuer, verified: false },
+            { unconfirmed: true, sourceMessageId: m.messageId, localOnly: true },
+          );
+          return out.block.orderId;
+        })();
+        return { waitForAnswer: !!localAssignee, record };
       };
       if (ordersBridge) {
         ordersBridge.applyForwarded = async (p) => (ftCfg<boolean>('enabled', true) !== false
@@ -47848,11 +47856,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const msgId = (result as { messageId?: unknown }).messageId;
         const fromSession = (ctx.messageRouter.forceLocalSender(from) as { session?: unknown }).session;
         if (orderCaptureFromSend && typeof msgId === 'string' && typeof fromSession === 'string' && typeof body === 'string' && typeof subject === 'string') {
-          // The send already happened; recording waits at most 1.5 s for the answer. A slower
-          // record (a remote recipient's lookup) finishes in the background without orderRecorded.
+          // The send already happened. A recipient found on this machine needs only a local
+          // write, so the answer waits for it (bounded at 1.5 s as a safety net). A recipient on
+          // another machine needs the pool session listing, so the answer never waits for that:
+          // the record finishes in the background and the answer carries no orderRecorded.
           const capture = orderCaptureFromSend({ messageId: msgId, type: String(type), fromSession, to, subject, body });
-          capture.catch((err) => console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`)); // @silent-fallback-ok — the message itself was sent
-          orderRecorded = (await Promise.race([capture, new Promise<null>((r) => setTimeout(() => r(null), 1_500).unref?.())])) ?? undefined;
+          if (capture) {
+            capture.record.catch((err) => console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`)); // @silent-fallback-ok — the message itself was sent
+            if (capture.waitForAnswer) {
+              orderRecorded = (await Promise.race([capture.record.catch(() => null /* @silent-fallback-ok — logged by the catch above */), new Promise<null>((r) => setTimeout(() => r(null), 1_500).unref?.())])) ?? undefined;
+            }
+          }
         }
       } catch (err) {
         console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the message itself was sent

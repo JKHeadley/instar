@@ -1,0 +1,156 @@
+{
+  "ts": "2026-12-09T10:12:08.495Z",
+  "slug": "orders-tightening-cmt2872",
+  "headCommit": "ae91dea7ddda8ccabf7b624a920a0b2ce40f2da3",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 372,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/orders/FollowThroughPass.ts",
+      "src/orders/OrderService.ts",
+      "src/orders/OrderStore.ts",
+      "src/orders/SentLedger.ts",
+      "src/orders/orderModel.ts",
+      "src/orders/orderWiring.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 281,
+    "deletedLines": 91
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow tightening of the Orders feature: input validation, a retry brake and a wait removal; a revert fully restores the old behaviour and no stored data needs repair.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-55-40-478Z-orders-tightening-cmt2872-99099030.json",
+      "hash": "cb67182fcf5ccc3e20e414db3ebfd0f60993092e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/orders-tightening-cmt2872.md",
+      "hash": "3d51fd71adcadd0d60ca38118ad740990824cb92",
+      "stagedHash": "3d51fd71adcadd0d60ca38118ad740990824cb92"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 759
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 597
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 320
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 198
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 58
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 728
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 281
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 438
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 171
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 41
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2048
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/orders/FollowThroughPass.ts",
+        "added": 14,
+        "deleted": 4,
+        "baseBlob": "bae9494621c709d435db749fed696597c03c24b1",
+        "stagedBlob": "43fdf4649ba4679f1f1ed1c9b13ebc83f17c7ffc"
+      },
+      {
+        "path": "src/orders/OrderService.ts",
+        "added": 43,
+        "deleted": 4,
+        "baseBlob": "f01bb60b6f336cb281d8267b6e8b2adc1dc35eb5",
+        "stagedBlob": "a7c3e48468e3c3795782884405284f67a7855060"
+      },
+      {
+        "path": "src/orders/OrderStore.ts",
+        "added": 11,
+        "deleted": 4,
+        "baseBlob": "d9d02e989c4bbca58ec73b5bdf558788fdf6ed7f",
+        "stagedBlob": "3ab4130c29c3e5fd4ebc16810a21c7ff11c57b72"
+      },
+      {
+        "path": "src/orders/SentLedger.ts",
+        "added": 108,
+        "deleted": 9,
+        "baseBlob": "c9f03dd7ab4543fd9bf9de8d2c231d16f8d71985",
+        "stagedBlob": "ba956829ca4bc88fa1cdc55cc67428bd7741be83"
+      },
+      {
+        "path": "src/orders/orderModel.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "1c583e1891700320a00d88d11464554c92954a1d",
+        "stagedBlob": "4251e495d912ae5cfdd4b2106d587c19009fcf58"
+      },
+      {
+        "path": "src/orders/orderWiring.ts",
+        "added": 7,
+        "deleted": 6,
+        "baseBlob": "66f7a62266b139c928bf61e8c1b641fbcf4790b9",
+        "stagedBlob": "8e89e09be914344493514fc5cdef92da1b98b1bf"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 41,
+        "deleted": 27,
+        "baseBlob": "e381a3fc499468735da6fbcfecda35fc1d10fb5d",
+        "stagedBlob": "06a5192d85a08762dc2ebfc9e3234b5cbaa107db"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 53,
+        "deleted": 36,
+        "baseBlob": "e4fe31dc621a7b7f65631c02e4bf3c32c2518bcf",
+        "stagedBlob": "45442ea0b6d9797806a80dd15b784f575be34c26"
+      }
+    ]
+  }
+}

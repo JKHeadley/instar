@@ -120,6 +120,71 @@ describe('acting on an order', () => {
     expect(out.view.moves).toBe(1);
   });
 
+  it('a repeated event id that names a different action is refused, not silently dropped', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    const later = new Date(NOW + 30 * 60 * 60_000).toISOString();
+    const evenLater = new Date(NOW + 32 * 60 * 60_000).toISOString();
+    await svc.act(block.orderId, 'reschedule', { newTime: later, reason: 'a', eventId: 'ev_same_2' }, issuer);
+    // Same id, different time: a different event.
+    await expect(svc.act(block.orderId, 'reschedule', { newTime: evenLater, reason: 'a', eventId: 'ev_same_2' }, issuer))
+      .rejects.toMatchObject({ code: 'order-event-id-taken', status: 409 });
+    // Same id, different caller.
+    await expect(svc.act(block.orderId, 'reschedule', { newTime: later, reason: 'a', eventId: 'ev_same_2' }, { session: 'other', conversationKey: 'telegram:9', verified: true }))
+      .rejects.toMatchObject({ code: 'order-event-id-taken' });
+    // Same id, different kind: a deliver must not vanish behind the reschedule's id.
+    await expect(svc.act(block.orderId, 'deliver', { evidence: 'done', eventId: 'ev_same_2' }, issuer))
+      .rejects.toMatchObject({ code: 'order-event-id-taken' });
+    // The id of the creation event cannot be reused either.
+    const createId = block.history[0].eventId;
+    await expect(svc.act(block.orderId, 'withdraw', { reason: 'x', eventId: createId }, issuer))
+      .rejects.toMatchObject({ code: 'order-event-id-taken' });
+    const view = (await svc.read(block.orderId))!.view;
+    expect(view.state).toBe('open');
+    expect(view.dueAt).toBe(later);
+  });
+
+  it('a retry of an action that closed the order answers with the order instead of order-closed', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    await svc.act(block.orderId, 'deliver', { evidence: 'PR merged', eventId: 'ev_deliver_1' }, issuer);
+    const again = await svc.act(block.orderId, 'deliver', { evidence: 'PR merged', eventId: 'ev_deliver_1' }, issuer);
+    expect(again.view.state).toBe('delivered');
+  });
+
+  it('two simultaneous calls with one event id and different details: the one not stored is refused', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    const a = new Date(NOW + 30 * 60 * 60_000).toISOString();
+    const b = new Date(NOW + 32 * 60 * 60_000).toISOString();
+    const results = await Promise.allSettled([
+      svc.act(block.orderId, 'reschedule', { newTime: a, reason: 'a', eventId: 'ev_race_1' }, issuer),
+      svc.act(block.orderId, 'reschedule', { newTime: b, reason: 'b', eventId: 'ev_race_1' }, issuer),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((r) => r.status === 'rejected')[0]).toMatchObject({ reason: { code: 'order-event-id-taken' } });
+  });
+
+  it('an order action whose event is already present does not apply its patch either', async () => {
+    const { svc, store } = service();
+    const { block } = await svc.create(input, issuer);
+    const first = block.history[0];
+    await store.appendEvents(block.orderId, [first], { expectedResult: 'overwritten by a duplicate' }, { patchOnlyWithNewEvents: true });
+    expect(store.findLocal(block.orderId)!.block.expectedResult).toBe('report filed');
+    // Other writers keep applying their patch: an empty-event stamp and an adoption mark.
+    await store.appendEvents(block.orderId, [], { creationNotice: 'sent' }, { patchOnlyWithNewEvents: true });
+    expect(store.findLocal(block.orderId)!.block.creationNotice).toBe('sent');
+    await store.appendEvents(block.orderId, [first], { expectedResult: 'adoption-style write' });
+    expect(store.findLocal(block.orderId)!.block.expectedResult).toBe('adoption-style write');
+  });
+
+  it('a caller may not use an event id the server reserves for adoption', async () => {
+    const { svc } = service();
+    const { block } = await svc.create(input, issuer);
+    await expect(svc.act(block.orderId, 'withdraw', { reason: 'x', eventId: `adopt:${block.orderId}:m_self` }, issuer))
+      .rejects.toMatchObject({ code: 'order-event-id-reserved', status: 400 });
+  });
+
   it('confirm and dismiss apply only to an unconfirmed order; confirm queues the notice and restores the hold', async () => {
     const { svc } = service();
     const { block } = await svc.create(input, issuer);
