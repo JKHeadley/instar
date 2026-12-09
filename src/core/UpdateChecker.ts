@@ -363,10 +363,11 @@ export class UpdateChecker {
     const previousDir = path.join(this.stateDir, 'shadow-install.previous');
     // Recover an interrupted promotion before touching either install. The
     // supervisor and boot wrapper perform the same recovery before startup.
+    // A leftover backup is retired only once a validated candidate is ready to
+    // take its place: deleting it first lost the only rollback copy whenever the
+    // registry was unreachable (docs/specs/rollback-keeps-previous.md).
     if (!fs.existsSync(shadowDir) && fs.existsSync(previousDir)) {
       fs.renameSync(previousDir, shadowDir);
-    } else {
-      this.retireLeftoverPrevious();
     }
 
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
@@ -428,6 +429,7 @@ export class UpdateChecker {
         // Same filesystem: promote the validated candidate, retaining the
         // previous install until the new path is in place. Restore on error.
         await this.ensurePromotionRecovery();
+        this.retireLeftoverPrevious();
         this.promoteCandidate(candidateDir);
         break;
       } catch (err) {
@@ -589,6 +591,8 @@ export class UpdateChecker {
    * a restart mid-delete leaves it partial. Promotion refuses to overwrite a backup, so keeping it would
    * fail every later update and rollback until someone removed it by hand. Without the active install's
    * entry file the backup may be the only good copy, so it stays. A backup under custody always stays.
+   * Callers run it only after a candidate has validated, just before promotion, so a failed download or
+   * validation never costs the backup.
    */
   private retireLeftoverPrevious(): void {
     const shadowDir = path.join(this.stateDir, 'shadow-install');
@@ -743,7 +747,6 @@ export class UpdateChecker {
         }
         // candidateDir now holds the version rolled back from; the finally block retires it.
       } else {
-        this.retireLeftoverPrevious();
         fs.mkdirSync(candidateDir, { recursive: true });
         fs.writeFileSync(path.join(candidateDir, 'package.json'), JSON.stringify({ name: 'instar-shadow', private: true }, null, 2));
         await this.npmExec([
@@ -757,6 +760,9 @@ export class UpdateChecker {
         }
         restoredVersion = await this.validateCandidate(candidateDir, rollbackInfo.previousVersion);
         await this.ensurePromotionRecovery();
+        // Only now, with a validated replacement in hand, may the leftover go: it can be the
+        // local copy of the very version this rollback targets.
+        this.retireLeftoverPrevious();
         this.promoteCandidate(candidateDir);
       }
       if (fs.existsSync(previousDir) && !this.previousCustodyHold(previousDir)) {

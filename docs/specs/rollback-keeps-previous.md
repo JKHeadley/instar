@@ -39,8 +39,11 @@ recorded this as a trap during the Mini custody review (2026-12-08, hold 6119522
      registry path also does. A process that stops after the second rename leaves that
      version in a `shadow-install.pending-<uuid>` folder that nothing reads; nothing sweeps
      those folders today, the same as a registry install interrupted mid-download.
-   - Not valid: it falls back to the registry path unchanged (retire the copy, install,
-     rebuild, validate, promote).
+   - Not valid: it falls back to the registry path (install, rebuild, validate, then retire
+     the copy and promote). The copy is retired only after the reinstalled target has
+     validated, so a download or validation failure leaves it in place: a copy that fails
+     validation on one run (a probe timeout under load, a runtime Node change) may still be
+     the only way back on the next.
    When the active install is missing, the existing restore (rename the copy into place)
    runs first, as before.
 2. **Custody record, beside the folder.** A previous install is under custody while
@@ -79,9 +82,14 @@ recorded this as a trap during the Mini custody review (2026-12-08, hold 6119522
      `custody-record-orphaned` or `custody-record-version-mismatch`). The record's owner
      lifts every hold by removing the record. The tree digest is not recomputed here; it stays
      the custody owner's proof.
-3. **Everything else unchanged.** A partial leftover, or a runnable previous copy of a
+3. **The leftover sweep runs last.** A partial leftover, or a runnable previous copy of a
    different version, is still retired, so an interrupted cleanup never blocks later
-   updates.
+   updates. In both `applyUpdate()` and the registry path of `rollback()` the sweep runs
+   after the candidate has validated and the boot wrapper's recovery is in place, directly
+   before promotion, never before the download. An update or rollback that fails to
+   download or validate leaves the previous install exactly as it found it. The cost is
+   disk: during a download the machine briefly holds the active install, the previous one
+   and the candidate.
 
 ## Other code that moves the folder
 
@@ -121,6 +129,10 @@ tests/unit/UpdateChecker.test.ts:
 - previousCustodyHeld reads the record beside the folder;
 - an unreadable custody record holds the folder and is reported;
 - a matching custody record holds the folder with no report;
+- a rollback whose local copy of its target fails validation keeps that copy when the registry is down;
+- a rollback retires that copy only after a registry reinstall of the target has validated (the copy is still present when the install runs);
+- an update that cannot download keeps a runnable leftover backup;
+- an update whose candidate validates retires a runnable leftover backup and lands;
 - the existing cases (partial leftover retired, no entry file kept, missing active install restored, a leftover does not block a rollback) are unchanged.
 
 ## Rollout
