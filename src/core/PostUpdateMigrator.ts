@@ -231,6 +231,7 @@ import { NORMAL_CHROME_BROWSER_LINUX_SECTION, NORMAL_CHROME_BROWSER_SKILL_CONTEN
 import { ensureAgentOwnedMemoryAllHomes } from './AgentOwnedMemory.js';
 import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from './StageBActivationGate.js';
 import { IMPORTED_HISTORY_PROJECT_PATH, IMPORTED_HISTORY_STATE_PATH } from './importedHistoryPaths.js';
+import { RESUME_QUEUE_TOPIC_STOP_REWRITES } from './resumeQueueTopicStopText.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -3430,6 +3431,9 @@ export class PostUpdateMigrator {
     this.migrateSafetyContext(result);
     this.migrateAgentMdReportDelivery(result);
     this.migrateFrameworkShadowCapabilities(result);
+    // Runs after the shadow mirror and after migrateClaudeMd's
+    // autoResumeStalePause / autoHealStaleHostLock sniff steps (both above).
+    this.migrateResumeQueueTopicStopText(result);
     this.migrateScripts(result);
     this.migrateSecretExternalizationSurvivability(result);
     this.migrateSettings(result);
@@ -14760,7 +14764,7 @@ When narrating a ship, an update I just applied, or a restart I just completed (
 - The cap + budget gate is checked automatically when a job starts (\`GET /autonomous/can-start\`); a start is refused at the cap or under budget pressure.
 - Stop one topic's job: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/autonomous/sessions/TOPIC/stop\`
 - Stop every job: \`curl -X POST -H "Authorization: Bearer $AUTH" http://localhost:${port}/autonomous/stop-all\`
-- Proactive: "what autonomous jobs are running?" → GET /autonomous/sessions. "stop everything" → POST /autonomous/stop-all. "stop the job on topic X" → POST /autonomous/sessions/X/stop.
+- Proactive: "what autonomous jobs are running?" → GET /autonomous/sessions. "stop everything" in chat ends only that conversation (never promise a whole-agent halt); POST /autonomous/stop-all only on the owner's direct ask. "stop the job on topic X" → POST /autonomous/sessions/X/stop.
 `;
       content += '\n' + multiSessionSection;
       patched = true;
@@ -15826,8 +15830,8 @@ When sessions are shut down autonomously (resource pressure, quota, age limits),
 2. **Work interrupted mid-flight is queued for revival.** A session killed with strong work evidence (an active build/autonomous run, an open commitment, a live subagent) is tagged \`midWork:true\` and queued in a durable per-machine resume queue. Once the machine has been calm for several minutes AND quota allows, sessions are revived ONE AT A TIME in order (interactive before jobs, then first-in-first-out). Ships observe-only (dry-run) by default; jobs only participate when their definition sets \`resumeOnReap: true\`.
 
 - Queue state: \`curl -H "Authorization: Bearer $AUTH" "http://localhost:4040/sessions/resume-queue"\` → entries + paused/breaker/lastTickAt (a wedged drainer is visible here).
-- Levers: \`POST /sessions/resume-queue/:id/cancel\` · \`/:id/requeue\` (gave-up entries only; refused while paused) · \`/resume\` (unpause after an emergency stop) · \`/drain\` (one manual step; still gated on quota).
-- Emergency stops PAUSE the queue (entries intact, TTLs frozen); an explicit per-topic stop cancels that topic's entries. A topic that keeps getting reaped-and-revived hits a resurrection cap and gives up LOUDLY (one aggregated attention item — never a silent stop).
+- Levers: \`POST /sessions/resume-queue/:id/cancel\` · \`/:id/requeue\` (gave-up entries only; refused while paused) · \`/resume\` (unpause after a stop-all) · \`/drain\` (one manual step; still gated on quota).
+- An emergency stop ends only the conversation it was sent in and cancels that topic's entries; only \`POST /autonomous/stop-all\` pauses the queue (entries intact, TTLs frozen). A topic that keeps getting reaped-and-revived hits a resurrection cap and gives up LOUDLY (one aggregated attention item — never a silent stop).
 - Proactive: user asks "did my interrupted work come back?" / "is a restart queued?" / "why did my session restart by itself?" → GET /sessions/resume-queue and the reap-log, then explain in plain words. Spec: \`docs/specs/reap-notify-per-topic-and-midwork-resume-queue.md\`.
 `;
       content += '\n' + section;
@@ -15845,7 +15849,7 @@ When sessions are shut down autonomously (resource pressure, quota, age limits),
     // already present. Idempotent.
     if (content.includes('/sessions/resume-queue') && !content.includes('autoResumeStalePause')) {
       const staleNote = `
-- **A stale emergency-stop pause self-heals (resume-queue-stale-emergency-pause).** An emergency-stop pauses the WHOLE revival queue, and that pause used to never lift — silently stranding later, unrelated active-run revivals (the 2026-06-14 4-hour-silent-strand). Now: while the queue is paused with sessions waiting, you get ONE plain-English heads-up that revival is paused (Layer 1, always on); and if the pause is a stale emergency/sentinel stop AND an active autonomous run has since been recycled and queued well after the stop, the queue auto-resumes itself (Layer 2, on by default — \`monitoring.resumeQueue.autoResumeStalePause: false\` to disable; \`staleEmergencyPauseAutoResumeMin\` tunes the window, default 60). Any topic you actually stopped stays blocked by its per-topic operator-stop record even after the queue resumes, and a deliberate \`autonomous stop-all\` halt is NEVER auto-cleared. Proactive: user asks "why did my session restart by itself after a stop?" / "why is revival paused?" → GET /sessions/resume-queue (paused state) + the resume-queue audit log, then explain in plain words.`;
+- **An old emergency-stop pause is lifted (resume-queue-stale-emergency-pause).** Emergency stops used to pause the WHOLE revival queue; now a stop ends only the conversation it was sent in, and a queue still holding one of those old pauses lifts it the next time it takes its lock. While the queue is paused with sessions waiting (after a stop-all), you get ONE plain-English heads-up (Layer 1, always on); Layer 2 still auto-resumes a stale emergency/sentinel pause (on by default — \`monitoring.resumeQueue.autoResumeStalePause: false\` to disable; \`staleEmergencyPauseAutoResumeMin\` tunes the window, default 60). Any topic you actually stopped stays blocked by its per-topic stop record, and a deliberate \`autonomous stop-all\` halt is NEVER auto-cleared. Proactive: user asks "why did my session restart by itself after a stop?" / "why is revival paused?" → GET /sessions/resume-queue (paused state) and the resume-queue audit log, then explain in plain words.`;
       // Append the note inside the existing section by inserting after the
       // section's last resume-queue proactive line if present; otherwise append.
       content += '\n' + staleNote + '\n';
@@ -15863,7 +15867,7 @@ When sessions are shut down autonomously (resource pressure, quota, age limits),
     // phrase so it appends even when the parent section is already present.
     if (content.includes('/sessions/resume-queue') && !content.includes('autoHealStaleHostLock')) {
       const outliveNote = `
-- **An autonomous run must outlive its session (autonomous-run-outlives-session).** The revival queue takes a host-local lock so two machines can't share its state. A machine RENAME used to leave a stale lock the queue mistook for a shared-volume conflict → it silently disabled the whole revival guard (the 2026-06-15 incident). Now: on the dev agent, a stale FOREIGN-host lock that is provably a single-host rename (host-local disk + dead pid + ≥5min-stale heartbeat) is AUTO-HEALED instead of disabling (fail-closed on any uncertainty; \`monitoring.resumeQueue.autoHealStaleHostLock\`, fleet-default false). And a disabled revival queue now self-reports to the guard-posture inventory — it shows as \`off-runtime-divergent\` on \`GET /guards\` and raises one aggregated attention item, never silently inert. Proactive: user asks "why didn't my autonomous run come back after a restart/rename?" → GET /guards (is the resume queue off-runtime-divergent?) + GET /sessions/resume-queue (disabled reason), then explain.`;
+- **An autonomous run must outlive its session (autonomous-run-outlives-session).** The revival queue takes a lock so two machines can't share its state. On a Mac the lock carries a hardware machine key, so a RENAME of the same Mac (key match + host-local disk + dead pid) heals on its own on every agent; only a rename without a key (Linux, virtual machines, an unreadable key) still needs the fleet gate \`monitoring.resumeQueue.autoHealStaleHostLock\` (off fleet-wide, on for development agents). A disabled revival queue is no longer disabled for the life of the server: it retries by itself (about once a minute, backing off to 15 minutes), and its disabled reason says plainly when it cannot recover by itself. While disabled it shows as \`off-runtime-divergent\` on \`GET /guards\`. Before anyone removes the lock by hand, check that no other process or machine is using this agent's state folder. Proactive: user asks "why didn't my autonomous run come back after a restart/rename?" → GET /guards (is the resume queue off-runtime-divergent?) and GET /sessions/resume-queue (disabled reason), then explain.`;
       content += '\n' + outliveNote + '\n';
       patched = true;
       result.upgraded.push('CLAUDE.md: added autonomous-run-outlives-session note');
@@ -17141,7 +17145,7 @@ How it works:
 **If an operation is blocked**, you'll see an error message with the reason. Do NOT try to bypass it.
 **If an operation requires a plan**, show the plan to the user and get explicit approval before proceeding.
 
-**Emergency stop**: If the user says "stop everything", "emergency stop", "kill all sessions", or similar urgent commands, the MessageSentinel will intercept the message and halt operations immediately.
+**Emergency stop**: If the user says "stop everything", "emergency stop", "kill all sessions", or similar urgent commands, the MessageSentinel intercepts the message and ends the conversation it was sent in (its session and that topic's queued revivals) — not every session on the agent.
 
 **Trust levels**: Each service starts at a trust floor (supervised or collaborative). As operations succeed without issues, trust can be elevated automatically. Check trust status: \`GET http://localhost:${port}/trust\`
 
@@ -18174,6 +18178,46 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
    * "minimal shim" decision — that would touch ~360 lines of inline content
    * in `migrateClaudeMd` and is high-risk for low marginal benefit.
    */
+  /**
+   * reaper-open-work-revival-cmt2813 "Agent text": an emergency stop no longer
+   * pauses the whole revival queue — it ends only the conversation it was sent
+   * in. Older instruction text said otherwise, and the shadow mirror only
+   * APPENDS missing sections, so it never rewrites text already in a copy. This
+   * content-sniffed step replaces each exact old string with its new text in
+   * CLAUDE.md, AGENTS.md and GEMINI.md where they exist. Idempotent: a file
+   * with none of the old strings is untouched.
+   */
+  private migrateResumeQueueTopicStopText(result: MigrationResult): void {
+    for (const name of ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md']) {
+      const filePath = path.join(this.config.projectDir, name);
+      if (!fs.existsSync(filePath)) continue;
+      let content: string;
+      try {
+        content = fs.readFileSync(filePath, 'utf-8');
+      } catch (err) {
+        result.errors.push(`${name}: resume-queue topic-stop text read failed: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      let next = content;
+      let replaced = 0;
+      for (const [oldText, newText] of RESUME_QUEUE_TOPIC_STOP_REWRITES) {
+        if (!next.includes(oldText)) continue;
+        next = next.split(oldText).join(newText);
+        replaced++;
+      }
+      if (replaced === 0) {
+        result.skipped.push(`${name}: resume-queue topic-stop text already current`);
+        continue;
+      }
+      try {
+        fs.writeFileSync(filePath, next);
+        result.upgraded.push(`${name}: rewrote ${replaced} emergency-stop / revival-queue line(s) (an emergency stop now ends only its conversation)`);
+      } catch (err) {
+        result.errors.push(`${name}: resume-queue topic-stop text write failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   private migrateFrameworkShadowCapabilities(result: MigrationResult): void {
     const claudeMdPath = path.join(this.config.projectDir, 'CLAUDE.md');
     if (!fs.existsSync(claudeMdPath)) {

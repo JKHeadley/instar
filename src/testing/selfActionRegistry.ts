@@ -51,6 +51,7 @@ import type { MachineCapacity } from '../core/types.js';
 import { AppFlagTracker, AppPoolEnforcer } from '../core/appConversationPool.js';
 import type { SessionOwnershipRecord } from '../core/SessionOwnership.js';
 import { HostSpawnSemaphore } from '../core/hostSpawnSemaphore.js';
+import { RetryBackoff } from '../monitoring/ResumeQueue.js';
 import { CHROME_UPGRADE_INTERVAL_MS, MAX_INSTALL_ATTEMPTS, decideProvision, type BackoffRecord, type MachineFacts, type ProvisionRecord } from '../core/linuxBrowserProvision.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7153,6 +7154,42 @@ const agySwapTargetScreening: SelfActionController = {
   },
 };
 
+/**
+ * resume-queue-lock-retry (CMT-2813): a revival queue that cannot take its
+ * single-writer lock retries on the drainer tick instead of staying disabled
+ * for the life of the process. Pressure: another live process holds the lock
+ * forever, so every attempt fails. The real RetryBackoff paces full acquire
+ * attempts at 1, 2, 4, 8, then 15 minutes, for good; between them the tick
+ * does one lstat and a bounded read, never a df or a child process. The same
+ * class paces the legacy-pause lift's write retry.
+ */
+const resumeQueueLockRetry: SelfActionController = {
+  id: 'resume-queue-lock-retry',
+  actionVerb: 'retry',
+  models: 'src/monitoring/ResumeQueue.ts (retryInitialize: acquireBackoff = RetryBackoff(tick), doubling to BACKOFF_CAP_MS; a takeable signature change acts at once, a present record at most once per 5 min)',
+  modelsPath: 'src/monitoring/ResumeQueue.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The backoff is in memory; a restart begins again at one tick, and server restarts are themselves rate-limited, so a restart cannot speed the retry up.' },
+  boundK: 24 * 4 + 5,
+  perTargetBoundK: 24 * 4 + 5,
+  ticks: 24 * 60,
+  tickMs: 60_000,
+  eternalSentinel: { reason: 'A disabled queue keeps trying to take its lock so revivals come back on their own once the other holder is gone; it never gives up, and it never acts faster than one full attempt a minute.', rateFloorMs: 60_000 },
+  delegatedGiveUp: 'None by design: the 15-minute backoff cap bounds it, and GET /resume-queue reports the queue disabled with its reason the whole time',
+  makeUnderPressure(f, sink) {
+    const backoff = new RetryBackoff(60_000);
+    backoff.armIfIdle(f.clock.nowMs());
+    return {
+      tick() {
+        sink.considered += 1;
+        const now = f.clock.nowMs();
+        if (!backoff.due(now)) return;
+        sink.emit({ verb: 'retry', target: 'resume-queue-lock' });
+        backoff.fail(now);
+      },
+    };
+  },
+};
+
 export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   orderFollowThroughPass,
   intentStuckRequestRouting,
@@ -7326,4 +7363,5 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   agySwapTargetScreening,
   codexNeverStartedRestart,
   autoUpdaterPolicyRefusal,
+  resumeQueueLockRetry,
 ];

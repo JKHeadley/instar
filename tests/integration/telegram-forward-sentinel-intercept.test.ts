@@ -493,7 +493,8 @@ describe('/internal/telegram-forward — sentinel emergency-stop/pause intercept
     expect(retry.body).toMatchObject({ sentinel: 'emergency-stop', killed: true });
     expect(spies.killed).toHaveLength(1);
     expect(judge).not.toHaveBeenCalled();
-    expect(spies.sent).toEqual(['Session terminated.\n\nSend a new message to start a fresh session.\n\nYour message:\n/stop']);
+    expect(spies.sent).toEqual(['Session terminated.\n\nSend a new message to start a fresh session.\n\n'
+      + 'The stop applied only to this conversation; other conversations keep running.\n\nYour message:\n/stop']);
   });
 
   it('acts on an exact command addressed to this bot without judging it', async () => {

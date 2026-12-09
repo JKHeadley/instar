@@ -78,7 +78,13 @@ export interface AppConversationServiceDeps {
   /** Stop / pause the session serving an app conversation (by tmux name). */
   killSession?: (tmuxSession: string) => boolean;
   pauseSession?: (tmuxSession: string) => void;
-  /** The emergency-stop side effects shared with the Telegram path (resume queue pause, …). */
+  /**
+   * The emergency-stop side effects shared with the Telegram path: cancel this
+   * conversation's queued revivals, clear its autonomous run, record the stop.
+   * Scoped to the one conversation for every stopper; it never pauses the whole
+   * revival queue (reaper-open-work-revival-cmt2813 D1.1). `scope` is kept for
+   * callers and is no longer used to widen the stop.
+   */
   onEmergencyStop?: (alias: number, scope?: 'conversation') => void;
   /**
    * The inbox of a confined conversation's scope folder, or null when it is not confined. A confined

@@ -1929,7 +1929,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
         endpoints: [
           'GET /autonomous/sessions — list all autonomous jobs (topic, goal, iteration, paused)',
           'GET /autonomous/can-start?priority= — cap + quota gate to consult before starting a new job',
-          'POST /autonomous/stop-all — stop every autonomous job ("stop everything")',
+          'POST /autonomous/stop-all — stop every autonomous job (a chat "stop everything" is caught by the sentinel first and ends only that conversation)',
           'POST /autonomous/sessions/:topic/stop — stop one topic\'s job',
           'POST /autonomous/evaluate-completion — independent /goal-style judge: is a verifiable condition met?',
           'POST /autonomous/native-goal/set — delegate completion to the framework native /goal (injects /goal <condition>)',

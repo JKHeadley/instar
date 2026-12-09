@@ -1089,10 +1089,18 @@ export class TelegramAdapter implements MessagingAdapter {
 
   // Session kill/pause callbacks — used by sentinel to take immediate action
   public onSentinelKillSession: ((sessionName: string, sessionId?: string | null) => boolean) | null = null;
-  /** Durable Inbound Message Queue §3.6: settle a stopped topic's queued
-   *  custody (terminal operator-stop + PIS cleanup + loss report). Wired by
-   *  the server when the queue engine is live; null = no queue, no-op. */
-  public onSentinelStopCustody: ((topicId: number) => void) | null = null;
+  /** Durable Inbound Message Queue §3.6 + reaper-open-work-revival D1.5:
+   *  settle a stopped topic's queued custody (inbound-queue operator-stop,
+   *  revival-queue cancel, the queue's own yield-safety commitment). Returns
+   *  true ONLY when every step completed cleanly. Anything other than an
+   *  explicit `true` — `false`, `undefined`, an unbound hook (null, e.g. a stop
+   *  in the boot window before the server binds it) or a throw — reports the
+   *  stop as custody unknown. */
+  public onSentinelStopCustody: ((topicId: number) => boolean) | null = null;
+  /** reaper-open-work-revival D1.5: record the operator stop for this topic
+   *  (the drain-time per-topic hold). Bound by the server BEFORE polling starts
+   *  and called for every non-refused stop outcome, outside the custody guard. */
+  public onSentinelStopRecord: ((topicId: number) => void) | null = null;
   public onSentinelPauseSession: ((sessionName: string) => void) | null = null;
 
   // Attention queue callbacks
@@ -7325,11 +7333,27 @@ export class TelegramAdapter implements MessagingAdapter {
               }
               const boundAfterStop = this.topicToSession.get(numericTopicId);
               const generationAfterStop = boundAfterStop ? this.onSentinelSessionIdentity?.(boundAfterStop) : null;
+              let queueCancelUnconfirmed = false;
               let custodyKnown = sameSession && (boundAfterStop === undefined ||
                 (boundAfterStop === sessionName && (!generationAfterStop || generationAfterStop === sessionId)));
+              // D1.5: the stop record runs for every outcome that was not refused
+              // (refusals returned above), including `unknown` and an uncertain
+              // custody — recording under uncertainty errs toward holding work.
+              try { this.onSentinelStopRecord?.(numericTopicId); }
+              catch (error) { emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.record',
+                primary: 'Record the operator stop for this conversation',
+                fallback: 'Keep the stop outcome; queued revivals are still cancelled where custody is known',
+                reason: 'The stop recorder failed.',
+                impact: 'A revival queued before the stop may not be held at drain time.',
+                internalOnly: true,
+              }, error); }
               if (custodyKnown) {
-                try { this.onSentinelStopCustody?.(numericTopicId); }
-                catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                // The guard is read once: a false/unbound custody hook marks the
+                // custody unknown, and the remaining steps of the block still run.
+                let custodyClean = false;
+                try { custodyClean = this.onSentinelStopCustody?.(numericTopicId) === true; }
+                catch (error) { emergencyStopDegradationReporter.report({
                   feature: 'telegram-stop.queue-cleanup',
                   primary: 'Clear queued work for the stopped session',
                   fallback: 'Report that queued work could not be verified',
@@ -7337,6 +7361,7 @@ export class TelegramAdapter implements MessagingAdapter {
                   impact: 'Previously queued work may remain.',
                   internalOnly: true,
                 }, error); }
+                if (!custodyClean) { custodyKnown = false; queueCancelUnconfirmed = true; }
                 try { stopAutonomousTopic(this.stateDir, String(numericTopicId), this.coherenceJournalSeam); }
                 catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
                   feature: 'telegram-stop.autonomous-work',
@@ -7350,9 +7375,10 @@ export class TelegramAdapter implements MessagingAdapter {
               const outcome = !sameSession ? 'unknown'
                 : killed ? (custodyKnown ? 'stopped' : 'stopped-custody-unknown')
                   : sessionName ? 'not-stopped' : 'no-session';
-              stopClaim.finish(reservation, outcome);
+              stopClaim.finish(reservation, outcome, queueCancelUnconfirmed);
               store?.finish(key, outcome, Date.now());
-              const record = store?.get(key);
+              const stored = store?.get(key);
+              const record = stored && queueCancelUnconfirmed ? { ...stored, queueCustodyUnconfirmed: true } : stored;
               if (record) await acknowledge(record);
               else await acknowledgeClaim();
               return;
