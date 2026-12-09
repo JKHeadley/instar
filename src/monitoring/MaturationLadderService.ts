@@ -183,6 +183,7 @@ export class MaturationLadderService {
   private readonly lastMoves = new Map<string, { moveId: string; at: number; action: string; set: Record<string, unknown>; old: Record<string, unknown> }>();
   private viewCache: { at: number; features: LadderFeatureView[] } | null = null;
   private lastRefreshAt: number | null = null;
+  private refreshInFlight: Promise<void> | null = null;
   private configReadable = true;
   private readonly now: () => number;
   private readonly auditPath: string;
@@ -288,8 +289,25 @@ export class MaturationLadderService {
     return observed === null ? applied : Math.max(applied, observed);
   }
 
-  /** Read every metric a pass needs. Async and off the event loop; call before D7 scores. */
-  async refresh(): Promise<void> {
+  /** True once a refresh has completed, so a caller can skip a read it would only repeat. */
+  get hasRefreshed(): boolean { return this.lastRefreshAt !== null; }
+
+  /**
+   * Read every metric a pass needs; call before D7 scores. A call made while a read is in
+   * flight shares that read: the part before the first await (metrics summaries and the
+   * guard inventory) is synchronous and held the server about 3s each time it ran twice
+   * back to back at boot.
+   */
+  refresh(): Promise<void> {
+    if (this.refreshInFlight) return this.refreshInFlight;
+    const run = this.refreshNow().finally(() => {
+      if (this.refreshInFlight === run) this.refreshInFlight = null;
+    });
+    this.refreshInFlight = run;
+    return run;
+  }
+
+  private async refreshNow(): Promise<void> {
     const now = this.now();
     const live = this.deps.readLiveConfig();
     this.configReadable = live !== null;

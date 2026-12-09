@@ -4256,7 +4256,9 @@ export class AgentServer {
               this.featureMetricsLedger?.reconcileQualityRollup(30, { rawRetentionDays: qualityDecisionRetentionDays });
             } catch { /* @silent-fallback-ok: quality housekeeping is best-effort — a failed pass leaves rows for the next tick */ }
           };
-          prune();
+          // First pass a minute after start, not in the constructor: it held the main
+          // thread before listen, repeating the fold the ledger constructor just ran.
+          setTimeout(prune, 60_000).unref?.();
           this.featureMetricsPruneTimer = setInterval(prune, 6 * 60 * 60 * 1000);
           // Don't keep the event loop alive solely for retention housekeeping.
           this.featureMetricsPruneTimer.unref?.();
@@ -12474,7 +12476,9 @@ export class AgentServer {
         after: () => { if (on()) ladder.raise(); },
       });
       // A pass can be up to six hours away; the numbers should not read empty until then.
-      setTimeout(() => { void ladder.refresh().catch(() => { /* @silent-fallback-ok — the next pass reads again */ }); }, 15_000).unref?.();
+      // Skipped when the scorer's own first pass (10s after boot) already read them: a second
+      // read five seconds later held the starting server about 3s more for the same numbers.
+      setTimeout(() => { if (!ladder.hasRefreshed) void ladder.refresh().catch(() => { /* @silent-fallback-ok — the next pass reads again */ }); }, 15_000).unref?.();
     } catch (err) { // @silent-fallback-ok: logged; the ladder stays null and its route reports it unavailable
       console.warn('[maturation-ladder] init failed (non-fatal):', err);
       this.maturationLadder = null;

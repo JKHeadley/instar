@@ -157,6 +157,7 @@ import { repairSlackReplyRelayIfStale, slackReplyRelayReadiness } from '../core/
 import { SlackRefusedHold, setActiveSlackRefusedHold } from '../core/SlackRefusedHold.js';
 import { activeUsageLimitWatch, setActiveUsageLimitWatch, UsageLimitWatch } from '../core/UsageLimitWatch.js';
 import { claimSuspensionExcludesPin } from '../core/TopicClaimAnnotationStore.js';
+import { trimLogToTail } from '../core/trimLogToTail.js';
 import { parseProfileTrigger, platformMessageIdFrom } from '../core/topicProfileIngress.js';
 import { NewTopicDefaultStore, evaluateSessionPoolLocalClaim, createSpawnForTopic, createDashboardPoolClaimOps, seedTopicProfileAtCreation } from '../core/dashboardTopicProfile.js';
 import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, SESSION_BACK_NOTICE, SESSION_LIMITED_ACCESS_NOTICE } from '../messaging/userNotices.js';
@@ -5285,12 +5286,7 @@ function setupServerLog(stateDir: string): void {
 
   // Truncate if over 5MB
   try {
-    const stat = fs.statSync(logPath);
-    if (stat.size > 5 * 1024 * 1024) {
-      // Keep last 1MB
-      const content = fs.readFileSync(logPath, 'utf-8');
-      fs.writeFileSync(logPath, content.slice(-1024 * 1024));
-    }
+    trimLogToTail(logPath, 5 * 1024 * 1024, 1024 * 1024); // keep last 1MB
   } catch { /* file doesn't exist yet */ }
 
   const logStream = fs.createWriteStream(logPath, { flags: 'a' });
@@ -10887,22 +10883,33 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
             }
           : undefined;
-        const detectionResult = await detector.runDetection({
+        // Not awaited: boot must not wait on a signal-only check. Awaited, it
+        // held every start for the 2 s git timeout and then reported nothing.
+        void detector.runDetection({
           instarRepo: repo,
           stateDir: config.stateDir,
           safeRoots,
           emitAttention,
-        });
-        if (detectionResult.misplacedCount > 0 || detectionResult.timedOut) {
-          const channel = telegram ? 'Telegram' : 'JSONL fallback';
+          // 2 s was shorter than the listing takes with ~480 worktrees, so the
+          // check never produced a result; off the boot path 15 s costs nothing.
+          gitTimeoutMs: 15_000,
+        }).then((detectionResult) => {
+          if (detectionResult.misplacedCount > 0 || detectionResult.timedOut) {
+            const channel = telegram ? 'Telegram' : 'JSONL fallback';
+            console.log(pc.yellow(
+              `  Worktree detector: ${detectionResult.misplacedCount} misplaced worktree(s) flagged via ${channel} ` +
+                `(${detectionResult.emitted} aggregated item(s), ` +
+                `enumerated=${detectionResult.enumerated} skipped=${detectionResult.skipped}` +
+                `${detectionResult.deduped ? ` deduped=${detectionResult.deduped}` : ''}` +
+                `${detectionResult.timedOut ? ' [timeout]' : ''})`,
+            ));
+          }
+        }).catch((err) => {
+          // @silent-fallback-ok: signal-only check; logs the same skip line as the catch below, and without this a git failure is an unhandled rejection.
           console.log(pc.yellow(
-            `  Worktree detector: ${detectionResult.misplacedCount} misplaced worktree(s) flagged via ${channel} ` +
-              `(${detectionResult.emitted} aggregated item(s), ` +
-              `enumerated=${detectionResult.enumerated} skipped=${detectionResult.skipped}` +
-              `${detectionResult.deduped ? ` deduped=${detectionResult.deduped}` : ''}` +
-              `${detectionResult.timedOut ? ' [timeout]' : ''})`,
+            `  Worktree detector: skipped (${err instanceof Error ? err.message : String(err)})`,
           ));
-        }
+        });
       }
     } catch (err) {
       console.log(pc.yellow(
@@ -21802,13 +21809,14 @@ export async function startServer(options: StartOptions): Promise<void> {
     scopeVerifier.loadTopicBindings();
 
     const projectMapper = new ProjectMapper({ projectDir: config.projectDir, stateDir: config.stateDir });
-    try {
-      projectMapper.generateAndSave();
-      console.log(pc.green('  Project map generated'));
-    } catch (err) {
+    // Not awaited: nothing in boot reads the fresh map (sessions and GET /project-map read the
+    // saved files, which keep the previous boot's map until this finishes), and the synchronous
+    // build held a starting server for 2-17s here.
+    void projectMapper.generateAndSaveAsync().then(
+      () => console.log(pc.green('  Project map generated')),
       // @silent-fallback-ok — project map non-critical
-      console.error(`  Project map generation failed (non-critical): ${err instanceof Error ? err.message : err}`);
-    }
+      (err) => console.error(`  Project map generation failed (non-critical): ${err instanceof Error ? err.message : err}`),
+    );
 
     // Cartographer doc-tree — hierarchical semantic map with git-hash staleness
     // (cartographer-doc-tree-schema spec #1). Ships dark behind cartographer.enabled;
