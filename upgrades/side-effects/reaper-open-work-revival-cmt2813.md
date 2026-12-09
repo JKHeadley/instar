@@ -56,3 +56,7 @@ Screen mc2813 was GREEN-FOCUSED (unit, integration, e2e, tsc) but two rule check
 ## Class-Closure Declaration
 
 `unbounded-self-action`, closure `guard`. The queue's lock retry (`retryInitialize`) is a self-triggered retry. It is registered in src/testing/selfActionRegistry.ts as `resume-queue-lock-retry` (marker `@self-action-controller` on `retryInitialize` in ResumeQueue.ts), and tests/unit/self-action-convergence.test.ts drives it with the real `RetryBackoff` (now exported, no behavior change) under a lock held forever by another live process. Bound: one full attempt per backoff window, doubling from one 60 s tick to the 15-minute cap; it never gives up, so it is declared an eternal sentinel with a 60 s rate floor. This was added after the commit gate asked for the declaration at 12:15 PT 9 Dec; the reviewed logic is unchanged.
+
+## Revision for the push gate (no-silent-fallbacks)
+
+The Laptop pre-push refused the car because the catch in ResumeQueueDrainer.status() counted as a new silent fallback. It is not silent: it sets drainBlockedBy to late-init-unreadable, which GET /resume-queue reports. ODC added one in-brace @silent-fallback-ok comment saying so (9dc33e09). No logic changed. Second pass: Echo Bugs (author of this change), 13:18 PT 9 Dec, read the one-line diff; a comment only, no named harm.

@@ -300,7 +300,7 @@ export class ResumeQueueDrainer {
   } {
     let drainBlockedBy: string[] = [];
     if (this.deps.queue.isInitialized() && this.deps.lateInit) {
-      try { drainBlockedBy = this.deps.lateInit.pending(); } catch { drainBlockedBy = ['late-init-unreadable']; }
+      try { drainBlockedBy = this.deps.lateInit.pending(); } catch { /* @silent-fallback-ok: not silent, the status reports it as drainBlockedBy 'late-init-unreadable' */ drainBlockedBy = ['late-init-unreadable']; }
     }
     return {
       drainBlockedBy,
