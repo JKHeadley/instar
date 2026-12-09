@@ -12,7 +12,7 @@ import { ALWAYS_AVAILABLE_REFUSAL, daemonRunsAgent } from '../core/alwaysAvailab
 import { boundedHead, boundedTail, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
 import { inlineIMessageAttachments, type IMessageAttachmentRef } from '../messaging/imessage/inlineAttachments.js';
 import { messageTypeOf, toWireMedia, parseInboundMediaField, escapeTypedPathTags, type InboundMediaLocal, type InboundMediaRef } from '../core/inboundMedia.js';
-import { PlatformMediaForSession, buildTelegramSessionText, setPlatformMediaForSession } from '../core/platformMediaForSession.js';
+import { PlatformMediaForSession, buildTelegramSessionText, setPlatformMediaForSession, withRepliedAgentMessage } from '../core/platformMediaForSession.js';
 import { currentRecoveryStatus } from '../recovery/RecoveryRuntime.js';
 import { buildContextLayers, contextLayersEnabled, CONTEXT_LAYERS_FEATURE_ID, type LayerEmitter } from '../monitoring/contextLayers/contextLayersBoot.js';
 import { observeRecoveryPeer } from '../recovery/RecoveryPoolHealth.js';
@@ -3252,7 +3252,8 @@ export function wireTelegramRouting(
     // The local form (with this machine's own download path) stays in process and in this machine's
     // queue; every send to another machine strips it to ids (SessionRouter, the spawn hop).
     const sessionTextFor = async (): Promise<string> => {
-      const original = await buildTelegramSessionText(topicId, text, inboundMedia, resolveInboundTelegramMessageId(msg));
+      const original = withRepliedAgentMessage(
+        await buildTelegramSessionText(topicId, text, inboundMedia, resolveInboundTelegramMessageId(msg)), msg.metadata?.replyToText);
       const requests = _topicProfileConfirmSlots?.proposals;
       const surface = _topicProfileWriteSurface;
       if (!requests || !surface || msg.metadata?.teamPhone === true) return original;
