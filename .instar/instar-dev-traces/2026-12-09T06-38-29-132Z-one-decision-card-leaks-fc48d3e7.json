@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "one-decision-card-leaks",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-09T06:38:29.132Z",
+  "artifactPath": "upgrades/side-effects/one-decision-card-leaks.md",
+  "artifactSha256": "2e9bb1c4949cb374b0e1a9915095305546da13e555b497270bfa70ebebecf57f",
+  "coveredFiles": [
+    "docs/specs/one-decision-card-leaks.eli16.md",
+    "src/commands/init.ts",
+    "src/commands/server.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/server/routes.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/integration/watchdog-toggle-off-needs-owner.test.ts",
+    "tests/unit/dangerous-command-guard-sql-parity.test.ts",
+    "tests/unit/fix-dashboard-no-pin-in-chat.test.ts",
+    "upgrades/next/guard-agent-cannot-delete-agent.md",
+    "upgrades/next/guard-catastrophic-plain-refusal.md",
+    "upgrades/next/guard-off-needs-owner-routes.md",
+    "upgrades/next/no-pin-in-chat.md",
+    "upgrades/side-effects/one-decision-card-leaks.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small corrections: the PIN is no longer sent into chat, the guards always-blocked tier names the agent-delete command with a plain refusal, and switching the session watchdog off needs the owners approval. Each removes a leak or a no-way-back path; nothing new is granted. Green screen: sleak on the M5 (unit 1945/1945, integration 61/61, e2e 1/1). Non-author harm pass: Echo Bugs 222f0f43, CONCUR, no real harm. Push turn under Chief 46a4316e.",
+  "eli16Path": "docs/specs/one-decision-card-leaks.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/one-decision-card-leaks.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, monitor, retry or self-triggered path is added: a message wording change, a guard pattern, and a refusal branch on an existing route."
+  }
+}

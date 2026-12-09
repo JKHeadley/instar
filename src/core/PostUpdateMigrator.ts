@@ -22551,10 +22551,10 @@ fi
 # -e: a pattern that starts with "-" is a pattern, not a grep option.
 # The setup template's plain-SQL ask-first rules (DROP/TRUNCATE/DELETE FROM) are deliberately NOT here:
 # updated agents have long run without them and routine sqlite maintenance would start blocking (SEC-043).
-for pattern in "rm -rf /" "rm -rf ~" "> /dev/sda" "mkfs\\." "dd if=" ":(){:|:&};:" "--accept-data-loss" "prisma migrate reset"; do
+for pattern in "rm -rf /" "rm -rf ~" "> /dev/sda" "mkfs\\." "dd if=" ":(){:|:&};:" "--accept-data-loss" "prisma migrate reset" "instar[^ ]* nuke" "cli.js nuke"; do
   if echo "$INPUT" | grep -qi -e "$pattern"; then
     echo "BLOCKED: Catastrophic command detected: $pattern" >&2
-    echo "Always blocked regardless of safety level. User must execute directly." >&2
+    echo "This command is always refused. There is no approval for it, and no one is asked to run it. Stop and say plainly what you were trying to do." >&2
     exit 2
   fi
 done
