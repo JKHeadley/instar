@@ -42,6 +42,9 @@ function makeIntel(route?: (p: string) => Record<string, unknown>) {
 function config(overrides?: Partial<ResponseReviewConfig>): ResponseReviewConfig {
   return {
     enabled: true,
+    // These tests check each reviewer's own call and verdict, so they keep one call per reviewer
+    // (combineObserveOnlyReviewers, CMT-3286); the combined call has its own tests.
+    combineObserveOnlyReviewers: false,
     reviewers: {
       // Exactly TWO reviewers enabled so LLM-call counts are deterministic
       // (a reviewer absent from config defaults to ENABLED).

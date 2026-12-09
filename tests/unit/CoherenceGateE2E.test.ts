@@ -300,7 +300,8 @@ Build and stress-test instar as a dogfooding agent.
       const intel = createMockIntelligence([
         { pass: false, severity: 'block', issue: 'Tone violation', suggestion: 'Reword' },
       ]);
-      const gate = createGate({ observeOnly: true }, intel);
+      // One call per reviewer here, so the canned single answer reaches each reviewer (CMT-3286).
+      const gate = createGate({ observeOnly: true, combineObserveOnlyReviewers: false }, intel);
 
       const result = await gate.evaluate({
         message: 'This would normally be blocked by the reviewer.',

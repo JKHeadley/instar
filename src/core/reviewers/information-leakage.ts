@@ -18,9 +18,10 @@ export class InformationLeakageReviewer extends CoherenceReviewer {
   }
 
   /**
-   * Override review to skip when recipient is primary-user.
+   * No model call when the recipient is the primary user: nothing can leak to them (unchanged behaviour,
+   * expressed as resultWithoutCall so the combined observe-only call can include this reviewer, CMT-3286).
    */
-  async review(context: ReviewContext): Promise<ReviewResult> {
+  resultWithoutCall(context: ReviewContext): ReviewResult | null {
     if (context.recipientType === 'primary-user') {
       return {
         pass: true,
@@ -31,8 +32,7 @@ export class InformationLeakageReviewer extends CoherenceReviewer {
         latencyMs: 0,
       };
     }
-
-    return super.review(context);
+    return null;
   }
 
   protected buildPrompt(context: ReviewContext): string {

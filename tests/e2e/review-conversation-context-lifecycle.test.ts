@@ -54,6 +54,9 @@ function createMockSessionManager() {
 const reviewConfig = (): ResponseReviewConfig => ({
   enabled: true,
   observeOnly: true,
+  // These tests check each reviewer's own call and verdict, so they keep one call per reviewer
+  // (combineObserveOnlyReviewers, CMT-3286); the combined call has its own tests.
+  combineObserveOnlyReviewers: false,
   reviewers: {
     'conversational-tone': { enabled: true, mode: 'block' },
     'claim-provenance': { enabled: true, mode: 'block' },

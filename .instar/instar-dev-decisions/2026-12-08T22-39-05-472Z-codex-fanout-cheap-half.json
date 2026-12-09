@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-08T22:39:05.472Z",
+  "slug": "codex-fanout-cheap-half",
+  "headCommit": "fd22ba178da66bf7316694a4b6a077cac7a65337",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 366,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CoherenceGate.ts",
+      "src/core/CoherenceReviewer.ts",
+      "src/core/CombinedObserveReview.ts",
+      "src/core/reviewers/information-leakage.ts",
+      "src/core/reviewers/url-validity.ts",
+      "src/core/types.ts"
+    ],
+    "addedLines": 285,
+    "deletedLines": 81
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Observe-only cost reduction in the outbound response review; one config key restores the old transport; revert is a single commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T22-35-18-307Z-codex-fanout-cheap-half-961d974b.json",
+      "hash": "c1ac242f28f209acbca6885c6b6bce823ff6ad82",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/codex-fanout-cheap-half.md",
+      "hash": "db98a7f98ba9eac301c3fd96840092225e3c9c48",
+      "stagedHash": "db98a7f98ba9eac301c3fd96840092225e3c9c48"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 75
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 955
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 151
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 101
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 49
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1298
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 212
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 106
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 141
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CoherenceGate.ts",
+        "added": 59,
+        "deleted": 13,
+        "baseBlob": "1a16169c11cfa8448f10b37c6fc8b272a78f39f8",
+        "stagedBlob": "11c59b6a81ce807d1d217091b5fce34364ca9608"
+      },
+      {
+        "path": "src/core/CoherenceReviewer.ts",
+        "added": 101,
+        "deleted": 63,
+        "baseBlob": "947251ead7da7d306c876428b866dc6328c5d400",
+        "stagedBlob": "94be5e1bdb3eb4132392aad4bd613a66150e470b"
+      },
+      {
+        "path": "src/core/CombinedObserveReview.ts",
+        "added": 103,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "1ba013bfec19783d59e189caef7bed9a9c66c576"
+      },
+      {
+        "path": "src/core/reviewers/information-leakage.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "80636ee5fa17a5b7776d31c3aac6498d45746e21",
+        "stagedBlob": "50ce187031f3e47bb21835d02589e2ff5e4b8f96"
+      },
+      {
+        "path": "src/core/reviewers/url-validity.ts",
+        "added": 12,
+        "deleted": 1,
+        "baseBlob": "b5a3f3424e87c1306efa66043800de9088515ae9",
+        "stagedBlob": "068226bb61e0d48da4cc4efd9390bc7f85cd9e9d"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "65ea110535cd4f59a74b3b0b1462c82bd7c404d8",
+        "stagedBlob": "f466e3e568ea46b3ae68dbe4356492e95cb91596"
+      }
+    ]
+  }
+}
