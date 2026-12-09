@@ -189,6 +189,7 @@ import { createInboundDeliveryTransferHandler, createInboundDeliveryTransferStep
 import { applyStageBStartupReadiness } from '../core/StageBStartupReadiness.js';
 import { inboundDeliveryStoreOptionsFromQueue } from '../core/InboundDeliveryStore.js';
 import { paneIdleWithEmptyInput } from '../core/ModelSwapService.js';
+import { codexComposerIdleReading } from '../core/codexIdleReading.js';
 import { escalatedModelIds, normalizeTierEscalationConfig, type TierEscalationConfig } from '../core/ModelTierEscalation.js';
 import { activeAutonomousJobs, autonomousRunRemainingForTopic, listAutonomousJobs, readAutonomousRunMarkers, stopAutonomousTopic, structuralLongWorkActive } from '../core/AutonomousSessions.js';
 import { AGE_LIMIT_ACTIVE_RUN_REASON, COMMITMENT_ACTIVE_RUN_REASON } from '../core/WorkEvidence.js';
@@ -39089,6 +39090,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
             listTopicSessions: () => listConversationSessions(),
             readIdle: (sessionName) => {
+              // A Codex session has its own composer (CMT-3178): only an empty
+              // prompt showing the placeholder reads idle; a draft or a turn reads busy.
+              const running = sessionManager.listRunningSessions().find((x) => x.tmuxSession === sessionName);
+              if (running?.framework === CODEX_CLI_FRAMEWORK) {
+                return codexComposerIdleReading(sessionManager.captureCodexComposerFrame(sessionName));
+              }
               // FABLE three-valued idle read off the live pane (the §8 kill-time
               // re-confirm). null tail ⇒ unconfirmed; idle+empty-input ⇒
               // confirmed-idle; any other live content ⇒ busy (fail toward busy).
