@@ -1,0 +1,102 @@
+{
+  "ts": "2026-12-09T03:04:06.700Z",
+  "slug": "timer-log-reads",
+  "headCommit": "c73101eba514e7efd087ea7f6113c19a790ef667",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 58,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/TelegramAdapter.ts",
+      "src/server/AgentServer.ts"
+    ],
+    "addedLines": 43,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Re-declared at the commit's risk floor (TelegramAdapter safety-invariant proximity). Two read-path reductions (path getter; backwards 1 MB chunked searchLog); no gate, data or format change; rung-2 build order from the Chief (9c0c5751); Throughput CONCUR.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T03-02-19-112Z-timer-log-reads-d4b591b9.json",
+      "hash": "1c249b2cce6b4e68d267fbbd52113cd14f006cf0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/timer-log-reads.md",
+      "hash": "ad7239cf0bee58c3b34eaf2f4c8b9d36f531a3f0",
+      "stagedHash": "ad7239cf0bee58c3b34eaf2f4c8b9d36f531a3f0"
+    },
+    "spec": {
+      "path": "docs/specs/timer-log-reads.md",
+      "hash": "cba22a0c6be859133a6396c5ce55ef931258cc64",
+      "stagedHash": "cba22a0c6be859133a6396c5ce55ef931258cc64",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 281
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 70
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 24
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 208
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 22
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 281
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 42,
+        "deleted": 14,
+        "baseBlob": "4330b70bfbe6c16bec4a62ae03fc24f1fe8d7f4b",
+        "stagedBlob": "61a8a3602383b4c7a14b0115dd5a4ea6fa0812d6"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "c46d5f732a9f21121574cc69de5c60639de355d7",
+        "stagedBlob": "789e8e4e88197d4a35686c5a30849beec2b390ca"
+      }
+    ]
+  }
+}

@@ -4886,25 +4886,53 @@ export class TelegramAdapter implements MessagingAdapter {
     const queryLower = opts.query?.toLowerCase();
     const sinceMs = opts.since?.getTime();
 
-    const content = fs.readFileSync(this.messageLogPath, 'utf-8');
-    const lines = content.split('\n').filter(Boolean);
-
-    // Scan from end for efficiency (most queries want recent messages)
+    // Read backwards in 1 MB chunks and stop once the page is full, or, with `since`, once a chunk
+    // reached entries older than it: timers ask this for recent messages, and the log can be tens of
+    // MB (reading it whole on every tick held the server's main thread). The chunk that first holds
+    // an older entry is finished, so a slightly out-of-order line inside it is still found.
     const matches: LogEntry[] = [];
-    for (let i = lines.length - 1; i >= 0 && matches.length < limit; i--) {
-      try {
-        const entry: LogEntry = JSON.parse(lines[i]);
-
-        if (opts.topicId !== undefined && entry.topicId !== opts.topicId) continue;
-        if (sinceMs && new Date(entry.timestamp).getTime() < sinceMs) continue;
-        if (queryLower && !entry.text.toLowerCase().includes(queryLower)) continue;
-
-        matches.unshift(entry); // Maintain chronological order
-      } catch { /* skip malformed */ }
+    const CHUNK = 1024 * 1024;
+    const fd = fs.openSync(this.messageLogPath, 'r');
+    try {
+      let pos = fs.fstatSync(fd).size;
+      let carry = Buffer.alloc(0);
+      let reachedOlder = false;
+      while (pos > 0 && matches.length < limit && !reachedOlder) {
+        const size = Math.min(CHUNK, pos);
+        pos -= size;
+        const read = Buffer.alloc(size);
+        fs.readSync(fd, read, 0, size, pos);
+        let buf = Buffer.concat([read, carry]);
+        if (pos > 0) {
+          const nl = buf.indexOf(0x0a);
+          if (nl < 0) { carry = buf; continue; }
+          carry = buf.subarray(0, nl);
+          buf = buf.subarray(nl + 1);
+        } else {
+          carry = Buffer.alloc(0);
+        }
+        const lines = buf.toString('utf-8').split('\n');
+        for (let i = lines.length - 1; i >= 0 && matches.length < limit; i--) {
+          if (!lines[i]) continue;
+          try {
+            const entry: LogEntry = JSON.parse(lines[i]);
+            // `since` is checked before the topic so any older line ends the read, even for a quiet topic.
+            if (sinceMs && new Date(entry.timestamp).getTime() < sinceMs) { reachedOlder = true; continue; }
+            if (opts.topicId !== undefined && entry.topicId !== opts.topicId) continue;
+            if (queryLower && !entry.text.toLowerCase().includes(queryLower)) continue;
+            matches.unshift(entry); // Maintain chronological order
+          } catch { /* @silent-fallback-ok: a malformed log line is skipped, as before */ }
+        }
+      }
+    } finally {
+      fs.closeSync(fd);
     }
 
     return this.authorshipJoin.join(matches);
   }
+
+  /** The message log's path, without reading the file (timers that only need the path call this). */
+  getLogPath(): string { return this.messageLogPath; }
 
   /**
    * Get message log statistics.
