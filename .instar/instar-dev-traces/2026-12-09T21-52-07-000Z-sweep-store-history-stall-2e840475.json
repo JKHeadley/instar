@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "sweep-store-history-stall",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T21:52:07.000Z",
+  "artifactPath": "upgrades/side-effects/sweep-store-history-stall.md",
+  "artifactSha256": "7b6dead1dfe372be9a06b15a74e380f0e971364a721c478f676d938370799499",
+  "coveredFiles": [
+    "docs/specs/sweep-store-history-stall.eli16.md",
+    "src/core/ScopeAccretionSweep.ts",
+    "src/messaging/MessageStore.ts",
+    "src/scheduler/JobRunHistory.ts",
+    "src/server/routes.ts",
+    "tests/unit/JobRunHistory-dedupe-once.test.ts",
+    "tests/unit/message-store-async-reads.test.ts",
+    "tests/unit/scope-accretion-sweep.test.ts",
+    "upgrades/next/sweep-store-history-stall.md",
+    "upgrades/side-effects/sweep-store-history-stall.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 855caeef",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

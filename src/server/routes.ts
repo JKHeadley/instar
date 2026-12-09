@@ -9861,6 +9861,16 @@ export function createRoutes(ctx: RouteContext): Router {
       timeout: timeoutMs ?? 4000,
     });
 
+  // The sweep's reader: same funnel and timeout, but awaited. The sync reader
+  // held the main thread for the sweep's whole budget (about 10 s with
+  // hundreds of worktrees) on every done-claim.
+  const scopeAccretionReadGitAsync = (args: string[], cwd: string, timeoutMs?: number): Promise<string> =>
+    SafeGitExecutor.read(args, {
+      cwd,
+      operation: 'src/server/routes.ts:scope-accretion-sweep',
+      timeout: timeoutMs ?? 4000,
+    });
+
   const scopeAccretionEffective = (rec: AutonomousRunRecord): boolean =>
     rec.scopeAccretionOverride ? rec.scopeAccretionOverride.enabled : rec.scopeAccretion.enabled;
 
@@ -9903,9 +9913,9 @@ export function createRoutes(ctx: RouteContext): Router {
   }
 
   /** §2.8 steps 1: sweep (R31) + corroboration (R21) + persistence (monotone). */
-  const computeAccretion = (rec: AutonomousRunRecord): AccretionComputation => {
-    const sweep = runAccretionSweep(rec, {
-      readGit: scopeAccretionReadGit,
+  const computeAccretionNow = async (rec: AutonomousRunRecord): Promise<AccretionComputation> => {
+    const sweep = await runAccretionSweep(rec, {
+      readGit: scopeAccretionReadGitAsync,
       worktreesDir: path.join(ctx.config.projectDir, '.worktrees'),
     });
     const declared = parseDeclaredDeliverables(rec.condition, rec.declaredDeliverables);
@@ -9966,6 +9976,23 @@ export function createRoutes(ctx: RouteContext): Router {
       }) ?? updated;
     const clearedCount = Object.keys(final.corroborated).length + final.ratifiedArtifacts.length;
     return { rec: final, sweep, unbuilt, clearedCount, degraded: sweep.degraded || corr.degraded };
+  };
+
+  // One sweep at a time across the server, exactly as when the sweep held the
+  // main thread. Without this, overlapping done-claims would each run their
+  // own git process at once (process load froze a machine) and an older
+  // sweep could overwrite a newer one's lastUnbuilt. The record is re-read
+  // after the wait, so a queued claim sweeps from what the previous sweep saved
+  // (its worktree anchors and cleared artifacts), not from a stale copy.
+  let accretionQueue: Promise<unknown> = Promise.resolve();
+  const computeAccretion = (rec: AutonomousRunRecord): Promise<AccretionComputation> => {
+    const run = accretionQueue.then(() =>
+      computeAccretionNow(autonomousRunStore.getByPair(rec.topicId, rec.runId) ?? rec),
+    );
+    accretionQueue = run.catch(() => {
+      /* @silent-fallback-ok — the caller receives this failure from `run`; the queue only orders sweeps and must not stop on one failure */
+    });
+    return run;
   };
 
   // bounded-input-reviewed: caps an ARRAY of paths and discloses the rest in-band (" — and N more"); its readers (the operator notice, the attention item, the session's scope-accretion hold reason) are all told the list continues.
@@ -10331,7 +10358,7 @@ export function createRoutes(ctx: RouteContext): Router {
     let unbuiltEnumerated = 0;
     if (scopeAccretionEffective(rec)) {
       try {
-        const comp = computeAccretion(rec);
+        const comp = await computeAccretion(rec);
         if (comp.unbuilt.length > 0) {
           await enumerateUnbuiltLoudly(comp.rec, comp.unbuilt, `run-end: ${reason}`);
           unbuiltEnumerated = comp.unbuilt.length;
@@ -10376,7 +10403,7 @@ export function createRoutes(ctx: RouteContext): Router {
     // authority). Re-sweep for freshness; fall back to the last persisted set.
     let current = rec.lastUnbuilt.map((u) => u.path);
     try {
-      const comp = computeAccretion(rec);
+      const comp = await computeAccretion(rec);
       current = comp.unbuilt.map((a) => a.path);
     } catch { /* @silent-fallback-ok — the persisted lastUnbuilt set is the documented fallback */ }
     const ratified = all ? current : listed;
@@ -11284,9 +11311,9 @@ export function createRoutes(ctx: RouteContext): Router {
       // ratification state, then HOLD without spending the judge LLM call.
       let signals = parseStopSignals(req.body);
       if (armedRecord && scopeAccretionEffective(armedRecord)) {
-        let comp: ReturnType<typeof computeAccretion> | null = null;
+        let comp: AccretionComputation | null = null;
         try {
-          comp = computeAccretion(armedRecord);
+          comp = await computeAccretion(armedRecord);
         } catch (err) {
           // A sweep failure degrades to NO HOLD (the judge still runs) — but is
           // recorded; it can never manufacture a false hold or a false done.
