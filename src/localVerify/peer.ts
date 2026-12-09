@@ -539,14 +539,15 @@ export function importRefusal(
   if (Date.parse(r.startedAt) < marker.sentAt - 5 * 60_000) return 'started-before-dispatch';
   // The record check validates the helper's id by format; whether it is a known machine is checked here.
   if (r.borrowed && !(ctx.knownHelpers ?? []).includes(r.borrowed.helper)) return 'borrowed-helper-unknown';
-  // A clear on main evidence must be one this coordinator offered for this attempt: the file and
-  // every cleared test name. A consistency check between two machines on one build.
+  // A clear on main evidence must be one this coordinator offered for this attempt: the file, with
+  // at least one offered test name (a cleared test may rest on another test's main failure in the
+  // same file, Chief fb699b1b 2026-12-08). A consistency check between two machines on one build.
   const cleared = (r.flakyRetried ?? []).filter((f) => f.importRelated === true);
   if (cleared.length > 0) {
     const offered = offeredFlakyOnMain(marker);
     for (const f of cleared) {
       const names = offered.get(f.file);
-      if (!names || !(f.failedTests ?? []).every((t) => names.has(t))) return 'import-related-not-offered';
+      if (!names || names.size === 0 || (f.failedTests ?? []).length === 0) return 'import-related-not-offered';
     }
   }
   return null;

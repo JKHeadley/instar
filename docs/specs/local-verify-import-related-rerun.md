@@ -88,8 +88,8 @@ With the switch on, on a PR verify:
 1. Each failed file is put in exactly one class, checked in this order:
    - **unavailable**: rule (c). Ineligible, unchanged.
    - **edited**: rule (a). Ineligible, unchanged.
-   - **import-related with main evidence**: rule (b) holds, EVERY test that failed in this lane run for the file is, by full name, in the list of main-flaky tests the coordinator sent for that file, and none of the "always ineligible" conditions below applies.
-   - **import-related without**: rule (b) holds and at least one failed test is not on that list. Ineligible, as today.
+   - **import-related with main evidence**: rule (b) holds, EVERY test that failed in this lane run for the file has main evidence, and none of the "always ineligible" conditions below applies. A failed test's evidence is its own entry, by full name, in the list of main-flaky tests the coordinator sent for that file. If it has none, it may rest on a usable entry of another test in the same file (file-level evidence, amendment of 2026-12-08 below).
+   - **import-related without**: rule (b) holds, and at least one failed test has no entry of its own while the file has no usable entry at all. Ineligible, as today.
    - **plain**: everything else. One solo run, unchanged.
 2. If any failed file in the lane is ineligible, nothing in the lane re-runs, as today (`related-to-change`).
 3. An import-related file with main evidence is re-run alone up to three times. It is cleared only if all three solo runs pass. A solo run passes when today's conditions hold (no failed and at least one passed test, exit status 0, zero unhandled errors) AND every test that failed in the lane run is reported `passed`, by full name, in that solo run, AND the file's count of skipped tests in that solo run equals its count in the lane run (`skipped-count-changed` otherwise; see the file-level item below for why). A failed test that is missing, skipped, todo, pending or failed there makes the run not a pass (`failed-test-not-passed`). The first solo run that does not pass ends the sequence: the file failed.
@@ -162,6 +162,22 @@ An earlier draft allowed one clear per file per PR. It is not in this spec: with
 - It imports `boundedTail` and `boundedHead` from `src/core/boundedInput.ts`, which joins the verifier's import graph and hash. Accepted: a later edit to that file re-verifies records once, like any verifier file.
 - New constant `LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses = 3` (`src/localVerify/policy.ts`).
 - Self-action registry row `local-verify-flake-rerun` (`src/testing/selfActionRegistry.ts:3367`): `perTargetBoundK` 1 → 3 and `boundK` 3 → 9, both derived from the constants; its comment is restated.
+
+### Amendment (2026-12-08): file-level main evidence
+
+**Why.** On 8 December, PR 4429 failed a 53-minute verify on one integration test, `graph-owned-controller-framing`, which imports a module the PR changed. The failing test read a null from graph-runtime setup state, a path no member reaches. It passed alone three times out of three on the same head. Main had failed the same file at 07:42 that day, but on a different test, so the per-name rule refused the re-run (`noMainEvidenceForTest`) and the whole run was spent.
+
+**Rule.** A failed test with no main entry of its own may rest on a usable main entry of another test in the same file. The unchanged checks still apply:
+- the file's name-sequence hash must equal the hash stored with the evidence used, preferring an entry whose hash matches;
+- the file must have no file-level failure;
+- it must have 1 to 20 named failures with no duplicate names;
+- it must pass three consecutive by-name solo runs.
+
+A file with no usable main entry at all is still ineligible. The coordinator's consistency check on a peer's clear (`importRefusal`) now requires the file to have been offered with at least one test name, rather than every cleared name.
+
+**Basis.** Chief ruling fb699b1b, 14:34 PT, 8 December 2026: "build the file-level evidence change exactly as sized … Three solo passes by name stay required; nothing else in the rule loosens."
+
+**Accepted risk.** A race the PR introduces in a file that main has shown flaky passes three solo runs and lands; main's next verify then catches it. This weakens the "Why three" argument above for the file-level case: the protection is now that main has shown the file flaky, not this test. Under the owner's one-round rule (2026-12-08) this is an accepted risk, not a real harm.
 
 ## What does not change
 

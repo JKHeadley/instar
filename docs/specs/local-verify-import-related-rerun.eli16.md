@@ -23,3 +23,7 @@ If the main branch has never shown that test to be flaky, nothing changes: no se
 **How we watch it.** Every test let through this way is recorded with the change it belonged to. After seven days we compare, for each such test, how often it misbehaved on the main line in the week before the change went in and in the week after. If that at least doubles, a person reads the failures and the change the same day and switches the rule off unless the cause is clearly something else. A small script that only reads the test line's own log prints these numbers on each machine; it changes nothing.
 
 **Rollout.** It is off by default. We try it first on a throwaway setup, then on our own development machines. For this project that second step is already the full effect, because those machines check every change we merge.
+
+## Change on 8 December: evidence from the same file
+
+Before, a test only got the three solo re-runs if main had failed that same test by name. On 8 December a one-file failure cost a 53-minute run: main had failed a different test in the same file that morning, so the re-run was refused, although the test passed alone three times out of three. Now a failed test without its own record may rest on a recent main failure of another test in the same file, as long as the file's list of test names is unchanged. Three solo passes in a row are still required, and a file main has never failed still gets no re-run.
