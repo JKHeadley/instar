@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "search-log-cap",
+  "sessionId": "fafe34f4-3694-4933-bc3d-285bcba4ff61",
+  "timestamp": "2026-12-09T03:32:10.085Z",
+  "artifactPath": "upgrades/side-effects/search-log-cap.md",
+  "artifactSha256": "a6837503e3c30c9f33145011c3543a21daec0e8462ea0ed5f51ea053f7feb5ad",
+  "specPath": "docs/specs/timer-log-reads.md",
+  "coveredFiles": [
+    "docs/specs/timer-log-reads.eli16.md",
+    "docs/specs/timer-log-reads.md",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/routes.ts",
+    "tests/integration/telegram-reply-b26-waiting-ask.test.ts",
+    "tests/unit/TelegramAdapter-searchLogTail.test.ts",
+    "upgrades/next/search-log-cap.md",
+    "upgrades/side-effects/search-log-cap.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Labelled 16 MB text-search cap with coverage on the search route, and an estimated log line count; read paths only, additive response fields; rung-2 second car from the Chief (15df605d); Throughput CONCUR.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
