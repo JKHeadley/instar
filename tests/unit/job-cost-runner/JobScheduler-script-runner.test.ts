@@ -408,6 +408,42 @@ describe('trust at execution time', () => {
   });
 });
 
+describe('a server stop is not a job failure', () => {
+  // The script waits for go.txt, so it is certainly still running when the stop is noted.
+  const WAIT = "import fs from 'node:fs'; while (!fs.existsSync('go.txt')) await new Promise((r) => setTimeout(r, 20));\n";
+
+  it('a script that fails after the stop is left pending and does not raise consecutiveFailures', async () => {
+    project = createTempProject();
+    addScriptJob(project.stateDir, 'probe', `${WAIT}process.exit(1)\n`);
+    const { s } = mkScheduler(project);
+    scheduler = s;
+    project.state.saveJobState({ slug: 'probe', consecutiveFailures: 2, lastResult: 'failure', lastError: 'boom' });
+    s.start();
+    expect(await s.triggerJob('probe', 'test')).toBe('triggered');
+    s.noteStopping();
+    fs.writeFileSync(path.join(project.dir, 'go.txt'), 'x');
+    await waitFor(() => s.getActiveScriptRunIds().length === 0);
+    expect(project.state.getJobState('probe')).toMatchObject({ lastResult: 'pending', consecutiveFailures: 2 });
+    expect(lastRun(s, 'probe').result).toBe('pending');
+    expect((s as any).retryState.has('probe')).toBe(false);
+  });
+
+  it('a script that succeeds after the stop is still booked as success', async () => {
+    project = createTempProject();
+    addScriptJob(project.stateDir, 'probe', `${WAIT}console.log('JOB_RESULT ok done')\n`);
+    const { s } = mkScheduler(project);
+    scheduler = s;
+    project.state.saveJobState({ slug: 'probe', consecutiveFailures: 2, lastResult: 'failure', lastError: 'boom' });
+    s.start();
+    expect(await s.triggerJob('probe', 'test')).toBe('triggered');
+    s.noteStopping();
+    fs.writeFileSync(path.join(project.dir, 'go.txt'), 'x');
+    await waitFor(() => project!.state.getJobState('probe')?.lastResult === 'success');
+    expect(project.state.getJobState('probe')!.consecutiveFailures).toBe(0);
+    expect(lastRun(s, 'probe').result).toBe('success');
+  });
+});
+
 describe('overlap, cap, offset (F8)', () => {
   const SLOW = "await new Promise((r) => setTimeout(r, 800)); console.log('JOB_RESULT ok slow')\n";
 

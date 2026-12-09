@@ -13,7 +13,7 @@
 
 import { spawn } from 'node:child_process';
 import { runWithDeadline } from './deadlineExec.js';
-import { versionAtLeast } from './poolSignedReads.js';
+import { olderBuild, versionAtLeast } from './poolSignedReads.js';
 import { belowFence, lastVerifiedFenceAt } from './identityBuildFence.js';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -181,6 +181,14 @@ export class UpdateChecker {
       throw new Error('Expected a development artifact version');
     }
     if (!/^[a-f0-9]{128}$/.test(artifact.sha512)) throw new Error('Expected a SHA-512 digest');
+    // The same floor file that refuses rollback(): while live Codex delivery evidence exists, an OLDER build
+    // is refused before any install work (harm: state lost). A newer build, the forward fix, goes through.
+    const installed = this.getShadowInstalledVersion() ?? this.getInstalledVersion();
+    if (olderBuild(artifact.version, installed) && fs.existsSync(path.join(this.stateDir, 'state', 'codex-lifecycle-downgrade-floor.json'))) {
+      return {
+        success: false, previousVersion: installed, newVersion: installed, message: `Install refused: v${artifact.version} is older than the installed v${installed}, and live Codex delivery evidence requires the compatibility-projector floor. Install a newer build (a forward fix) or drain the 24-hour tombstone window.`, restartNeeded: false, healthCheck: 'skipped',
+      };
+    }
     const artifactPath = path.resolve(artifact.path);
     // Snapshot before verification so a changing source file cannot swap the
     // bytes npm installs after the digest check.
@@ -220,6 +228,12 @@ export class UpdateChecker {
     const custody = this.previousCustodyHold(path.join(this.stateDir, 'shadow-install.previous'));
     if (custody) {
       return { success: false, previousVersion: current, newVersion: current, message: `Install refused: ${custody}. It stays in place until its custody owner removes the custody record beside it.`, restartNeeded: false, healthCheck: 'skipped', refused: 'custody' } as UpdateResult;
+    }
+    // The same floor installDevelopmentArtifact and rollback() honour: while live Codex delivery evidence exists, an
+    // OLDER build (including a release below the installed -dev build of the same number) is refused before any
+    // install work (harm: state lost). The line steward reaches this path unattended, so it must not skip the floor.
+    if (olderBuild(version, current) && fs.existsSync(path.join(this.stateDir, 'state', 'codex-lifecycle-downgrade-floor.json'))) {
+      return { success: false, previousVersion: current, newVersion: current, message: `Install refused: v${version} is older than the installed v${current}, and live Codex delivery evidence requires the compatibility-projector floor. Install a newer build (a forward fix) or drain the 24-hour tombstone window.`, restartNeeded: false, healthCheck: 'skipped' } as UpdateResult;
     }
     const prepared = this.prepareDowngrade(version, current, opts.reason ?? 'manual');
     if (!prepared.ok) {

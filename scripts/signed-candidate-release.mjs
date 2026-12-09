@@ -86,7 +86,7 @@ export async function verifyNpmProvenance(response, identity, sha512, publishAtt
   }
 }
 
-function npmSigstoreVerifier() {
+export function npmSigstoreVerifier() {
   const globalRoot = execFileSync('npm', ['root', '--global'], { encoding: 'utf8' }).trim();
   const requireFromNpm = createRequire(join(globalRoot, 'npm', 'package.json'));
   const { verify } = requireFromNpm('sigstore');
