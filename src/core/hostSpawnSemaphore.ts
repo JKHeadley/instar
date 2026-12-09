@@ -530,9 +530,41 @@ export class HostSpawnSemaphore {
   }
 }
 
-/** Default holders file path: `~/.instar/host-spawn-holders.json` (host-local). */
-export function defaultHoldersPath(): string {
-  return path.join(os.homedir(), '.instar', 'host-spawn-holders.json');
+/**
+ * Moves the holders file off the REAL account home. The test setup
+ * (tests/vitest-setup.ts) sets it once per worker, so a test that never
+ * thought about the spawn cap cannot take or wait on slots in the live
+ * agent's `~/.instar/host-spawn-holders.json` (the "acquire-timeout after
+ * 5000ms" flakes). Production never sets it.
+ */
+const HOST_SPAWN_HOLDERS_PATH_ENV = 'INSTAR_HOST_SPAWN_HOLDERS_PATH';
+
+/** The account's home from the user database; unlike os.homedir() it ignores
+ * $HOME and an os.homedir mock. Null when the lookup fails. */
+function accountHome(): string | null {
+  try {
+    return os.userInfo().homedir || null;
+  } catch {
+    // @silent-fallback-ok: no account entry means the override is not applied,
+    // so the path falls back to today's default — never to a wrong file.
+    return null;
+  }
+}
+
+/**
+ * Default holders file path: `~/.instar/host-spawn-holders.json` (host-local).
+ *
+ * When INSTAR_HOST_SPAWN_HOLDERS_PATH is set AND the home in use is the real
+ * account home, that path is used instead. A home that is already a fixture
+ * (os.homedir mocked, or HOME pointed at a temp dir) keeps its own path, so the
+ * per-test isolations that assert `<fixture>/.instar/host-spawn-holders.json`
+ * still hold. Unset (production), the result is exactly the old path.
+ */
+export function defaultHoldersPath(env: NodeJS.ProcessEnv = process.env): string {
+  const home = os.homedir();
+  const override = env[HOST_SPAWN_HOLDERS_PATH_ENV];
+  if (override && path.isAbsolute(override) && home === accountHome()) return override;
+  return path.join(home, '.instar', 'host-spawn-holders.json');
 }
 
 function isWellFormedHolder(h: unknown): h is SpawnHolder {

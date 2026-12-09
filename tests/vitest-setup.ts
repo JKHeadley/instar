@@ -224,6 +224,33 @@ afterAll(() => assertNoGraphVerdictMemoDivergence('after the last test of this f
   });
 }
 
+// Give every test worker its own host spawn-cap holders file.
+//
+// The host spawn semaphore (src/core/hostSpawnSemaphore.ts) counts slots in
+// ~/.instar/host-spawn-holders.json, which the LIVE agent on this machine also
+// uses. A test that reaches the semaphore without isolating it took and waited on
+// the agent's real slots: "acquire-timeout after 5000ms" reds when the agent was
+// busy, and test holders written into the agent's file. Main fixed it one file at
+// a time (#4100, #4130 and others, by mocking os.homedir); this closes it for every
+// file. The semaphore uses this path only while the home in use is the real account
+// home, so the files that mock os.homedir keep their own path and assertions.
+// Set after the INSTAR_* strip loop above, which would delete it. Children spawned
+// with `{ ...process.env }` inherit it too.
+// Guard: tests/unit/test-setup-hermetic-spawn-holders.test.ts.
+{
+  const spawnHoldersDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-vitest-spawn-holders-'));
+  process.env.INSTAR_HOST_SPAWN_HOLDERS_PATH = path.join(spawnHoldersDir, 'host-spawn-holders.json');
+  // Raw fs.rmSync for the same reason as the Codex home above: this process's own
+  // mkdtemp dir, and SafeFsExecutor must not load before a test's vi.mock.
+  process.once('exit', () => {
+    try {
+      fs.rmSync(spawnHoldersDir, { recursive: true, force: true });
+    } catch {
+      // best-effort cleanup of a temp dir — never fail the run over it
+    }
+  });
+}
+
 // Pre-set git identity env vars so SafeGitExecutor's identity lookup
 // doesn't fall through to `git config --global user.name/email` reads via
 // execFileSync. Tests that mock execFileSync would otherwise have their

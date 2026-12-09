@@ -38,8 +38,10 @@ const ALLOWED_IN_PLACE = new Set<string>([
   // Build the root dist/ only when it is ABSENT (CI's bare `npm ci`); never on a built checkout.
   'tests/unit/package-completeness.test.ts',
   'tests/unit/standards-registry-asset.test.ts',
-  // Rebuilds dist/ in every lane's globalSetup when dist/ is OLDER than src/. Local Verify
-  // builds dist/ before any lane starts, so it is skipped there; still the same race if not.
+  // Rebuilds dist/ in a lane's globalSetup when dist/ is OLDER than src/. Lanes take one lock
+  // per checkout and trust only a stamp written after a finished build (tests/setup/distBuildLock.ts),
+  // so two lanes never build at once and none starts on a half-built dist/. A source edit made
+  // after one lane started still rebuilds under that lane, hence it stays listed.
   'tests/setup/build-dist.globalSetup.ts',
   // Packs the compiled migrator; outside Local Verify it still rebuilds the root dist/ in place
   // first (#3947 skips that rebuild under Local Verify). To move to a private --outDir.
