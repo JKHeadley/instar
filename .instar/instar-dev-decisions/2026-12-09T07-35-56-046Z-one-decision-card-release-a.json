@@ -1,0 +1,106 @@
+{
+  "ts": "2026-12-09T07:35:56.046Z",
+  "slug": "one-decision-card-release-a",
+  "headCommit": "31c47427262d7f84da9d8e086ba6abf67af27715",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 87,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 78,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, monitor, retry or self-triggered path is added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A read-only decision field and a phone-only check on bulk approve. Green screen: scar3 (car 3) on the M5. Non-author harm pass: Machine Stewardship CONCUR db3af8d6, no real harm found (Chief 46a4316e).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T07-35-10-863Z-one-decision-card-release-a-372544fe.json",
+      "hash": "c7167e04d7bf0c63c91153904fc4e1d85327d4a0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/one-decision-card-release-a.md",
+      "hash": "493a3c225a285dae7b79e99106819700a4e49d75",
+      "stagedHash": "493a3c225a285dae7b79e99106819700a4e49d75"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 521
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 525
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 406
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 312
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 953
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 321
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 337
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 490
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "7cd03ead2d888cfb9be205b81714accaca77a7d2",
+        "stagedBlob": "6a14756bafd920e295afb092dabbb1b9545bdd19"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 51,
+        "deleted": 6,
+        "baseBlob": "e81c154820eb509ef902fde109691dcb90a38dee",
+        "stagedBlob": "bb29fd12aaef99ddce87a02470c28f0ce321e5d7"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 21,
+        "deleted": 3,
+        "baseBlob": "ec3a7720a5dea06182bbd1610f769746138cd872",
+        "stagedBlob": "c3e7bdd99f1dfb9fe3ba744560952b8c95cce01f"
+      }
+    ]
+  }
+}
