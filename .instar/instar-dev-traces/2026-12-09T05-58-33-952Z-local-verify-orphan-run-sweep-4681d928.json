@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "local-verify-orphan-run-sweep",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-09T05:58:33.952Z",
+  "artifactPath": "upgrades/side-effects/local-verify-orphan-run-sweep.md",
+  "artifactSha256": "dbd43ee61590bddcf62e34050c679c34a8da4cda925719deabb9ce2b51964a7a",
+  "coveredFiles": [
+    "docs/specs/disk-steward.eli16.md",
+    "docs/specs/disk-steward.md",
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/orphanSweep.test.ts",
+    "upgrades/side-effects/local-verify-orphan-run-sweep.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A five-line change reuses existing guarded cleanup for verifier-owned orphan scratch; behavior is bounded to the existing sweep and does not add a new subsystem.",
+  "eli16Path": "docs/specs/disk-steward.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-orphan-run-sweep.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
