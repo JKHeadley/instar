@@ -1,0 +1,7 @@
+# Signing back in waits for the page instead of guessing (ELI16)
+
+When one of my subscription logins needs signing in again, I can open a hidden Chrome browser, go to the sign-in page, read it and click through it. The code that opens that page started loading it and then simply waited half a second before reading it. On a fast, quiet computer half a second is usually enough. On a busy computer it often is not: the page was still loading, or was even still the empty starting page a new browser tab shows first. Then the sign-in attempt read the wrong page and failed, and the tests that open a page and read it straight away failed now and then for the same reason.
+
+Moving to another page in that same browser already did the right thing: it kept checking whether the page had finished loading, every tenth of a second, up to a time limit. Now opening the page uses that same check, moved into one shared helper. It also makes sure the page is not still the empty starting page, unless the empty page is what was asked for. If the page has not loaded within the usual time limit, opening stops with the existing "navigation timed out" reason, the browser is closed, and the attempt is retried like other temporary failures, instead of acting on a half-loaded page.
+
+Nothing new is read or stored, and no passwords or cookies are touched; only the timing of when the browser starts reading the page changes.
