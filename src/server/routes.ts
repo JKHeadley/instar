@@ -32661,8 +32661,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   const secretDrop = new SecretDrop(ctx.config.projectName || 'Agent');
   // SEC-157: stored Secret Drop copies older than their age limit are removed when the routes start.
   // Only when a secret store already exists here: never creates one, and never throws during route setup
-  // (a minimal context with no state folder has none).
-  if (ctx.config.secrets?.persistDrops !== false && typeof ctx.config.stateDir === 'string' && ctx.config.stateDir) {
+  // (a minimal context with no state folder has none). This runs whether or not persistDrops is on:
+  // persistence controls new writes, never cleanup of copies stored before it was switched off.
+  if (typeof ctx.config.stateDir === 'string' && ctx.config.stateDir) {
     try {
       const bootStore = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });
       if (bootStore.exists) {
@@ -33136,6 +33137,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // use, so a keychain/disk hiccup must not 500 the user's submission. Opt out with
     // config.secrets.persistDrops=false. NEVER log the secret value.
     // A browser password is not persisted: a refused one must not outlive the received-submission cap.
+    if (ctx.config.secrets?.persistDrops === false) {
+      // SEC-157: with persistence off, nothing new is stored, but copies stored before it was switched off
+      // still age out on each submission. Only an existing store is opened; none is ever created.
+      try {
+        const store = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });
+        if (store.exists) sweepExpiredDurableDrops(store as never, Date.now());
+      } catch { /* @silent-fallback-ok — nothing is persisted on this path; the boot sweep and the retrieve fallback refuse expired copies */ }
+    }
     if (ctx.config.secrets?.persistDrops !== false && !submission.browserHost) {
       try {
         const store = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });

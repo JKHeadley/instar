@@ -401,6 +401,32 @@ describe('Secret Drop — persistence opt-out cannot exempt stored-copy cleanup'
     expect(retry.status).toBe(200);
     expect(new SecretStore({ stateDir: path.join(tmpDir, '.instar'), forceFileKey: true }).get(`secretDrops.${token}`)).toBeUndefined();
   });
+  // SEC-157 follow-through (CMT-149): switching persistence off must not leave old stored copies to outlive their age limit.
+  function seedStored(tmp: string, entries: Record<string, string>): SecretStore {
+    const store = new SecretStore({ stateDir: path.join(tmp, '.instar'), forceFileKey: true });
+    for (const [token, receivedAt] of Object.entries(entries)) {
+      store.set(`secretDrops.${token}`, { label: 'Old', receivedAt, fields: ['code'], values: { code: `dummy-${token}` } });
+    }
+    return store;
+  }
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000).toISOString();
+  it('removes an expired stored copy at route start with persistence off, and keeps a fresh one', () => {
+    seedStored(tmpDir, { tokExpired: hoursAgo(25), tokFresh: hoursAgo(1) });
+    mount(tmpDir, { persistDrops: false });
+    const after = new SecretStore({ stateDir: path.join(tmpDir, '.instar'), forceFileKey: true });
+    expect(after.get('secretDrops.tokExpired')).toBeUndefined();
+    expect(after.get('secretDrops.tokFresh')).toBeDefined();
+  });
+  it('a new submission with persistence off removes expired stored copies and stores nothing new', async () => {
+    const { app, ctx } = liveApp();
+    ctx.config.secrets!.persistDrops = false;
+    seedStored(tmpDir, { tokExpired: hoursAgo(25), tokFresh: hoursAgo(1) });
+    const token = await dropSecret(app, { code: 'dummy-off-code' });
+    const after = new SecretStore({ stateDir: path.join(tmpDir, '.instar'), forceFileKey: true });
+    expect(after.get('secretDrops.tokExpired')).toBeUndefined();
+    expect(after.get('secretDrops.tokFresh')).toBeDefined();
+    expect(after.get(`secretDrops.${token}`)).toBeUndefined();
+  });
   it('consumes an ephemeral submission without creating a vault or key', async () => {
     const app = mount(tmpDir, { persistDrops: false });
     const token = await dropSecret(app, { code: 'dummy-ephemeral-code' });
