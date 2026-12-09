@@ -18164,6 +18164,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         deriveSubscriptionAccountMetaRecordKey,
         buildSubscriptionAccountMetaData,
         buildSubscriptionAccountMetaTombstoneData,
+        accountMetaChangeKey,
       } = await import('../core/SubscriptionAccountMetaReplicatedStore.js');
       // Every quota change re-projects an account, so one row per op and outcome per ten minutes. No account ids.
       const followMeEvidence = (op: 'put' | 'delete', outcome: string): void => {
@@ -18174,21 +18175,36 @@ export async function startServer(options: StartOptions): Promise<void> {
           context: { op, outcome },
         });
       };
+      // The pool emits on every mutation, changed or not (about a row a minute here, into a store each
+      // peer keeps untrimmed: 132 MB). An unchanged row is not appended again. In memory on purpose:
+      // the first mutation after a restart re-announces the account.
+      const lastEmittedMeta = new Map<string, string>();
+      // No code reads this store's witness, and reading one can re-read the whole store on the main
+      // thread (while the witness index is untrusted), so none is read.
+      const noWitness = { observed: null };
       subscriptionPool.setMetaReplicationEmitter({
         emitPut: (acct) => {
+          const changeKey = accountMetaChangeKey(acct);
+          // 'skipped' is the emitter's own no-op outcome; the pool ignores the return value.
+          if (lastEmittedMeta.get(acct.id) === changeKey) return { outcome: 'skipped' as const };
           const projected = emitter.emit(
             SUBSCRIPTION_ACCOUNT_META_STORE_KEY,
             deriveSubscriptionAccountMetaRecordKey(acct.id),
             (hlc, origin, observed) => buildSubscriptionAccountMetaData({ account: acct, hlc, origin, observed }),
+            noWitness,
           );
+          // Only an accepted row counts as sent: a dropped or disabled emit must be tried again.
+          if (projected.outcome === 'emitted') lastEmittedMeta.set(acct.id, changeKey);
           followMeEvidence('put', projected.outcome);
           return projected;
         },
         emitDelete: (accountId, deletedAt) => {
+          lastEmittedMeta.delete(accountId); // a later re-add must emit
           const projected = emitter.emit(
             SUBSCRIPTION_ACCOUNT_META_STORE_KEY,
             deriveSubscriptionAccountMetaRecordKey(accountId),
             (hlc, origin, observed) => buildSubscriptionAccountMetaTombstoneData({ accountId, hlc, origin, deletedAt, observed }),
+            noWitness,
           );
           followMeEvidence('delete', projected.outcome);
           return projected;
