@@ -1,0 +1,92 @@
+{
+  "ts": "2026-12-09T06:25:23.220Z",
+  "slug": "intent-slow-fold-warning",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 22,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/intentAlignment/IntentStore.ts"
+    ],
+    "addedLines": 20,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Slow-fold counter and one log line in IntentStore inside try/catch; floor 1; Scaling CONCUR 6346c3be; Mini screen 381 green.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T06-20-45-451Z-intent-slow-fold-warning-2ad24a08.json",
+      "hash": "37d965a6e60f49d13822cbbc00ff32ab1ba945df",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/intent-slow-fold-warning.md",
+      "hash": "83fb51f6b4cf0e06946b00ee959c1b7d939e68bb",
+      "stagedHash": "83fb51f6b4cf0e06946b00ee959c1b7d939e68bb"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 63
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 259
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 138
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 52
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 63
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 350
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 124
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 94
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 41
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 212
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/intentAlignment/IntentStore.ts",
+        "added": 20,
+        "deleted": 2,
+        "baseBlob": "20e2e5e1377dee7efcdff31ce08805c0d4e38aae",
+        "stagedBlob": "6d5bf3eaae88c54b38ee2bbe55f970884e3007fc"
+      }
+    ]
+  }
+}

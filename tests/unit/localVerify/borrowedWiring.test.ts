@@ -123,7 +123,10 @@ describe('wireBorrowedRunMachine: real dependencies, not no-ops', () => {
 
   it('the observer and the seam share ONE practice record: "I am here" through the seam is what the observer\'s asking reads', async () => {
     const again = await wire();
-    const here = JSON.parse(JSON.stringify(signHelperHere(again.r.helperKeys.signer, { kind: 'here', helperMachineId: 'm_laptop', runMachineId: 'm_studio', why: 'wake', at: Date.now(), expiresAt: Date.now() + 60_000, runnerVersion: 'hr1:runner-one' })));
+    // One clock read: two reads that straddle a millisecond make the lifetime 60,001 ms, over the
+    // 60,000 ms limit, and the "I am here" is refused as expired (409).
+    const at = Date.now();
+    const here = JSON.parse(JSON.stringify(signHelperHere(again.r.helperKeys.signer, { kind: 'here', helperMachineId: 'm_laptop', runMachineId: 'm_studio', why: 'wake', at, expiresAt: at + 60_000, runnerVersion: 'hr1:runner-one' })));
     expect(again.set.seam!.helperHere(here, {})).toEqual({ status: 200, body: { ok: true } });
     // The observer's summary shows the same asking state the seam just wrote, and the file holds it.
     expect((again.wired.shadow.info() as { helpers: Array<{ asking: unknown }> }).helpers[0].asking).toEqual({ unanswered: 0, silentSince: null, skippedSinceAsk: 0 });

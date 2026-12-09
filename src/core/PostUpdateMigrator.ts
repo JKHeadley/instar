@@ -20549,7 +20549,10 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       return;
     }
     const migrations = (config._instar_migrations ?? []) as string[];
-    const marker = 'mentor-dailySpendCapUsd-retire-v1';
+    // v2 (CMT-2936): ConfigDefaults re-added the field after v1 ran, so every agent
+    // carrying the v1 marker got the dead 0.5 back. v2 sweeps it once more; the
+    // default is gone, so nothing re-adds it.
+    const marker = 'mentor-dailySpendCapUsd-retire-v2';
     if (migrations.some(m => m.startsWith(marker))) {
       result.skipped.push('mentor dailySpendCapUsd retirement (already migrated)');
       return;

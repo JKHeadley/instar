@@ -39,8 +39,11 @@ recorded this as a trap during the Mini custody review (2026-12-08, hold 6119522
      registry path also does. A process that stops after the second rename leaves that
      version in a `shadow-install.pending-<uuid>` folder that nothing reads; nothing sweeps
      those folders today, the same as a registry install interrupted mid-download.
-   - Not valid: it falls back to the registry path unchanged (retire the copy, install,
-     rebuild, validate, promote).
+   - Not valid: it falls back to the registry path (install, rebuild, validate, then retire
+     the copy and promote). The copy is retired only after the reinstalled target has
+     validated, so a download or validation failure leaves it in place: a copy that fails
+     validation on one run (a probe timeout under load, a runtime Node change) may still be
+     the only way back on the next.
    When the active install is missing, the existing restore (rename the copy into place)
    runs first, as before.
 2. **Custody record, beside the folder.** A previous install is under custody while
@@ -71,7 +74,7 @@ recorded this as a trap during the Mini custody review (2026-12-08, hold 6119522
      `restart-not-committed-rollback-failed` once and leaves the staged version active.
    - The Antigravity roll-forward caller sends a hold-specific owner message for
      `custody-hold`, not its failed roll-forward alert.
-   - The leftover sweep and both post-success deletes also skip the folder while a record
+   - The leftover sweep and the delete after a rollback also skip the folder while a record
      exists.
    - A record that cannot be parsed, has no version, has no folder beside it, or whose
      version differs from the folder's installed version holds all the same, and is
@@ -79,9 +82,32 @@ recorded this as a trap during the Mini custody review (2026-12-08, hold 6119522
      `custody-record-orphaned` or `custody-record-version-mismatch`). The record's owner
      lifts every hold by removing the record. The tree digest is not recomputed here; it stays
      the custody owner's proof.
-3. **Everything else unchanged.** A partial leftover, or a runnable previous copy of a
+3. **The leftover sweep runs last.** A partial leftover, or a runnable previous copy of a
    different version, is still retired, so an interrupted cleanup never blocks later
-   updates.
+   updates. In both `applyUpdate()` and the registry path of `rollback()` the sweep runs
+   after the candidate has validated and the boot wrapper's recovery is in place, directly
+   before promotion, never before the download. An update or rollback that fails to
+   download or validate leaves the previous install exactly as it found it. The cost is
+   disk: during a download the machine briefly holds the active install, the previous one
+   and the candidate.
+4. **Keeps the copy after a successful update.** A successful update no longer deletes
+   `shadow-install.previous`. That folder holds the install the update replaced, which is
+   exactly the version `saveRollbackInfo` names as `previousVersion`, so it is the local
+   rollback target. Deleting it left the rollback info naming a version with no local copy:
+   after a bad update, going back needed the registry, and with the registry unreachable or
+   the new version crashing there was no local way back. Now a rollback after a bad update
+   takes the local path of item 1 with no download. The next update replaces the kept copy
+   in the sweep of item 3, directly before promotion, once its candidate has validated: at
+   that point the active install is about to become the new previous install and the
+   rollback info is rewritten to name it, so promotion is never refused with "Previous
+   install backup still exists". An update that fails to download or validate keeps the
+   copy, because the sweep never runs before validation. The sweep has no separate rule
+   for the rollback target: its only callers run it directly before promotion, where the
+   folder is always about to be replaced, so such a rule would either refuse every second
+   update or never apply. The cost is disk: one extra install folder (the previous version)
+   stays on every machine that has updated, where before it existed only briefly.
+   The startup restores (supervisor, boot wrappers, shadow-restore helper) only use the
+   folder when the active install is missing, so keeping it changes nothing at startup.
 
 ## Other code that moves the folder
 
@@ -121,7 +147,15 @@ tests/unit/UpdateChecker.test.ts:
 - previousCustodyHeld reads the record beside the folder;
 - an unreadable custody record holds the folder and is reported;
 - a matching custody record holds the folder with no report;
-- the existing cases (partial leftover retired, no entry file kept, missing active install restored, a leftover does not block a rollback) are unchanged.
+- a rollback whose local copy of its target fails validation keeps that copy when the registry is down;
+- a rollback retires that copy only after a registry reinstall of the target has validated (the copy is still present when the install runs);
+- an update that cannot download keeps a runnable leftover backup;
+- an update whose candidate validates replaces a runnable backup of another version and lands, and the install it replaced becomes the backup;
+- a successful update keeps the install it replaced, and the rollback info names its version; a rollback then restores it with the registry install failing and no registry call;
+- a second successful update replaces the kept copy with the install it replaced and lands (not refused);
+- the next update whose candidate fails validation keeps the rollback copy;
+- tests/integration/development-artifact-update.test.ts: after a successful development-artifact update the previous folder holds the version the rollback info names;
+- the existing cases (no entry file kept, missing active install restored, a leftover does not block a rollback) are unchanged; the partial-leftover case now also checks that the replaced install is the new backup.
 
 ## Rollout
 

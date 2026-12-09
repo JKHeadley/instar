@@ -485,7 +485,10 @@ export class FeedbackTriageService {
         if (decided) out.decided++;
       }
     }
-    if (skippedRetriageCap) out.reason ??= 'call-cap-reached';
+    // A spent retry allowance is a cap stop only when it held back the whole tick.
+    // When fresh reports were still decided, the tick was not capped: the pace
+    // tuner (QueuePace / QueuePaceTuner) reads this reason as a limit refusal.
+    if (skippedRetriageCap && out.decided === 0) out.reason ??= 'call-cap-reached';
     if (out.decided > 0 && !unusableThisTick) out.result = 'succeeded';
     else if (out.decided > 0) out.result = 'degraded';
     this.gradeQuietDecisions(epoch, clusterById);

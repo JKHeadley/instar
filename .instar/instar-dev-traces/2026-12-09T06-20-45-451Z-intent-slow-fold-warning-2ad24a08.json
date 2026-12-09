@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "intent-slow-fold-warning",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:20:45.451Z",
+  "artifactPath": "upgrades/side-effects/intent-slow-fold-warning.md",
+  "artifactSha256": "ec329f89da9d7dfaf2c78e27413ad46e2e23d0a1ec19996de7327b5cb51bc1d5",
+  "coveredFiles": [
+    "docs/specs/intent-slow-fold-warning.eli16.md",
+    "src/intentAlignment/IntentStore.ts",
+    "tests/unit/intent-alignment-fold-cost.test.ts",
+    "upgrades/next/intent-slow-fold-warning.md",
+    "upgrades/side-effects/intent-slow-fold-warning.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Slow-fold counter and one log line in IntentStore inside try/catch; floor 1; Scaling CONCUR 6346c3be; Mini screen 381 green.",
+  "eli16Path": "docs/specs/intent-slow-fold-warning.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/intent-slow-fold-warning.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
