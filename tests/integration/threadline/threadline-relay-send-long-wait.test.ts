@@ -64,11 +64,12 @@ describe('relay-send long waits and close-cancellation (both transports)', () =>
     recipient = new RelayClient(
       { relayUrl, name: 'slow-peer', framework: 'test', capabilities: ['conversation'], version: '1.0.0', visibility: 'public' },
       { fingerprint: recipientFp, publicKey: rid.publicKey, privateKey: rid.privateKey, x25519PublicKey: deriveX25519PublicKey(rid.privateKey), createdAt: new Date().toISOString() },
+      { acquireAllowed: () => true },
     );
     await recipient.connect();
     const base = process.env.TMPDIR && !process.env.TMPDIR.startsWith('/tmp') ? process.env.TMPDIR : os.tmpdir();
     senderDir = fs.mkdtempSync(path.join(base, 'instar-longwait-sender-'));
-    sender = new ThreadlineClient({ name: 'longwait-sender', relayUrl, visibility: 'public', stateDir: senderDir });
+    sender = new ThreadlineClient({ acquireAllowed: () => true, name: 'longwait-sender', relayUrl, visibility: 'public', stateDir: senderDir });
     await sender.connect();
     expect(await sender.resolveAgent('slow-peer')).toBe(recipientFp);
     tracker = A2ADeliveryTracker.openMemory();

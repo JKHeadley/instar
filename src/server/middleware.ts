@@ -9,6 +9,7 @@ import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import type { SessionTokenRecord } from '../users/MemoryPrivacy.js';
 import { THREADLINE_MCP_DEADLINES } from '../core/threadlineMcpSpawn.js';
 import { answerBodyParseError } from './bodyBudget.js';
+import { policyRefusalBodyFromError } from '../threadline/pairingPolicyServer.js';
 import { PROJECT_APP_API_PATH, isProjectAppPublicRoute, isWrapperPagePath, wrapperCsp, APP_ID_RE } from './ProjectAppSandbox.js';
 import type { Request, Response, NextFunction } from 'express';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
@@ -1196,6 +1197,13 @@ export const DASHBOARD_STATIC_OPTIONS = {
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
   // SEC-103: a body the caller sent malformed or too large is a plain 400/413, never a 500.
   if (answerBodyParseError(err, req, res)) return;
+  // threadline-machine-local-pairing-policy: a pairing-authority write refused at the trust
+  // boundary (a guard throw from a synchronous handler) is the frozen 403, never a 500.
+  const policyRefusal = policyRefusalBodyFromError(err);
+  if (policyRefusal && !responseAlreadyCommitted(res)) {
+    res.status(403).json(policyRefusal);
+    return;
+  }
   const message = operatorError(err, res.app?.locals?.stateDir);
   const stack = err instanceof Error ? err.stack : undefined;
   if (responseAlreadyCommitted(res)) {

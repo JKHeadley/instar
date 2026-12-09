@@ -46,7 +46,7 @@ async function standInRelay(opts: { challenge?: unknown } = {}): Promise<{ url: 
 
 function client(url: string): ThreadlineClient {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sec136-'));
-  const c = new ThreadlineClient({ name: 'sec136', relayUrl: url, stateDir });
+  const c = new ThreadlineClient({ acquireAllowed: () => true, name: 'sec136', relayUrl: url, stateDir });
   cleanups.push(() => { try { c.disconnect(); } catch { /* already closed */ } SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/unit/relay-error-frame-no-crash.test.ts' }); });
   return c;
 }

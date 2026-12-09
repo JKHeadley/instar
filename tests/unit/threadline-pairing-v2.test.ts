@@ -213,6 +213,7 @@ describe('ThreadlineClient.fetchPeerIdentityKey (relay A2A card fallback)', () =
     const port = (server.address() as { port: number }).port;
     try {
       const client = new ThreadlineClient({
+        acquireAllowed: () => true,
         name: 'test',
         relayUrl: `ws://127.0.0.1:${port}/v1/connect`,
         stateDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tl-card-')),

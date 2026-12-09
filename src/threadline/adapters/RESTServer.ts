@@ -19,7 +19,7 @@
  * import { ThreadlineClient } from '@anthropic-ai/threadline';
  * import { ThreadlineRESTServer } from '@anthropic-ai/threadline/adapters/rest';
  *
- * const client = new ThreadlineClient({ name: 'my-agent' });
+ * const client = new ThreadlineClient({ name: 'my-agent' }); // relay guard defaults to this machine's pairing policy
  * await client.connect();
  *
  * const server = new ThreadlineRESTServer(client, { port: 18800 });

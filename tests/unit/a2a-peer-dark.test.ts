@@ -270,7 +270,7 @@ describe('ThreadlineClient — §3.2 connectedNow from the presence map', () => 
   let p: Priv;
   beforeEach(() => {
     fakeNow = NOW;
-    client = new ThreadlineClient({ name: 'tester', stateDir: path.join(os.tmpdir(), 'peer-dark-client') }, () => fakeNow);
+    client = new ThreadlineClient({ acquireAllowed: () => true, name: 'tester', stateDir: path.join(os.tmpdir(), 'peer-dark-client') }, () => fakeNow);
     p = client as unknown as Priv;
   });
 

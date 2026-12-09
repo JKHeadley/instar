@@ -28,6 +28,12 @@ export const IDENTITY_AUTO_ACCEPT_PROTECTED_PATHS = [
   '.instar/secrets/',
   '.instar/state/rope-health.json',
   'logs/identity-changes.jsonl',
+  // Threadline machine-local pairing policy (docs/specs/threadline-machine-local-
+  // pairing-policy.md, Files → Fences): the server-written enrollment
+  // observation series and its audit. Kept outside `.instar/machine/` so an
+  // identity rebuild cannot erase the record that the host was enrolled; fenced
+  // from the files API and git-sync through this one list.
+  '.instar/state/machine-local/',
 ] as const;
 
 /** Exact per-peer trust anchor files. The sibling registry remains eligible for

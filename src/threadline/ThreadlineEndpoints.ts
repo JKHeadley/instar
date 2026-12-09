@@ -131,6 +131,12 @@ export interface ThreadlineEndpointsConfig {
      * retries, and the awake machine holds the connection.
      */
     standby?: boolean;
+    /**
+     * True while this machine's pairing policy withholds the relay
+     * (docs/specs/threadline-machine-local-pairing-policy.md). Reported as the single non-secret
+     * value `withheld-by-policy`; no policy detail crosses the public route.
+     */
+    withheldByPolicy?: boolean;
   } | null;
   /**
    * The live inbound-id ledger (docs/specs/a2a-inbound-id-ledger.md), late-bound.
@@ -177,7 +183,14 @@ export type RelayHealthState =
   | 'never-connected'
   | 'not-configured'
   /** a2a-single-agent-identity §1.1: no agent identity on this joined machine; adoption is running. */
-  | 'not-provisioned';
+  | 'not-provisioned'
+  /**
+   * docs/specs/threadline-machine-local-pairing-policy.md: this machine's pairing policy keeps the
+   * relay closed on purpose (an enrolled machine that is not a standby). Recovers by itself when the
+   * lease returns to a machine that may hold the relay, or the policy relaxes. The ONE value the
+   * public route discloses about the policy.
+   */
+  | 'withheld-by-policy';
 
 /**
  * Map live relay state onto the health response. Extracted as a pure function so
@@ -235,6 +248,13 @@ export function resolveRelayHealth(
   // retrying" when nothing retries (Echo's review of ACT-1306 a).
   if (live.standby === true) {
     return { status: 'ok', report: { state: 'standby', recoverable: true } };
+  }
+
+  // Machine-local pairing policy: off the relay on purpose. Reported after standby (a standby that
+  // withholds is simply a standby; the agent state is computed from the lease holder) and before the
+  // loss states, because the policy close carries no loss event worth reading and nothing retries.
+  if (live.withheldByPolicy === true) {
+    return { status: 'degraded', report: { state: 'withheld-by-policy', recoverable: true } };
   }
 
   const last = live.lastEvent;
@@ -398,7 +418,7 @@ export function createThreadlineRoutes(
     }
     res.json({
       ...(req.query.scope !== 'local' && config.agentRelayStatus ? { agentRelay: agentRelay ?? {
-        state: relay.report.state === 'connected' ? 'reachable' : 'unknown', throughMachine: null, throughMachineId: null,
+        state: relay.report.state === 'connected' ? 'reachable' : relay.report.state === 'withheld-by-policy' ? 'withheld-by-policy' : 'unknown', throughMachine: null, throughMachineId: null,
         reason: authenticated ? 'The agent-wide relay status could not be checked.' : 'Authenticate to check the holder; this public view does not probe sibling machines.',
         ifMachineAway: 'Reachability cannot be confirmed until a holder is verified.',
         peersChecked: 0, peersUnknown: 0,

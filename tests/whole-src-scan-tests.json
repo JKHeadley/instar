@@ -53,6 +53,7 @@
     "tests/unit/localVerify/borrowedGuard.test.ts",
     "tests/unit/localVerify/peerWorksThroughRestart.test.ts",
     "tests/unit/mac-desktop-helper-budget.test.ts",
+    "tests/unit/machine-local-policy-relay-sources.test.ts",
     "tests/unit/machine-maintenance-watch-only.test.ts",
     "tests/unit/machine-restart-actuator.test.ts",
     "tests/unit/mobile-app-people-roles.test.ts",

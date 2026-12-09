@@ -87,7 +87,7 @@ describe('D1 codec', () => {
 describe('D1 sendKindedAck: which envelope', () => {
   function client(known?: { publicKey: Buffer; x25519PublicKey: Buffer }, pinnedKey?: Buffer) {
     const me = generateIdentityKeyPair();
-    const c = new ThreadlineClient({ name: 'x', relayUrl: 'ws://127.0.0.1:1/v1/connect', visibility: 'public', stateDir: '/nonexistent' }) as any;
+    const c = new ThreadlineClient({ acquireAllowed: () => true, name: 'x', relayUrl: 'ws://127.0.0.1:1/v1/connect', visibility: 'public', stateDir: '/nonexistent' }) as any;
     const wire: any[] = [];
     c.relayClient = { sendMessage: (e: unknown) => wire.push(e) };
     c.identity = { fingerprint: computeFingerprint(me.publicKey) };

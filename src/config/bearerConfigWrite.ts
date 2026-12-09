@@ -63,6 +63,96 @@ export function operatorOnlyPathForWrite(dotPath: string): string | null {
   }
   return null;
 }
+// ── Machine-local pairing policy fence (threadline-machine-local-pairing-policy items 1 and 6) ──
+
+/** What the policy says on this machine, as the config fence needs it. */
+export interface PairingPolicyFenceState {
+  /** The policy refuses pairing or withholds the relay (or cannot be read: fail closed). */
+  refusing: boolean;
+  /** The replication catch-up flag is set. */
+  catchUpRequired: boolean;
+}
+
+/**
+ * The switches the fence watches. Under a refusing policy a write whose MERGED result would turn one
+ * ON (off before, on after) is refused; turning one OFF (narrowing) is always allowed, and so is a
+ * write that leaves one as it was. `updates.autoApply` is deliberately not here: forward security
+ * updates keep flowing and the downgrade guard is the protection.
+ */
+export const PAIRING_POLICY_FENCED_SWITCHES = [
+  'threadline.verifiedPairing.enabled',
+  'threadline.relayEnabled',
+  'threadline.listener.enabled',
+] as const;
+
+/** Only while the catch-up flag is set: pin replication cannot be switched on before a full resync. */
+export const PAIRING_REPLICATION_SWITCH = 'multiMachine.stateSync.threadlinePairing.enabled';
+
+function readPath(obj: unknown, dotPath: string): unknown {
+  let cur: unknown = obj;
+  for (const seg of dotPath.split('.')) {
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return undefined;
+    cur = Object.prototype.hasOwnProperty.call(cur, seg) ? (cur as Record<string, unknown>)[seg] : undefined;
+  }
+  return cur;
+}
+
+/** Whether a switch is effectively on. `verifiedPairing.enabled` missing means on for a development agent. */
+function switchOn(config: Record<string, unknown>, dotPath: string): boolean {
+  const v = readPath(config, dotPath);
+  if (dotPath === 'threadline.verifiedPairing.enabled') {
+    if (typeof v === 'boolean') return v;
+    return config.developmentAgent === true; // resolveDevAgentGate: missing ⇒ the development-agent default
+  }
+  if (dotPath === PAIRING_REPLICATION_SWITCH) {
+    // Explicit true only (isThreadlinePairingReplicationEnabled).
+    return v === true;
+  }
+  return v === true;
+}
+
+/** PATCH /config's one-level merge, applied to a copy (exactly what the route writes). */
+export function mergeConfigPatchOneLevel(fileConfig: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const after = structuredClone(fileConfig) as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch)) {
+    if (RESERVED_CONFIG_PATH_SEGMENTS.has(key)) continue;
+    const cur = after[key];
+    if (value && typeof value === 'object' && !Array.isArray(value) && cur && typeof cur === 'object' && !Array.isArray(cur)) {
+      after[key] = { ...(cur as Record<string, unknown>), ...(value as Record<string, unknown>) };
+    } else {
+      after[key] = value;
+    }
+  }
+  return after;
+}
+
+/**
+ * The fenced switches a write would turn ON while the machine-local pairing policy refuses, given
+ * the config before and after. Empty when the write is allowed.
+ */
+export function pairingPolicySwitchesTurnedOn(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  state: PairingPolicyFenceState,
+): string[] {
+  const out: string[] = [];
+  if (state.refusing) {
+    for (const p of PAIRING_POLICY_FENCED_SWITCHES) if (!switchOn(before, p) && switchOn(after, p)) out.push(p);
+  }
+  // Pin replication is off on every host today; turning it on is CMT-3098's work. Refused through the
+  // API while the host refuses or needs catch-up, so the catch-up flag cannot be set from a bearer call.
+  if ((state.refusing || state.catchUpRequired) && !switchOn(before, PAIRING_REPLICATION_SWITCH) && switchOn(after, PAIRING_REPLICATION_SWITCH)) {
+    out.push(PAIRING_REPLICATION_SWITCH);
+  }
+  return out;
+}
+
+/** The plain refusal for PATCH /config and single-path writes. */
+export function pairingPolicyConfigRefusalMessage(paths: string[]): string {
+  return `${paths.join(', ')} cannot be switched on while this machine's pairing policy is in force. `
+    + 'The policy is set on the machine itself by the host steward, not through the API; turning these off is always allowed.';
+}
+
 /** SEC-153: `dispatches` keys that choose where remote instructions come from and who may sign them. Config file only. */
 export const DISPATCH_ORIGIN_KEYS: ReadonlyArray<string> = ['dispatchUrl', 'dispatchFile', 'trustedKeys'];
 
@@ -90,6 +180,8 @@ export function bearerConfigWriteRefusal(
     profile?: AutonomyProfileLevel;
     patchableKeys: ReadonlySet<string>;
     operatorOnlySessionKeys: ReadonlyArray<string>;
+    /** The machine-local pairing policy, read at call time (absent: not fenced, today's behaviour). */
+    pairingPolicy?: () => PairingPolicyFenceState;
   },
 ): string | null {
   if (typeof dotPath !== 'string' || !dotPath) return 'a config path is required';
@@ -131,6 +223,12 @@ export function bearerConfigWriteRefusal(
   // current config (a single-path write keeps sibling entries), passed as the whole top-level block.
   const after = structuredClone(opts.fileConfig) as Record<string, unknown>;
   deepSet(after, parts, value);
+  if (opts.pairingPolicy) {
+    let state: PairingPolicyFenceState = { refusing: true, catchUpRequired: true };
+    try { state = opts.pairingPolicy(); } catch { /* @silent-fallback-ok (fail-closed): an unreadable policy fences widening writes */ }
+    const turnedOn = pairingPolicySwitchesTurnedOn(opts.fileConfig, after, state);
+    if (turnedOn.length > 0) return pairingPolicyConfigRefusalMessage(turnedOn);
+  }
   const raises = configPatchRaises(opts.fileConfig as never, { [top]: after[top] } as never, opts.profile);
   if (raises.length > 0) return `this would raise trust or autonomy (${raises.join(', ')}), which needs the operator`;
   return null;

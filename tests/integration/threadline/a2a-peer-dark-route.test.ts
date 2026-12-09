@@ -87,6 +87,7 @@ describe('§3 dark peer — /threadline/relay-send + peers/health (real relay)',
     recipient = new RelayClient(
       { relayUrl, name: 'luna-dark', framework: 'test', capabilities: ['conversation'], version: '1.0.0', visibility: 'public' },
       { fingerprint: recipientFp, publicKey: rid.publicKey, privateKey: rid.privateKey, x25519PublicKey: deriveX25519PublicKey(rid.privateKey), createdAt: new Date().toISOString() },
+      { acquireAllowed: () => true },
     );
     await recipient.connect();
 
@@ -96,7 +97,7 @@ describe('§3 dark peer — /threadline/relay-send + peers/health (real relay)',
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'echo-dark' }));
 
-    sender = new ThreadlineClient({ name: 'echo-dark', relayUrl, visibility: 'public', stateDir: path.join(stateDir, 'threadline') });
+    sender = new ThreadlineClient({ acquireAllowed: () => true, name: 'echo-dark', relayUrl, visibility: 'public', stateDir: path.join(stateDir, 'threadline') });
     await sender.connect();
     expect(await sender.resolveAgent('luna-dark')).toBe(recipientFp);
 

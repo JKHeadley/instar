@@ -50,7 +50,7 @@ describe('SEC-133: relay login challenge shape', () => {
     const id = identity() as unknown as { publicKey: Buffer };
     const nonce = crypto.randomBytes(32).toString('base64');
     const { url, got } = await relaySending(nonce);
-    const client = new RelayClient({ relayUrl: url, name: 't', reconnectInitialMs: 60_000 } as never, id as never);
+    const client = new RelayClient({ relayUrl: url, name: 't', reconnectInitialMs: 60_000 } as never, id as never, { acquireAllowed: () => true });
     client.on('error', () => { /* expected noise */ });
     client.connect().catch(() => { /* the stand-in never sends auth_ok */ });
     const { auth } = await got;
@@ -64,7 +64,7 @@ describe('SEC-133: relay login challenge shape', () => {
     const receipt = receiptMessageBytes('pair-1', 'a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64), '2026-11-21T00:00:00.000Z').toString('utf-8');
     const { url, got } = await relaySending(receipt);
     // NO 'error' listener on purpose: an emitted 'error' would throw (the server path has none).
-    const client = new RelayClient({ relayUrl: url, name: 't', reconnectInitialMs: 60_000 } as never, id);
+    const client = new RelayClient({ relayUrl: url, name: 't', reconnectInitialMs: 60_000 } as never, id, { acquireAllowed: () => true });
     const refused: unknown[] = [];
     client.on('challenge-refused', (e) => { refused.push(e); });
     await expect(client.connect()).rejects.toThrow(/not 32 random bytes/);
@@ -89,7 +89,7 @@ describe('SEC-133: relay login challenge shape', () => {
   it('the registry login also refuses a challenge that is not 32 random bytes', async () => {
     const id = identity();
     const { url, got } = await relaySending('threadline-pair-verify-v2\u0000forged');
-    const reg = new RegistryRestClient({ relayUrl: url, identity: id, agentName: 't' } as never);
+    const reg = new RegistryRestClient({ relayUrl: url, identity: id, agentName: 't', acquireAllowed: () => true } as never);
     await expect(reg.authenticate()).rejects.toThrow(/not 32 random bytes/);
     const { auth } = await got;
     expect(auth).toBeNull();

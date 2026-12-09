@@ -190,6 +190,22 @@ describe('conversations and the merged agent rows', () => {
 });
 
 describe('the page', () => {
+  it('withheld by this machine\'s pairing policy reads calm and true: no fault pill, no pairing invitation, no promise about a preferred machine', () => {
+    const q = quiet();
+    const closed = { ...q, health: health({ state: 'withheld-by-policy', recoverable: true }), pairingRes: pairings([]), peersRes: ok({ peers: [], count: 0, staleCount: 0, darkCount: 0 }), convRes: conv([]) };
+    const page = buildAgentsPage(closed, NOW);
+    expect(page.headline).toBe('The agent network is closed on purpose for now.');
+    expect(page.tone).toBe('muted');
+    expect(page.connectClosed).toBe(true);
+    expect(page.sub).toBe('Connecting another agent waits until it reopens.');
+    expect(page.facts.find((f) => f.label === 'my connection')).toEqual({ n: 'closed', label: 'my connection', tone: null });
+    expect(page.relay.word).toBe('Closed on purpose by this machine’s pairing policy. It reopens by itself when the policy allows it');
+    expect(page.relay.word).not.toMatch(/preferred machine/);
+    // Any other lost connection keeps its warning and its invitation.
+    const down = buildAgentsPage({ ...closed, health: health({ state: 'disconnected', recoverable: true, since: minsAgo(2) }) }, NOW);
+    expect(down.connectClosed).toBe(false);
+    expect(down.facts.find((f) => f.label === 'my connection')).toMatchObject({ n: 'down', tone: 'attn' });
+  });
   it('does not turn stale history fingerprints into agent names or a waiting headline', () => {
     const fp = '8c7928aa9f04fbda947172a2f9b2d81a';
     for (const label of [fp, fp.slice(0, 8), `${fp.slice(0, 8)}…`]) {

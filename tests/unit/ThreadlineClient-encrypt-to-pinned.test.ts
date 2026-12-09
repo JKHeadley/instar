@@ -24,7 +24,7 @@ describe('ThreadlineClient: encrypt ordinary chat to the pinned key', () => {
 
   beforeEach(() => {
     encrypted = []; sent = [];
-    client = new ThreadlineClient({ name: 'T', stateDir: '/tmp/encrypt-to-pinned-test' }, () => 1_791_144_650_402);
+    client = new ThreadlineClient({ acquireAllowed: () => true, name: 'T', stateDir: '/tmp/encrypt-to-pinned-test' }, () => 1_791_144_650_402);
     const internals = client as unknown as Record<string, unknown>;
     internals.relayClient = { sendMessage: (e: Record<string, unknown>) => { sent.push(e); } };
     internals.identity = { fingerprint: 'self-fp' };

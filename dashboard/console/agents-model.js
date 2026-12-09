@@ -57,6 +57,8 @@ const RELAY_WORDS = {
   // warning-path: askLink
   'not-provisioned': { word: 'No agent-network identity on this machine yet', tone: 'attn' },
   'not-configured': { word: 'The agent network is off on this agent', tone: 'off' },
+  // warning-path: askLink
+  'withheld-by-policy': { word: 'Closed on purpose by this machine’s pairing policy. It reopens by itself when the policy allows it', tone: 'off' },
 };
 const IDENTITY_WORDS = {
   agree: { word: 'My machines agree on who I am on the network', tone: 'ok' },
@@ -356,6 +358,9 @@ export function buildAgentsPage({ health, pairingRes, invitesRes, peersRes, conv
 
   // Nothing of the network answers and pairing is off: one headline, how to turn it on, no empty sections.
   const relayOff = relay.state === 'not-configured';
+  // Closed on purpose by this machine's pairing policy: calm, not a fault, and no invitation to pair
+  // (the same policy refuses pairing, so the invitation would only lead to a refusal).
+  const relayWithheld = relay.state === 'withheld-by-policy';
   const relayUnknown = relay.state === 'cant-tell';
   if (pairing.state === 'off' && (relayOff || relayUnknown) && agents.length === 0 && waiting.length === 0) {
     return {
@@ -377,8 +382,8 @@ export function buildAgentsPage({ health, pairingRes, invitesRes, peersRes, conv
     headline = 'The agent network is off on this machine.';
     tone = 'muted';
   } else if (!relay.connected && relay.state !== 'cant-tell' && !relayOff) {
-    headline = relay.state === 'displaced' ? 'I’m not connected to the agent network — another connection took my place.' : relay.state === 'not-provisioned' ? 'I have no agent-network identity on this machine yet.' : 'I’m not connected to the agent network — checking again.';
-    tone = relay.tone === 'bad' ? 'bad' : 'attn';
+    headline = relay.state === 'displaced' ? 'I’m not connected to the agent network — another connection took my place.' : relay.state === 'not-provisioned' ? 'I have no agent-network identity on this machine yet.' : relay.state === 'withheld-by-policy' ? 'The agent network is closed on purpose for now.' : 'I’m not connected to the agent network — checking again.';
+    tone = relayWithheld ? 'muted' : relay.tone === 'bad' ? 'bad' : 'attn';
   } else if (dark.length) {
     headline = dark.length === 1 ? `${dark[0].name} hasn’t answered ${dark[0].health.word.replace(/^Nothing back /, '')}.` : `${dark.length} agents haven’t answered in a while.`;
     tone = 'bad';
@@ -400,7 +405,8 @@ export function buildAgentsPage({ health, pairingRes, invitesRes, peersRes, conv
   if (pairing.state === 'elsewhere') subParts.push(pairing.holder ? `Pairing runs on ${pairing.holder.name}; open the console there to make or approve invites.` : 'Pairing runs on another of my machines.');
   if (pairing.state === 'off' && agents.length) subParts.push(paired.length ? 'Existing agents are still listed.' : agents.some(a => a.historyOnly) ? 'Past conversations are still saved.' : 'No agents are paired here.');
   if (pairing.state === 'cant-tell') subParts.push(pairing.reason);
-  if (!agents.length && pairing.state === 'ok' && !waiting.length) subParts.push('Connect another agent to start.');
+  if (!agents.length && pairing.state === 'ok' && !waiting.length && !relayWithheld) subParts.push('Connect another agent to start.');
+  if (relayWithheld) subParts.push('Connecting another agent waits until it reopens.');
   if (relay.identity && relay.identity.tone === 'bad') subParts.push(relay.identity.word + '.');
   const facts = [
     { n: paired.length, label: 'paired' },
@@ -409,7 +415,7 @@ export function buildAgentsPage({ health, pairingRes, invitesRes, peersRes, conv
     // warning-path: pageHead
     { n: dark.length, label: 'not answering', tone: dark.length ? 'bad' : null },
     // warning-path: pageHead
-    relay.connected ? null : { n: relay.state === 'cant-tell' ? 'can’t tell' : relayOff ? 'off' : 'down', label: 'my connection', tone: relay.state === 'cant-tell' ? 'unknown' : relayOff ? null : 'attn' },
+    relay.connected ? null : { n: relay.state === 'cant-tell' ? 'can’t tell' : relayOff ? 'off' : relayWithheld ? 'closed' : 'down', label: 'my connection', tone: relay.state === 'cant-tell' ? 'unknown' : relayOff || relayWithheld ? null : 'attn' },
   ].filter(Boolean);
   const notes = [];
   if (peersReason) notes.push(peersReason);
@@ -417,7 +423,7 @@ export function buildAgentsPage({ health, pairingRes, invitesRes, peersRes, conv
   else if (conversations.partial) notes.push('Some older conversation records may be missing: the cross-machine read hit its bound.');
   if (pairing.invitesReason) notes.push(pairing.invitesReason);
   if (peersState === 'ok' && peersRes.data && peersRes.data.pool && Array.isArray(peersRes.data.pool.failed) && peersRes.data.pool.failed.length) notes.push(`No delivery records from ${peersRes.data.pool.failed.map((f) => names[f.machineId] || 'another machine').join(', ')}.`);
-  return { mode: 'ok', certain: true, headline, sub: subParts.join(' '), tone,
+  return { mode: 'ok', certain: true, headline, sub: subParts.join(' '), tone, connectClosed: relayWithheld,
     facts: pairing.state === 'off' && paired.length === 0 && waiting.length === 0 ? [] : facts,
     relay, pairing, agents, waiting, conversations, notes, topicNames };
 }

@@ -16,6 +16,8 @@ import { MessageEncryptor, type PlaintextMessage } from './MessageEncryptor.js';
 import { AUTO_ACK_TYPE, encodePlaintextPayload, decodePlaintextPayload } from '../autoAck.js';
 import { ACK_KINDS_VERSION, type KindedAckWire } from '../requiredAck.js';
 import { RelayClient } from './RelayClient.js';
+import { RelayWithheldByPolicyError, createPolicyRelayPredicate } from './relayPolicyGate.js';
+import { peekPairingPolicy } from '../MachineLocalPairingPolicy.js';
 import { reportUnheardRelayError } from './relayErrorReport.js';
 import { derivePairingIdV2, edPublicToX25519, isX25519BoundToIdentity } from '../ThreadlineCrypto.js';
 import { buildPairVerifyReceipt, PAIR_VERIFY_OP } from '../PairVerifyReceipt.js';
@@ -57,6 +59,18 @@ export interface ThreadlineClientConfig {
   version?: string;
   visibility?: 'public' | 'unlisted' | 'private';
   stateDir?: string;
+  /**
+   * Relay-acquisition guard (docs/specs/threadline-machine-local-pairing-policy.md, item 3),
+   * passed through to every RelayClient this client builds. Checked at connect(), before every
+   * automatic reconnect, and when a socket opens (with the dial epoch). The agent server passes the
+   * policy-backed predicate (`createPolicyRelayPredicate`) wired to its policy tick.
+   * When omitted (a standalone SDK user), the client uses the same policy check read fresh from
+   * `stateDir`: a machine with no policy files is always allowed, exactly as before, and a machine
+   * that is enrolled is refused. There is never a silent `() => true` default.
+   */
+  acquireAllowed?: () => boolean;
+  /** Optional cheap read for outbound sends (the policy tick's last result). Absent → `acquireAllowed`. */
+  sendAllowed?: () => boolean;
 }
 
 export interface KnownAgent {
@@ -177,7 +191,7 @@ type EncryptToResolution =
   | { kind: 'fail'; reason: EncryptToFailureKind };
 
 export class ThreadlineClient extends EventEmitter {
-  private readonly config: ThreadlineClientConfig;
+  private readonly config: ThreadlineClientConfig & { acquireAllowed: () => boolean };
   private readonly identityManager: IdentityManager;
   private encryptor: MessageEncryptor | null = null;
   private relayClient: RelayClient | null = null;
@@ -232,7 +246,12 @@ export class ThreadlineClient extends EventEmitter {
 
   constructor(config: ThreadlineClientConfig, nowFn?: () => number) {
     super();
-    this.config = config;
+    if (typeof config.acquireAllowed !== 'function') {
+      const stateDir = config.stateDir ?? '.';
+      const gate = createPolicyRelayPredicate(() => null, () => peekPairingPolicy(stateDir));
+      config = { ...config, acquireAllowed: gate.acquireAllowed, sendAllowed: config.sendAllowed ?? gate.sendAllowed };
+    }
+    this.config = config as ThreadlineClientConfig & { acquireAllowed: () => boolean };
     this.identityManager = new IdentityManager(config.stateDir ?? '.');
     this.nowFn = nowFn ?? (() => Date.now());
   }
@@ -305,6 +324,47 @@ export class ThreadlineClient extends EventEmitter {
   }
 
   /**
+   * Machine-local pairing policy (spec item 3 / the policy tick): withhold the relay now. Bumps the
+   * dial epoch so an in-flight dial is discarded when it opens, cancels any reconnect, and closes an
+   * open socket at once. A no-op when no relay client exists yet (a later connect() is refused by the
+   * predicate anyway).
+   */
+  withholdRelayForPolicy(reason = 'withheld-by-policy'): void {
+    this.relayClient?.withholdForPolicy(reason);
+  }
+
+  /** A lease change: invalidate an in-flight dial without closing an established socket. */
+  bumpRelayDialEpoch(): void {
+    this.relayClient?.bumpDialEpoch();
+  }
+
+  /**
+   * The tick's socket-mismatch check: when the policy says never-acquire but a relay socket is held,
+   * the socket is closed and true is returned (the caller raises `machinePolicy:socket-mismatch`).
+   */
+  checkRelayPolicySocketMismatch(policyAllows: boolean): boolean {
+    return this.relayClient?.checkPolicySocketMismatch(policyAllows) ?? false;
+  }
+
+  /** True while a relay client exists and holds a socket or has a reconnect scheduled. */
+  get relayActive(): boolean {
+    return this.relayClient?.relayActive ?? false;
+  }
+
+  /** True while a relay socket exists in this process (connecting or open). Reads the socket, not the policy. */
+  get relayHeld(): boolean {
+    return this.relayClient?.relayHeld ?? false;
+  }
+
+  /**
+   * True while the machine policy withholds the relay (the cheap send-side read, i.e. the tick's last
+   * result). Feeds `/threadline/health` `relay.state: withheld-by-policy`. A read that throws is withheld.
+   */
+  get relayWithheldByPolicy(): boolean {
+    try { return (this.config.sendAllowed ?? this.config.acquireAllowed)() !== true; } catch { return true; }
+  }
+
+  /**
    * The reload lever (a2a-single-agent-identity §1.2): drop the relay client built with the
    * OLD key, re-read the identity from disk (the cache is invalidated, not reused), and — when
    * `connect` is true — rebuild + connect a new relay client under the NEW key. Today's
@@ -332,6 +392,16 @@ export class ThreadlineClient extends EventEmitter {
    * Connect to the relay and start communicating.
    */
   async connect(): Promise<string> {
+    // 0. Machine-local pairing policy: refuse before building anything, and drop any socket an
+    // older relay client of this object still holds (it would otherwise be orphaned, invisible to
+    // the tick's relayHeld check).
+    let permitted = false;
+    try { permitted = this.config.acquireAllowed() === true; } catch { permitted = false; }
+    if (!permitted) {
+      this.relayClient?.withholdForPolicy('withheld-by-policy');
+      throw new RelayWithheldByPolicyError('a relay connection');
+    }
+
     // 1. Get or create identity
     this.identity = this.identityManager.getOrCreate();
     this.encryptor = new MessageEncryptor(this.identity.privateKey, this.identity.publicKey);
@@ -347,7 +417,10 @@ export class ThreadlineClient extends EventEmitter {
       stateDir: this.config.stateDir,
     };
 
-    this.relayClient = new RelayClient(relayConfig, this.identity);
+    this.relayClient = new RelayClient(relayConfig, this.identity, {
+      acquireAllowed: this.config.acquireAllowed,
+      ...(this.config.sendAllowed ? { sendAllowed: this.config.sendAllowed } : {}),
+    });
 
     // Wire up events
     this.relayClient.on('message', (envelope: MessageEnvelope) => {

@@ -55,7 +55,8 @@ describe('Launchd crash loop prevention — UpdateChecker', () => {
 
   it('access validation failure prevents promotion', () => {
     const validateIndex = source.indexOf('this.validateCandidate(candidateDir, targetVersion)');
-    const promoteIndex = source.indexOf('this.promoteCandidate(candidateDir)');
+    // Any promoteCandidate call on the candidate (it may also pass the held-predecessor flag).
+    const promoteIndex = source.indexOf('this.promoteCandidate(candidateDir');
     expect(validateIndex).toBeGreaterThan(0);
     expect(promoteIndex).toBeGreaterThan(validateIndex);
     expect(source.slice(validateIndex, promoteIndex)).toContain('catch (err)');

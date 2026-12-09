@@ -9,7 +9,9 @@ export { IdentityManager } from './IdentityManager.js';
 export type { IdentityInfo } from './IdentityManager.js';
 
 export { RelayClient } from './RelayClient.js';
-export type { RelayClientEvents } from './RelayClient.js';
+export type { RelayClientEvents, RelayClientOptions } from './RelayClient.js';
+export { createPolicyRelayPredicate, createRelayPolicyWatcher, RelayWithheldByPolicyError, isRelayWithheldByPolicyError, RELAY_WITHHELD_BY_POLICY } from './relayPolicyGate.js';
+export type { RelayAcquireGate, RelayPolicyWatcher } from './relayPolicyGate.js';
 
 export { ThreadlineClient } from './ThreadlineClient.js';
 export type {

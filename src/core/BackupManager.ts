@@ -132,6 +132,20 @@ const BLOCKED_PATH_PREFIXES = new Set([
   '.instar/state/lease-continuity.json',
   'state/restart-budget.json',
   '.instar/state/restart-budget.json',
+  // Threadline machine-local pairing policy (docs/specs/threadline-machine-local-
+  // pairing-policy.md, Files → Fences). `machine/` holds the host-written policy,
+  // enrollment and unenroll markers beside the machine identity. Both `machine/`
+  // spellings already arrive through KEY_MATERIAL_BACKUP_PREFIXES; they are named
+  // here as well so this fence does not depend on the key-material list keeping
+  // the whole folder (the Set removes the duplicate). `state/machine-local/`
+  // holds the server-written observation series and audit. A restored or
+  // replicated copy would claim an enrollment, or an unenrollment, this host
+  // never made. stateDir-relative (how includeFiles entries and manifest files
+  // resolve) plus the project-relative spelling.
+  'machine/',
+  '.instar/machine/',
+  'state/machine-local/',
+  '.instar/state/machine-local/',
 ]);
 
 /**
@@ -267,6 +281,42 @@ function backupSource(stateRoot: string, candidate: string): string | null {
     }
   }
   return resolved;
+}
+
+/**
+ * Resolve the place a restore would actually write `dest`, through symlinks.
+ * `copyFileSync` and `mkdirSync({recursive})` both follow a symlink already in
+ * the live state directory, so a manifest name that passes isDeniedForBackup
+ * (`state/notes.json`) can still land in a denied folder when that name, or a
+ * folder above it, is a link into `machine/` or `state/machine-local/`
+ * (threadline-machine-local-pairing-policy, Files → Fences: the checks run on
+ * the resolved target, not the literal string). Walks up to the deepest entry
+ * that exists, resolves it, and re-joins the not-yet-existing tail. Returns the
+ * stateRoot-relative target, or null to refuse: outside the state root, or an
+ * entry that exists but cannot be resolved (a dangling link, which a copy would
+ * follow and create).
+ */
+function resolveRestoreTarget(stateRoot: string, dest: string): string | null {
+  const tail: string[] = [];
+  let probe = dest;
+  for (;;) {
+    let exists = true;
+    try { fs.lstatSync(probe); } catch (error) { // @silent-fallback-ok (fail-closed): an unreadable entry refuses the restore target
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+      exists = false;
+    }
+    if (exists) {
+      let real: string;
+      try { real = fs.realpathSync(probe); } catch { return null; } // @silent-fallback-ok (fail-closed): a dangling link refuses the restore target
+      const relative = path.relative(stateRoot, path.join(real, ...tail));
+      if (relative === '' || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return null;
+      return relative;
+    }
+    const parent = path.dirname(probe);
+    if (parent === probe) return null;
+    tail.unshift(path.basename(probe));
+    probe = parent;
+  }
 }
 
 const DEFAULT_CONFIG: BackupConfig = {
@@ -1020,6 +1070,7 @@ export class BackupManager {
     this.createSnapshot('manual');
 
     // Restore files
+    const restoreRoot = fs.realpathSync(this.stateDir);
     for (const file of manifest.files) {
       // A PRE-fix snapshot (or one crafted on another machine) may carry
       // excluded per-machine state — apply the same three deny layers on the
@@ -1032,6 +1083,16 @@ export class BackupManager {
       const dest = path.join(this.stateDir, file);
 
       if (!fs.existsSync(src)) continue;
+
+      // Deny on the RESOLVED write target too (threadline-machine-local-pairing-
+      // policy, Files → Fences): a live symlink at the name, or at a folder above
+      // it, must not carry the copy into a denied folder. Checked before mkdir,
+      // which would otherwise create folders through the link.
+      const target = resolveRestoreTarget(restoreRoot, dest);
+      if (target === null || isDeniedForBackup(target)) {
+        console.warn(`[BackupManager] Skipping file whose restore target is excluded: ${file}`);
+        continue;
+      }
 
       // Validate path containment
       const resolvedSrc = path.resolve(src);

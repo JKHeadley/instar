@@ -1,0 +1,502 @@
+{
+  "ts": "2026-12-09T08:22:03.548Z",
+  "slug": "threadline-machine-local-pairing-policy",
+  "headCommit": "a498f99f7d4c81d5bf52ceb1ef0527dc20d7dc10",
+  "suggestedTier": 2,
+  "declaredTier": 3,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/threadline/agentRelayStatus.ts matches relay / delivery path",
+    "safety-invariant proximity: src/threadline/client/RelayClient.ts matches relay / delivery path",
+    "safety-invariant proximity: src/threadline/client/relayPolicyGate.ts matches relay / delivery path",
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 48,
+  "loc": 5127,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "dashboard/console/agents-model.js",
+      "dashboard/console/agents.js",
+      "src/commands/antigravityWiring.ts",
+      "src/commands/listener.ts",
+      "src/commands/server.ts",
+      "src/commands/setup.ts",
+      "src/config/bearerConfigWrite.ts",
+      "src/core/AutoUpdater.ts",
+      "src/core/BackupManager.ts",
+      "src/core/FileClassifier.ts",
+      "src/core/IdentityStore.ts",
+      "src/core/MachineIdentity.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/UpdateChecker.ts",
+      "src/core/bootPairingPolicyHold.ts",
+      "src/core/instarChannels.ts",
+      "src/core/policyRefusalBrake.ts",
+      "src/data/awareness/threadline-machine-pairing-policy.md",
+      "src/lifeline/ServerSupervisor.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/lifeline/policyHoldAlert.ts",
+      "src/scaffold/templates.ts",
+      "src/server/middleware.ts",
+      "src/server/routes.ts",
+      "src/testing/selfActionRegistry.ts",
+      "src/threadline/AgentTrustManager.ts",
+      "src/threadline/MachineLocalPairingPolicy.ts",
+      "src/threadline/ThreadlineBootstrap.ts",
+      "src/threadline/ThreadlineEndpoints.ts",
+      "src/threadline/ThreadlineMCPServer.ts",
+      "src/threadline/adapters/AutoGenTool.ts",
+      "src/threadline/adapters/CrewAITool.ts",
+      "src/threadline/adapters/LangGraphTool.ts",
+      "src/threadline/adapters/RESTServer.ts",
+      "src/threadline/agentRelayStatus.ts",
+      "src/threadline/client/RegistryRestClient.ts",
+      "src/threadline/client/RelayClient.ts",
+      "src/threadline/client/ThreadlineClient.ts",
+      "src/threadline/client/index.ts",
+      "src/threadline/client/relayPolicyGate.ts",
+      "src/threadline/index.ts",
+      "src/threadline/listener-daemon.ts",
+      "src/threadline/mcp-http-client.ts",
+      "src/threadline/mcp-stdio-entry.ts",
+      "src/threadline/pairingHandshake.ts",
+      "src/threadline/pairingPolicyGuard.ts",
+      "src/threadline/pairingPolicyServer.ts",
+      "src/threadline/pairingReplicationWiring.ts"
+    ],
+    "addedLines": 4943,
+    "deletedLines": 184
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "Steady-state bound: with the same refused release pending and the host restricted, policyRefusalSkip returns true on every cycle after the first, so there is one notice (boundK 1, perTarget 1 over 1440 half-hourly ticks); the install is skipped by the same function. Settling brake: the refused version is persisted in state/auto-updater.json, so a restart cannot reset it; a newer release or an unrestricted host is a new condition and is tried once."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Security-class change at the Threadline trust boundary, the relay and the update path, across about 100 files; built from a converged spec with an independent code review, a five-round second-pass review and two independent merge reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-09-04-749Z-threadline-machine-local-pairing-policy-dc995216.json",
+      "hash": "7f5071850b9823e6beaded38d381092cd390666b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/threadline-machine-local-pairing-policy.md",
+      "hash": "49542855b4f6bdac2fbcb709a18c73c1230e5c27",
+      "stagedHash": "49542855b4f6bdac2fbcb709a18c73c1230e5c27"
+    },
+    "spec": {
+      "path": "docs/specs/threadline-machine-local-pairing-policy.md",
+      "hash": "0a2b1953ffd92876faff89d562bfdc9fbe6fb5dc",
+      "stagedHash": "0a2b1953ffd92876faff89d562bfdc9fbe6fb5dc",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/threadline-machine-local-pairing-policy-convergence.md",
+        "stagedHash": "f04c58abf8aeef333858f655d0d79c7bc3ea4fa1"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 874
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 786
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 435
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 383
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 150
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2013
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 926
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1000
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 566
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 432
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 1707
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 8788
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "dashboard/console/agents-model.js",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "31102a5a708abf6b96780d83ef2ad53e5a735412",
+        "stagedBlob": "6805ac740ea408763448a6ecd05e321ecbf7c013"
+      },
+      {
+        "path": "dashboard/console/agents.js",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "40b88d29105a6064e9cc145ad4cc4294964f213b",
+        "stagedBlob": "b2ea35e76bd5285843483457cc9f30aab4efedf3"
+      },
+      {
+        "path": "src/commands/antigravityWiring.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "433e5c87acd14efebdc1ee679710c2ab4667d12b",
+        "stagedBlob": "4528746f18220d61b456e958423079ebd7380c10"
+      },
+      {
+        "path": "src/commands/listener.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "24876c39aa81cd5fa6472c65c0a767c23c00e773",
+        "stagedBlob": "e297c891ef45ebf9548414d2a584d89f4133c297"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 90,
+        "deleted": 3,
+        "baseBlob": "4f352dfb18a93bf0de184fa5a4cc278a482f0ce0",
+        "stagedBlob": "2d3ddbc64f49f7c67952117300332db29190fcc6"
+      },
+      {
+        "path": "src/commands/setup.ts",
+        "added": 58,
+        "deleted": 3,
+        "baseBlob": "c4e90805375fe633f8bcd4b35d1f1f6f88495716",
+        "stagedBlob": "6b7a2449edf85921862833842fc72870621338c0"
+      },
+      {
+        "path": "src/config/bearerConfigWrite.ts",
+        "added": 98,
+        "deleted": 0,
+        "baseBlob": "60a6c76f3eee824e2fd1bd8557582b0e5f2f9a4e",
+        "stagedBlob": "2b555eb1a177d0884e88d471f48b43d0477bc46b"
+      },
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 62,
+        "deleted": 2,
+        "baseBlob": "cca2a6531f6e378c0c80742cae687932f582ff31",
+        "stagedBlob": "f39961b4c6a31944bf3e5cb2bf0fe4755d1360ec"
+      },
+      {
+        "path": "src/core/BackupManager.ts",
+        "added": 61,
+        "deleted": 0,
+        "baseBlob": "56dcefd8016238460a1b855595ca740dffcb8231",
+        "stagedBlob": "5fa13a09e31f3f90a48dbfde935fd401c5e4f25a"
+      },
+      {
+        "path": "src/core/FileClassifier.ts",
+        "added": 15,
+        "deleted": 3,
+        "baseBlob": "97e53051a34f8ec66aaf5f1bacd41db32c50234f",
+        "stagedBlob": "54eab9d3d095fc805358d90d5c4501776932bf4e"
+      },
+      {
+        "path": "src/core/IdentityStore.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "9a66562206856bf9511226012378d3e25ac19850",
+        "stagedBlob": "a84ecc804451fc2b723cf062cc15ad76d788d610"
+      },
+      {
+        "path": "src/core/MachineIdentity.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "c6758e6dad2cd80ad4ebc12538333a3613b90c63",
+        "stagedBlob": "a95077a2ce3c27a067f230afc70889700a8bf23c"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 63,
+        "deleted": 0,
+        "baseBlob": "a70aa08ab9f33cbaff7f0a1c12dfd4bc39602f5c",
+        "stagedBlob": "99d10417591df87a5115418d14c41f58ba6b823f"
+      },
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 255,
+        "deleted": 54,
+        "baseBlob": "9e66909eb9afb7a898573282677d677cdc557336",
+        "stagedBlob": "2630469edddb1d82fbea181881804b4dd15bc635"
+      },
+      {
+        "path": "src/core/bootPairingPolicyHold.ts",
+        "added": 233,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "169707bbb09fc1892025aa760ad9f7f807a54e5e"
+      },
+      {
+        "path": "src/core/instarChannels.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "7593d41510b5a38a0785cb3b43a91be32ea5dcb8",
+        "stagedBlob": "60060eb2706bc29300a75b433329aadbc5048e0f"
+      },
+      {
+        "path": "src/core/policyRefusalBrake.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "5d70c83a6070c2a1c7b9ba6ea422c71c7fd4233f"
+      },
+      {
+        "path": "src/data/awareness/threadline-machine-pairing-policy.md",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a49e6044c92fa0133f1a98053c0ff34fb286555c"
+      },
+      {
+        "path": "src/lifeline/ServerSupervisor.ts",
+        "added": 200,
+        "deleted": 13,
+        "baseBlob": "01129ffb580edcf7ac113089c0abedc4aee573f0",
+        "stagedBlob": "8b43c95be071885d6247ad6fb620bc52b4441834"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "5a1897ace6643266c6d344c1891e5de308e538a7",
+        "stagedBlob": "309a42efe00373a8588cf4604e059328f619ebe0"
+      },
+      {
+        "path": "src/lifeline/policyHoldAlert.ts",
+        "added": 103,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "89988a23c109f43d9d350282344cc19eea3e3d9f"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "565d2907b52ff94054092e43086fe6be363639f3",
+        "stagedBlob": "e3c27e24e24cac08a6e6bff70a9cdec89af0889c"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "46f6416eb6d515f94434d80f8cc41837e7f449a3",
+        "stagedBlob": "d882866ed6681f8573c329cf94b2a9386fd92fad"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 93,
+        "deleted": 3,
+        "baseBlob": "3a4c9e5271d13ce95a52eef18a5e5cb4df988e81",
+        "stagedBlob": "a7419b4ee3a2757ed10502d10df3d6dd5f4724bd"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": "e4fe31dc621a7b7f65631c02e4bf3c32c2518bcf",
+        "stagedBlob": "3ea42836524d25d31dab7c136d74b3187ce8583c"
+      },
+      {
+        "path": "src/threadline/AgentTrustManager.ts",
+        "added": 53,
+        "deleted": 0,
+        "baseBlob": "09e82bcb8d86adb355130adecc356694de79af41",
+        "stagedBlob": "d2592edc351a9fa468a17cbf84dde464b6003da2"
+      },
+      {
+        "path": "src/threadline/MachineLocalPairingPolicy.ts",
+        "added": 1746,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "22dbe92a99db16fa71a99ade14e213eb86a118eb"
+      },
+      {
+        "path": "src/threadline/ThreadlineBootstrap.ts",
+        "added": 100,
+        "deleted": 7,
+        "baseBlob": "a103d41a17dd9b44220f5b7934202820995e9221",
+        "stagedBlob": "a1abab59429a5c11f4b0f365ff8202416d75a13f"
+      },
+      {
+        "path": "src/threadline/ThreadlineEndpoints.ts",
+        "added": 22,
+        "deleted": 2,
+        "baseBlob": "cd3fb5c68f73102030815c4b52c12a62f34ee098",
+        "stagedBlob": "3c9671207db599e208ac38698e27564a7a1dc4f0"
+      },
+      {
+        "path": "src/threadline/ThreadlineMCPServer.ts",
+        "added": 67,
+        "deleted": 15,
+        "baseBlob": "3e50feac78cc3af16c6228a7a120f6c092b1e76f",
+        "stagedBlob": "65a13a5cb78cbdb6831950ab1429a7e41ffcb2c4"
+      },
+      {
+        "path": "src/threadline/adapters/AutoGenTool.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "336f55151ccac58398002a3a5c1c08977b57ab92",
+        "stagedBlob": "36138406d7264c13b07d73b6979365963f087f52"
+      },
+      {
+        "path": "src/threadline/adapters/CrewAITool.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "03848cc62f7b60a2111e027bf50d83a2ef11191a",
+        "stagedBlob": "701856a05fc2d014bcbb937739a1c86c680534b7"
+      },
+      {
+        "path": "src/threadline/adapters/LangGraphTool.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4835b210a128da153fd334caa3c82342f1203c56",
+        "stagedBlob": "19d212b89cfe8498b188b51cd7b1161ee6b80038"
+      },
+      {
+        "path": "src/threadline/adapters/RESTServer.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "306c195a66339a9a645d68a1a28c452b1b21090c",
+        "stagedBlob": "84d330f914551a1f208cce02e24a7d01107696cf"
+      },
+      {
+        "path": "src/threadline/agentRelayStatus.ts",
+        "added": 39,
+        "deleted": 3,
+        "baseBlob": "3ba1b6e92ac0478821ea8a2a1b191c9df97c000c",
+        "stagedBlob": "3d5f4db05a4366198bcc858677b61a7c21ad4fa9"
+      },
+      {
+        "path": "src/threadline/client/RegistryRestClient.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "7fb085dfa1e47d5c161950b57cd4ad3007ae0596",
+        "stagedBlob": "7f3891bf02b326d2ae1ded2fd9a045e78cd111cc"
+      },
+      {
+        "path": "src/threadline/client/RelayClient.ts",
+        "added": 241,
+        "deleted": 23,
+        "baseBlob": "974f8a8d9db34d6541fed9bd39e4d7e08010ccc3",
+        "stagedBlob": "e1674021755bba69eb9d03aea4e02c899868651e"
+      },
+      {
+        "path": "src/threadline/client/ThreadlineClient.ts",
+        "added": 76,
+        "deleted": 3,
+        "baseBlob": "634ec89b555f64164d2354ad1148106d231e1edf",
+        "stagedBlob": "01be12a1a15a388e28812bb9e8f902da96c449de"
+      },
+      {
+        "path": "src/threadline/client/index.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "4a9466bcc4ef4e01fa16edb289fa979ea914ba0c",
+        "stagedBlob": "5c03cd28120227d5a34702d998021677fd639663"
+      },
+      {
+        "path": "src/threadline/client/relayPolicyGate.ts",
+        "added": 163,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "7acefc274c61d3dad197d317eb543d507f888988"
+      },
+      {
+        "path": "src/threadline/index.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "6bfc3a174e07a73ddbd4dec0d99388f11b3d53a4",
+        "stagedBlob": "fae867c47656ce56b8028d181521b5bc11524421"
+      },
+      {
+        "path": "src/threadline/listener-daemon.ts",
+        "added": 185,
+        "deleted": 28,
+        "baseBlob": "6faba620ad88b6b0cbea15cee4e9e49b738b623d",
+        "stagedBlob": "8f50ae81bc4463c56ac7883b01f4c1f1fa8237bc"
+      },
+      {
+        "path": "src/threadline/mcp-http-client.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "e3dca609ad74e31a58a972909acbcb43094a9c63",
+        "stagedBlob": "52e7f50162691530cc9364453790a38e49cb66fd"
+      },
+      {
+        "path": "src/threadline/mcp-stdio-entry.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "c223f541ade275d2ecc5df8f8d0a826a9828634b",
+        "stagedBlob": "e2434c1888b508f74f2acc09fb79052a9ee566f4"
+      },
+      {
+        "path": "src/threadline/pairingHandshake.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "b34ab7544227aa3fe1d9b7f15dfc58664e4a5ec1",
+        "stagedBlob": "6510f8c5baf64b39ac497eb8240880d74d56b19e"
+      },
+      {
+        "path": "src/threadline/pairingPolicyGuard.ts",
+        "added": 99,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9ed515819b6f40563c230b033a5a467b6e97a025"
+      },
+      {
+        "path": "src/threadline/pairingPolicyServer.ts",
+        "added": 507,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "af7800bd43c6a4d99d657067711a335319d6a54c"
+      },
+      {
+        "path": "src/threadline/pairingReplicationWiring.ts",
+        "added": 138,
+        "deleted": 1,
+        "baseBlob": "fd4c7501b0f509841d7d9a4548c74e8811eb313e",
+        "stagedBlob": "136ac159f80650a84dbf791d910fb952f90d4c44"
+      }
+    ]
+  }
+}
