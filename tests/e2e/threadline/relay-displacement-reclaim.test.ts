@@ -86,6 +86,7 @@ describe('relay displacement reclaim (production bootstrap path)', () => {
       const intruder = new RelayClient(
         { relayUrl: `ws://127.0.0.1:${port}/v1/connect`, name: 'intruder', framework: 'test', capabilities: [], version: '1.0.0', visibility: 'unlisted' },
         { fingerprint: computeFingerprint(kp.publicKey), publicKey: kp.publicKey, privateKey: kp.privateKey, x25519PublicKey: deriveX25519PublicKey(kp.privateKey), createdAt: new Date().toISOString() },
+        { acquireAllowed: () => true },
       );
       const intruderDisplaced = new Promise<void>(resolve => intruder.once('displaced', () => resolve()));
       await intruder.connect();

@@ -108,6 +108,7 @@ import {
   type RestartBucket,
 } from './rateLimitState.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { wirePolicyHoldAlerts } from './policyHoldAlert.js';
 import { applyTelegramFormatter } from '../messaging/TelegramAdapter.js';
 import type { FormatMode } from '../messaging/TelegramMarkdownFormatter.js';
 import { recordFormatFallbackPlainRetry } from '../messaging/telegramFormatMetrics.js';
@@ -376,6 +377,16 @@ export class TelegramLifeline {
     this.supervisor.on('sentinelStalled', (info: { hoursStalled: number; retryIntervalHours: number }) => {
       console.error(`[Lifeline] Slow-retry sentinel stalled ${info.hoursStalled}h without recovery — notifying operator once`);
       this.notifySentinelStalled(info);
+    });
+
+    // threadline-machine-local-pairing-policy item 6: the supervisor holds the server on a
+    // restricted host when the build to run lacks the pairing-policy capability. The lifeline
+    // stays up, so it tells the operator in plain words (one fixed notice per distinct incident,
+    // one when the hold lifts) and records the security-class degradation.
+    wirePolicyHoldAlerts(this.supervisor, {
+      send: (text) => this.sendFixedNotice(this.lifelineTopicId ?? 1, text),
+      reportDegradation: (event) => DegradationReporter.getInstance().report(event),
+      resolveDegradation: (feature) => { DegradationReporter.getInstance().resolveFeature(feature); },
     });
 
     this.supervisor.on('updateApplied', (targetVersion: string) => {

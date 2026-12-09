@@ -1486,13 +1486,13 @@ export async function wireAgyQuotaGate(d: {
     const back = restoreAntigravityRowsAfterUpgrade(subscriptionPool, config.stateDir);
     if (back.restored > 0) console.log(pc.green(`  Antigravity accounts restored after an upgrade: ${back.restored}`));
     const agyBeforeDowngrade = makeAntigravityBeforeDowngrade(subscriptionPool, config.stateDir, (m) => console.log(m));
-    updateChecker.setBeforeDowngrade((target) => agyBeforeDowngrade(target) ?? undefined);
+    updateChecker.addBeforeDowngrade((target) => agyBeforeDowngrade(target) ?? undefined);
     // D42/D55: topic pins are set aside too (their undo runs if the install fails), and an
     // agent whose only engine is Antigravity never rolls back below it (repoint / stay / roll forward).
     const { holdAgyPinsBeforeDowngrade, makeAgyDowngradeGuard } = await import('../providers/adapters/antigravity-cli/frameworkPinHold.js');
     updateChecker.addBeforeDowngrade((target) => holdAgyPinsBeforeDowngrade(config.stateDir, target).undo);
     const { DegradationReporter: DowngradeReporter } = await import('../monitoring/DegradationReporter.js');
-    updateChecker.setDowngradeGuard(makeAgyDowngradeGuard({
+    updateChecker.addDowngradeGuard(makeAgyDowngradeGuard({
       defaultFramework: () => config.sessions?.framework,
       enabledFrameworks: () => config.enabledFrameworks,
       // A13 (D68): the hold file lives in stateDir; without it a repoint is refused.

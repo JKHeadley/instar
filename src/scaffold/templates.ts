@@ -1461,13 +1461,13 @@ ${SEMANTIC_LEARNINGS_REGISTRY_ROW}
 | Why/when did this topic's pin change? | \`logs/topic-profile-changes.jsonl\` (per-change audit) |
 | Project architecture? | This file (CLAUDE.md), then project docs |
 
-Use the relevant state file or endpoint before broad search, and point any delegated research to it.
+Check the state file or endpoint before broad search, and give it to delegated research.
 
 **The hierarchy when sources conflict:**
-1. State files and API endpoints — canonical, designed to be current
-2. MEMORY.md — accumulated learnings, periodically updated
+1. State files and API endpoints — canonical and current
+2. MEMORY.md — accumulated learnings
 3. Project documentation — may be stale
-4. Broad search results — useful for discovery, unreliable for current state
+4. Broad search results — for discovery, not current state
 
 ### Lookup details (full text of the short Registry First and Feature Proactivity rows)
 

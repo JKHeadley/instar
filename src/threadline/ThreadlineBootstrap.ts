@@ -35,10 +35,11 @@ import { EventEmitter } from 'node:events';
 import { cleanLabel, decodeInvite } from './PairingInvite.js';
 import { PairingInviteStore } from './PairingInviteStore.js';
 import { PairingInviteFlow, type InviteEvent } from './PairingInviteFlow.js';
-import { PairingHandshake, ALL_PAIRING_OPS, type HandshakeTimings, type PairingNotice } from './pairingHandshake.js';
+import { PairingHandshake, ALL_PAIRING_OPS, OP_REFUSED, type HandshakeTimings, type PairingNotice } from './pairingHandshake.js';
 import { sign as edSign, verify as edVerify } from '@sagemindai/threadline-core';
 import nodeCrypto from 'node:crypto';
 import { MarkedPairingInviteFlow, PairingPendingAcceptMarkers } from './PairingPendingAcceptMarkers.js';
+import { guardInviteTrust, guardPairingInviteStore, peekPairingPolicyGuard, type PairingPolicyGuardFn } from './pairingPolicyGuard.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { IdentityManager, IdentityNotProvisionedError } from './client/IdentityManager.js';
@@ -60,6 +61,8 @@ import {
   labelUnverifiedPinnedPlaintext,
   type EncryptToPinnedMode,
 } from './encryptToPinned.js';
+import { createPolicyRelayPredicate, isRelayWithheldByPolicyError, type RelayAcquireGate } from './client/relayPolicyGate.js';
+import { peekPairingPolicy } from './MachineLocalPairingPolicy.js';
 import {
   noteEncryptedChat,
   refuseDowngradeCounters,
@@ -121,6 +124,14 @@ export interface ThreadlineBootstrapConfig {
    * 0 disables the reclaim (the pre-fix behaviour).
    */
   relayRearmAfterDisplacedMs?: number;
+  /**
+   * The relay-acquisition guard (docs/specs/threadline-machine-local-pairing-policy.md, item 3),
+   * passed to the relay client. server.ts supplies the policy-backed gate built on the policy
+   * tick's last result (`createPolicyRelayPredicate(() => lastTick, () => peekPairingPolicy(stateDir))`).
+   * When omitted, the gate re-reads the machine-local policy on every check (pure peek), so a client
+   * is never built without one.
+   */
+  relayAcquireGate?: RelayAcquireGate;
   /** Cloud relay URL */
   relayUrl?: string;
   /** Agent visibility on relay */
@@ -159,6 +170,14 @@ export interface ThreadlineBootstrapConfig {
    * set in production; the defaults are the spec's.
    */
   pairingHandshakeTimings?: Partial<HandshakeTimings>;
+  /**
+   * The machine-local pairing policy guard (docs/specs/threadline-machine-local-pairing-policy.md,
+   * enforcement item 2): throws MachinePairingPolicyRefusal when this machine refuses pairing
+   * authority. The server passes one over `enforcePairingPolicy`. Absent: a pure read
+   * (`peekPairingPolicy`). It guards the trust manager's raising writes, wraps the invite store and
+   * trust handed to the handshake and flow, and drops raising inbound invite control ops.
+   */
+  pairingPolicyGuard?: PairingPolicyGuardFn;
 }
 
 export interface ThreadlineBootstrapResult {
@@ -237,6 +256,8 @@ export interface ThreadlineBootstrapResult {
    * mirror repair.
    */
   reloadIdentity: () => Promise<{ fingerprint: string | null; connected: boolean; reason: string }>;
+  /** Pairing policy: on a return to allow, re-run the daemon and relay-owner checks once, then connect. */
+  resumeRelayAfterPolicy: () => Promise<'connected' | 'daemon-handles-relay' | 'not-relay-owner' | 'relay-disabled' | 'no-relay-client' | 'identity-not-provisioned' | 'connect-failed'>;
   /**
    * Live (ACT-1306 a): true while `config.relayOwner` has this machine off the
    * relay because another machine holds the serving lease. Unlike the boot-time
@@ -504,10 +525,13 @@ export async function bootstrapThreadline(
 
   // Always create trust manager when relay is enabled — needed for processing
   // inbox entries even when the daemon handles the relay connection.
+  // Machine-local pairing policy (enforcement item 2): one guard for every authority boundary below.
+  const pairingPolicyGuard: PairingPolicyGuardFn = config.pairingPolicyGuard ?? peekPairingPolicyGuard(config.stateDir);
   if (relayEnabled) {
     try {
       trustManager = new AgentTrustManager({
         stateDir: config.stateDir,
+        pairingPolicyGuard,
         // A first contact is not a grant: while the unknown-sender check is
         // enforcing, a new fingerprint profile starts `untrusted`.
         newFingerprintProfileLevel: () => newFingerprintProfileLevel(relayUnknownSenderTrustMode()),
@@ -537,6 +561,8 @@ export async function bootstrapThreadline(
       capabilities: config.capabilities ?? ['chat', 'threadline'],
       visibility: config.visibility ?? 'public',
       stateDir: config.stateDir,
+      // Machine-local pairing policy: every relay client is built with the acquisition guard.
+      ...(config.relayAcquireGate ?? createPolicyRelayPredicate(() => null, () => peekPairingPolicy(config.stateDir))),
     });
 
     // Verified pairing (spec FD4a): the peer's PINNED identity key lives in the trust
@@ -574,7 +600,10 @@ export async function bootstrapThreadline(
     // later overwrite it. That throw turns off invite pairing only, never the rest of Threadline.
     try {
       const client = relayClient;
-      const invStore = new PairingInviteStore(config.stateDir);
+      // The guard proxy (enforcement item 2): create-invite, approve, finish and accepted-invite
+      // writes on the store, and pin writes on the trust, refuse under a refusing policy.
+      const invStore = guardPairingInviteStore(new PairingInviteStore(config.stateDir), pairingPolicyGuard);
+      const guardedTrust = guardInviteTrust(trustManager!, pairingPolicyGuard);
       const invEvents = new EventEmitter();
       // Invites pasted or forwarded here wait in the engine's memory (their secret never touches
       // disk). The markers record only that one was waiting, so after a restart the operator is
@@ -602,7 +631,7 @@ export async function bootstrapThreadline(
           clean: cleanLabel,
         },
         store: invStore,
-        trust: trustManager!,
+        trust: guardedTrust,
         identity: () => {
           const id = ownIdentity();
           return id ? { fp: id.fp, publicKeyHex: id.publicKeyHex } : null;
@@ -635,7 +664,7 @@ export async function bootstrapThreadline(
       });
       const flow = new MarkedPairingInviteFlow({
         store: invStore,
-        trust: trustManager!,
+        trust: guardedTrust,
         identity: ownIdentity,
         relayKeyFor: async (fp) => {
           const known = client.getKnownAgents().find((a) => a.agentId === fp);
@@ -673,6 +702,22 @@ export async function bootstrapThreadline(
       // Live verified-pairing config reader (spec §3.10) — supplied by server.ts.
       getVerifiedPairingConfig: config.getVerifiedPairingConfig,
       onInviteControl: (op, fromFp, payload) => {
+        // Machine-local pairing policy (enforcement item 2): under a refusing policy an inbound
+        // control op that would grant (accept, finish, hello, ack, received) is dropped before the
+        // handshake sees it, so no handshake state is created. A peer's refusal and the
+        // used-elsewhere notice only tighten, so they still pass.
+        // Spec gap, stated: the spec's `pair-refused` reply is NOT sent. Peers on today's builds do
+        // not list it among the pairing ops, so it would reach their unknown-sender router as an
+        // ordinary chat message (and could start a session there). It needs the op added on the
+        // receiving side first.
+        if (op !== OP_REFUSED && op !== 'pair-invite-used') {
+          try {
+            pairingPolicyGuard(`control.${op}`);
+          } catch (err) {
+            console.warn(`[pairing-invite] ${op} from ${String(fromFp).slice(0, 12)} dropped: this machine's pairing policy refuses pairing (${err instanceof Error ? err.message : String(err)})`);
+            return;
+          }
+        }
         // Through the handshake (spec §11): it answers accepts, verifies receipts, refusals and
         // hellos, and reports outcomes to the operator. A refusal here is logged with its reason;
         // the handshake decides whether the sender is told (§11.5).
@@ -888,10 +933,19 @@ export async function bootstrapThreadline(
             console.warn('Threadline: this machine now holds the serving lease but has no agent identity (identity-not-provisioned) — relay connection not attempted');
             return;
           }
+          if (ownedClient.relayActive) {
+            // The policy resume already took the relay for this lease: a second connect() would
+            // build a second client under the same identity and orphan the first socket.
+            console.log('Threadline: this machine now holds the serving lease — the relay connection is already open or opening');
+            return;
+          }
           console.log('Threadline: this machine now holds the serving lease — taking the relay connection');
+          ownedClient.bumpRelayDialEpoch(); // a lease change discards any in-flight dial (pairing policy item 3)
           ownedClient.connect().then(
             () => console.log(`Threadline: relay connected (fingerprint: ${ownedClient.fingerprint})`),
-            (err: unknown) => console.error(`Threadline: relay connection failed — ${err instanceof Error ? err.message : err}; retrying in the background with backoff`),
+            (err: unknown) => isRelayWithheldByPolicyError(err)
+              ? console.log('Threadline: relay withheld by this machine\'s pairing policy; it connects when the policy allows it')
+              : console.error(`Threadline: relay connection failed — ${err instanceof Error ? err.message : err}; retrying in the background with backoff`),
           );
           return;
         }
@@ -904,6 +958,7 @@ export async function bootstrapThreadline(
           relayRearmTimer = null;
         }
         console.log('Threadline: this machine no longer holds the serving lease — releasing the relay connection to the awake machine');
+        ownedClient.bumpRelayDialEpoch(); // a lease change discards any in-flight dial (pairing policy item 3)
         ownedClient.disconnect();
       }, checkMs);
       relayOwnerTimer.unref?.();
@@ -919,8 +974,14 @@ export async function bootstrapThreadline(
       // life of the process even after the relay came back.
       // Only a connection that was actually attempted retries. With no usable
       // identity no relay socket was ever opened, so nothing will retry — say so.
-      const attempted = relayClient.connectionState !== 'disconnected' || !(err instanceof IdentityFileInvalidError || err instanceof IdentityNotProvisionedError);
-      console.error(`Threadline: relay connection failed — ${err instanceof Error ? err.message : err}; ${attempted ? 'retrying in the background with backoff' : 'NOT retrying: there is no usable identity to connect with (fix the identity, then restart)'}`);
+      if (isRelayWithheldByPolicyError(err)) {
+        // Withheld on purpose by this machine's pairing policy: not a failure, and nothing retries.
+        // The policy tick resumes the relay when the policy allows it.
+        console.log('Threadline: relay withheld by this machine\'s pairing policy; it connects when the policy allows it');
+      } else {
+        const attempted = relayClient.connectionState !== 'disconnected' || !(err instanceof IdentityFileInvalidError || err instanceof IdentityNotProvisionedError);
+        console.error(`Threadline: relay connection failed — ${err instanceof Error ? err.message : err}; ${attempted ? 'retrying in the background with backoff' : 'NOT retrying: there is no usable identity to connect with (fix the identity, then restart)'}`);
+      }
     }
     } else {
       // Daemon handles the relay connection (both inbound and outbound).
@@ -986,6 +1047,38 @@ export async function bootstrapThreadline(
       } catch (err) {
         console.error(`Threadline: relay connect after identity reload failed — ${err instanceof Error ? err.message : err}; the client keeps retrying with backoff`);
         return { fingerprint, connected: false, reason: 'connect-failed' };
+      }
+    },
+    /**
+     * threadline-machine-local-pairing-policy: called by the server's policy tick when the relay
+     * decision returns to allow. Re-runs the daemon decision once and the relay-owner check, then
+     * connects, exactly as an identity reload does. Never connects when either check says no.
+     */
+    resumeRelayAfterPolicy: async (): Promise<'connected' | 'daemon-handles-relay' | 'not-relay-owner' | 'relay-disabled' | 'no-relay-client' | 'identity-not-provisioned' | 'connect-failed'> => {
+      if (!relayEnabled) return 'relay-disabled';
+      // a2a-single-agent-identity §1.1: with no agent identity on this machine, connect() would mint
+      // one (a dead address). The reload lever connects once adoption lands, as the owner timer does.
+      if (identityNotProvisioned) return 'identity-not-provisioned';
+      if (decideDaemonHandlingRelay()) return 'daemon-handles-relay';
+      if (!relayClient) return 'no-relay-client';
+      // The client is already connected, connecting or has a reconnect scheduled: connect() would
+      // build a second client under the same identity and the relay would displace one of them.
+      // Nothing to resume; the scheduled reconnect passes the (now allowing) predicate itself.
+      if (relayClient.relayActive) return 'connected';
+      if (!relayOwnerSays()) return 'not-relay-owner';
+      if (relayReleasedForStandby) {
+        // The lease came back before the owner timer saw it: take the relay here and record the
+        // lease change, so the owner timer does not connect a second time.
+        relayReleasedForStandby = false;
+        config.onRelayStandbyChange?.(false);
+        relayClient.bumpRelayDialEpoch();
+      }
+      try {
+        await relayClient.connect();
+        return 'connected';
+      } catch (err) {
+        console.error(`Threadline: relay connect after the pairing policy allowed it failed — ${err instanceof Error ? err.message : err}; the client keeps retrying with backoff`);
+        return 'connect-failed';
       }
     },
     shutdown: async () => {

@@ -50,7 +50,7 @@ function makeAgent(name: string, relayUrl: string, root: string) {
   const stateDir = path.join(root, name);
   fs.mkdirSync(path.join(stateDir, 'threadline'), { recursive: true });
   fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
-  const client = new ThreadlineClient({ name: `${name}-${process.pid}`, relayUrl, visibility: 'public', stateDir: path.join(stateDir, 'threadline') });
+  const client = new ThreadlineClient({ acquireAllowed: () => true, name: `${name}-${process.pid}`, relayUrl, visibility: 'public', stateDir: path.join(stateDir, 'threadline') });
   const tracker = A2ADeliveryTracker.open(name, stateDir);
   const trust = new AgentTrustManager({ stateDir });
   const gate = new InboundMessageGate(trust, null, {});

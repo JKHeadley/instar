@@ -87,6 +87,7 @@ describe('Abuse Detection E2E', { timeout: 30_000 }, () => {
         x25519PublicKey: deriveX25519PublicKey(identity.privateKey),
         createdAt: new Date().toISOString(),
       },
+      { acquireAllowed: () => true },
     );
   };
 

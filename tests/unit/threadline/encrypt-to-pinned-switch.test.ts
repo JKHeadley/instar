@@ -270,7 +270,7 @@ describe('fail closed end to end: the real client with the bootstrap resolver an
   function harness(mode: EncryptToPinnedMode, trust: Pick<AgentTrustManager, 'getProfileByFingerprint'>) {
     const counters = createEncryptToPinnedCounters();
     const wire: Array<Record<string, unknown>> = [];
-    const client = new ThreadlineClient({ name: 'T', stateDir: dir() }, () => 1);
+    const client = new ThreadlineClient({ acquireAllowed: () => true, name: 'T', stateDir: dir() }, () => 1);
     const internals = client as unknown as Record<string, unknown>;
     internals.relayClient = { sendMessage: (e: Record<string, unknown>) => { wire.push(e); } };
     internals.identity = { fingerprint: 'self-fp' };

@@ -291,7 +291,7 @@ describe('ThreadlineClient verdict dispatcher (§1)', () => {
     handleRelayErrorFrame(f: Record<string, unknown>): void;
     noteSent(id: string): void;
   };
-  beforeEach(() => { now = 1_000_000; client = new ThreadlineClient({ name: 'echo', stateDir: os.tmpdir() } as never, () => now); });
+  beforeEach(() => { now = 1_000_000; client = new ThreadlineClient({ acquireAllowed: () => true, name: 'echo', stateDir: os.tmpdir() } as never, () => now); });
 
   it('REGRESSION (round 1): a verdict that lands before anyone waits is not lost (cache)', async () => {
     priv().handleRelayAckFrame({ type: 'ack', messageId: 'm1', status: 'delivered' });

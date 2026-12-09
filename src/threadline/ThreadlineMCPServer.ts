@@ -38,6 +38,7 @@ import { DEFAULT_RELAY_URL } from './constants.js';
 import { evaluateOutboundGrounding } from './ThreadlineGroundingGate.js';
 import { EMPTY_PAIRING_INSTRUCTION, UNAVAILABLE_PAIRING_INSTRUCTION } from './pairingStatus.js';
 import { TrustProfilesUnavailableError } from './AgentTrustManager.js';
+import { peekPairingPolicy, isMachinePairingPolicyRefusal, MACHINE_PAIRING_POLICY_REFUSES } from './MachineLocalPairingPolicy.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -367,6 +368,37 @@ function errorResult(message: string) {
     content: [{ type: 'text' as const, text: `Error: ${message}` }],
     isError: true,
   };
+}
+
+/**
+ * The machine-local pairing policy refusal (threadline-machine-local-pairing-policy items 1-2), with
+ * the frozen code first so a caller can match it. Read through the PURE reader: an MCP process
+ * (stdio or in-server) never writes the policy's server files.
+ */
+function pairingPolicyRefusalResult(action: string, source: string) {
+  return {
+    content: [{
+      type: 'text' as const,
+      text: `Error: ${MACHINE_PAIRING_POLICY_REFUSES}: this machine's pairing policy refuses "${action}" (${source}). `
+        + 'It is set on the machine itself by the host steward and cannot be changed from here; this refusal is by design, do not try to work around it.',
+    }],
+    isError: true,
+  };
+}
+
+/** Null when the policy allows pairing authority here; otherwise the refusal. Fail-closed on a read error. */
+function pairingPolicyRefusalFor(stateDirIn: string | undefined, action: string, opts: { relayToo?: boolean } = {}): ReturnType<typeof pairingPolicyRefusalResult> | null {
+  // The same .instar the config write resolves (resolveConfigPath): deps.stateDir, then
+  // INSTAR_STATE_DIR, then ./.instar.
+  const stateDir = stateDirIn || process.env.INSTAR_STATE_DIR || path.join(process.cwd(), '.instar');
+  try {
+    const r = peekPairingPolicy(stateDir);
+    const refused = r.pairing !== 'allow' || (opts.relayToo === true && r.relay !== 'allow');
+    return refused ? pairingPolicyRefusalResult(action, r.source) : null;
+  } catch {
+    // @silent-fallback-ok (fail-closed): an unreadable policy refuses.
+    return pairingPolicyRefusalResult(action, 'unreadable');
+  }
 }
 
 // ── Request Context for Auth ─────────────────────────────────────────
@@ -1212,6 +1244,12 @@ export class ThreadlineMCPServer {
         if (authError && !this.requestContext.isLocal) {
           return errorResult(authError);
         }
+        // Machine-local pairing policy (enforcement item 2): a grant is refused here; revoke, list,
+        // audit and get stay allowed. The trust manager's own guard refuses it too.
+        if (args.action === 'grant') {
+          const refused = pairingPolicyRefusalFor(this.deps.stateDir, 'threadline_trust grant');
+          if (refused) return refused;
+        }
         if (this.deps.callServerOwnedTrustTool) {
           return this.deps.callServerOwnedTrustTool('threadline_trust', args);
         }
@@ -1228,21 +1266,26 @@ export class ThreadlineMCPServer {
             }
 
             let success: boolean;
-            if (args.fingerprint) {
-              success = trustManager.setTrustLevelByFingerprint(
-                args.fingerprint,
-                args.level as AgentTrustLevel,
-                'agent-proposal',
-                args.reason,
-                args.agent,
-              );
-            } else {
-              success = trustManager.setTrustLevel(
-                args.agent!,
-                args.level as AgentTrustLevel,
-                'agent-proposal',
-                args.reason,
-              );
+            try {
+              if (args.fingerprint) {
+                success = trustManager.setTrustLevelByFingerprint(
+                  args.fingerprint,
+                  args.level as AgentTrustLevel,
+                  'agent-proposal',
+                  args.reason,
+                  args.agent,
+                );
+              } else {
+                success = trustManager.setTrustLevel(
+                  args.agent!,
+                  args.level as AgentTrustLevel,
+                  'agent-proposal',
+                  args.reason,
+                );
+              }
+            } catch (err) {
+              if (isMachinePairingPolicyRefusal(err)) return pairingPolicyRefusalResult('threadline_trust grant', String((err as { source?: unknown }).source ?? 'unknown'));
+              throw err;
             }
 
             if (!success) {
@@ -1408,6 +1451,12 @@ export class ThreadlineMCPServer {
           return errorResult(authError);
         }
         const trustManager = this.deps.trustManager;
+        // Machine-local pairing policy (enforcement item 2): making an invite and starting a pairing
+        // are grants; status, verify and deny (which only point at the PIN-gated route) stay allowed.
+        if (args.action === 'invite' || args.action === 'start') {
+          const refused = pairingPolicyRefusalFor(this.deps.stateDir, `threadline_pair ${args.action}`);
+          if (refused) return refused;
+        }
 
         switch (args.action) {
           case 'invite': {
@@ -1632,6 +1681,9 @@ export class ThreadlineMCPServer {
           }
 
           case 'enable': {
+            // Machine-local pairing policy (enforcement item 1): refused before anything is written.
+            const refused = pairingPolicyRefusalFor(this.deps.stateDir, 'threadline_relay enable', { relayToo: true });
+            if (refused) return refused;
             const configPath = this.resolveConfigPath();
             const config = this.readConfig(configPath);
             if (!config) {

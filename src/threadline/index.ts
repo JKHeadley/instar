@@ -201,6 +201,15 @@ export { RELAY_ERROR_CODES } from './relay/types.js';
 // Phase 7: Relay Client
 export { ThreadlineClient } from './client/ThreadlineClient.js';
 export { RelayClient } from './client/RelayClient.js';
+export {
+  createPolicyRelayPredicate,
+  createRelayPolicyWatcher,
+  RelayWithheldByPolicyError,
+  isRelayWithheldByPolicyError,
+  RELAY_WITHHELD_BY_POLICY,
+} from './client/relayPolicyGate.js';
+export type { RelayAcquireGate, RelayPolicyWatcher } from './client/relayPolicyGate.js';
+export type { RelayClientOptions } from './client/RelayClient.js';
 export { MessageEncryptor, computeFingerprint, deriveX25519PublicKey } from './client/MessageEncryptor.js';
 export { IdentityManager } from './client/IdentityManager.js';
 export { RegistryRestClient } from './client/RegistryRestClient.js';

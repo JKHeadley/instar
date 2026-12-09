@@ -165,6 +165,7 @@ describe('inbound-id ledger — production path is alive', () => {
     const peer = new RelayClient(
       { relayUrl, name: `ledger-peer-${process.pid}`, framework: 'test', capabilities: ['conversation'], version: '1.0.0', visibility: 'public' },
       { fingerprint: peerFp, publicKey: peerId.publicKey, privateKey: peerId.privateKey, x25519PublicKey: deriveX25519PublicKey(peerId.privateKey), createdAt: new Date().toISOString() },
+      { acquireAllowed: () => true },
     );
     await peer.connect();
     const messageId = `e2e-${Date.now()}`;

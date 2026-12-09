@@ -1,7 +1,13 @@
 /** Agent-wide operational relay read. A failed peer probe is uncertainty, not evidence that Threadline is off. */
 export interface AgentRelayPeer { machineId: string; url: string | null; nickname?: string }
+/**
+ * The agent-wide relay states. `withheld-by-policy` (docs/specs/threadline-machine-local-pairing-policy.md):
+ * the machine holding the serving lease keeps the relay closed on purpose under its machine-local pairing
+ * policy. It is neither reachable nor an unknown outage: callers must treat it as withheld.
+ */
+export type AgentRelayState = 'reachable' | 'unreachable' | 'unknown' | 'withheld-by-policy';
 export interface AgentRelayStatus {
-  state: 'reachable' | 'unreachable' | 'unknown';
+  state: AgentRelayState;
   throughMachine: string | null;
   throughMachineId: string | null;
   reason: string;
@@ -13,6 +19,15 @@ export interface AgentRelayStatus {
 export async function resolveAgentRelayStatus(input: {
   localConnected: boolean;
   localUnknown?: boolean;
+  /** This machine's pairing policy withholds its relay (the relay client's own read). */
+  localWithheldByPolicy?: boolean;
+  /**
+   * The serving-lease holder named by the local lease coordinator, or null when unknown. A
+   * `withheld-by-policy` report counts only from the lease holder; with no holder named, a local
+   * withhold counts (a non-standby machine that withholds is the owner) and a single verified peer
+   * reporting it counts.
+   */
+  leaseHolderMachineId?: string | null;
   localMachineId: string | null;
   localName?: string;
   fingerprint: string | null;
@@ -26,6 +41,14 @@ export async function resolveAgentRelayStatus(input: {
     state: 'reachable', throughMachine: input.localName || input.localMachineId, throughMachineId: input.localMachineId,
     reason: 'This machine holds the live relay connection.',
     ifMachineAway: 'A standby must acquire the relay lease before Threadline is reachable again.',
+    peersChecked: 0, peersUnknown: 0,
+  };
+  const holderId = input.leaseHolderMachineId ?? null;
+  const localIsHolder = holderId === null || (input.localMachineId !== null && holderId === input.localMachineId);
+  if (input.localWithheldByPolicy && localIsHolder) return {
+    state: 'withheld-by-policy', throughMachine: input.localName || input.localMachineId, throughMachineId: input.localMachineId,
+    reason: 'The machine currently in charge does not hold the pairing keys, so it keeps the agent-to-agent relay closed on purpose.',
+    ifMachineAway: 'The relay reopens by itself when a machine that may hold it is back in charge.',
     peersChecked: 0, peersUnknown: 0,
   };
   const allPeers = input.peers.filter(p => p.machineId !== input.localMachineId);
@@ -56,14 +79,27 @@ export async function resolveAgentRelayStatus(input: {
         fingerprint?: string; relay?: { state?: string };
       };
       if (health?.fingerprint?.toLowerCase() !== input.fingerprint!.toLowerCase()) { unknown++; return null; }
-      return health.relay?.state === 'connected' ? peer : null;
+      if (health.relay?.state === 'connected') return { peer, withheld: false };
+      if (health.relay?.state === 'withheld-by-policy') return { peer, withheld: true };
+      return null;
     } catch { unknown++; return null; }
   }));
-  const holder = results.find((peer): peer is AgentRelayPeer => peer !== null);
+  const holder = results.find((r): r is { peer: AgentRelayPeer; withheld: boolean } => r !== null && !r.withheld)?.peer;
   if (holder) return {
     state: 'reachable', throughMachine: holder.nickname || holder.machineId, throughMachineId: holder.machineId,
     reason: 'A verified sibling machine holds the live relay connection; standby sends forward through it.',
     ifMachineAway: 'The relay connection is interrupted until another machine acquires the lease.',
+    peersChecked: peers.length, peersUnknown: unknown,
+  };
+  // No live holder. A verified lease holder that reports withheld-by-policy names the outage exactly.
+  const withheldPeers = results.filter((r): r is { peer: AgentRelayPeer; withheld: boolean } => r !== null && r.withheld).map(r => r.peer);
+  const withheldHolder = holderId !== null
+    ? withheldPeers.find(p => p.machineId === holderId)
+    : (withheldPeers.length === 1 ? withheldPeers[0] : undefined);
+  if (withheldHolder) return {
+    state: 'withheld-by-policy', throughMachine: withheldHolder.nickname || withheldHolder.machineId, throughMachineId: withheldHolder.machineId,
+    reason: 'The machine currently in charge does not hold the pairing keys, so it keeps the agent-to-agent relay closed on purpose.',
+    ifMachineAway: 'The relay reopens by itself when a machine that may hold it is back in charge.',
     peersChecked: peers.length, peersUnknown: unknown,
   };
   return {
