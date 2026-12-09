@@ -1,0 +1,103 @@
+{
+  "ts": "2026-12-09T06:46:05.934Z",
+  "slug": "session-start-stall",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 259,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PeerEndpointResolver.ts",
+      "src/core/SessionManager.ts",
+      "src/documents/service.ts",
+      "src/memory/EpisodicMemory.ts",
+      "src/monitoring/agentWorktreeGit.ts"
+    ],
+    "addedLines": 168,
+    "deletedLines": 91
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four small, revertible performance fixes to session-start reads, process snapshots, the worktree keep check and document audience lookups; no new authority, no record deleted. Committed at Tier 1 on the Chief of Staff decision 9722d585, which lifts the under-floor no-push rule for this car only.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T06-45-27-712Z-session-start-stall-8141b44b.json",
+      "hash": "1d344c597beb29d429fc196a248fd13ea4d09b90",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/session-start-stall.md",
+      "hash": "69e4bccb476163bb2015cd4c09689d4d50efa08d",
+      "stagedHash": "69e4bccb476163bb2015cd4c09689d4d50efa08d"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 170
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 126
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 150
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PeerEndpointResolver.ts",
+        "added": 19,
+        "deleted": 6,
+        "baseBlob": "20b4cdba2f2c20ddbcc31054f39a64a069260a5b",
+        "stagedBlob": "054089736daf453483f0d1d4a3b9298d4cc90519"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 51,
+        "deleted": 28,
+        "baseBlob": "24df4bc72d0820f4d1b9513c48981858a008368a",
+        "stagedBlob": "0730c0895ccd4cdd5cc992e76e6fdda8f9993ac6"
+      },
+      {
+        "path": "src/documents/service.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "70e85c609368ab077a4b7afda241640b7b76996f",
+        "stagedBlob": "8db81a17cd2d917030822d67de2b62398e546f2e"
+      },
+      {
+        "path": "src/memory/EpisodicMemory.ts",
+        "added": 81,
+        "deleted": 50,
+        "baseBlob": "de9bb88562ef9c6b9ab2e2e0a850655d013dcb7e",
+        "stagedBlob": "f8bc45a9006952a46a74b44742388fb75b24ddf6"
+      },
+      {
+        "path": "src/monitoring/agentWorktreeGit.ts",
+        "added": 7,
+        "deleted": 3,
+        "baseBlob": "1e061013363d6d584bc871c382bbd6d41988dcb2",
+        "stagedBlob": "693ccf7d8a65b1b0de6871f05d6fb8274dd65aca"
+      }
+    ]
+  }
+}
