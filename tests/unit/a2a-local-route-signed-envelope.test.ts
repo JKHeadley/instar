@@ -44,7 +44,7 @@ import {
 import { IdentityManager } from '../../src/threadline/client/IdentityManager.js';
 import { computeFingerprint } from '../../src/threadline/client/MessageEncryptor.js';
 import { MessageStore } from '../../src/messaging/MessageStore.js';
-import { MessageRouter } from '../../src/messaging/MessageRouter.js';
+import { MessageRouter, UNKNOWN_AGENT_REASON } from '../../src/messaging/MessageRouter.js';
 import { HELD_DROP_MAX_AGE_MS, pickupDroppedMessages } from '../../src/messaging/DropPickup.js';
 import { computeDropHmac, generateAgentToken } from '../../src/messaging/AgentTokenManager.js';
 import type { MessageEnvelope } from '../../src/messaging/types.js';
@@ -599,7 +599,10 @@ describe('signed envelope — the signer', () => {
 
 vi.mock('../../src/core/AgentRegistry.js', async (orig) => {
   const actual = await orig<typeof import('../../src/core/AgentRegistry.js')>();
-  return { ...actual, listAgents: vi.fn(() => (globalThis as { __lseRunning?: unknown[] }).__lseRunning ?? []) };
+  // Honors the status filter, like the real registry: a stopped target is registered
+  // (so a send drops for it) but is not running (so nothing is POSTed).
+  return { ...actual, listAgents: vi.fn((f?: { status?: string }) => ((globalThis as { __lseRunning?: Array<{ status: string }> }).__lseRunning ?? [])
+    .filter((e) => !f?.status || e.status === f.status)) };
 });
 
 describe('signed envelope — MessageRouter and drop pickup (redirected home)', () => {
@@ -627,7 +630,8 @@ describe('signed envelope — MessageRouter and drop pickup (redirected home)', 
     generateAgentToken(SENDER);
     generateAgentToken(TARGET);
     senderId = createLocalSender(SENDER);
-    (globalThis as { __lseRunning?: unknown[] }).__lseRunning = [];
+    // Registered but stopped by default; running() starts it.
+    (globalThis as { __lseRunning?: unknown[] }).__lseRunning = [{ name: TARGET, port: 65000, status: 'stopped' }];
   });
   afterEach(async () => {
     vi.unstubAllGlobals();
@@ -702,7 +706,7 @@ describe('signed envelope — MessageRouter and drop pickup (redirected home)', 
     expect(dropFiles()).toHaveLength(3);
   });
 
-  it('a drop written with NO POST (target not registered) carries the signature', async () => {
+  it('a drop written with NO POST (target registered but not running) carries the signature', async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
     await send(router());
@@ -712,6 +716,18 @@ describe('signed envelope — MessageRouter and drop pickup (redirected home)', 
     expect(dropped.transport.hmac).toBeTruthy();
     // dropMessage touched only delivery + hmac/hmacBy: the signature still verifies.
     expect(verifyLocalEnvelope(dropped, senderId.publicKey)).toBe(true);
+  });
+
+  it('a name no agent is registered under fails at send time: no drop, no POST, the sender is told (rung 6)', async () => {
+    (globalThis as { __lseRunning?: unknown[] }).__lseRunning = [];
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const res = await send(router());
+    expect(res).toMatchObject({ phase: 'failed', delivered: false, failureReason: UNKNOWN_AGENT_REASON });
+    expect(res.notice).toContain(`no agent named "${TARGET}"`);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(dropFiles()).toEqual([]);
+    expect((await store.get(res.messageId))!.delivery.phase).toBe('failed');
   });
 
   it('a foreign from is sent UNSIGNED — the signer never lends its name', async () => {

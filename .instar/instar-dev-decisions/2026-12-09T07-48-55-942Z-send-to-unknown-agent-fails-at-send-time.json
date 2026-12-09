@@ -1,0 +1,80 @@
+{
+  "ts": "2026-12-09T07:48:55.942Z",
+  "slug": "send-to-unknown-agent-fails-at-send-time",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 30,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageRouter.ts"
+    ],
+    "addedLines": 29,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: one router branch that turns a silent drop into a send-time failure for names no agent is registered under (Chief ba6cf1f1, rung 6, named harm: a hold or restore notice vanishing). No new route, config, migration or outbound call to a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T07-20-17-018Z-send-to-unknown-agent-fails-at-send-time.json",
+      "hash": "4c8b6651783fc3b143fe7e9761480d15fcddaffb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/send-to-unknown-agent-fails-at-send-time.md",
+      "hash": "53f2bd5799210923add26e5eb3c1e8c0d7ccccd6",
+      "stagedHash": "53f2bd5799210923add26e5eb3c1e8c0d7ccccd6"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 305
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 134
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 282
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 145
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 126
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 735
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 29,
+        "deleted": 1,
+        "baseBlob": "a250369d2e22f70dce9e18133d4937c4465f14bf",
+        "stagedBlob": "e6fdd450757ce3f0a113f3e516e69ecfd16c6755"
+      }
+    ]
+  }
+}
