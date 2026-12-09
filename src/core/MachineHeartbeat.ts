@@ -34,6 +34,7 @@
  */
 
 import fs from 'node:fs';
+import { timedSync } from '../monitoring/timedSync.js';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -172,6 +173,10 @@ export class MachineHeartbeat {
 
   /** List all known heartbeats (one per machine). */
   listAll(): HeartbeatRecord[] {
+    return timedSync('MachineHeartbeat.listAll', () => this.listAllUntimed());
+  }
+
+  private listAllUntimed(): HeartbeatRecord[] {
     this.ensureDir();
     const entries = fs.readdirSync(this.dirPath()).filter((n) => n.endsWith('.json'));
     const out: HeartbeatRecord[] = [];

@@ -20,7 +20,7 @@ import { findRolloutFile, findRolloutFileSync } from '../providers/adapters/open
 import { findGeminiSessionFile, findGeminiSessionFileSync } from '../providers/adapters/gemini-cli/observability/sessionPaths.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { claudeConfigHomes } from './claudeResumeTranscript.js';
-import { measureSyncFs } from '../monitoring/SyncCallRecorder.js';
+import { measureSyncFs } from '../monitoring/timedSync.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
 
 /** §8 provenance tag — gates the none-loss claim (TOPIC-PROFILE-SPEC §7/§8). */
