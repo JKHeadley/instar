@@ -23,6 +23,15 @@ describe('vitest-setup git env strip', () => {
     }
   });
 
+  // Discriminating when the parent exports any other GIT_* name (a git hook
+  // exports GIT_PREFIX and friends): only the test identity set by
+  // vitest-setup itself may be present.
+  it('no inherited GIT_* variable survives, only the test git identity', () => {
+    const identity = new Set(['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']);
+    const left = Object.keys(process.env).filter((k) => k.startsWith('GIT_') && !identity.has(k));
+    expect(left).toEqual([]);
+  });
+
   it('sanitizedGitEnv() drops the override keys from a polluted base', () => {
     const polluted = {
       ...process.env,

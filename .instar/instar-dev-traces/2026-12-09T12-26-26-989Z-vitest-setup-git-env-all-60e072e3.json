@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "vitest-setup-git-env-all",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T12:26:26.989Z",
+  "artifactPath": "upgrades/side-effects/vitest-setup-git-env-all.md",
+  "artifactSha256": "0a1ad0c578372f317fe97f77196cdd358bb67949b974d97cd3dd53c2c05251c9",
+  "coveredFiles": [
+    "tests/unit/vitest-setup-git-env-strip.test.ts",
+    "tests/vitest-setup.ts",
+    "upgrades/next/vitest-setup-git-env-all.md",
+    "upgrades/side-effects/vitest-setup-git-env-all.md",
+    "upgrades/vitest-setup-git-env-all.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only. Screen mgitenv2 GREEN-FOCUSED (Turns 7fa67fc5), real proof is the car's full run; reviewer Increasing Throughput CONCUR 8510881d",
+  "eli16Path": "upgrades/vitest-setup-git-env-all.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/vitest-setup-git-env-all.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
