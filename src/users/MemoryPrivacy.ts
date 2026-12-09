@@ -228,6 +228,11 @@ export class MemoryPrivacy {
     return true;
   }
 
+  /** True while the place still holds its upgrade-time private-group confirmation. */
+  hasGroupConfirmation(placeKey: string): boolean {
+    return this.state.confirmedPrivateGroups.includes(placeKey);
+  }
+
   /** Someone other than the operator spoke in a place: it has a second reader, proven. */
   dropGroupConfirmation(placeKey: string): boolean {
     if (!this.state.confirmedPrivateGroups.includes(placeKey)) return false;

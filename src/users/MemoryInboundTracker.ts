@@ -93,11 +93,14 @@ export class MemoryInboundTracker {
     const { privacy } = this.deps;
     if (!privacy.enabled) return;
     if (privacy.placeFor(placeInput, null).kind !== 'shared') return;
-    // Upgrade-time confirmation predates live reader proof. It cannot exempt a
-    // Telegram forum from the launch check or stand in for an unavailable result.
-    const droppedLegacyConfirmation = privacy.dropGroupConfirmation(placeKey);
+    // Upgrade-time confirmation predates live reader proof, so it cannot exempt a
+    // Telegram forum from the launch check. It is dropped only by a check that returns
+    // a count: a failed or unclear check (a machine that cannot reach Telegram) is no
+    // evidence of a new reader, and dropping on it retired every session in the forum.
+    const legacyConfirmation = privacy.hasGroupConfirmation(placeKey);
     const place = privacy.placeFor(placeInput, null);
-    if (place.kind !== 'shared' || (place.soleReaderId && !privacy.isConfiguredPrivateGroup(placeKey))) return;
+    if (place.kind !== 'shared'
+      || (!legacyConfirmation && place.soleReaderId && !privacy.isConfiguredPrivateGroup(placeKey))) return;
     // An inbound check just before this spawn satisfies the startup recheck.
     if (Date.now() - (this.lastReaderCheck.get(placeKey)?.at ?? 0) < 1_000) return;
 
@@ -117,10 +120,11 @@ export class MemoryInboundTracker {
       const ownerAbsent = result.count === 1 && result.owner === false;
       // An inconclusive newer check cannot discard a conclusive older conflict.
       if ((result.count === 1 && !owner && !ownerAbsent) || !this.acceptReaderCheck(placeKey, revision)) return;
+      const droppedLegacyConfirmation = legacyConfirmation && privacy.dropGroupConfirmation(placeKey);
       const configuredChanged = privacy.recordPrivateGroupReaderCount(placeKey, ownerAbsent ? 2 : result.count);
       const baselineChanged = privacy.groupGainedReaders(placeKey, result.count);
       const proofChanged = privacy.recordSoleReader(placeKey, owner);
-      if (!droppedLegacyConfirmation && (configuredChanged || baselineChanged || proofChanged)) {
+      if (droppedLegacyConfirmation || configuredChanged || baselineChanged || proofChanged) {
         await this.deps.retireSessions();
       }
     } catch (err) {
@@ -128,7 +132,6 @@ export class MemoryInboundTracker {
       console.warn('[memory-privacy] Telegram launch reader check failed', err instanceof Error ? err.name : 'unknown error');
     } finally {
       if (timer) clearTimeout(timer);
-      if (droppedLegacyConfirmation) await this.deps.retireSessions();
     }
   }
 
