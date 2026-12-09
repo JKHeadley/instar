@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-09T20:06:54.827Z",
+  "slug": "jobs-scriptrunners-fleet",
+  "headCommit": "11e02197b8d07c48b52c423a424c3786e9f0d411",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 4,
+  "loc": 28,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/config/ConfigDefaults.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/devGatedFeatures.ts",
+      "src/scheduler/JobScheduler.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Moves one feature flag default (jobs.scriptRunners.enabled) to on for every agent; per-job selection and audit gates are unchanged, and enabled:false restores sessions live at the next trigger.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T19-56-01-785Z-jobs-scriptrunners-fleet-bf4cda45.json",
+      "hash": "06e221e9e247d3485dbfd34657ca33b75317d35a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/jobs-scriptrunners-fleet.md",
+      "hash": "c6f3a550405bf21b9de0909f6b01fefcf097e129",
+      "stagedHash": "c6f3a550405bf21b9de0909f6b01fefcf097e129"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 109
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 809
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 187
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 161
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 60
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1158
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 568
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 466
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 641
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 696
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/config/ConfigDefaults.ts",
+        "added": 8,
+        "deleted": 6,
+        "baseBlob": "2a85c04fadafb91bcf6f087cbb462b5ce33d24fc",
+        "stagedBlob": "93da42782302e85f84e59dd471412cfd0e7ca959"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "4cb4dd29f056f993045c06dfa6c96008037e1788",
+        "stagedBlob": "483bdde093ee86acb42e18932361a77e21028884"
+      },
+      {
+        "path": "src/core/devGatedFeatures.ts",
+        "added": 0,
+        "deleted": 6,
+        "baseBlob": "cdd04d36d8f783ab9e28c8516bcd6eb7e9b51abb",
+        "stagedBlob": "ea509edf3cd5345fe92efded92e2cdb995eecd58"
+      },
+      {
+        "path": "src/scheduler/JobScheduler.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "6e9f2ead6224dfc2773bd5dcec0949b55b2effad",
+        "stagedBlob": "e25d5579bdb1605d1ddb8a724be82872b043fa52"
+      }
+    ]
+  }
+}

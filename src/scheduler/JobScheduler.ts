@@ -2271,7 +2271,7 @@ export class JobScheduler {
 
   /**
    * Rollback switch (§8.4), read LIVE at every trigger:
-   * `jobs.scriptRunners.enabled` — omitted rides the development-agent gate —
+   * `jobs.scriptRunners.enabled` — omitted means on (fleet default, F6) —
    * and `jobs.scriptRunners.disabledSlugs`.
    */
   private skipUnavailableCensus(slug: string, reason: string): 'skipped' {
@@ -2356,8 +2356,8 @@ export class JobScheduler {
     const cfg = this.readAgentConfig() ?? {};
     const jobsCfg = (cfg.jobs ?? {}) as { scriptRunners?: { enabled?: unknown; disabledSlugs?: unknown } };
     const sr = jobsCfg.scriptRunners ?? {};
-    const explicit = typeof sr.enabled === 'boolean' ? sr.enabled : undefined;
-    if (!resolveDevAgentGate(explicit, cfg as { developmentAgent?: boolean })) return false;
+    // Fleet default ON (F6): only an explicit `enabled: false` turns runners off.
+    if (sr.enabled === false) return false;
     const disabledSlugs: readonly string[] = Array.isArray(sr.disabledSlugs)
       ? sr.disabledSlugs : SCRIPT_RUNNER_FIRST_WAVE_DISABLED_SLUGS;
     if (disabledSlugs.includes(slug)) return false;
