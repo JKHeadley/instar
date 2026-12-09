@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "session-hook-calls-send-auth",
+  "sessionId": "297eff05-d687-43b5-878d-fbc9f231c42b",
+  "timestamp": "2026-12-09T08:39:24.215Z",
+  "artifactPath": "upgrades/side-effects/session-hook-calls-send-auth.md",
+  "artifactSha256": "fdd6a732039d7f61c629e28c420e9f29631adf5917a4f6ecf1e6183169efd2df",
+  "coveredFiles": [
+    "docs/specs/session-hook-calls-send-auth.eli16.md",
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/session-hook-calls-send-auth.test.ts",
+    "upgrades/next/session-hook-calls-send-auth.md",
+    "upgrades/side-effects/session-hook-calls-send-auth.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Session hooks send the agent token as a curl header on three local calls (with a 2 s cap) and print one line when context fails to load; no gate, one revert.",
+  "eli16Path": "docs/specs/session-hook-calls-send-auth.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/session-hook-calls-send-auth.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one-shot calls made once per session-start or compaction hook run, each capped at 2 seconds; nothing retries, restarts, respawns or loops"
+  },
+  "screen": "Mini GREEN-FOCUSED on f99904dc (session-hook-calls-send-auth + 7 PostUpdateMigrator hook tests + rule files, 35 files)",
+  "harmReview": "echo-bugs-codex-sessions-refuse-agent-me, harm-only, CONCUR at f99904dc, 00:10 PT 9 Dec (message b347ad22)"
+}
