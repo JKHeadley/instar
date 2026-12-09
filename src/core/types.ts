@@ -8077,6 +8077,17 @@ export interface MonitoringConfig {
     enabled?: boolean;
   };
   /**
+   * UnjustifiedStopGate time budget (CMT-2817). ONE number from which the
+   * authority's client abort (= budget), LLM share (budget − 400ms) and the Stop
+   * hook's wait (budget + 500ms, read from /internal/stop-gate/hot-path) are
+   * derived. Default 8000ms; a positive value is clamped to [1000, 20000]; an
+   * invalid value uses the default. Read at boot (restart applies a change).
+   * Intentionally NOT in ConfigDefaults so the code default can move forward.
+   */
+  unjustifiedStopGate?: {
+    timeBudgetMs?: number;
+  };
+  /**
    * StrandedTopicSentinel (stranded-inbound-self-heal) — a pure-signal detector
    * that surfaces a Telegram/Slack topic whose owner machine is online-by-
    * heartbeat but unable to serve (quota-walled or adapter-disconnected) while a

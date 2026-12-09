@@ -177,6 +177,7 @@ import {
 import { AWARENESS_REGISTRY_MARKER_PREFIX, defaultRegistry, emptyRegistry, findRegistryBlock, holdRegistryBlock, unreportedRegistryErrorLines, withoutRegistryBlock, type AwarenessRegistry } from '../awareness/registry.js';
 import { getMigrationDefaults, applyDefaults, SKILL_LEARNING_DEFAULTS } from '../config/ConfigDefaults.js';
 import { normalizeSkillFrontmatter } from './skillCanonicalFrontmatter.js';
+import { DEFAULT_STOP_GATE_TIME_BUDGET_MS, MAX_STOP_GATE_TIME_BUDGET_MS, STOP_GATE_HOOK_TRANSPORT_MARGIN_MS } from './stopGateTimeBudget.js';
 import { CANONICAL_FEEDBACK_URL, LEGACY_FEEDBACK_URLS } from './canonicalFeedback.js';
 import { getDefaultJobs, installBuiltinSkills, installBrowserScripts } from '../commands/init.js';
 import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
@@ -27262,6 +27263,10 @@ if (!reviewEnabled) {
 
   private getStopGateRouterHook(): string {
     const port = this.config.port;
+    // Baked into the hook text: the default wait (budget + transport margin)
+    // and the hard ceiling for a server-reported wait.
+    const STOP_GATE_HOOK_DEFAULT_WAIT_MS = DEFAULT_STOP_GATE_TIME_BUDGET_MS + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS;
+    const STOP_GATE_HOOK_MAX_WAIT_MS = MAX_STOP_GATE_TIME_BUDGET_MS + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS;
     return `#!/usr/bin/env node
 // Unjustified Stop Gate router.
 //
@@ -27592,6 +27597,15 @@ if (!reviewEnabled) {
     const userTurns = (hot && hot.selfDeferralGuardOn) ? readRecentUserTurns(input.transcript_path) : [];
     const recentTurns = userTurns.concat(message ? [{ source: 'agent', text: message }] : []);
 
+    // ONE stop-check time budget (CMT-2817): the server reports how long to
+    // wait (budget + transport margin) on the hot-path read. Fallback when it
+    // is missing or invalid: the shipped default, never the old fixed 2500ms
+    // that a loaded machine's real verdicts could not fit.
+    const budgetWaitMs = (hot && hot.timeBudget && typeof hot.timeBudget.hookTimeoutMs === 'number'
+      && isFinite(hot.timeBudget.hookTimeoutMs) && hot.timeBudget.hookTimeoutMs > 0)
+      ? Math.min(hot.timeBudget.hookTimeoutMs, ${STOP_GATE_HOOK_MAX_WAIT_MS})
+      : ${STOP_GATE_HOOK_DEFAULT_WAIT_MS};
+
     const result = await postJson('/internal/stop-gate/evaluate', {
       sessionId: sessionId,
       evidenceMetadata: evidenceMetadata,
@@ -27599,7 +27613,7 @@ if (!reviewEnabled) {
         stopReason: stopReason,
         recentTurns: recentTurns,
       },
-    }, 2500);
+    }, budgetWaitMs);
 
     if (hot.mode === 'enforce' && result && result.decision === 'continue' && result.reminder) {
       process.stdout.write(JSON.stringify({ decision: 'block', reason: result.reminder }));
