@@ -304,7 +304,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     await this.connectWs(target.webSocketDebuggerUrl);
     await this.send('Page.enable');
     await this.send('Runtime.enable');
-    await this.wait(500);
+    await this.waitForMainPageReady(url !== 'about:blank');
   }
 
   /**
@@ -358,7 +358,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error('chrome-launch-timeout')), this.launchTimeoutMs)),
     ]);
     await this.send('Page.navigate', { url }, this.mainSessionId ?? undefined);
-    await this.wait(500);
+    await this.waitForMainPageReady(url !== 'about:blank');
   }
 
   private async onAttached(params: Record<string, unknown>): Promise<void> {
@@ -622,11 +622,22 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     if (!this.transport) throw new Error('relogin-browser-not-open');
     await this.followMainPage();
     await this.send('Page.navigate', { url }, this.mainSessionId ?? undefined);
+    await this.waitForMainPageReady(false);
+  }
+
+  /**
+   * Poll the MAIN page (the one being navigated, not a live popup) until its document is
+   * interactive, or throw `browser-navigation-timeout` at the operation deadline. Used by
+   * open() and navigateTo() so no caller acts on a page that has not loaded yet (a fixed
+   * sleep is too short on a loaded machine). `notBlank`: also require the page to have left
+   * the initial about:blank document, whose readyState is already complete.
+   */
+  private async waitForMainPageReady(notBlank: boolean): Promise<void> {
+    const expression = `(document.readyState === 'complete' || document.readyState === 'interactive')${notBlank ? ` && location.href !== 'about:blank'` : ''}`;
     const deadline = Date.now() + this.operationTimeoutMs;
     for (;;) {
       try {
-        // Poll the MAIN page (the one being navigated), not a live popup.
-        const ready = await this.evaluate<boolean>(`document.readyState === 'complete' || document.readyState === 'interactive'`, false, this.mainSessionId);
+        const ready = await this.evaluate<boolean>(expression, false, this.mainSessionId);
         if (ready) return;
       } catch {
         // @silent-fallback-ok — mid-navigation the execution context is being replaced; poll until the deadline, then throw below
