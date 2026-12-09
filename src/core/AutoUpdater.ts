@@ -965,11 +965,12 @@ export class AutoUpdater {
    * onto the old target follows. The window is bypassed (a steward/job apply is deliberate);
    * holds and the dampener are kept.
    */
-  async applyExactVersion(version: string, opts: { reason: string; episodeId?: string; stewardRestart?: boolean }): Promise<
+  async applyExactVersion(version: string, opts: { reason: string; episodeId?: string; stewardRestart?: boolean; artifact?: { path: string; sha512: string } }): Promise<
     | { ok: true; previousVersion: string; newVersion: string; restartRequested: boolean }
     | { ok: false; reason: 'applier-busy' | 'install-failed' | 'bad-version' | 'custody-hold'; detail: string; previousVersion?: string }
   > {
-    if (!/^\d+\.\d+\.\d+$/.test(version)) return { ok: false, reason: 'bad-version', detail: `not a release version: ${version.slice(0, 40)}` };
+    // A development artifact (pool roll) takes the same installer lock and the same gated restart as a release.
+    if (!(opts.artifact ? /^\d+\.\d+\.\d+-dev\.\d+\.[a-f0-9]{12}$/ : /^\d+\.\d+\.\d+$/).test(version)) return { ok: false, reason: 'bad-version', detail: `not a ${opts.artifact ? 'development build' : 'release'} version: ${version.slice(0, 40)}` };
     if (this.isApplying) return { ok: false, reason: 'applier-busy', detail: 'another install is in progress' };
     this.isApplying = true;
     this.updateActivationPendingSince = new Date().toISOString();
@@ -981,7 +982,9 @@ export class AutoUpdater {
         this.deferralLifecycleGeneration += 1;
       }
       console.log(`[AutoUpdater] Applying exact version v${version} (${opts.reason}${opts.episodeId ? `, episode ${opts.episodeId}` : ''})...`);
-      const result = await this.updateChecker.installExactVersion(version);
+      const result = opts.artifact
+        ? await this.updateChecker.applyDevelopmentArtifact({ path: opts.artifact.path, version, sha512: opts.artifact.sha512 })
+        : await this.updateChecker.installExactVersion(version);
       if (!result.success) {
         this.isApplying = false;
         this.updateActivationPendingSince = null;

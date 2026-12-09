@@ -39928,6 +39928,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         process.exit(1);
       }
       _shuttingDown = true;
+      // A planned stop must not count as a job failure: no new job starts, and a
+      // script run cut from here on is not added to the job's failure streak.
+      try { scheduler?.noteStopping(); } catch { /* @silent-fallback-ok: only the failure count is at stake */ }
       if (_rolloutReconcileTimer) { clearInterval(_rolloutReconcileTimer); _rolloutReconcileTimer = null; }
       const rolloutStop = featureRolloutReconciler.stop(); // marks stopped/aborts without awaiting before the deadline
       // planned-restart-keeps-lead §1 step 5 — the one synchronous action before anything else: stamp
