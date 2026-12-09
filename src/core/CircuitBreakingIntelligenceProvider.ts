@@ -77,6 +77,8 @@ export interface FeatureMetricsRecorder {
      */
     model?: string;
     framework?: string;
+    /** Pool account that served the call, when the provider named one (CMT-2876). */
+    accountId?: string;
     /** Correlates a 'fired' verdict to a downstream record (e.g. a commitment id). */
     verdictId?: string;
     /** CMT-2289: fixed error class on an 'error' row (llmErrorClass.ts). Never message text. */
@@ -205,6 +207,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
       tokensCached?: number;
       model?: string;
       framework?: string;
+      accountId?: string;
       verdictId?: string;
       errorClass?: string;
     },
@@ -222,6 +225,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         tokensIn: extra?.tokensIn, tokensOut: extra?.tokensOut,
         tokensCached: extra?.tokensCached,
         model: extra?.model, framework: extra?.framework,
+        ...(extra?.accountId ? { accountId: extra.accountId } : {}),
         verdictId: extra?.verdictId,
         ...(extra?.errorClass ? { errorClass: extra.errorClass } : {}),
         ...(job?.jobSlug ? { jobSlug: job.jobSlug, machineId: job.machineId, runId: job.runId } : {}),
@@ -297,7 +301,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
     // way, composing with any caller-supplied onModel. Recorded for EVERY
     // provider, including those that report no token usage. Declared outside the
     // try so the error path can attribute a failed call to its provider too.
-    let resolved: { model: string; framework?: string } | undefined;
+    let resolved: { model: string; framework?: string; accountId?: string } | undefined;
     try {
       const callerOnUsage = options?.onUsage;
       const callerOnModel = options?.onModel;
@@ -353,6 +357,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
           tokensCached: usage?.cachedTokens,
           model: resolved?.model,
           framework: resolved?.framework,
+          accountId: resolved?.accountId,
           verdictId: correlationId,
         },
         options?.attribution,
@@ -374,7 +379,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
       if (err instanceof NoEligibleLoginError || err instanceof AccountUsageLimitedError) {
         this.recordMetric(feature, err instanceof NoEligibleLoginError ? 'shed' : 'error', Date.now() - startedAt, waited, options?.rateLimitWaitMs, {
           tokensIn: usage?.inputTokens, tokensOut: usage?.outputTokens, tokensCached: usage?.cachedTokens,
-          model: resolved?.model, framework: resolved?.framework, verdictId: correlationId,
+          model: resolved?.model, framework: resolved?.framework, accountId: resolved?.accountId, verdictId: correlationId,
           errorClass: classifyLlmError(err),
         }, options?.attribution);
         this.breaker.release();
@@ -391,6 +396,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         tokensCached: usage?.cachedTokens,
         model: resolved?.model,
         framework: resolved?.framework,
+        accountId: resolved?.accountId,
         verdictId: correlationId,
         // CMT-2289: WHY it failed, as a fixed label — the message itself is never stored.
         errorClass: classifyLlmError(err),

@@ -82,6 +82,12 @@ export interface FeatureMetricRecord {
   /** Resolved framework that served the call (e.g. "codex-cli", "claude-code"). Observable Intelligence. */
   framework?: string;
   /**
+   * CMT-2876: the subscription pool account that served the call, when the provider
+   * named one (internal Codex calls). An account id, never an email or a path.
+   * NULL when the call ran on the ambient login or the provider names no account.
+   */
+  accountId?: string;
+  /**
    * Resolved routing DOOR (the access path — CLI harness or metered API) the call
    * used (routing-control-room-spend, Layer 0). NULL until the metered dispatch seam
    * stamps it (spec §Door attribution — out of scope for Increment A); NULL-door token
@@ -807,6 +813,8 @@ const ADDED_COLUMNS: Array<{ name: string; ddl: string }> = [
   // CMT-2289: fixed error class on error rows (closed set, never message text).
   // Additive + nullable; rows written before it read as 'unrecorded'.
   { name: 'error_class', ddl: 'ALTER TABLE feature_metrics ADD COLUMN error_class TEXT' },
+  // CMT-2876: which pool account served the call. Additive + nullable.
+  { name: 'account_id', ddl: 'ALTER TABLE feature_metrics ADD COLUMN account_id TEXT' },
 ];
 
 /** Batch ceiling for the retention prune (scal-F4): SQLite-portable bounded DELETE. */
@@ -868,6 +876,12 @@ export class FeatureMetricsLedger {
   private db: BetterSqliteDatabase;
   private now: () => number;
   private insertStmt!: ReturnType<BetterSqliteDatabase['prepare']>;
+  /**
+   * CMT-2876: whether feature_metrics has account_id. ensureAddedColumns swallows a refused
+   * ALTER, so the insert keeps the prior shape when the column is still absent; otherwise
+   * prepare would fail and the server would open without its metrics ledger.
+   */
+  private hasAccountIdColumn = false;
   private rollupUpsertStmt: ReturnType<BetterSqliteDatabase['prepare']> | null = null;
   /** Quality substrate (§5.5): null = the substrate failed to prepare; writes no-op. */
   private decisionInsertStmt: ReturnType<BetterSqliteDatabase['prepare']> | null = null;
@@ -921,10 +935,11 @@ export class FeatureMetricsLedger {
     }
     // Close-on-exit registry (SqliteRegistry.ts) — closed once at shutdown.
     registerSqliteHandle(() => { try { this.db?.close(); } catch { /* already closed */ } });
+    this.hasAccountIdColumn = this.featureMetricsHasColumn('account_id');
     this.insertStmt = this.db.prepare(
       `INSERT INTO feature_metrics
-         (ts, feature, kind, outcome, tokens_in, tokens_out, tokens_cached, latency_ms, model, framework, door, call_id, waited, wait_ms, verdict_id, job_slug, machine_id, run_id, error_class)
-       VALUES (@ts, @feature, @kind, @outcome, @tokensIn, @tokensOut, @tokensCached, @latencyMs, @model, @framework, @door, @callId, @waited, @waitMs, @verdictId, @jobSlug, @machineId, @runId, @errorClass)`,
+         (ts, feature, kind, outcome, tokens_in, tokens_out, tokens_cached, latency_ms, model, framework, door, call_id, waited, wait_ms, verdict_id, job_slug, machine_id, run_id, error_class${this.hasAccountIdColumn ? ', account_id' : ''})
+       VALUES (@ts, @feature, @kind, @outcome, @tokensIn, @tokensOut, @tokensCached, @latencyMs, @model, @framework, @door, @callId, @waited, @waitMs, @verdictId, @jobSlug, @machineId, @runId, @errorClass${this.hasAccountIdColumn ? ', @accountId' : ''})`,
     );
     if (this.maintainSpendRollup) {
       try {
@@ -986,6 +1001,17 @@ export class FeatureMetricsLedger {
       // degrades to what it can read) — never the primary insert path's problem.
       this.decisionInsertStmt = null;
       this.outcomeUpsertStmt = null;
+    }
+  }
+
+  /** Whether feature_metrics has this column now (false when the read itself fails). */
+  private featureMetricsHasColumn(name: string): boolean {
+    try {
+      return (this.db.prepare(`PRAGMA table_info(feature_metrics)`).all() as Array<{ name: string }>)
+        .some((c) => c.name === name);
+    } catch {
+      // @silent-fallback-ok: unknown shape ⇒ the prior insert shape, which every DB has.
+      return false;
     }
   }
 
@@ -1081,6 +1107,7 @@ export class FeatureMetricsLedger {
         errorClass: r.outcome === 'error' && r.errorClass !== undefined
           ? (isLlmErrorClass(r.errorClass) ? r.errorClass : 'other')
           : null,
+        ...(this.hasAccountIdColumn ? { accountId: clampLabel(r.accountId) } : {}),
       });
     } catch {
       // Observability must never break the path it observes (Close the Loop:

@@ -16,7 +16,7 @@ import { platformMediaMessageId, type AppEvent } from '../../src/core/AppConvers
 import { attachmentIdFor } from '../../src/core/appMediaTypes.js';
 import { recordPlatformMedia } from '../../src/core/appPlatformMedia.js';
 import { composeInboundPayload, parseQueuedMediaCell, STORED_ELSEWHERE_LINE, toWireMedia, type InboundMediaLocal } from '../../src/core/inboundMedia.js';
-import { MEDIA_EVENT_TELL_AFTER_MS, PlatformMediaForSession, READY_RETRY_SETTLE_MS } from '../../src/core/platformMediaForSession.js';
+import { MEDIA_EVENT_TELL_AFTER_MS, PlatformMediaForSession, READY_RETRY_SETTLE_MS, withRepliedAgentMessage } from '../../src/core/platformMediaForSession.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const dirs: string[] = [];
@@ -331,5 +331,17 @@ describe('native media off, capture off, and older senders', () => {
     r.state.now += MEDIA_EVENT_TELL_AFTER_MS;
     await pm.sweep();
     expect(r.injected[0]!.line).toContain(`attachmentId=${attachmentId}`);
+  });
+});
+
+describe('CMT-2681: the agent message a reply answers', () => {
+  it('prefixes the quoted agent message to the session text', () => {
+    expect(withRepliedAgentMessage('yes', 'Shall I restart the server?'))
+      .toBe('[replying to your earlier message: "Shall I restart the server?"]\nyes');
+  });
+  it('leaves the session text unchanged with no quote', () => {
+    expect(withRepliedAgentMessage('yes', undefined)).toBe('yes');
+    expect(withRepliedAgentMessage('yes', '')).toBe('yes');
+    expect(withRepliedAgentMessage('yes', 42)).toBe('yes');
   });
 });

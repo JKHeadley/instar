@@ -7,6 +7,7 @@ import express from 'express';
 import type {Server} from 'node:http';
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {setupGraphDefaultNativePeers} from '../helpers/graph-default-planned-transition.js';
+import {reconcileUntil} from '../helpers/reconcile-until.js';
 import {ConversationGraphDefault} from '../../src/server/ConversationGraphDefault.js';
 import {createConversationGraphDefaultSurface} from '../../src/server/ConversationGraphDefaultSurface.js';
 import {MachineIdentityManager} from '../../src/core/MachineIdentity.js';
@@ -81,8 +82,9 @@ describe('paired machines outside the signed membership',()=>{
   const headers={'X-Instar-Operator-Session':'actual-fixture-owner','content-type':'application/json'};
   const post=async(requestId:string)=>{const response=await fetch(f.origins[1]+'/conversation-graph/changes',{method:'POST',headers,body:JSON.stringify({requestId,change:{kind:'create-effort',projectScope:['instar']}})});return{status:response.status,body:await response.json()};};
   const status=async(requestId:string)=>{const response=await fetch(f.origins[1]+'/conversation-graph/changes/'+requestId,{headers});return{status:response.status,body:await response.json()};};
-  const first=await post('while-a-member-holds');expect([200,202],JSON.stringify(first.body)).toContain(first.status);await f.defaults[0].runtime!.reconcilePending();await f.defaults[1].runtime!.reconcilePending();
-  const committed=await status('while-a-member-holds');expect(committed.body.state,JSON.stringify(committed.body)).toBe('committed');expect(committed.body.blockedBy).toBeUndefined();
+  const first=await post('while-a-member-holds');expect([200,202],JSON.stringify(first.body)).toContain(first.status);
+  // Under load one reconcile pass can leave it recorded-local; reconcile until committed, within half the integration lane's 120 s test timeout.
+  const committed={body:await reconcileUntil({peers:f.defaults,read:async()=>(await status('while-a-member-holds')).body,target:'committed',deadlineMs:60_000})};expect(committed.body.state,JSON.stringify(committed.body)).toBe('committed');expect(committed.body.blockedBy).toBeUndefined();
   // The lease moves to the paired machine that never joined.
   for(const options of f.native.options){vi.spyOn(options.leaseCoordinator,'currentHolder').mockReturnValue(f.outsiderId);vi.spyOn(options.leaseCoordinator,'holdsLease').mockReturnValue(false);}
   expect(f.defaults[1].runtime!.writerOutsideMembership()).toBe(f.outsiderId);expect(f.defaults[1].writerOutsideGraph()).toBe(f.outsiderId);

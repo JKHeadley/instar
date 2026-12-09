@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-09T07:23:32.194Z",
+  "slug": "telegram-reply-quote",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 43,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/platformMediaForSession.ts",
+      "src/messaging/TelegramAdapter.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Adds a bounded quote of the bot's own replied-to message to the session text only; no gate reads it, content unchanged, one revert undoes it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T07-21-43-227Z-telegram-reply-quote-8df5a326.json",
+      "hash": "480eff9d09b78ac5506c04eccf698b1ed5d62311",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/telegram-reply-quote.md",
+      "hash": "d1af8fd3fe26f7331265ca4eaeb504e6669d5dfe",
+      "stagedHash": "d1af8fd3fe26f7331265ca4eaeb504e6669d5dfe"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 117
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 298
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 193
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 61
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 408
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 149
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 196
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 53
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 558
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "63bd93ed1387d21488a1e327327ab042bbdd5e03",
+        "stagedBlob": "a33d1ca2cb07189b0cafb1e0035b1b4c4be44c2c"
+      },
+      {
+        "path": "src/core/platformMediaForSession.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "197ba571422088937721a4e321a9eb99db0d48d7",
+        "stagedBlob": "c1c35b9e2c5d23c48449a42299ebba9028e028d8"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 27,
+        "deleted": 0,
+        "baseBlob": "4330b70bfbe6c16bec4a62ae03fc24f1fe8d7f4b",
+        "stagedBlob": "c8e2bba5cf0566d127d16b153f467a5b54af5739"
+      }
+    ]
+  }
+}
