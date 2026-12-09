@@ -7924,13 +7924,19 @@ export class AgentServer {
         routeCtx.appConversations = svc;
         if (options.workBoard) {
           // Late-bound real board classification also covers replicas and already-created empty card chats.
+          // Built once per event-loop turn: the list route asks once per row, and each ask looped every card.
+          let hiddenThisTurn: Set<string> | null = null;
           svc.store.hiddenConversationKeys = () => {
             const board = options.workBoard?.();
             if (!board) {
               if (!workBoardEnabled(options.config)) return new Set<string>();
               throw new Error('work-card-visibility-unavailable');
             }
-            return board.hiddenConversationKeys();
+            if (!hiddenThisTurn) {
+              hiddenThisTurn = board.hiddenConversationKeys();
+              setImmediate(() => { hiddenThisTurn = null; });
+            }
+            return hiddenThisTurn;
           };
         }
       } catch (err) {
@@ -8586,10 +8592,19 @@ export class AgentServer {
         }),
         originDisplay: () => currentAgentDisplay({ liveConfig: routeCtx.liveConfig, config: options.config as unknown as Record<string, unknown> }),
       }));
-      /** topicId → the Chief of Staff's project title, read per call (a failed read just means no fallback). */
+      /**
+       * topicId → the Chief of Staff's project title (a failed read just means no fallback). Kept 2 s:
+       * the list route asks up to four times per request and each ask re-read and re-folded the journal.
+       */
+      let cosTitlesKept: { at: number; titles: Map<number, string> } | null = null;
       const cosProjectTitles = (): Map<number, string> => {
-        try { return projectTitlesByTopic(options.chiefOfStaffLoop?.projectsSummary() ?? []); }
-        catch { return new Map(); } // @silent-fallback-ok — the title is only a fallback for a missing name
+        const now = Date.now();
+        if (cosTitlesKept && now - cosTitlesKept.at < 2_000) return cosTitlesKept.titles;
+        let titles: Map<number, string>;
+        try { titles = projectTitlesByTopic(options.chiefOfStaffLoop?.projectsSummary() ?? []); }
+        catch { titles = new Map(); } // @silent-fallback-ok — the title is only a fallback for a missing name
+        cosTitlesKept = { at: now, titles };
+        return titles;
       };
       const connection = this.appConversations ? options.historyAcquisitionConnection : undefined;
       let historyAcquisition: HistoryAcquisitionChat;
