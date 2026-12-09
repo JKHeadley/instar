@@ -5,6 +5,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ChromeCdpReloginBrowser, resolveChromeExecutable, type WebAuthnCredential } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { startPasskeyFixture, type PasskeyFixture } from '../../src/core/PasskeyWebAuthnFixture.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useRealBrowserLock } from '../helpers/realBrowserLock.js';
+
+// One real browser per machine at a time (tests/helpers/realBrowserLock.ts).
+useRealBrowserLock('tests/integration/passkey-browser-fixture.test.ts');
 
 // Spec docs/specs/agent-held-google-passkey.md §3.5 / §8 — the browser foundation,
 // exercised against the local WebAuthn fixture with REAL headless Chrome. Every
