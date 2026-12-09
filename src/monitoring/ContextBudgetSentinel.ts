@@ -387,12 +387,13 @@ export class ContextBudgetSentinel {
       clean = await this.step('outbox', () => this.flushOutbox()) && clean;
       if (this.d.canary) {
         const k = this.d.canary;
-        clean = await this.step('canary', () => k.instance.scan(k.sessions(), k.switchOn())) && clean;
+        clean = await this.step('canary', () => k.instance.scanYielding(k.sessions(), k.switchOn())) && clean;
         // Heal and press act only with compaction recovery on (§9.1: off ⇒ today's behaviour, nothing acts).
         let on = false;
         try { on = k.switchOn() === true; } catch { on = false; } // @silent-fallback-ok — an unreadable switch acts on nothing
-        if (on && this.d.heal) { const h = this.d.heal; clean = await this.step('heal', () => h.tick()) && clean; }
-        if (on && this.d.press) { const pr = this.d.press; clean = await this.step('press', () => pr.tick()) && clean; }
+        // A scan that outlived its step timeout is still moving the ledger: heal and press wait for the next tick.
+        if (on && this.d.heal) { const h = this.d.heal; clean = await this.step('heal', () => (k.instance.scanInFlight() ? undefined : h.tick())) && clean; }
+        if (on && this.d.press) { const pr = this.d.press; clean = await this.step('press', () => (k.instance.scanInFlight() ? undefined : pr.tick())) && clean; }
       }
       if (this.d.adapterSuite) clean = await this.step('adapter-suite', () => this.maybeRunAdapterSuite(CLAUDE_CODE_FRAMEWORK)) && clean;
       if (this.d.codexAdapterSuite) clean = await this.step('adapter-suite-codex', () => this.maybeRunAdapterSuite(CODEX_CLI_FRAMEWORK)) && clean;

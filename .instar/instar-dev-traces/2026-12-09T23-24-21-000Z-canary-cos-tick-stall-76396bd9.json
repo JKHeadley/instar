@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "canary-cos-tick-stall",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T23:24:21.000Z",
+  "artifactPath": "upgrades/side-effects/canary-cos-tick-stall.md",
+  "artifactSha256": "a2585b820b4a76f89e1c125f4d327db801266e2eddc27595110f65f63d0ddc68",
+  "coveredFiles": [
+    "docs/specs/canary-cos-tick-stall.eli16.md",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/monitoring/ContextBudgetSentinel.ts",
+    "src/monitoring/compactionCanary.ts",
+    "tests/unit/ChiefOfStaffLoop.test.ts",
+    "tests/unit/compaction-canary-yield.test.ts",
+    "upgrades/next/canary-cos-tick-stall.md",
+    "upgrades/side-effects/canary-cos-tick-stall.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 570bb145",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
