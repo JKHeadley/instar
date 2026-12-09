@@ -36,7 +36,7 @@ describe('ThreadlineClient — duplicate-identity name resolution (§A/§B/§C)'
 
   beforeEach(() => {
     fakeNow = 1_000_000;
-    client = new ThreadlineClient({ name: 'Tester', stateDir: '/tmp/resolve-test' }, () => fakeNow);
+    client = new ThreadlineClient({ acquireAllowed: () => true, name: 'Tester', stateDir: '/tmp/resolve-test' }, () => fakeNow);
     p = client as unknown as Priv;
   });
 
@@ -194,7 +194,7 @@ describe('ThreadlineClient — bare fingerprint-prefix addressing', () => {
   let p: Priv & { resolveAgent(x: string): Promise<string | null> };
 
   beforeEach(() => {
-    client = new ThreadlineClient({ name: 'Tester', stateDir: '/tmp/resolve-prefix-test' }, () => 1_000_000);
+    client = new ThreadlineClient({ acquireAllowed: () => true, name: 'Tester', stateDir: '/tmp/resolve-prefix-test' }, () => 1_000_000);
     p = client as unknown as Priv & { resolveAgent(x: string): Promise<string | null> };
   });
 

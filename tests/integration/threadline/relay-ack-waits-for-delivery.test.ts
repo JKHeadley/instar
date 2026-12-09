@@ -70,7 +70,7 @@ describe('relay ack waits for delivery on a non-topic-bound thread (ACT-091)', (
     fs.mkdirSync(path.join(stateDir, 'state'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ sessions: { maxSessions: 3 } }));
     wire = [];
-    const client = new ThreadlineClient({ name: 'echo', stateDir } as never);
+    const client = new ThreadlineClient({ acquireAllowed: () => true, name: 'echo', stateDir } as never);
     Object.assign(client as unknown as Record<string, unknown>, {
       relayClient: { sendMessage: (e: Record<string, unknown>) => wire.push(e) },
       identity: { fingerprint: 'e'.repeat(32) },

@@ -27,6 +27,7 @@ import { computeFingerprint, isAcceptableIdentityKey, type InviteTrust } from '@
 import { earliestMark } from './encryptedSeenMark.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { peekPairingPolicyGuard } from './pairingPolicyGuard.js';
 
 // ── Types ────────────────────────────────────────────────────────────
 
@@ -325,6 +326,12 @@ export class AgentTrustManager implements InviteTrust {
   private readonly newFingerprintProfileLevel: (() => AgentTrustLevel) | null;
   /** Told the level of every fingerprint profile this manager creates (counters only). */
   private readonly onFingerprintProfileCreated: ((level: AgentTrustLevel) => void) | null;
+  /**
+   * The machine-local pairing policy guard (threadline-machine-local-pairing-policy enforcement
+   * item 2). Called as the first line of the synchronous block of every write that GRANTS or RAISES
+   * authority; throws MachinePairingPolicyRefusal to refuse. Tightening writes never call it.
+   */
+  private readonly pairingPolicyGuard: (action: string) => void;
 
   constructor(options: {
     stateDir: string;
@@ -339,7 +346,15 @@ export class AgentTrustManager implements InviteTrust {
      */
     newFingerprintProfileLevel?: () => AgentTrustLevel;
     onFingerprintProfileCreated?: (level: AgentTrustLevel) => void;
+    /**
+     * The machine-local pairing policy guard. The server passes one that reads through
+     * `enforcePairingPolicy` (the only writer). Absent: a PURE read (`peekPairingPolicy`), so a
+     * trust manager in any other process (the stdio MCP helper) is guarded too and never writes
+     * the policy's server files. On a never-enrolled host either is a few lstats and allows.
+     */
+    pairingPolicyGuard?: (action: string) => void;
   }) {
+    this.pairingPolicyGuard = options.pairingPolicyGuard ?? peekPairingPolicyGuard(options.stateDir);
     this.newFingerprintProfileLevel = options.newFingerprintProfileLevel ?? null;
     this.onFingerprintProfileCreated = options.onFingerprintProfileCreated ?? null;
     this.threadlineDir = path.join(options.stateDir, 'threadline');
@@ -543,6 +558,11 @@ export class AgentTrustManager implements InviteTrust {
     reason?: string,
     displayName?: string,
   ): boolean {
+    // A grant to a fingerprint with no profile yet would create one (at `verified`) before the
+    // level is applied: refuse that raise before anything is written.
+    if (level !== 'untrusted' && !this.getProfileByFingerprint(fingerprint)) {
+      this.pairingPolicyGuard('trust.setTrustLevelByFingerprint');
+    }
     const profile = this.getOrCreateProfileByFingerprint(fingerprint, displayName);
     return this.applyTrustLevel(profile, level, source, reason);
   }
@@ -571,6 +591,7 @@ export class AgentTrustManager implements InviteTrust {
     source: AgentTrustSource,
     reason?: string
   ): boolean {
+    if (level !== 'untrusted' && !this.getProfile(agentName)) this.pairingPolicyGuard('trust.setTrustLevel');
     const profile = this.getOrCreateProfile(agentName);
     return this.applyTrustLevel(profile, level, source, reason);
   }
@@ -607,6 +628,15 @@ export class AgentTrustManager implements InviteTrust {
       if (source !== 'user-granted' && source !== 'paired-machine-granted' && source !== 'agent-proposal') {
         return false;
       }
+    }
+
+    // Machine-local pairing policy: a RAISE is refused here, in the same synchronous block as the
+    // write below. An ungranted first contact (stored `verified`, counted `untrusted` while the
+    // unknown-sender check enforces) is effectively untrusted, so a grant of its stored level is a
+    // raise too. A downgrade or same-level change is never refused.
+    const effectivePrevious: AgentTrustLevel = this.isUngrantedFirstContact(profile) ? 'untrusted' : previousLevel;
+    if (this.compareTrust(level, effectivePrevious) > 0) {
+      this.pairingPolicyGuard('trust.setTrustLevel:raise');
     }
 
     profile.level = level;
@@ -697,6 +727,8 @@ export class AgentTrustManager implements InviteTrust {
     // FD12 — self-pair guard.
     if (!peerFp || peerFp === args.ownFp) return false;
     if (!isPinnableIdentityKeyHex(args.peerIdentityPub)) return false; // SEC-16
+    // Machine-local pairing policy: a pending pairing pins a key (refused under refuse).
+    this.pairingPolicyGuard('trust.recordPendingVerification');
 
     const profile = this.getOrCreateProfileByFingerprint(peerFp, args.displayName);
     const now = new Date().toISOString();
@@ -771,6 +803,9 @@ export class AgentTrustManager implements InviteTrust {
 
     const previousLevel = profile.level;
     const now = new Date().toISOString();
+
+    // Machine-local pairing policy: confirming a pairing raises trust and authorizes credentials.
+    this.pairingPolicyGuard('trust.markMutualVerified');
 
     // Record fields first (single source of truth, write source LAST).
     profile.pairingState = 'mutual-verified';
@@ -919,6 +954,8 @@ export class AgentTrustManager implements InviteTrust {
     if (!/^[0-9a-f]{32}$/.test(fp) || !/^[0-9a-f]{64}$/.test(key) || key.slice(0, 32) !== fp) return false;
     if (args.ownFp && fp === args.ownFp.toLowerCase()) return false; // self-pair
     if (!isPinnableIdentityKeyHex(key)) return false; // SEC-16
+    // Machine-local pairing policy: an accepted invite pins the peer's key.
+    this.pairingPolicyGuard('trust.recordInviteAccepted');
     const profile = this.getOrCreateProfileByFingerprint(fp, args.displayName);
     if ((profile.pairingState === 'mutual-verified' || profile.pairingState === 'identity-verified') && profile.peerIdentityPub === key) {
       return true; // already verified for this exact key
@@ -957,6 +994,8 @@ export class AgentTrustManager implements InviteTrust {
     if (!/^[0-9a-f]{32}$/.test(fp) || !/^[0-9a-f]{64}$/.test(key) || key.slice(0, 32) !== fp) return false;
     if (args.ownFp && fp === args.ownFp.toLowerCase()) return false;
     if (!isPinnableIdentityKeyHex(key)) return false; // SEC-16
+    // Machine-local pairing policy: a finished invite pairing pins the key and raises trust.
+    this.pairingPolicyGuard('trust.markInviteVerified');
     const profile = this.getOrCreateProfileByFingerprint(fp, args.displayName);
     // A pinned key may only be replaced by re-pairing: never silently swap keys here.
     if (profile.peerIdentityPub && profile.peerIdentityPub !== key && profile.pairingState !== 'verification-failed' && profile.pairingState !== undefined) {
@@ -1093,6 +1132,8 @@ export class AgentTrustManager implements InviteTrust {
     if (profile.pairingState !== 'pending-verification' && profile.pairingState !== 'mutual-verified') {
       return false;
     }
+    // Machine-local pairing policy: a peer's pair-verify receipt is pairing authority.
+    this.pairingPolicyGuard('trust.recordPeerAck');
     profile.peerAcked = true;
     profile.updatedAt = new Date().toISOString();
     this.scheduleSave();
@@ -1148,6 +1189,9 @@ export class AgentTrustManager implements InviteTrust {
   ): boolean {
     if (!peerFp || !args.peerIdentityPub) return false;
     if (!isPinnableIdentityKeyHex(args.peerIdentityPub)) return false; // SEC-16
+    // Machine-local pairing policy: with no profile yet there is nothing to tighten, and creating
+    // one would write a `verified` profile before the raise below: refuse first.
+    if (!this.getProfileByFingerprint(peerFp)) this.pairingPolicyGuard('trust.inheritReplicatedVerification');
 
     const profile = this.getOrCreateProfileByFingerprint(peerFp, args.displayName);
 
@@ -1170,6 +1214,9 @@ export class AgentTrustManager implements InviteTrust {
       this.downgradeToPending(profile, 'inherited identity key does not match this machine handshake key (substitution refused)');
       return false;
     }
+    // Machine-local pairing policy: inheriting a replicated verification pins a key and raises
+    // trust. The tightening branches above (downgrades on a key conflict) still run.
+    this.pairingPolicyGuard('trust.inheritReplicatedVerification');
 
     const previousLevel = profile.level;
     const now = new Date().toISOString();
@@ -1317,6 +1364,8 @@ export class AgentTrustManager implements InviteTrust {
     const key = String(peerIdentityPub || '').toLowerCase();
     if (!profile?.peerIdentityPub || profile.peerIdentityPub.toLowerCase() !== key || !profile.fingerprint) return false;
     if (profile.encryptedSeenAt) return true;
+    // Machine-local pairing policy: setting the mark is a pin write (refused only when it would set).
+    this.pairingPolicyGuard('trust.markEncryptedSeen');
     const now = new Date().toISOString();
     profile.encryptedSeenAt = now;
     profile.updatedAt = now;
@@ -1339,6 +1388,8 @@ export class AgentTrustManager implements InviteTrust {
     if (!profile?.peerIdentityPub || profile.peerIdentityPub.toLowerCase() !== String(peerIdentityPub || '').toLowerCase()) return false;
     const merged = earliestMark(profile.encryptedSeenAt, at);
     if (merged === undefined || merged === profile.encryptedSeenAt) return false;
+    // Machine-local pairing policy: the replicated form of markEncryptedSeen (refused when it would change).
+    this.pairingPolicyGuard('trust.mergeEncryptedSeen');
     profile.encryptedSeenAt = merged;
     profile.updatedAt = new Date().toISOString();
     this.save();
@@ -1645,6 +1696,8 @@ export class AgentTrustManager implements InviteTrust {
    * Unblock a specific operation for an agent.
    */
   unblockOperation(agentName: string, operation: string): void {
+    // Machine-local pairing policy: lifting a block raises what the peer may do.
+    if (this.getProfile(agentName)?.blockedOperations.includes(operation)) this.pairingPolicyGuard('trust.unblockOperation');
     const profile = this.getOrCreateProfile(agentName);
     profile.blockedOperations = profile.blockedOperations.filter(op => op !== operation);
     profile.updatedAt = new Date().toISOString();

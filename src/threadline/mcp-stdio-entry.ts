@@ -28,6 +28,9 @@ import { AgentDiscovery } from './AgentDiscovery.js';
 import { ThreadResumeMap } from './ThreadResumeMap.js';
 import { createServerOwnedTrustClient } from './serverOwnedTrustClient.js';
 import { IdentityManager } from './client/IdentityManager.js';
+import { relayAllowedBy } from './client/relayPolicyGate.js';
+// The pure reader only: this helper process never writes machine-local policy state.
+import { peekPairingPolicy } from './MachineLocalPairingPolicy.js';
 import { RegistryRestClient } from './client/RegistryRestClient.js';
 import type { RegistryClient } from './ThreadlineMCPServer.js';
 import { sendMessageViaHttp, getThreadHistoryViaHttp, acknowledgeViaHttp, getThreadReceiptsViaHttp, requestSecretViaHttp, startPairingViaHttp, createPairingInviteViaHttp, createHttpRelayDiscoverer, approvedDeleteViaHttp } from './mcp-http-client.js';
@@ -81,6 +84,8 @@ async function setupRegistryClient(
       agentName,
       framework: 'instar',
       listed: process.env.THREADLINE_REGISTRY === 'true',
+      // Machine-local pairing policy: the pure reader only (this helper never writes policy state).
+      acquireAllowed: () => relayAllowedBy(peekPairingPolicy(stateDir)),
     });
 
     // Authenticate with relay to get registry token

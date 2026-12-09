@@ -1007,6 +1007,8 @@ const GITIGNORE_ENTRIES = [
   '.instar/skill-telemetry/unknown.jsonl',
   '# Imported Claude/ChatGPT history (private to this machine — never commit)',
   IMPORTED_HISTORY_PROJECT_PATH,
+  '# Threadline machine-local pairing observation + audit (this host only — never commit)',
+  '.instar/state/machine-local/',
 ];
 
 // ── PEM Reconstruction ──────────────────────────────────────────────

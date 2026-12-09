@@ -66,6 +66,8 @@ import type { DroppedOriginRegistry } from '../core/RollbackUnmerge.js';
 import type { AgentTrustManager, AgentTrustProfile } from './AgentTrustManager.js';
 import { unifyEncryptedSeen, type EncryptedSeenEvent } from './encryptedSeenMark.js';
 import type { HlcTimestamp } from '../core/HybridLogicalClock.js';
+import { earliestMark } from './encryptedSeenMark.js';
+import type { CatchUpCommitResult } from './MachineLocalPairingPolicy.js';
 
 /** What one merge pass reads: the honourable views and the revokes in force. */
 export interface PairingReplicatedState {
@@ -154,6 +156,40 @@ export interface InheritanceSummary {
   revokeHeld: number;
   /** Step 6: pinned profiles whose encryptedSeen mark was set or moved earlier by the union. */
   marksMerged: number;
+  /**
+   * Machine-local pairing policy (enforcement item 2, Replication): replicated grants (inherited
+   * pins and mark merges) refused and skipped because this machine refuses pairing authority or
+   * holds the catch-up flag. Revocations in the same pass still applied. Absent on a pass with no
+   * policy gate.
+   */
+  policyRefused?: number;
+  /** The catch-up flag could not be committed: the refused records are NOT acknowledged (retried). */
+  catchUpPending?: boolean;
+}
+
+/**
+ * The machine-local pairing policy, as the replication apply path reads it
+ * (docs/specs/threadline-machine-local-pairing-policy.md, enforcement item 2, Replication).
+ *
+ * Today's replication merge re-reads the whole merged view on every pass; it has no per-kind
+ * cursor of its own and no acknowledgment step (the journal applier below it is kind-agnostic).
+ * So "acknowledging a skipped grant" here means finishing a pass that skipped it: the flag is
+ * committed BEFORE the pass reports the skip, and when the commit fails the pass reports
+ * `catchUpPending` and the next pass (which re-reads the same records) tries again. Nothing is
+ * lost and no grant is applied in between.
+ */
+export interface ReplicationPolicyGate {
+  /** One enforcement read: does this machine refuse pairing authority, and is the catch-up flag set? */
+  read(): { refusing: boolean; catchUpRequired: boolean };
+  /** Commit `replicationCatchUpRequired` (one transition per episode). ok:false = do not acknowledge. */
+  setCatchUpRequired(): CatchUpCommitResult;
+}
+
+/** One refused replicated grant, for the log line (the source machine is named). */
+export interface RefusedReplicatedGrant {
+  peerFp: string;
+  kind: 'inherit' | 'encrypted-seen-mark';
+  sourceMachine: string | null;
 }
 
 /** Local pairing states that are THIS machine's own decision and are never overridden here. */
@@ -169,6 +205,12 @@ export function applyReplicatedPairingInheritance(
   trust: InheritanceTrust,
   revoked: ReadonlyMap<string, PairingRevocation> = new Map(),
   marks: ReadonlyMap<string, EncryptedSeenEvent<HlcTimestamp>[]> = new Map(),
+  /**
+   * Machine-local pairing policy: when set, every replicated GRANT (an inheritance or a mark merge
+   * that would change the profile) is refused, reported here and skipped. Revocations are applied
+   * as usual: tightening is always allowed.
+   */
+  refuseGrants?: (grant: RefusedReplicatedGrant) => void,
 ): InheritanceSummary {
   const summary: InheritanceSummary = { peers: 0, inherited: 0, unchanged: 0, localWins: 0, refused: 0, revoked: 0, revokeHeld: 0, marksMerged: 0 };
 
@@ -216,6 +258,11 @@ export function applyReplicatedPairingInheritance(
       summary.unchanged++;
       continue;
     }
+    if (refuseGrants) {
+      refuseGrants({ peerFp: fp, kind: 'inherit', sourceMachine: decision.verifiedOnMachine ?? null });
+      summary.policyRefused = (summary.policyRefused ?? 0) + 1;
+      continue;
+    }
     const ok = trust.inheritReplicatedVerification(fp, {
       peerIdentityPub: decision.pinnedKey,
       verifiedAt: decision.verifiedAt,
@@ -236,6 +283,16 @@ export function applyReplicatedPairingInheritance(
       const key = profile?.peerIdentityPub?.toLowerCase();
       if (!key) continue;
       const at = unifyEncryptedSeen(events, key, encryptedSeenOrder);
+      if (at && refuseGrants) {
+        // Refused only when the merge would change the stored mark (the same test the trust
+        // manager applies), so an unchanged mark is not counted as a refused grant.
+        const merged = earliestMark(profile?.encryptedSeenAt, at);
+        if (merged !== undefined && merged !== profile?.encryptedSeenAt) {
+          refuseGrants({ peerFp: fp, kind: 'encrypted-seen-mark', sourceMachine: null });
+          summary.policyRefused = (summary.policyRefused ?? 0) + 1;
+        }
+        continue;
+      }
       if (at && trust.mergeEncryptedSeen(fp, key, at)) summary.marksMerged++;
     }
   }
@@ -252,6 +309,8 @@ export interface PairingReplicationWiringDeps {
    *  peer and key? (the migration's idempotency marker) */
   alreadyPublishedInvite: (peerFp: string, peerIdentityPub: string) => boolean;
   log?: (msg: string) => void;
+  /** The machine-local pairing policy gate. Absent: today's behaviour (no policy read). */
+  policy?: ReplicationPolicyGate;
 }
 
 export interface PairingReplicationWiring {
@@ -271,10 +330,43 @@ export function createPairingReplicationWiring(deps: PairingReplicationWiringDep
   if (!isThreadlinePairingReplicationEnabled(deps.config)) return null;
   const log = deps.log ?? (() => {});
   const empty = (): InheritanceSummary => ({ peers: 0, inherited: 0, unchanged: 0, localWins: 0, refused: 0, revoked: 0, revokeHeld: 0, marksMerged: 0 });
+  // Machine-local pairing policy: logged once per episode, not every pass.
+  let refusalEpisodeLogged = false;
   const applyNow = (): InheritanceSummary => {
     try {
       const state = deps.readState();
-      const s = applyReplicatedPairingInheritance(state.views, deps.trust, state.revoked, state.marks);
+      // On a refusing host, or while the catch-up flag is set (even after the policy relaxes),
+      // replicated grants are paused: refused and skipped. Revocations still apply.
+      let gate: { refusing: boolean; catchUpRequired: boolean } | null = null;
+      if (deps.policy) {
+        try { gate = deps.policy.read(); } catch { gate = { refusing: true, catchUpRequired: true }; } // @silent-fallback-ok (fail-closed)
+      }
+      const paused = !!gate && (gate.refusing || gate.catchUpRequired);
+      const refused: RefusedReplicatedGrant[] = [];
+      const s = applyReplicatedPairingInheritance(state.views, deps.trust, state.revoked, state.marks, paused ? (g) => refused.push(g) : undefined);
+      if (paused) {
+        s.policyRefused = refused.length;
+        if (refused.length > 0) {
+          // Commit the flag BEFORE the pass reports the skip. A failed commit leaves the records
+          // unacknowledged: the next pass re-reads them and tries again under the commit backoff.
+          if (!gate!.catchUpRequired) {
+            const committed = deps.policy!.setCatchUpRequired();
+            if (!committed.ok) {
+              s.catchUpPending = true;
+              log(`pairing replication: ${refused.length} replicated grant(s) refused by this machine's pairing policy; the catch-up flag could not be recorded yet (${committed.reason}), so the records stay unacknowledged and are retried`);
+              return s;
+            }
+          }
+          if (!refusalEpisodeLogged) {
+            refusalEpisodeLogged = true;
+            const sources = [...new Set(refused.map((g) => g.sourceMachine ?? 'unknown'))].join(', ');
+            log(`pairing replication: ${refused.length} replicated grant(s) refused and skipped by this machine's pairing policy (from ${sources}); revocations still apply; incremental grants stay paused until a full pairing resync`);
+          }
+          featureEvidence.record('multiMachine.stateSync.threadlinePairing', { kind: 'error', reason: 'replicated-grant-refused-by-machine-policy', context: { refused: refused.length } });
+        }
+      } else {
+        refusalEpisodeLogged = false;
+      }
       if (s.inherited > 0 || s.refused > 0 || s.revoked > 0 || s.marksMerged > 0) log(`pairing inheritance: ${JSON.stringify(s)}`);
       const evidenceContext = { peers: s.peers, inherited: s.inherited, unchanged: s.unchanged, localWins: s.localWins, refused: s.refused, revoked: s.revoked, revokeHeld: s.revokeHeld };
       if (s.inherited > 0 || s.revoked > 0) {
@@ -309,6 +401,48 @@ export function createPairingReplicationWiring(deps: PairingReplicationWiringDep
   };
 }
 
+/**
+ * The server's policy gate over the machine-local pairing policy: an enforcement read (the server
+ * process is the only writer) and the catch-up flag commit. `stateDir` is the agent's `.instar`.
+ */
+export function machinePolicyReplicationGate(
+  stateDir: string,
+  policy: {
+    enforce: (stateDir: string) => { pairing: string; catchUp: { replicationCatchUpRequired: boolean } };
+    setCatchUpRequired: (stateDir: string) => CatchUpCommitResult;
+  },
+): ReplicationPolicyGate {
+  return {
+    read: () => {
+      const r = policy.enforce(stateDir);
+      return { refusing: r.pairing !== 'allow', catchUpRequired: r.catchUp.replicationCatchUpRequired };
+    },
+    setCatchUpRequired: () => policy.setCatchUpRequired(stateDir),
+  };
+}
+
+/**
+ * A retention gap on the pairing records, on a restricted host (spec, Replication: "A retention gap
+ * sets the flag too"). Commits the flag and the ONE merged missing range together, and moves the
+ * revocation-only cursor to the oldest retained record. On a never-enrolled host nothing is
+ * recorded and today's skip-ahead behaviour is unchanged.
+ *
+ * Not wired today: the journal applier below this module is kind-agnostic and owns the truncation
+ * fast-forward for every kind, so a pairing-only cursor pause there would stop all replication.
+ * The pairing merge itself re-reads the whole retained view on every pass, so a gap cannot hide a
+ * revocation it still holds. CMT-3098 (the chat-pin-only replication design) owns the cursor.
+ */
+export function recordPairingRetentionGap(
+  restricted: () => boolean,
+  record: (gap: { fromSeq: number; toSeq: number; revocationCursor: number; mainCursor?: number | null }) => CatchUpCommitResult,
+  gap: { fromSeq: number; toSeq: number; oldestRetainedSeq: number; mainCursor?: number | null },
+): CatchUpCommitResult | null {
+  let isRestricted = true;
+  try { isRestricted = restricted(); } catch { isRestricted = true; } // @silent-fallback-ok (fail-closed)
+  if (!isRestricted) return null;
+  return record({ fromSeq: gap.fromSeq, toSeq: gap.toSeq, revocationCursor: gap.oldestRetainedSeq, mainCursor: gap.mainCursor ?? null });
+}
+
 /** The journal-backed emitter the sender adapters use (ReplicatedRecordEmitter). */
 export interface PairingRecordEmitter {
   emit(store: string, recordKey: string | null | undefined, build: BuildRecordData): void;
@@ -336,6 +470,8 @@ export function attachThreadlinePairingReplication(deps: {
   droppedOrigins: DroppedOriginRegistry;
   conflictStore: ConflictStore;
   log?: (msg: string) => void;
+  /** The machine-local pairing policy gate (refuses replicated grants on a refusing host). */
+  policy?: ReplicationPolicyGate;
 }): PairingReplicationWiring | null {
   if (!isThreadlinePairingReplicationEnabled(deps.config)) return null;
   const emitter = deps.emitter;
@@ -380,6 +516,7 @@ export function attachThreadlinePairingReplication(deps: {
     readState: source.readState,
     alreadyPublishedInvite: source.alreadyPublishedInvite,
     log: deps.log,
+    ...(deps.policy ? { policy: deps.policy } : {}),
   });
   const started = wiring?.start();
   if (started) {

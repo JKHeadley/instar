@@ -22,7 +22,7 @@ function makeAgent() {
 type Internals = Record<string, unknown> & { knownAgents: Map<string, unknown>; handleIncomingMessage(e: unknown): void };
 
 function clientFor(self: ReturnType<typeof makeAgent>, sent: unknown[]) {
-  const client = new ThreadlineClient({ name: 'T', stateDir: '/tmp/pinned-credential-test' }, () => 1_791_144_650_402);
+  const client = new ThreadlineClient({ acquireAllowed: () => true, name: 'T', stateDir: '/tmp/pinned-credential-test' }, () => 1_791_144_650_402);
   const internals = client as unknown as Internals;
   internals.relayClient = { sendMessage: (e: unknown) => sent.push(e), sendAck: () => {} };
   internals.identity = { fingerprint: self.fp, publicKey: self.pub };

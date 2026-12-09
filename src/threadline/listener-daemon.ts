@@ -14,6 +14,17 @@
  * - Writes periodic health snapshots
  * - Handles reconnection with exponential backoff
  * - Exits gracefully (code 0) on displacement to prevent respawn loops
+ * - Obeys the machine-local pairing policy (docs/specs/threadline-machine-local-pairing-policy.md,
+ *   item 4): it re-peeks the policy every 5 s with `peekPairingPolicy` (pure, never writes — the
+ *   ONLY policy function this file may import; a source test enforces it). While the result is
+ *   never-acquire it stays running with no relay socket (an open one is closed on the first
+ *   refusing peek); when the result turns allow it re-runs its normal start-up in process. It never
+ *   exits for a policy change, so it behaves the same under launchd, systemd, `instar listener
+ *   start` or `POST /listener/restart`. The health heartbeat is unchanged except for a new `policy`
+ *   field.
+ *
+ *   Stated limit, not changed here: the start-up has no lease awareness, so a daemon on a standby
+ *   displaces the lead machine's relay (instar#2122).
  *
  * Usage:
  *   node listener-daemon.js --state-dir /path/to/.instar
@@ -29,7 +40,10 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { RelayClient } from './client/RelayClient.js';
+import { RelayClient, type RelaySocketLike } from './client/RelayClient.js';
+import { createPolicyRelayPredicate, createRelayPolicyWatcher, relayAllowedBy, relayPolicyWord, type RelayPolicyWatcher } from './client/relayPolicyGate.js';
+// The ONLY policy function the listener daemon may import: pure, never writes (spec "The reader").
+import { peekPairingPolicy, POLICY_TICK_MS, type PairingPolicyResult } from './MachineLocalPairingPolicy.js';
 import { IdentityManager } from './client/IdentityManager.js';
 import { MessageEncryptor } from './client/MessageEncryptor.js';
 import type { RelayClientConfig, MessageEnvelope } from './relay/types.js';
@@ -48,7 +62,26 @@ interface DaemonConfig {
   logPath: string;
   logMaxBytes: number;
   socketPath: string;
+  /** How often the machine-local pairing policy is re-peeked. Default POLICY_TICK_MS (5 s). */
+  policyPeekMs?: number;
 }
+
+/** Injection points for tests. Production passes none of them. */
+export interface ListenerDaemonDeps {
+  /** The policy reader. Default: `peekPairingPolicy(stateDir)` (pure, never writes). */
+  readPolicy?: (stateDir: string) => PairingPolicyResult;
+  /** Build the relay socket (an in-process fake in tests). */
+  socketFactory?: (url: string) => RelaySocketLike;
+  /** Skip loading the identity from disk. */
+  identity?: IdentityInfo;
+  /** Skip loading the HMAC key. */
+  signingKey?: Buffer;
+  /** Install SIGTERM/SIGINT handlers (default true). */
+  installSignalHandlers?: boolean;
+}
+
+/** The daemon's policy word in its health file. */
+export type DaemonPolicyState = 'allow' | 'never-acquire';
 
 interface HealthSnapshot {
   pid: number;
@@ -60,6 +93,11 @@ interface HealthSnapshot {
   reconnectDelay: number;
   lastMessage: string | null;
   snapshotAge: number;
+  /**
+   * Machine-local pairing policy, as this daemon last read it. New field; every other field is
+   * unchanged. `never-acquire` with a non-connected `state` reads as "idle, withheld".
+   */
+  policy: DaemonPolicyState;
 }
 
 // ── Logging ───────────────────────────────────────────────────────────
@@ -126,9 +164,26 @@ export class ListenerDaemon extends EventEmitter {
   // PID file
   private pidPath: string;
 
-  constructor(config: DaemonConfig) {
+  // Machine-local pairing policy
+  private readonly readPolicyFn: (stateDir: string) => PairingPolicyResult;
+  private lastPolicy: PairingPolicyResult | null = null;
+  private readonly policyWatcher: RelayPolicyWatcher;
+  private policyTimer: ReturnType<typeof setInterval> | null = null;
+  private relayEventsWired = false;
+  private readonly installSignalHandlers: boolean;
+  /** Number of times the start-up routine has run in this process (1 for a fresh start). */
+  private startupRuns = 0;
+
+  constructor(config: DaemonConfig, deps: ListenerDaemonDeps = {}) {
     super();
     this.config = config;
+    this.readPolicyFn = deps.readPolicy ?? ((stateDir: string) => peekPairingPolicy(stateDir));
+    this.installSignalHandlers = deps.installSignalHandlers !== false;
+    this.policyWatcher = createRelayPolicyWatcher({
+      onWithhold: () => this.onPolicyWithhold(),
+      onAllow: () => this.onPolicyAllow(),
+      onError: (err) => this.log.error(`Policy transition handler failed: ${err}`),
+    });
     this.pidPath = path.join(config.stateDir, 'listener-daemon.pid');
     this.log = new DaemonLogger(config.logPath, config.logMaxBytes);
 
@@ -137,8 +192,8 @@ export class ListenerDaemon extends EventEmitter {
     // reads exactly that order. Until §1.5 the daemon rooted its PRIMARY manager at the
     // threadline dir, i.e. it loaded the legacy key first, so after the 2026-10-09 manual
     // repair of the canonical file the daemon kept speaking under the superseded key.
-    const identityMgr = new IdentityManager(config.stateDir);
-    const identity = identityMgr.get();
+    const identityMgr = deps.identity ? null : new IdentityManager(config.stateDir);
+    const identity = deps.identity ?? identityMgr!.get();
     if (!identity) {
       // A home whose ONLY key file sits at threadline/threadline/identity.json (pre-canonical
       // layout rooted one level deeper) is still honoured.
@@ -160,7 +215,7 @@ export class ListenerDaemon extends EventEmitter {
     );
 
     // Load HMAC signing key
-    this.signingKey = this.loadSigningKey();
+    this.signingKey = deps.signingKey ?? this.loadSigningKey();
 
     // Create relay client
     const relayConfig: RelayClientConfig = {
@@ -172,7 +227,12 @@ export class ListenerDaemon extends EventEmitter {
       visibility: 'unlisted',
       stateDir: config.stateDir,
     };
-    this.relay = new RelayClient(relayConfig, this.identity);
+    // Machine-local pairing policy: the predicate re-peeks the files on every connect, reconnect and
+    // open-socket check; sends use this daemon's last peek.
+    this.relay = new RelayClient(relayConfig, this.identity, {
+      ...createPolicyRelayPredicate(() => this.lastPolicy, () => this.readPolicySafe()),
+      ...(deps.socketFactory ? { socketFactory: deps.socketFactory } : {}),
+    });
 
     this.log.info(`Listener daemon initialized for agent ${this.identity.fingerprint.slice(0, 8)}...`);
   }
@@ -229,14 +289,78 @@ export class ListenerDaemon extends EventEmitter {
   }
 
   /**
-   * Start the daemon — connect to relay, begin processing.
+   * Start the daemon (a fresh process): PID file, signal handlers, the policy peek loop, then the
+   * normal start-up routine.
    */
   async start(): Promise<void> {
     // Write PID file
     fs.writeFileSync(this.pidPath, String(process.pid));
     this.log.info(`Daemon started (pid: ${process.pid})`);
 
-    // Wire relay events
+    // Handle process signals
+    if (this.installSignalHandlers) {
+      process.on('SIGTERM', () => {
+        this.log.info('Received SIGTERM, shutting down');
+        this.cleanup();
+        process.exit(0);
+      });
+
+      process.on('SIGINT', () => {
+        this.log.info('Received SIGINT, shutting down');
+        this.cleanup();
+        process.exit(0);
+      });
+    }
+
+    // Machine-local pairing policy: read once now (a refusing first read withholds before any dial),
+    // then every 5 s. A never-enrolled host takes the policy reader's fast path: a few lstats, no
+    // network call, no write.
+    this.peekPolicyNow();
+    if (!this.policyTimer) {
+      this.policyTimer = setInterval(() => this.peekPolicyNow(), this.config.policyPeekMs ?? POLICY_TICK_MS);
+    }
+
+    await this.startup();
+  }
+
+  /**
+   * The normal start-up routine: the same function a fresh process runs, and the one re-run in
+   * process when the policy turns allow. Idempotent: events are wired once, the wake socket and the
+   * health timer are started only if absent, and the relay connect is refused (no socket) while the
+   * policy withholds it.
+   */
+  private async startup(): Promise<void> {
+    this.startupRuns++;
+    if (!this.relayEventsWired) {
+      this.relayEventsWired = true;
+      this.wireRelayEvents();
+    }
+
+    // Connect to Unix socket for wake signals
+    if (!this.wakeSocket) this.connectWakeSocket();
+
+    // Start health reporting
+    if (!this.healthTimer) {
+      this.healthTimer = setInterval(() => this.writeHealth(), this.config.healthIntervalMs);
+    }
+
+    // Machine-local pairing policy: while withheld, wait with no socket.
+    if (!relayAllowedBy(this.lastPolicy)) {
+      this.log.info('Relay withheld by this machine\'s pairing policy — waiting with no relay connection');
+      this.writeHealth();
+      return;
+    }
+
+    // Connect to relay
+    try {
+      await this.relay.connect();
+    } catch (err) {
+      this.log.error(`Failed to connect to relay: ${err}`);
+      // Relay client handles reconnection internally
+    }
+  }
+
+  private wireRelayEvents(): void {
     this.relay.on('connected', (sessionId: string) => {
       this.log.info(`Connected to relay (session: ${sessionId.slice(0, 8)}...)`);
       this.writeHealth();
@@ -282,33 +406,60 @@ export class ListenerDaemon extends EventEmitter {
     this.relay.on('error', (error) => {
       this.log.error(`Relay error: ${JSON.stringify(error)}`);
     });
+  }
 
-    // Connect to Unix socket for wake signals
-    this.connectWakeSocket();
+  // ── Machine-local pairing policy ──────────────────────────────────
 
-    // Start health reporting
-    this.healthTimer = setInterval(() => this.writeHealth(), this.config.healthIntervalMs);
-
-    // Connect to relay
+  /** One policy read. A read that throws is treated as never-acquire (fail closed). */
+  private readPolicySafe(): PairingPolicyResult | null {
     try {
-      await this.relay.connect();
+      return this.readPolicyFn(this.config.stateDir);
     } catch (err) {
-      this.log.error(`Failed to connect to relay: ${err}`);
-      // Relay client handles reconnection internally
+      this.log.error(`Pairing policy read failed (treated as never-acquire): ${err}`);
+      return null;
     }
+  }
 
-    // Handle process signals
-    process.on('SIGTERM', () => {
-      this.log.info('Received SIGTERM, shutting down');
-      this.cleanup();
-      process.exit(0);
-    });
+  /**
+   * One peek of the 5 s loop (also run once at start). Returns this daemon's policy word.
+   * Public so tests can drive the loop without timers.
+   */
+  peekPolicyNow(): DaemonPolicyState {
+    const result = this.readPolicySafe();
+    this.lastPolicy = result;
+    const word = this.policyWatcher.observe(result);
+    // Every refusing peek also checks the live socket: a socket held under never-acquire is closed.
+    if (word === 'never-acquire' && this.relay.checkPolicySocketMismatch(false)) {
+      this.log.error('Relay socket held while the pairing policy says never-acquire — closed (machinePolicy:socket-mismatch)');
+      this.writeHealth();
+    }
+    return word;
+  }
 
-    process.on('SIGINT', () => {
-      this.log.info('Received SIGINT, shutting down');
-      this.cleanup();
-      process.exit(0);
-    });
+  /** The daemon's current policy word (null before the first peek). */
+  get policyState(): DaemonPolicyState | null {
+    return this.policyWatcher.current;
+  }
+
+  /** How many times the start-up routine has run in this process. */
+  get startupRunCount(): number {
+    return this.startupRuns;
+  }
+
+  private onPolicyWithhold(): void {
+    this.log.warn('This machine\'s pairing policy withholds the agent relay — closing the relay socket and waiting');
+    this.relay.withholdForPolicy('withheld-by-policy');
+    this.writeHealth();
+  }
+
+  private onPolicyAllow(): void {
+    this.log.info('This machine\'s pairing policy allows the agent relay again — re-running start-up in process');
+    this.startup().catch((err) => this.log.error(`Start-up after policy allow failed: ${err}`));
+  }
+
+  /** Stop timers and the relay without exiting the process (tests; signal handlers use cleanup()). */
+  shutdown(): void {
+    this.cleanup();
   }
 
   /**
@@ -535,6 +686,7 @@ export class ListenerDaemon extends EventEmitter {
       reconnectDelay: 1000, // base reconnect delay
       lastMessage: this.lastMessageAt,
       snapshotAge: 0,
+      policy: relayPolicyWord(this.lastPolicy),
     };
 
     try {
@@ -565,6 +717,10 @@ export class ListenerDaemon extends EventEmitter {
   // ── Cleanup ───────────────────────────────────────────────────────
 
   private cleanup(): void {
+    if (this.policyTimer) {
+      clearInterval(this.policyTimer);
+      this.policyTimer = null;
+    }
     if (this.healthTimer) {
       clearInterval(this.healthTimer);
       this.healthTimer = null;
@@ -599,6 +755,7 @@ export class ListenerDaemon extends EventEmitter {
         reconnectDelay: 0,
         lastMessage: this.lastMessageAt,
         snapshotAge: 0,
+        policy: relayPolicyWord(this.lastPolicy),
       }, null, 2), { mode: 0o600 });
     } catch {
       // Non-critical

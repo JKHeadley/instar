@@ -77,8 +77,8 @@ describe('an encrypted kinded ack through the real relay and the real gate', () 
     dir = fs.mkdtempSync(path.join(tmpBase, 'req-ack-int-'));
     fs.mkdirSync(path.join(dir, 'a'));
     fs.mkdirSync(path.join(dir, 'b'));
-    a = new ThreadlineClient({ name: `req-ack-a-${process.pid}`, relayUrl, visibility: 'public', stateDir: path.join(dir, 'a') });
-    b = new ThreadlineClient({ name: `req-ack-b-${process.pid}`, relayUrl, visibility: 'public', stateDir: path.join(dir, 'b') });
+    a = new ThreadlineClient({ acquireAllowed: () => true, name: `req-ack-a-${process.pid}`, relayUrl, visibility: 'public', stateDir: path.join(dir, 'a') });
+    b = new ThreadlineClient({ acquireAllowed: () => true, name: `req-ack-b-${process.pid}`, relayUrl, visibility: 'public', stateDir: path.join(dir, 'b') });
     await a.connect();
     await b.connect();
     // Each side holds the other's keys, as after a discover that carried them.
@@ -294,8 +294,8 @@ describe('POST /threadline/relay-send closes a watch only for an accepted, sessi
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'echo-send' }));
     const peerDir = path.join(dir, 'peer');
     fs.mkdirSync(peerDir);
-    sender = new ThreadlineClient({ name: `req-send-${process.pid}`, relayUrl, visibility: 'public', stateDir: path.join(stateDir, 'threadline') });
-    peer = new ThreadlineClient({ name: `req-peer-${process.pid}`, relayUrl, visibility: 'public', stateDir: peerDir });
+    sender = new ThreadlineClient({ acquireAllowed: () => true, name: `req-send-${process.pid}`, relayUrl, visibility: 'public', stateDir: path.join(stateDir, 'threadline') });
+    peer = new ThreadlineClient({ acquireAllowed: () => true, name: `req-peer-${process.pid}`, relayUrl, visibility: 'public', stateDir: peerDir });
     await sender.connect();
     await peer.connect();
     await sender.resolveAgent(`req-peer-${process.pid}`);

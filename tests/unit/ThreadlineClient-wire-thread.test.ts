@@ -18,7 +18,7 @@ describe('ThreadlineClient.sendAutoWithThread', () => {
 
   beforeEach(() => {
     sent = [];
-    client = new ThreadlineClient({ name: 'TestAgent', stateDir: '/tmp/wire-thread-test' }, () => 1_791_144_650_402);
+    client = new ThreadlineClient({ acquireAllowed: () => true, name: 'TestAgent', stateDir: '/tmp/wire-thread-test' }, () => 1_791_144_650_402);
     const internals = client as unknown as Record<string, unknown>;
     internals.relayClient = { sendMessage: (envelope: Sent) => { sent.push(envelope); } };
     internals.identity = { fingerprint: 'self-fp' };

@@ -29,6 +29,7 @@ import { SOURCE_STATUS_RETRY_MS, sourceStatusPollGivesUp } from '../core/GraphSo
 import { WorkAdmission } from '../core/workAdmission.js';
 import { PlaceSessionRegistry } from '../threadline/PlaceSessionRegistry.js';
 import { DEAD_RECOVERY_MAX_AGE_MS, deadRecoveryDue } from '../monitoring/SessionMonitor.js';
+import { policyRefusalSkip, policyRefusalAnnounceDue } from '../core/policyRefusalBrake.js';
 import { HUB_REPOST_MAX_ATTEMPTS, hubRepostDecision, noteAccountChangedTopic, heldExpiryReportDue, type HubRepostState } from '../messaging/telegram-origin/TokenlessNoticeBrakes.js';
 import { closeGoneEntries, type HeldDebtEntry } from '../messaging/telegram-origin/TokenlessHeldDebt.js';
 import { reachNoticeDue } from '../users/ReachablePeople.js';
@@ -533,6 +534,36 @@ const ownerRecordFenceNotice: SelfActionController = {
         sink.considered += 1;
         if (!ledger.noticeDue(['below:m_old'])) return;
         sink.emit({ verb: 'notify', target: 'owner:fence' });
+      },
+    };
+  },
+};
+
+/** auto-updater-policy-refusal (threadline-machine-local-pairing-policy item 6): a restricted host's newest
+ * release lacks the policy capability, so every update cycle finds the same pending release. The refused
+ * version is recorded: the release is installed and refused once, announced once, then skipped while the host
+ * stays restricted. Under sustained pressure: one install attempt and one notice, never repeated. */
+const autoUpdaterPolicyRefusal: SelfActionController = {
+  id: 'auto-updater-policy-refusal',
+  actionVerb: 'notify',
+  models: 'src/core/AutoUpdater.ts (applyPendingUpdate — policyRefusalSkip / policyRefusalAnnounceDue from src/core/policyRefusalBrake.ts, policyRefusedVersion persisted)',
+  modelsPath: 'src/core/AutoUpdater.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The refused version is saved in state/auto-updater.json (policyRefusedVersion) and read back at start, so a restart cannot reset the brake.' },
+  boundK: 1,
+  perTargetBoundK: 1,
+  ticks: 2 * 24 * 30,
+  tickMs: 30 * 60_000,
+  makeUnderPressure(_f, sink) {
+    const pending = '1.3.2401';
+    let refused: string | null = null;
+    return {
+      tick() {
+        sink.considered += 1;
+        if (policyRefusalSkip(refused, pending, true)) return;
+        // The install runs and the policy refuses it.
+        const announce = policyRefusalAnnounceDue(refused, pending);
+        refused = pending;
+        if (announce) sink.emit({ verb: 'notify', target: 'owner:policy-refused-update' });
       },
     };
   },
@@ -7276,4 +7307,5 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   agyHeldConversationReplay,
   agySwapTargetScreening,
   codexNeverStartedRestart,
+  autoUpdaterPolicyRefusal,
 ];

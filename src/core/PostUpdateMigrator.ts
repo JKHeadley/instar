@@ -183,6 +183,7 @@ import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
 import { recordInstallProvenanceIfAbsent, hasInstallProvenanceRecord } from './ApprenticeshipStallGate.js';
 import { IdentityManager } from '../threadline/client/IdentityManager.js';
 import { installAutoStart, installBootWrapper, installShadowRestoreHelper, SYSTEMD_KILL_MODE_LINE, SYSTEMD_SUPERVISED_ENV_LINE, systemdUnitNeedsStableStart } from '../commands/setup.js';
+import { BOOT_PAIRING_POLICY_HOLD_MARKER } from './bootPairingPolicyHold.js';
 import { autoStartRefusalReason, takeLastAutoStartRefusal } from './ThrowawayAgentGuard.js';
 import { installBuiltinJobs } from '../scheduler/InstallBuiltinJobs.js';
 import { jobsMigrate } from '../commands/jobMigrate.js';
@@ -3493,6 +3494,7 @@ export class PostUpdateMigrator {
     this.migrateShadowRestoreHelper(result);
     this.migrateBootWrapperAbiCheck(result);
     this.migrateBootWrapperRestoreHelper(result);
+    this.migrateBootWrapperPairingPolicyHold(result);
     this.migrateStaleLifelineSignal(result);
     this.migrateThreadlineConversationStore(result);
     this.migrateThreadlineAgentInfoIdentity(result);
@@ -3520,6 +3522,7 @@ export class PostUpdateMigrator {
     this.migrateSkillLearningGitignore(result);
     this.migrateUsageLedgerGitignore(result);
     this.migrateImportedHistoryGitignore(result);
+    this.migrateMachineLocalPolicyGitignore(result);
     this.migrateSubscriptionPoolToMachineLocal(result);
     this.migrateHonestProgressMessagingDefaults(result);
     this.migrateAutonomousHeartbeatDefaults(result);
@@ -4755,6 +4758,27 @@ export class PostUpdateMigrator {
     }
   }
 
+  /**
+   * Threadline machine-local pairing policy (docs/specs/threadline-machine-local-pairing-policy.md):
+   * keep the policy folders out of git on existing agents. Fresh installs get
+   * them through MachineIdentity GITIGNORE_ENTRIES; FileClassifier refuses them
+   * independently as never-sync. Idempotent (addGitignoreEntry no-ops when present).
+   */
+  private migrateMachineLocalPolicyGitignore(result: MigrationResult): void {
+    const projectGitignore = path.join(this.config.projectDir, '.gitignore');
+    if (fs.existsSync(projectGitignore)) {
+      for (const entry of ['.instar/machine/', '.instar/state/machine-local/']) {
+        this.addGitignoreEntry(projectGitignore, entry, result, 'project .gitignore');
+      }
+    }
+    const instarGitignore = path.join(this.config.stateDir, '.gitignore');
+    if (fs.existsSync(instarGitignore)) {
+      for (const entry of ['machine/', 'state/machine-local/']) {
+        this.addGitignoreEntry(instarGitignore, entry, result, '.instar/.gitignore');
+      }
+    }
+  }
+
   /** Unified usage ledger (docs/specs/unified-usage-ledger.md): keep its databases out of git, where an ignore file exists. Idempotent. */
   private migrateUsageLedgerGitignore(result: MigrationResult): void {
     const projectGitignore = path.join(this.config.projectDir, '.gitignore');
@@ -5846,6 +5870,45 @@ export class PostUpdateMigrator {
       result.upgraded.push('boot-wrapper ABI-check: regenerated instar-boot.cjs with ABI-aware node self-heal + version-managed node candidates');
     } catch (err) {
       result.errors.push(`boot-wrapper ABI-check regen: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * threadline-machine-local-pairing-policy item 6: the boot wrappers' own restore of
+   * `shadow-install.previous` must apply the same hold as the supervisor (on a restricted host, a
+   * predecessor without the policy capability is not promoted). Built-in wrappers are regenerated
+   * whenever an on-disk copy (`instar-boot.cjs` or `instar-boot.sh`) lacks the hold marker, on every
+   * platform: the bash wrapper is the systemd entry point on Linux. An enrolled recovery host
+   * regenerates through its owned bootstrap transaction, as the ABI-check migration does.
+   *
+   * Idempotent: once both present wrappers carry the marker, it skips.
+   */
+  private migrateBootWrapperPairingPolicyHold(result: MigrationResult): void {
+    const jsPath = path.join(this.config.stateDir, 'instar-boot.cjs');
+    const shPath = path.join(this.config.stateDir, 'instar-boot.sh');
+    const present = [jsPath, shPath].filter(p => fs.existsSync(p));
+    if (present.length === 0) {
+      result.skipped.push('boot-wrapper pairing-policy hold: no boot wrapper present');
+      return;
+    }
+    let stale: boolean;
+    try {
+      stale = present.some(p => !fs.readFileSync(p, 'utf-8').includes(BOOT_PAIRING_POLICY_HOLD_MARKER));
+    } catch (err) {
+      result.errors.push(`boot-wrapper pairing-policy hold read: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    if (!stale) {
+      result.skipped.push('boot-wrapper pairing-policy hold: already current');
+      return;
+    }
+    try {
+      if (fs.existsSync(path.join(this.config.stateDir, 'recovery', 'host.json'))) {
+        if (!installAutoStart(this.config.projectName, this.config.projectDir, this.config.hasTelegram, { noStart: true })) throw new Error('Owned recovery bootstrap update refused');
+      } else installBootWrapper(this.config.projectDir);
+      result.upgraded.push('boot-wrapper pairing-policy hold: regenerated boot wrappers so an interrupted-update restore holds an incapable predecessor on a restricted host');
+    } catch (err) {
+      result.errors.push(`boot-wrapper pairing-policy hold regen: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

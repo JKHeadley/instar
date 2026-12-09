@@ -1,6 +1,7 @@
 import { assertRecoveryBootstrapWrite, preserveRecoveryBootstrap, enrolledRecoveryBootstrapMode } from '../recovery/RecoveryBootstrapBindings.js';
 import { beginRecoveryFleetUpdate } from '../recovery/RecoveryFleetUpdate.js';
 import { beginRecoveryAutostartUpdate, beginRecoveryAutostartBindingUpdate } from '../recovery/RecoveryAutostartUpdate.js';
+import { BOOT_POLICY_HOLD_MESSAGE, BOOT_POLICY_HOLD_SLEEP_SEC, bootPairingPolicyBashSource, bootPairingPolicyCjsSource } from '../core/bootPairingPolicyHold.js';
 /**
  * Interactive setup wizard — the one-line onboarding experience.
  *
@@ -1445,8 +1446,40 @@ export function installBootWrapper(projectDir: string, beforeWrite?:(js:string,s
 SHADOW="${shadowCli}"
 SHADOW_DIR="${shadowDir}"
 CRASH_FILE="${crashFile}"
+PAIRING_POLICY_STATE_DIR="${stateDir}"
 
+${bootPairingPolicyBashSource()}
 if [ ! -d "$SHADOW_DIR" ] && [ -f "$SHADOW_DIR.previous/node_modules/instar/dist/cli.js" ]; then
+  # On a host restricted by its machine-local pairing policy, a predecessor that does not carry
+  # the policy capability is NOT promoted (no reinstall, no start): starting it would release the policy.
+  PAIRING_POLICY_PREV_PKG="$SHADOW_DIR.previous/node_modules/instar/package.json"
+  PAIRING_POLICY_PREV="$(pairing_policy_build_marker "$PAIRING_POLICY_PREV_PKG")"
+  case "$PAIRING_POLICY_PREV" in
+    capable*) ;;
+    *)
+      if pairing_policy_host_may_be_restricted "$PAIRING_POLICY_STATE_DIR"; then
+        PAIRING_POLICY_MSG=${JSON.stringify(BOOT_POLICY_HOLD_MESSAGE)}
+        echo "[instar-boot] SECURITY: pairing-policy restore hold — $PAIRING_POLICY_MSG" >&2
+        PAIRING_POLICY_VERSION="$(echo "$PAIRING_POLICY_PREV" | awk '{print $2}')"
+        if [ -n "$PAIRING_POLICY_VERSION" ]; then PAIRING_POLICY_VERSION_JSON="\\"$PAIRING_POLICY_VERSION\\""; else PAIRING_POLICY_VERSION_JSON=null; fi
+        PAIRING_POLICY_LOG="$PAIRING_POLICY_STATE_DIR/logs/pairing-policy-hold.jsonl"
+        PAIRING_POLICY_HEAD="$(printf '{"severity":"security","kind":"machine-pairing-policy-hold","stage":"restore","source":"boot-wrapper","buildPackageJson":"%s","buildVersion":%s' "$PAIRING_POLICY_PREV_PKG" "$PAIRING_POLICY_VERSION_JSON")"
+        PAIRING_POLICY_LAST="$(tail -n 1 "$PAIRING_POLICY_LOG" 2>/dev/null || true)"
+        case "$PAIRING_POLICY_LAST" in
+          "$PAIRING_POLICY_HEAD"*) ;;
+          *)
+            mkdir -p "$PAIRING_POLICY_STATE_DIR/logs" 2>/dev/null
+            printf '%s,"message":"%s","at":"%s"}\\n' "$PAIRING_POLICY_HEAD" "$PAIRING_POLICY_MSG" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$PAIRING_POLICY_LOG" 2>/dev/null
+            ;;
+        esac
+        PAIRING_POLICY_SLEEP="$INSTAR_BOOT_POLICY_HOLD_SLEEP_SEC"
+        case "$PAIRING_POLICY_SLEEP" in ''|*[!0-9]*) PAIRING_POLICY_SLEEP=${BOOT_POLICY_HOLD_SLEEP_SEC} ;; esac
+        [ "$PAIRING_POLICY_SLEEP" -gt 300 ] && PAIRING_POLICY_SLEEP=300
+        [ "$PAIRING_POLICY_SLEEP" -gt 0 ] && sleep "$PAIRING_POLICY_SLEEP"
+        exit 1
+      fi
+      ;;
+  esac
   mv "$SHADOW_DIR.previous" "$SHADOW_DIR" || exit 1
   echo "[instar-boot] Restored previous install after interrupted update" >&2
 fi
@@ -1697,9 +1730,31 @@ function selfHealNodeSymlink() {
   }
 }
 
-if (!fs.existsSync(SHADOW_DIR) && fs.existsSync(SHADOW_DIR + '.previous')) {
-  fs.renameSync(SHADOW_DIR + '.previous', SHADOW_DIR);
-  process.stderr.write('[instar-boot] Restored previous install after interrupted update\\n');
+${bootPairingPolicyCjsSource()}
+const PAIRING_POLICY_STATE_DIR = ${JSON.stringify(stateDir)};
+
+// Interrupted-update restore. On a host restricted by its machine-local pairing policy, a
+// predecessor that does not carry the policy capability is NOT promoted, NOT reinstalled over and
+// NOT started: starting it would release the policy. The hold is recorded and the wrapper exits
+// after a pause, so a capable install made from the host shell is picked up on the next start.
+{
+  const restore = pairingPolicyRestoreDecision(PAIRING_POLICY_STATE_DIR, SHADOW_DIR);
+  if (restore.action === 'hold') {
+    const holdMessage = ${JSON.stringify(BOOT_POLICY_HOLD_MESSAGE)};
+    process.stderr.write('[instar-boot] SECURITY: pairing-policy restore hold — ' + holdMessage + '\\n');
+    pairingPolicyRecordHold(PAIRING_POLICY_STATE_DIR, restore, holdMessage);
+    let holdSleep = parseInt(process.env.INSTAR_BOOT_POLICY_HOLD_SLEEP_SEC || '${BOOT_POLICY_HOLD_SLEEP_SEC}', 10);
+    if (!(holdSleep >= 0)) holdSleep = ${BOOT_POLICY_HOLD_SLEEP_SEC};
+    holdSleep = Math.min(holdSleep, 300);
+    if (holdSleep > 0) {
+      try { execFileSync('sleep', [String(holdSleep)], { stdio: 'ignore' }); } catch { /* exit anyway */ }
+    }
+    process.exit(1);
+  }
+  if (restore.action === 'promote') {
+    fs.renameSync(SHADOW_DIR + '.previous', SHADOW_DIR);
+    process.stderr.write('[instar-boot] Restored previous install after interrupted update\\n');
+  }
 }
 
 selfHealNodeSymlink();

@@ -27,6 +27,8 @@ import type { MigratorConfig } from './PostUpdateMigrator.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { isHostRestricted, POLICY_CAPABILITY } from '../threadline/MachineLocalPairingPolicy.js';
+import { BOOT_PAIRING_POLICY_HOLD_MARKER } from './bootPairingPolicyHold.js';
 
 const GITHUB_RELEASES_URL = 'https://api.github.com/repos/JKHeadley/instar/releases';
 
@@ -36,7 +38,26 @@ const GITHUB_RELEASES_URL = 'https://api.github.com/repos/JKHeadley/instar/relea
  */
 /** Why a downgrade is happening: a failed restart (crash), a version-skew self-heal, or a person. */
 export type DowngradeReason = 'crash' | 'skew' | 'manual';
-export type DowngradeGuard = (targetVersion: string, currentVersion: string, reason: DowngradeReason) => string | null;
+
+/**
+ * A typed refusal a route can map to an HTTP status without parsing the message
+ * (threadline-machine-local-pairing-policy enforcement item 6).
+ */
+export interface InstallRefusal {
+  code: string;
+  httpStatus: number;
+}
+
+/** Frozen wire code: a restricted host refused a build that would ignore its pairing policy. */
+export const MACHINE_PAIRING_POLICY_REFUSAL = 'machine-pairing-policy-refuses' as const;
+const POLICY_REFUSAL: InstallRefusal = { code: MACHINE_PAIRING_POLICY_REFUSAL, httpStatus: 403 };
+
+/**
+ * A guard's verdict: null lets the downgrade proceed; a string refuses with that message; an
+ * object refuses with a message and, optionally, a typed refusal the caller can map to a status.
+ */
+export type DowngradeGuardVerdict = string | null | { message: string; refusal?: InstallRefusal };
+export type DowngradeGuard = (targetVersion: string, currentVersion: string, reason: DowngradeReason) => DowngradeGuardVerdict;
 
 export type BeforeDowngradeHook = (targetVersion: string, currentVersion: string) => void | (() => void);
 
@@ -47,6 +68,36 @@ export interface RollbackResult {
   message: string;
   /** Set when the rollback was refused on purpose: 'custody' = the previous install is under custody */
   refused?: 'custody';
+  /** Present when the rollback was refused for a reason with a fixed wire code. */
+  refusal?: InstallRefusal;
+}
+
+/** An install result that may carry a typed refusal (see InstallRefusal). */
+export type CheckedUpdateResult = UpdateResult & { refusal?: InstallRefusal };
+
+/** The typed refusal on an install or rollback result, if any. */
+export function installRefusalOf(result: unknown): InstallRefusal | null {
+  const r = (result && typeof result === 'object') ? (result as { refusal?: unknown }).refusal : undefined;
+  if (!r || typeof r !== 'object') return null;
+  const { code, httpStatus } = r as { code?: unknown; httpStatus?: unknown };
+  return typeof code === 'string' && typeof httpStatus === 'number' ? { code, httpStatus } : null;
+}
+
+/**
+ * Whether the instar build whose package.json sits at `packageJsonPath` declares the
+ * `machine-local-pairing-policy` capability in `instar.capabilities`. Anything unreadable,
+ * unparseable or malformed counts as NOT declaring it (unmeasurable = lacking), so a restricted
+ * host refuses a build it cannot measure.
+ */
+export function buildDeclaresPolicyCapability(packageJsonPath: string): boolean {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')) as { instar?: { capabilities?: unknown } };
+    const caps = pkg?.instar?.capabilities;
+    return Array.isArray(caps) && caps.includes(POLICY_CAPABILITY);
+  } catch {
+    // @silent-fallback-ok — unmeasurable is treated as lacking; the caller refuses on a restricted host.
+    return false;
+  }
 }
 
 export interface UpdateCheckerConfig {
@@ -86,13 +137,17 @@ export class UpdateChecker {
    * throws, the downgrade is refused: installing anyway would leave the older release
    * unable to load the account pool.
    */
-  private beforeDowngrade: BeforeDowngradeHook[] = [];
+  private beforeDowngrade: Array<{ hook: BeforeDowngradeHook; compat: boolean }> = [];
   /**
    * Consulted before EVERY downgrade (antigravity round-7 D42) with why it is happening.
-   * May act (point the default engine elsewhere) and let it proceed (null), or refuse with a
-   * message (the guard then rolls forward or stays, its own decision). Throwing refuses.
+   * Each guard may act (point the default engine elsewhere) and let it proceed (null), or
+   * refuse (the guard then rolls forward or stays, its own decision). Throwing refuses.
+   * A chain (threadline-machine-local-pairing-policy item 6): the downgrade is refused if ANY
+   * guard refuses, consulted in registration order and stopping at the first refusal, so no
+   * later guard acts on a downgrade that will not happen. `setDowngradeGuard` owns exactly one
+   * compatibility entry and never touches the entries added with `addDowngradeGuard`.
    */
-  private downgradeGuard: DowngradeGuard | null = null;
+  private downgradeGuards: Array<{ guard: DowngradeGuard; compat: boolean }> = [];
 
   constructor(config: string | UpdateCheckerConfig) {
     // Backwards-compatible: accept plain string (stateDir) or config object
@@ -176,7 +231,7 @@ export class UpdateChecker {
    * credentials or recovery codes are involved. The caller supplies a digest
    * obtained through its trusted release channel, never from an arbitrary URL.
    */
-  async applyDevelopmentArtifact(artifact: { path: string; version: string; sha512: string }): Promise<UpdateResult> {
+  async applyDevelopmentArtifact(artifact: { path: string; version: string; sha512: string }): Promise<CheckedUpdateResult> {
     if (!/^\d+\.\d+\.\d+-dev\.\d+\.[a-f0-9]{12}$/.test(artifact.version)) {
       throw new Error('Expected a development artifact version');
     }
@@ -200,7 +255,7 @@ export class UpdateChecker {
     }
   }
 
-  async applyUpdate(): Promise<UpdateResult> {
+  async applyUpdate(): Promise<CheckedUpdateResult> {
     return this.applySelectedUpdate(await this.check());
   }
 
@@ -214,7 +269,7 @@ export class UpdateChecker {
    * forced true so a version equal to the one on disk still re-installs and restarts (the
    * running process may be older than the disk).
    */
-  async installExactVersion(version: string, opts: { reason?: DowngradeReason } = {}): Promise<UpdateResult> {
+  async installExactVersion(version: string, opts: { reason?: DowngradeReason } = {}): Promise<CheckedUpdateResult> {
     if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('installExactVersion: expected a release version like 1.3.2133');
     const current = this.getInstalledVersion();
     const custody = this.previousCustodyHold(path.join(this.stateDir, 'shadow-install.previous'));
@@ -223,9 +278,9 @@ export class UpdateChecker {
     }
     const prepared = this.prepareDowngrade(version, current, opts.reason ?? 'manual');
     if (!prepared.ok) {
-      return { success: false, previousVersion: current, newVersion: current, message: prepared.refusal, restartNeeded: false, healthCheck: 'skipped' } as UpdateResult;
+      return { success: false, previousVersion: current, newVersion: current, message: prepared.refusal, restartNeeded: false, healthCheck: 'skipped', ...(prepared.code ? { refusal: prepared.code } : {}) } as CheckedUpdateResult;
     }
-    let result: UpdateResult;
+    let result: CheckedUpdateResult;
     try {
       result = await this.applySelectedUpdate({
         currentVersion: this.getInstalledVersion(), latestVersion: version,
@@ -241,21 +296,70 @@ export class UpdateChecker {
   }
 
   /**
-   * Install the hook that runs before any install to an older release (replaces every hook).
+   * Compatibility: install (or, with null, remove) the ONE compatibility before-downgrade hook.
+   * It manages only its own entry; hooks added with `addBeforeDowngrade` are never touched.
+   * A replaced entry keeps its position; a new one runs after those already registered.
    * A hook may return an undo, run at once when the install or rollback then fails.
    */
   setBeforeDowngrade(hook: BeforeDowngradeHook | null): void {
-    this.beforeDowngrade = hook ? [hook] : [];
+    UpdateChecker.setCompatEntry(this.beforeDowngrade, hook ? { hook, compat: true } : null);
   }
 
   /** Add one more before-downgrade hook (run in the order added). */
   addBeforeDowngrade(hook: BeforeDowngradeHook): void {
-    this.beforeDowngrade.push(hook);
+    this.beforeDowngrade.push({ hook, compat: false });
   }
 
-  /** Install the guard consulted before every downgrade (D42). */
+  /**
+   * Compatibility: install (or, with null, remove) the ONE compatibility downgrade guard (D42).
+   * It manages only its own entry in the chain; guards added with `addDowngradeGuard` stay.
+   */
   setDowngradeGuard(guard: DowngradeGuard | null): void {
-    this.downgradeGuard = guard;
+    UpdateChecker.setCompatEntry(this.downgradeGuards, guard ? { guard, compat: true } : null);
+  }
+
+  /** Add one more guard to the chain consulted before every downgrade; any refusal refuses. */
+  addDowngradeGuard(guard: DowngradeGuard): void {
+    this.downgradeGuards.push({ guard, compat: false });
+  }
+
+  private static setCompatEntry<T extends { compat: boolean }>(list: T[], entry: T | null): void {
+    const at = list.findIndex((e) => e.compat);
+    if (entry === null) {
+      if (at >= 0) list.splice(at, 1);
+    } else if (at >= 0) {
+      list[at] = entry;
+    } else {
+      list.push(entry);
+    }
+  }
+
+  /**
+   * The single "restricted" reading (threadline-machine-local-pairing-policy item 6), from the
+   * policy module. A predicate that throws counts as restricted (fail-closed).
+   */
+  private hostRestricted(): boolean {
+    try {
+      return isHostRestricted(this.stateDir);
+    } catch (err) {
+      // @silent-fallback-ok (fail-closed): an unreadable policy state restricts.
+      console.warn(`[UpdateChecker] pairing-policy state unreadable, treating the host as restricted: ${err instanceof Error ? err.message : String(err)}`);
+      return true;
+    }
+  }
+
+  /**
+   * The capability check every activation passes through: on a restricted host, the exact build
+   * about to be promoted (the validated candidate's own package.json, the only point where a
+   * registry target's metadata is measurable) must declare `machine-local-pairing-policy`.
+   * Returns the refusal message, or null to allow. `restrictedEarlier` keeps a restriction seen
+   * at the start of the install in force even if the reading changed mid-install.
+   */
+  private policyRefusalForCandidate(candidateDir: string, targetVersion: string, restrictedEarlier: boolean): string | null {
+    if (!restrictedEarlier && !this.hostRestricted()) return null;
+    const pkgPath = path.join(candidateDir, 'node_modules', 'instar', 'package.json');
+    if (buildDeclaresPolicyCapability(pkgPath)) return null;
+    return `Install refused: this machine's Threadline pairing policy is in force, and v${targetVersion} does not carry the machine-local pairing policy, so it would ignore that policy. Install a build that carries it, or end the enrollment first (with a build that carries it running).`;
   }
 
   /**
@@ -263,17 +367,22 @@ export class UpdateChecker {
    * every before-downgrade hook. A hook that throws refuses the install and undoes the hooks
    * that already ran. On success, `undo` puts everything back (for a failed install).
    */
-  private prepareDowngrade(target: string, current: string, reason: DowngradeReason): { ok: true; undo: () => void } | { ok: false; refusal: string } {
+  private prepareDowngrade(target: string, current: string, reason: DowngradeReason): { ok: true; undo: () => void } | { ok: false; refusal: string; code?: InstallRefusal } {
     const noop = { ok: true as const, undo: () => {} };
     if (versionAtLeast(target, current)) return noop;
-    if (this.downgradeGuard) {
-      let refusal: string | null = null;
+    for (const { guard } of [...this.downgradeGuards]) {
+      let verdict: DowngradeGuardVerdict = null;
       try {
-        refusal = this.downgradeGuard(target, current, reason);
+        verdict = guard(target, current, reason);
       } catch (err) {
-        refusal = `the downgrade guard could not decide (${err instanceof Error ? err.message : String(err)})`;
+        verdict = `the downgrade guard could not decide (${err instanceof Error ? err.message : String(err)})`;
       }
-      if (refusal) return { ok: false, refusal: `Downgrade to v${target} refused: ${refusal}` };
+      if (typeof verdict === 'string' && verdict) return { ok: false, refusal: `Downgrade to v${target} refused: ${verdict}` };
+      if (verdict && typeof verdict === 'object') {
+        const message = typeof verdict.message === 'string' && verdict.message ? verdict.message : 'a downgrade guard refused';
+        const code = installRefusalOf(verdict);
+        return { ok: false, refusal: `Downgrade to v${target} refused: ${message}`, ...(code ? { code } : {}) };
+      }
     }
     const undos: Array<() => void> = [];
     const undoAll = (): void => {
@@ -285,7 +394,7 @@ export class UpdateChecker {
       }
       undos.length = 0;
     };
-    for (const hook of this.beforeDowngrade) {
+    for (const { hook } of [...this.beforeDowngrade]) {
       try {
         const u = hook(target, current);
         if (typeof u === 'function') undos.push(u);
@@ -297,7 +406,7 @@ export class UpdateChecker {
     return { ok: true, undo: undoAll };
   }
 
-  private async applySelectedUpdate(info: UpdateInfo, localTarball?: string): Promise<UpdateResult> {
+  private async applySelectedUpdate(info: UpdateInfo, localTarball?: string): Promise<CheckedUpdateResult> {
     // An explicit installer can run from a build checkout for a different
     // agent. Its module version is not the version being replaced.
     const previousVersion = localTarball
@@ -313,6 +422,15 @@ export class UpdateChecker {
         success: false, previousVersion: current, newVersion: current, message: `Install refused: v${info.latestVersion} is older than this agent's minimum build (${fencedInstall.needed}), which its owner set when enrolling. The owner can lower it first.`, restartNeeded: false, healthCheck: 'skipped',
       } as UpdateResult;
     }
+    // threadline-machine-local-pairing-policy item 6: beside the fence, the pairing-policy check.
+    // On a restricted host the target must declare the `machine-local-pairing-policy` capability,
+    // whatever its version (a development artifact can carry a higher number without the code).
+    // A registry target's package.json is only measurable once installed, so the capability is
+    // read from the validated candidate just before promotion (policyRefusalForCandidate); the
+    // restriction read here stays in force for that check. Covers applyUpdate,
+    // applyDevelopmentArtifact and installExactVersion; rollback() runs the same check.
+    const restrictedAtStart = this.hostRestricted();
+    let policyRefusal: string | null = null;
 
     // Check what the registry has. Note: even if getInstalledVersion() returns
     // the latest (e.g., after a previous install updated files in place),
@@ -363,11 +481,8 @@ export class UpdateChecker {
     const previousDir = path.join(this.stateDir, 'shadow-install.previous');
     // Recover an interrupted promotion before touching either install. The
     // supervisor and boot wrapper perform the same recovery before startup.
-    if (!fs.existsSync(shadowDir) && fs.existsSync(previousDir)) {
-      fs.renameSync(previousDir, shadowDir);
-    } else {
-      this.retireLeftoverPrevious();
-    }
+    // On a restricted host a predecessor without the policy capability is held, not restored.
+    const heldPrevious = this.restoreInterruptedPromotion(restrictedAtStart);
 
     for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
       if (attempt > 0) {
@@ -424,11 +539,26 @@ export class UpdateChecker {
         continue;
       }
 
+      // The policy refusal is final: no retry would change the candidate's declared capabilities.
+      policyRefusal = this.policyRefusalForCandidate(candidateDir, targetVersion, restrictedAtStart);
+      if (policyRefusal) {
+        newVersion = 'unknown';
+        console.error(`[UpdateChecker] ${policyRefusal}`);
+        break;
+      }
+
       try {
         // Same filesystem: promote the validated candidate, retaining the
         // previous install until the new path is in place. Restore on error.
         await this.ensurePromotionRecovery();
-        this.promoteCandidate(candidateDir);
+        // Re-read after the last await: a restriction that began during it still refuses.
+        policyRefusal = this.policyRefusalForCandidate(candidateDir, targetVersion, restrictedAtStart);
+        if (policyRefusal) {
+          newVersion = 'unknown';
+          console.error(`[UpdateChecker] ${policyRefusal}`);
+          break;
+        }
+        this.promoteCandidate(candidateDir, heldPrevious);
         break;
       } catch (err) {
         lastError = `Candidate promotion failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -446,8 +576,15 @@ export class UpdateChecker {
         console.warn(`[UpdateChecker] Could not retire previous install: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    if (fs.existsSync(candidateDir) && fs.existsSync(shadowDir)) {
+    if (fs.existsSync(candidateDir) && (fs.existsSync(shadowDir) || policyRefusal)) {
       SafeFsExecutor.safeRmSync(candidateDir, { recursive: true, force: true, operation: 'UpdateChecker.applyUpdate:cleanup-candidate' });
+    }
+    if (policyRefusal) {
+      // Nothing was promoted: the active install and its rollback point are untouched.
+      return {
+        success: false, previousVersion, newVersion: previousVersion, message: policyRefusal,
+        restartNeeded: false, healthCheck: 'skipped', refusal: { ...POLICY_REFUSAL },
+      };
     }
 
     // Save rollback info on successful update
@@ -611,9 +748,43 @@ export class UpdateChecker {
     }
   }
 
-  private promoteCandidate(candidateDir: string): void {
+  /**
+   * Recover an interrupted promotion: an empty active slot beside `shadow-install.previous`.
+   * Returns true when the predecessor was HELD instead: the host is restricted and the
+   * predecessor does not declare the `machine-local-pairing-policy` capability
+   * (threadline-machine-local-pairing-policy item 6, the same rule as the supervisor's restore).
+   * A held predecessor is left where it is (never promoted, never deleted here).
+   */
+  private restoreInterruptedPromotion(restrictedEarlier: boolean, retireLeftover = true): boolean {
     const shadowDir = path.join(this.stateDir, 'shadow-install');
     const previousDir = path.join(this.stateDir, 'shadow-install.previous');
+    if (!fs.existsSync(shadowDir) && fs.existsSync(previousDir)) {
+      const restricted = restrictedEarlier || this.hostRestricted();
+      if (restricted && !buildDeclaresPolicyCapability(path.join(previousDir, 'node_modules', 'instar', 'package.json'))) {
+        console.error('[UpdateChecker] Holding shadow-install.previous: this machine\'s pairing policy is in force and that build does not carry it; only a capability-carrying candidate may fill the empty slot');
+        return true;
+      }
+      fs.renameSync(previousDir, shadowDir);
+      return false;
+    }
+    // Rollback passes false: there the previous install may be the local copy it restores from.
+    if (retireLeftover) this.retireLeftoverPrevious();
+    return false;
+  }
+
+  /**
+   * `besideHeldPrevious`: the active slot is empty and `shadow-install.previous` is a held
+   * predecessor (see restoreInterruptedPromotion). The candidate (already capability-checked)
+   * fills the empty slot directly; the held predecessor is never moved back into place, even
+   * when the promotion fails; once a capable build is active it is retired like any leftover.
+   */
+  private promoteCandidate(candidateDir: string, besideHeldPrevious = false): void {
+    const shadowDir = path.join(this.stateDir, 'shadow-install');
+    const previousDir = path.join(this.stateDir, 'shadow-install.previous');
+    if (besideHeldPrevious && !fs.existsSync(shadowDir)) {
+      fs.renameSync(candidateDir, shadowDir);
+      return;
+    }
     if (fs.existsSync(previousDir)) throw new Error('Previous install backup still exists; refusing to overwrite it');
     if (fs.existsSync(shadowDir)) fs.renameSync(shadowDir, previousDir);
     try {
@@ -629,9 +800,12 @@ export class UpdateChecker {
     const jsPath = path.join(this.stateDir, 'instar-boot.cjs');
     const shPath = path.join(this.stateDir, 'instar-boot.sh');
     if (!fs.existsSync(jsPath) && !fs.existsSync(shPath)) return;
-    const marker = 'Restored previous install after interrupted update';
-    const jsReady = !fs.existsSync(jsPath) || fs.readFileSync(jsPath, 'utf-8').includes(marker);
-    const shReady = !fs.existsSync(shPath) || fs.readFileSync(shPath, 'utf-8').includes(marker);
+    // The wrapper must restore the backup, and (threadline-machine-local-pairing-policy item 6)
+    // must refuse to restore an incapable predecessor on a restricted host.
+    const markers = ['Restored previous install after interrupted update', BOOT_PAIRING_POLICY_HOLD_MARKER];
+    const current = (file: string) => markers.every(m => fs.readFileSync(file, 'utf-8').includes(m));
+    const jsReady = !fs.existsSync(jsPath) || current(jsPath);
+    const shReady = !fs.existsSync(shPath) || current(shPath);
     if (jsReady && shReady) return;
     const projectDir = this.migratorConfig?.projectDir ?? path.dirname(this.stateDir);
     if (path.resolve(projectDir, '.instar') !== path.resolve(this.stateDir)) {
@@ -642,7 +816,7 @@ export class UpdateChecker {
     const enrolled=enrolledRecoveryBootstrapMode(projectDir);
     if(enrolled){if(!installAutoStart(enrolled.agentId,projectDir,enrolled.hasTelegram,{noStart:true}))throw new Error('Owned recovery bootstrap update refused');}
     else installBootWrapper(projectDir);
-    if (!fs.readFileSync(jsPath, 'utf-8').includes(marker) || !fs.readFileSync(shPath, 'utf-8').includes(marker)) {
+    if (!current(jsPath) || !current(shPath)) {
       throw new Error('Boot wrapper did not acquire interrupted-update recovery');
     }
   }
@@ -700,7 +874,7 @@ export class UpdateChecker {
     }
     const prepared = this.prepareDowngrade(rollbackInfo.previousVersion, currentVersion, opts.reason ?? 'manual');
     if (!prepared.ok) {
-      return { success: false, previousVersion: currentVersion, restoredVersion: currentVersion, message: prepared.refusal };
+      return { success: false, previousVersion: currentVersion, restoredVersion: currentVersion, message: prepared.refusal, ...(prepared.code ? { refusal: prepared.code } : {}) };
     }
 
     // Rollback is also an activation: never mutate the currently runnable
@@ -710,8 +884,15 @@ export class UpdateChecker {
     const previousDir = path.join(this.stateDir, 'shadow-install.previous');
     let restoredVersion = 'unknown';
     let keepCandidate = false; // a failed swap-back leaves the current install in candidateDir: never delete it
+    // threadline-machine-local-pairing-policy item 6: rollback is an activation too, so the
+    // restricted-host capability check runs on the exact build about to be promoted, after the
+    // last await before promotion (a restriction that starts mid-rollback still refuses).
+    const restrictedAtStart = this.hostRestricted();
+    let policyRefusal: string | null = null;
     try {
-      if (!fs.existsSync(shadowDir) && fs.existsSync(previousDir)) fs.renameSync(previousDir, shadowDir);
+      // Held: the active slot is empty and the predecessor lacks the capability on a restricted
+      // host; it is never restored (and the local-copy path below cannot run without an active slot).
+      const heldPrevious = this.restoreInterruptedPromotion(restrictedAtStart, false);
       // The previous install is often a runnable copy of exactly the target, and the only local one. Restore
       // from it when it passes the same checks a fresh install must pass; deleting it to reinstall the same
       // version from the registry would lose it whenever the registry is unreachable.
@@ -727,21 +908,27 @@ export class UpdateChecker {
       }
       if (localCopyValid) {
         await this.ensurePromotionRecovery();
-        // Active install aside first: if this stops between the two renames, startup recovery restores the
-        // previous install (the target) into the empty active path.
-        fs.renameSync(shadowDir, candidateDir);
-        try {
-          fs.renameSync(previousDir, shadowDir);
-        } catch (swapError) {
+        // The registry copy of the same version carries the same capabilities, so a refusal here is final.
+        policyRefusal = this.policyRefusalForCandidate(previousDir, rollbackInfo.previousVersion, restrictedAtStart);
+        if (policyRefusal) {
+          restoredVersion = 'unknown';
+        } else {
+          // Active install aside first: if this stops between the two renames, startup recovery restores the
+          // previous install (the target) into the empty active path.
+          fs.renameSync(shadowDir, candidateDir);
           try {
-            fs.renameSync(candidateDir, shadowDir);
-          } catch (backError) {
-            keepCandidate = true;
-            throw new Error(`restoring the local copy failed (${swapError instanceof Error ? swapError.message : String(swapError)}), and moving the current install back also failed (${backError instanceof Error ? backError.message : String(backError)}); the current install is kept at ${path.basename(candidateDir)}`);
+            fs.renameSync(previousDir, shadowDir);
+          } catch (swapError) {
+            try {
+              fs.renameSync(candidateDir, shadowDir);
+            } catch (backError) {
+              keepCandidate = true;
+              throw new Error(`restoring the local copy failed (${swapError instanceof Error ? swapError.message : String(swapError)}), and moving the current install back also failed (${backError instanceof Error ? backError.message : String(backError)}); the current install is kept at ${path.basename(candidateDir)}`);
+            }
+            throw swapError;
           }
-          throw swapError;
+          // candidateDir now holds the version rolled back from; the finally block retires it.
         }
-        // candidateDir now holds the version rolled back from; the finally block retires it.
       } else {
         this.retireLeftoverPrevious();
         fs.mkdirSync(candidateDir, { recursive: true });
@@ -757,9 +944,14 @@ export class UpdateChecker {
         }
         restoredVersion = await this.validateCandidate(candidateDir, rollbackInfo.previousVersion);
         await this.ensurePromotionRecovery();
-        this.promoteCandidate(candidateDir);
+        policyRefusal = this.policyRefusalForCandidate(candidateDir, rollbackInfo.previousVersion, restrictedAtStart);
+        if (policyRefusal) {
+          restoredVersion = 'unknown';
+        } else {
+          this.promoteCandidate(candidateDir, heldPrevious);
+        }
       }
-      if (fs.existsSync(previousDir) && !this.previousCustodyHold(previousDir)) {
+      if (!policyRefusal && fs.existsSync(previousDir) && !this.previousCustodyHold(previousDir)) {
         try {
           SafeFsExecutor.safeRmSync(previousDir, { recursive: true, force: true, operation: 'UpdateChecker.rollback:retire-previous' });
         } catch (err) {
@@ -778,9 +970,16 @@ export class UpdateChecker {
           : `Rollback failed; kept the current install: ${err instanceof Error ? err.message : String(err)}`,
       };
     } finally {
-      if (!keepCandidate && fs.existsSync(candidateDir) && fs.existsSync(shadowDir)) {
+      if (!keepCandidate && fs.existsSync(candidateDir) && (fs.existsSync(shadowDir) || policyRefusal)) {
         SafeFsExecutor.safeRmSync(candidateDir, { recursive: true, force: true, operation: 'UpdateChecker.rollback:cleanup-candidate' });
       }
+    }
+
+    if (policyRefusal) {
+      // The older release never landed, so the set-aside state goes straight back (D5).
+      prepared.undo();
+      console.error(`[UpdateChecker] ${policyRefusal}`);
+      return { success: false, previousVersion: currentVersion, restoredVersion: currentVersion, message: policyRefusal, refusal: { ...POLICY_REFUSAL } };
     }
 
     const success = restoredVersion === rollbackInfo.previousVersion;

@@ -175,7 +175,7 @@ describe('A2A backup routes — real relay, ledger on the receiver', () => {
     tokenPath = path.join(tokenDir, `${RECV_NAME}.token`);
     fs.writeFileSync(tokenPath, randomBytes(32).toString('hex'));
 
-    sender = new ThreadlineClient({ name: 'backup-sender', relayUrl, visibility: 'public', stateDir: path.join(senderState, 'threadline') });
+    sender = new ThreadlineClient({ acquireAllowed: () => true, name: 'backup-sender', relayUrl, visibility: 'public', stateDir: path.join(senderState, 'threadline') });
     await sender.connect();
     expect((await sender.resolveAgent(RECV_NAME))?.toLowerCase()).toBe(recvFp);
 

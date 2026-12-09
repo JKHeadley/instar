@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-12-08T15:06:16.000Z",
+  "slug": "threadline-machine-local-pairing-policy",
+  "carriers": {
+    "CMT-3098": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Close Threadline foundation gaps: encryptToPinned enforced without pin replication, and bearer-only pairing enable on the unenrolled Studio; via the chat-pin-only replication design review"
+    }
+  }
+}

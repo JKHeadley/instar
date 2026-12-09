@@ -94,6 +94,11 @@
     "url": "https://github.com/JKHeadley/instar/issues"
   },
   "homepage": "https://instar.sh",
+  "instar": {
+    "capabilities": [
+      "machine-local-pairing-policy"
+    ]
+  },
   "files": [
     "dist",
     "dashboard",
