@@ -20,7 +20,9 @@ import {
 } from '../../src/providers/adapters/antigravity-cli/agyServerWiring.js';
 import { AgyCapacityWaitError } from '../../src/core/agyCapacityWait.js';
 
-const NOW = Date.parse('2026-12-02T05:00:00Z');
+// Relative to the real clock: the gate's run history ages entries out by Date.now(), so a fixed date
+// started failing once it fell out of that window (main red, 8 Dec). An hour ago keeps every NOW+N MIN in the past.
+const NOW = Date.now() - 60 * 60_000;
 const MIN = 60_000;
 
 function acct(id: string): SubscriptionAccount {
