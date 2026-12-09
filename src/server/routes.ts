@@ -406,6 +406,11 @@ import { appOwnerName } from './mobileConversationRoutes.js';
 import { mediaOffBody } from './mobileMediaOff.js';
 import { mountMobileOpsRoutes, machineKey, summarizeMachines } from './mobileOpsRoutes.js';
 import { mountOwnerPresenceRoutes, mountPhoneSessionBinding } from './mobileOwnerPresenceRoutes.js';
+import { PR_ADMISSION_DEADLINE_FORWARDED_MS, PR_ADMISSION_DEADLINE_LOCAL_MS } from '../core/trustJourney/prDescriptionDiff.js';
+import { parseRawEditReport } from '../core/trustJourney/prDescriptionReadiness.js';
+import { bindCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
+import { readbackResultsList, readbackResultsPage, readbackResultsVisibleTo } from '../core/trustJourney/prDescriptionReadback.js';
+import { tuned as prDescriptionTuned } from '../core/trustJourney/prDescriptionTuning.js';
 import { joinTelegramHistory, withTelegramMediaForDevice } from './mobileConversationRoutes.js';
 import { SLACK_CHANNEL_ID_RE, SLACK_THREAD_TS_RE } from '../core/conversationIdentity.js';
 import { buildBiasToActionWouldFire } from '../core/bias-to-action-telemetry.js';
@@ -3475,6 +3480,11 @@ export function createRoutes(ctx: RouteContext): Router {
   };
 
   const router = Router();
+  /** Round 11: the running sessions' server-issued ids and names, for binding a description request's caller. */
+  const runningSessionRefs = (): Array<{ id: string; tmuxSession: string }> => {
+    try { return ctx.sessionManager.listRunningSessions().map((x) => ({ id: x.id, tmuxSession: x.tmuxSession })); }
+    catch { return []; } // @silent-fallback-ok: an unreadable session list binds no caller, so nothing is pushed (the safe side)
+  };
   // A PR link sent to the operator is a review request on GitHub too (Echo Bugs 10000002537).
   // Mounted FIRST so the origin send-policy binds the final text (an unconfirmed request appends a note).
   {
@@ -40136,6 +40146,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
   // POST /operations/evaluate — full gate evaluation
   router.post('/operations/evaluate', async (req, res) => {
+    // The description route spec, section 3, Budget: the caller's deadline counts from the request's arrival.
+    const evaluateStartedAt = Date.now();
     if (!ctx.operationGate) {
       return res.status(404).json({ error: 'ExternalOperationGate not configured' });
     }
@@ -40224,7 +40236,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return res.json({ action: 'block', reason: `Standing send refused: ${why}` });
       }
       if (ctx.trustAccountPath && typeof req.body.tool_name === 'string') {
-        const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {}, { raisedBy: typeof sessionName === 'string' ? sessionName : undefined });
+        // Description route: a description diff card reads GitHub inside this answer. The read gets the time left before
+        // the caller's deadline (the hook's 8 s abort, or the forward's 6 s on a forwarded call) minus the measured
+        // delivery reserve. The calling session is passed as a delivery hint for the readback, with no authority.
+        const forwardedAdmission = !!req.get(TRUST_ADMISSION_FORWARDED_HEADER);
+        // Round 11, independent review: the calling session's name is caller-supplied, so delivery is bound to the
+        // server-issued session id the hook sends (`sessionId`), accepted only when it names a running session with that
+        // name. Unbound: nothing is pushed or re-invoked; the result reaches the Chief of Staff's path and the caller's
+        // capability still reads it.
+        const boundCaller = bindCaller(req.body.sessionId, sessionName, runningSessionRefs());
+        const { decision: adm, ask } = await ctx.trustAccountPath.admit(req.body.tool_name, req.body.tool_input ?? {}, {
+          raisedBy: boundCaller,
+          deadlineMs: forwardedAdmission ? PR_ADMISSION_DEADLINE_FORWARDED_MS : PR_ADMISSION_DEADLINE_LOCAL_MS,
+          startedAt: evaluateStartedAt,
+          ...(boundCaller ? { caller: boundCaller } : {}),
+        });
         const now = new Date().toISOString();
         if (adm.verdict === 'not-gated' || adm.verdict === 'proceed' || adm.verdict === 'proceed-once') {
           return res.json({ action: 'proceed', reason: adm.verdict === 'not-gated' ? `not gated (${adm.why})` : adm.verdict === 'proceed-once' ? 'approved once by the person' : `the person set this kind to ${adm.level}`, trust: adm, llmEvaluated: false, evaluatedAt: now });
@@ -40255,9 +40281,15 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         }
         if (adm.verdict === 'ask') {
           const local = approvalPresentation(ask);
+          // Description route: results the agent can tell apart; the sentence for each is the card result's own message (local.reason).
+          const cardResult = ask && (ask.status === 'too-large' || ask.status === 'too-large-change' || ask.status === 'baseline-unreadable' || ask.status === 'baseline-taken' || ask.status === 'handover-pending' || ask.status === 'no-change' || ask.status === 'not-kept') ? { result: ask.status } : {};
+          // The description route spec, section 4 (E): a description card's caller closure capability, minted at proposal time, is returned here
+          // only, in the answer to the calling session's own request (only its sha256 is stored). Never sent by session name.
+          const callerCap = ask && (ask.status === 'sent' || ask.status === 'awaiting-acceptance') && ask.callerCapability
+            ? { callerCapability: ask.callerCapability, callerCapabilityNote: 'Keep this value private. Present it in the X-Readback-Capability header of GET /github/pr-description/readback/results to see this edit\'s readback result, and as `capability` to close that result with a reason. It is shown once and never sent again.' } : {};
           // Only a refusal is traced (spec §3: "before local approval refusal returns"); a real wait is not a refusal.
           const recorded = local.action !== 'block' || traceApprovalRefusal(ctx.config.stateDir, { status: local.approval.status, reason: ask?.status ?? 'request-unconfirmed', machine: hostname(), disposition: req.get(TRUST_ADMISSION_FORWARDED_HEADER) ? 'holder-local-forwarded' : 'local' });
-          return res.json({ ...local, ...(!recorded ? { action: 'block', reason: 'This action remains refused. The local approval refusal trace could not be saved, and no owner wait is claimed.' } : {}), trust: adm, llmEvaluated: false, evaluatedAt: now });
+          return res.json({ ...local, ...(!recorded ? { action: 'block', reason: 'This action remains refused. The local approval refusal trace could not be saved, and no owner wait is claimed.' } : {}), ...cardResult, ...callerCap, trust: adm, llmEvaluated: false, evaluatedAt: now });
         }
         if (adm.verdict === 'refused') {
           const traceSaved = traceApprovalRefusal(ctx.config.stateDir, { status: 'person-refused', reason: 'person-policy', machine: hostname(), disposition: 'local' });
@@ -40277,6 +40309,240 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Evaluation failed' });
     }
+  });
+
+  // POST /github/pr-description/readback/:approvalId/resolve — the description route spec, section 4: closes an open description
+  // readback result with a reason. Bearer-authenticated; changes nothing on GitHub. A closure is a signal, not
+  // an erasure: it stops the alert, and the closed result is still listed to the Chief of Staff. Written on the
+  // lease holder; another machine forwards it there once.
+  //
+  // Closure capability: the body is {reason, capability}. The calling session's capability was minted when its card was
+  // proposed and returned only in the answer to its own request; the Chief of Staff's is minted with a non-match result and
+  // delivered privately to the Chief's own session; after a restart lost it, a result with no caller capability gets a
+  // re-issued Chief capability (round 6, Close the Loop), recorded as pr-description-chief-reissue and closing as
+  // `chief-reissued`. Only their sha256s are stored. The holder compares the
+  // presented capability's sha256 with both in constant time: no match, or no capability, is 403
+  // not-the-holder-of-this-result; a second closure is 409 already-closed. A name in the body (closedBy,
+  // sessionName) is ignored: sessions share one bearer token, so a name is never authority. A forwarding
+  // machine passes the capability unchanged; the holder does the comparison. The capability is never logged,
+  // stored or echoed in a reply.
+  router.post('/github/pr-description/readback/:approvalId/resolve', async (req, res) => {
+    const readback = ctx.trustAccountPath?.prDescription?.readback;
+    if (!ctx.trustAccountPath || !readback) return res.status(503).json({ error: 'pr-description-readback-unavailable' });
+    const approvalId = String(req.params.approvalId ?? '');
+    const reason = req.body?.reason;
+    const capability: unknown = req.body?.capability;
+    if (!/^[A-Za-z0-9:_.-]{1,200}$/.test(approvalId) || typeof reason !== 'string') {
+      return res.status(400).json({ error: 'approvalId and reason are required, with the closure capability from the readback notice' });
+    }
+    // No capability: the holder could only refuse it, so refuse it here without a hop.
+    if (typeof capability !== 'string' || !capability) return res.status(403).json({ error: 'not-the-holder-of-this-result' });
+    const forwarded = !!req.get(TRUST_ADMISSION_FORWARDED_HEADER);
+    if (!ctx.trustAccountPath.holdsLease() && !forwarded) {
+      const holderUrl = ctx.resolveRouterUrl?.() ?? null;
+      if (!holderUrl) return res.status(409).json({ error: 'not-holder', detail: 'The lead machine could not be reached; try again shortly.' });
+      try {
+        const ac = new AbortController();
+        const t = setTimeout(() => ac.abort(), TRUST_ADMISSION_FORWARD_TIMEOUT_MS);
+        const fr = await fetch(`${holderUrl.replace(/\/$/, '')}/github/pr-description/readback/${encodeURIComponent(approvalId)}/resolve`, {
+          method: 'POST', signal: ac.signal,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ctx.config.authToken ?? ''}`, [TRUST_ADMISSION_FORWARDED_HEADER]: '1' },
+          // The capability goes to the holder unchanged; the holder compares it. Nothing else is authority.
+          body: JSON.stringify({ reason, capability }),
+        }).finally(() => clearTimeout(t));
+        // The holder answered: whatever it did is its own record now, so a body this side cannot read is
+        // reported as unknown, never as "nothing was closed".
+        const text = await fr.text().catch(() => '');
+        let parsed: Record<string, unknown> | null = null;
+        try { const v = JSON.parse(text); if (v && typeof v === 'object' && !Array.isArray(v)) parsed = v as Record<string, unknown>; } catch { /* @silent-fallback-ok: an unreadable holder reply is reported as unknown below */ }
+        if (!parsed) return res.status(502).json({ error: 'holder-reply-unreadable', outcome: 'unknown', status: fr.status, detail: 'The lead machine answered, but its reply could not be read, so whether the result was closed is unknown. Check it on the lead machine before closing it again.', handledBy: 'holder-proxy' });
+        return res.status(fr.status).json({ ...parsed, handledBy: 'holder-proxy' });
+      } catch {
+        // @silent-fallback-ok: the caller is told the outcome is unknown and to check before retrying
+        return res.status(409).json({ error: 'not-holder', outcome: 'unknown', detail: 'The lead machine did not answer in time, so whether it closed the result is unknown. Check the result, then try again if it is still open.' });
+      }
+    }
+    const r = await readback.close(approvalId, reason as never, capability);
+    if (r.ok) return res.json({ ok: true, approvalId, reason, closedVia: r.closedVia });
+    if (r.error === 'made-again-not-verified') {
+      return res.status(409).json({ error: r.error, detail: 'made-again closes a result only after a newer edit of this pull request, made against the text this result found, has read back as approved. Wait for that readback, or close with another reason.' });
+    }
+    return res.status(r.status).json({ error: r.error });
+  });
+
+  // GET /github/pr-description/readback/results — the description route spec, section 4 (H): readback results. Bearer-authenticated, read-only.
+  // The capabilities are presented in the X-Readback-Capability header (comma-separated, at most 20; never in the URL, so
+  // they are not logged). Round 6 (Team): each closure capability reads only the result it was issued for (a caller's its
+  // own result, a Chief of Staff capability, first or re-issued, its one result): open whatever its age, closed for the
+  // window after its closure, with its closure record. A capability never widens to other results, repositories or
+  // callers; `scope=all` is refused (403), since a wider view would need the owner's signed team record, which a bearer
+  // session does not carry. No capability lists nothing. Never a capability or its hash. Answers from this machine's copy
+  // of the trust journal (replicated from the holder).
+  router.get('/github/pr-description/readback/results', (req, res) => {
+    if (!ctx.trustAccountPath) return res.status(503).json({ error: 'pr-description-readback-unavailable' });
+    if (req.query.scope === 'all') return res.status(403).json({ error: 'wider-view-needs-signed-team-grant', detail: 'A closure capability reads only the results it was issued for.' });
+    const presented = String(req.get('X-Readback-Capability') ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+    const store = ctx.trustAccountPath.store;
+    const visible = readbackResultsVisibleTo(store, presented);
+    // Round 7: `?history=1` lists the presented capabilities' closed results whatever their age (the holder's own
+    // history); without it, closed results show for the window. Paged: `?limit=` (default 50, at most 200) and `?cursor=`
+    // from the previous answer's `next`, over open results first, then closed.
+    const own = (id: string) => visible.approvalIds.has(id);
+    const list = readbackResultsList(store, Date.now(), prDescriptionTuned('resultsListWindowMs'), own, req.query.history === '1' ? own : undefined);
+    const page = readbackResultsPage([...list.open, ...list.closed], req.query.cursor, req.query.limit);
+    return res.json({ scope: 'own', windowDays: Math.round(list.windowMs / 86_400_000), open: page.rows.filter((r) => r.state === 'open'), closed: page.rows.filter((r) => r.state === 'closed'), next: page.next });
+  });
+
+  // POST /github/pr-description/split — the description route spec, section 3: a server-carried split. Body {toolName, repository, prNumber,
+  // parts}: at least 2 complete descriptions in order, of any size, with no count ceiling, the record fitting
+  // the journal's real replicated entry limit. On the lease holder the server stores the parts and proposes part 1's
+  // card; each later part's card names the previous part's approval, cannot be approved until that part reads back as
+  // `match`, and is proposed automatically on that match. Every part still needs the owner's approval. Not forwarded: a
+  // non-holder answers 409 not-holder.
+  router.post('/github/pr-description/split', async (req, res) => {
+    const tjr = ctx.trustAccountPath;
+    if (!tjr) return res.status(503).json({ error: 'pr-description-split-unavailable' });
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    const extra = Object.keys(b).filter((k) => !['toolName', 'repository', 'prNumber', 'parts'].includes(k));
+    if (extra.length || typeof b.toolName !== 'string' || typeof b.repository !== 'string' || !/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(b.repository)
+      || typeof b.prNumber !== 'number' || !Number.isSafeInteger(b.prNumber) || b.prNumber <= 0 || !Array.isArray(b.parts)) {
+      return res.status(400).json({ error: 'invalid-split', detail: 'Body is exactly {toolName, repository, prNumber, parts}.' });
+    }
+    // Round 10: the parts count is capped right after the size-capped body is parsed (the size cap runs before parsing).
+    if ((b.parts as unknown[]).length > prDescriptionTuned('splitMaxParts')) return res.status(413).json({ error: 'too-many-parts', detail: `At most ${prDescriptionTuned('splitMaxParts')} parts in one split.` });
+    // Round 11: the re-invocation is bound to the server-issued session id (X-Instar-Session-Id), checked against the
+    // running sessions; the X-Session-Name header alone binds nothing, and round 14 requires it alongside the id.
+    const splitCaller = bindCaller(req.get('X-Instar-Session-Id'), req.get('X-Session-Name'), runningSessionRefs());
+    const r = await tjr.proposeSplit(b.toolName, b.repository, b.prNumber, b.parts as string[], splitCaller);
+    if (!r.ok) return res.status(r.status).json({ error: r.error, detail: r.detail });
+    // Kept: the description could not be read just now; the server holds the split durably and starts it itself.
+    if ('kept' in r) return res.status(202).json({ kept: true, waitId: r.waitId, detail: r.detail });
+    const first = r.first;
+    const local = approvalPresentation(first);
+    return res.status(local.action === 'ask' ? 200 : 409).json({ splitId: r.splitId, ...local,
+      ...((first.status === 'sent' || first.status === 'awaiting-acceptance') && first.callerCapability ? { callerCapability: first.callerCapability } : {}),
+      ...('message' in first && first.message ? { detail: first.message } : {}) });
+  });
+
+  // GET /github/pr-description/guard-readiness?repo=owner/name — the description route spec, section 6 (F6): may the shell guard
+  // refuse a raw description edit on this repository now? Bearer-authenticated. Always 200 {ready, reason} for a
+  // well-formed repo, computed from the latest pr-description-readiness record in this machine's trust journal
+  // (replicated from the holder): ready only when the guard switch is on, the record is under 7 hours old,
+  // written by the current lease holder, and ready. The record holds one overall result, so a protected
+  // repository's answer is the overall one (see guardReadiness). The guard never reads a file for this.
+  router.get('/github/pr-description/guard-readiness', (req, res) => {
+    const repo = typeof req.query.repo === 'string' ? req.query.repo : '';
+    if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) return res.status(400).json({ error: 'repo=owner/name is required' });
+    const readiness = ctx.trustAccountPath?.prDescription?.readiness;
+    if (!readiness) return res.json({ ready: false, reason: 'readiness-unavailable' });
+    return res.json(readiness.forGuard(repo));
+  });
+
+  // The end-to-end canary (description route spec, section 6, F5), on the TEST agent only. Bearer-authenticated. Every route refuses
+  // (409 canary-refused, with the reasons) unless the canary switch and the card switch are on, a dedicated draft pull
+  // request is configured, this server passes the fixture-identity preflight (fixture projectName, fixture HOME and state
+  // root, loopback-only listener, mesh off) and holds the lease. So on the serving agent, or any live agent, they always refuse.
+  // preflight never writes; settle derives the run's outcome from the server's own journal, never from the caller;
+  // probe is the breaker's read-only repository read.
+  router.get('/github/pr-description/canary/preflight', (req, res) => {
+    const canary = ctx.trustAccountPath?.prDescription?.canary;
+    if (!canary) return res.status(503).json({ error: 'pr-description-canary-unavailable' });
+    // M: ?repo=owner/name picks that repository's canary pull request; absent, the first configured one.
+    const p = canary.preflight(typeof req.query.repo === 'string' && req.query.repo ? req.query.repo : undefined);
+    if (!p.ok) { const r = canary.refuse('preflight', p.refusals); return res.status(r.status).json(r.body); }
+    return res.status(200).json(p);
+  });
+  router.post('/github/pr-description/canary/settle', async (req, res) => {
+    const canary = ctx.trustAccountPath?.prDescription?.canary;
+    if (!canary) return res.status(503).json({ error: 'pr-description-canary-unavailable' });
+    const r = await canary.settle(req.body);
+    return res.status(r.status).json(r.body);
+  });
+  router.post('/github/pr-description/canary/probe', async (req, res) => {
+    const canary = ctx.trustAccountPath?.prDescription?.canary;
+    if (!canary) return res.status(503).json({ error: 'pr-description-canary-unavailable' });
+    const r = await canary.probe(req.body);
+    return res.status(r.status).json(r.body);
+  });
+  // The scripted demo-owner approval (test agent only, the same fixture-only gate): checks the server's credential can
+  // write the canary repository (a failure is recorded as `write-access`), then sends the demo owner's `approve <code>`
+  // receipt through the real account path. Strict body {runId, requestId}.
+  router.post('/github/pr-description/canary/approve', async (req, res) => {
+    const canary = ctx.trustAccountPath?.prDescription?.canary;
+    if (!canary) return res.status(503).json({ error: 'pr-description-canary-unavailable' });
+    const r = await canary.approve(req.body);
+    return res.status(r.status).json(r.body);
+  });
+  // The test agent's read-only canary status: the latest canary record for ?repo=owner/name, for the serving agent's loopback pull
+  // (section 6, "How the serving agent reads the canary"). Never writes; refused on a server that is not a fixture.
+  router.get('/github/pr-description/canary/status', (req, res) => {
+    const repo = typeof req.query.repo === 'string' ? req.query.repo : '';
+    if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) return res.status(400).json({ error: 'repo=owner/name is required' });
+    const canary = ctx.trustAccountPath?.prDescription?.canary;
+    if (!canary) return res.status(503).json({ error: 'pr-description-canary-unavailable' });
+    const r = canary.status(repo);
+    return res.status(r.status).json(r.body);
+  });
+
+  // POST /github/pr-description/raw-edit-record — the description route spec, section 6 (F6): the shell guard reports an edit it allowed:
+  // `unverified-raw-edit` (it could not tell whether the edit changes a description) or `title-only-allowed` (a visible
+  // edit with no body, recorded so the allow path leaves evidence; it raises no alert). An `unverified-raw-edit` record is
+  // the suspicion log; the readback then reads that pull request (or, with no number, each one with a known body) back
+  // against its last known body and records the outcome (round 6, Verify the State). During a readiness lapse the
+  // guard refuses a visible description edit instead (section 6), so a lapse never produces a record. Bearer-authenticated, strict body (unknown fields are refused). It only
+  // records, as a pr-description-raw-edit trust-journal record on the lease holder (forwarded there once, the
+  // way the closure route is), and raises a degradation on the machine where the edit happened so the Chief
+  // of Staff's health view shows it. It never blocks anything: the edit has already been allowed.
+  const RAW_EDIT_FORWARD_TIMEOUT_MS = 2_000; // inside the guard's own 2.5 s request limit
+  const RAW_EDIT_REPORT_EVERY_MS = 10 * 60_000;
+  const rawEditLastReported = new Map<string, number>();
+  router.post('/github/pr-description/raw-edit-record', async (req, res) => {
+    const forwarded = !!req.get(TRUST_ADMISSION_FORWARDED_HEADER);
+    const parsed = parseRawEditReport(req.body, { forwarded });
+    if (!parsed.ok) return res.status(400).json({ error: 'invalid-raw-edit-record', detail: parsed.error });
+    const readiness = ctx.trustAccountPath?.prDescription?.readiness;
+    if (!ctx.trustAccountPath || !readiness) return res.status(503).json({ error: 'pr-description-readiness-unavailable' });
+    const { report } = parsed;
+    const machine = parsed.machine ?? readiness.machineId;
+    if (!forwarded && report.kind === 'unverified-raw-edit') {
+      // The signal, raised where the edit happened, whatever becomes of the record. At most one report per
+      // kind every 10 minutes (the records keep every edit); bounded, so a burst cannot flood health.
+      const last = rawEditLastReported.get(report.kind) ?? 0;
+      if (Date.now() - last >= RAW_EDIT_REPORT_EVERY_MS) {
+        rawEditLastReported.set(report.kind, Date.now());
+        const where = `${report.repo}${report.prNumber !== undefined ? ` #${report.prNumber}` : ''}`;
+        const why = `A raw pull request description edit was allowed because the guard could not tell which pull request it changes (${where}).`;
+        DegradationReporter.getInstance().report({
+          feature: 'pr-description-raw-edit',
+          primary: 'Pull request descriptions on protected repositories change only through the description card',
+          fallback: 'The shell guard allowed the raw edit and recorded it',
+          reason: why,
+          impact: `${why} The rule against raw description edits still stands; please look at the pull request.`,
+        });
+      }
+    }
+    if (!ctx.trustAccountPath.holdsLease()) {
+      if (forwarded) return res.status(409).json({ error: 'not-holder' });
+      const holderUrl = ctx.resolveRouterUrl?.() ?? null;
+      if (!holderUrl) return res.status(409).json({ error: 'not-holder', detail: 'The lead machine could not be reached; the edit is reported here only.' });
+      try {
+        const ac = new AbortController();
+        const t = setTimeout(() => ac.abort(), RAW_EDIT_FORWARD_TIMEOUT_MS);
+        const fr = await fetch(`${holderUrl.replace(/\/$/, '')}/github/pr-description/raw-edit-record`, {
+          method: 'POST', signal: ac.signal,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ctx.config.authToken ?? ''}`, [TRUST_ADMISSION_FORWARDED_HEADER]: '1' },
+          body: JSON.stringify({ ...report, machine }),
+        }).finally(() => clearTimeout(t));
+        const body = await fr.json().catch(() => null) as Record<string, unknown> | null;
+        if (fr.ok && body && body.recorded === true) return res.json({ recorded: true, handledBy: 'holder-proxy' });
+        return res.status(502).json({ error: 'holder-did-not-record', status: fr.status, handledBy: 'holder-proxy' });
+      } catch {
+        // @silent-fallback-ok: the guard logs an undelivered record locally; the degradation above is already raised
+        return res.status(409).json({ error: 'not-holder', outcome: 'unknown', detail: 'The lead machine did not answer in time; the edit is reported here only.' });
+      }
+    }
+    const r = await readiness.recordRawEdit(report, machine);
+    return r.ok ? res.json({ recorded: true }) : res.status(r.error === 'not-holder' ? 409 : 500).json({ error: r.error });
   });
 
   // GET /operations/log — recent operation history

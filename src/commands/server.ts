@@ -484,6 +484,8 @@ import { isConfigureOnlyMandate } from '../coordination/AccountFollowMeMandateDe
 import { CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK, ANTIGRAVITY_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import * as agyWiring from './antigravityWiring.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
+import { PrDescriptionHandover } from '../core/trustJourney/prDescriptionHandover.js';
+import { resolveBoundCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
 export const HELPER_DEATH_SNIPPET_CHARS = 160 + BOUNDED_INPUT_MIN_CHARS;
@@ -1580,6 +1582,12 @@ let _slackConversationRespawner: ((sessionName: string, routingKey: string, foll
 let _appRelayReady: (() => { ready: true } | { ready: false; reason: string }) | null = null;
 /** Work Board (docs/specs/work-board-asks.md): the runtime, null while off or before app conversations are wired. */
 let _workBoardRuntime: import('../core/WorkBoardRuntime.js').WorkBoardRuntime | null = null;
+/**
+ * Round 11 (docs/specs/pr-description-route.md §3 J): the description route's handover evidence. Fed by every completed
+ * journal exchange (only where journal replication runs) and every lease observation; null while replication is off,
+ * so the runtime falls back to the handover timer (round 14: an unproven gap, backstopped by the readback; spec residuals).
+ */
+let _prDescriptionHandover: import('../core/trustJourney/prDescriptionHandover.js').PrDescriptionHandover | null = null;
 /** Trust journey account path (docs/specs/trust-journey.md stage 0 part B); built before the AgentServer. */
 let _trustJourneyRuntime: import('../core/trustJourney/TrustJourneyRuntime.js').TrustAccountPathRuntime | null = null;
 /** CMT-2662: the phone push for a trust-journey owner notice, bound once the server's pairing service exists. */
@@ -35586,6 +35594,19 @@ export async function startServer(options: StartOptions): Promise<void> {
           const _replicationEnabled = failureReplicationTransport.replicationEnabled;
           // Implicit feature activation pulls forensic chunks only. Existing
           // explicit replication keeps its full lifecycle/placement contract.
+          // Round 11: handover evidence for the description route exists only where trust records actually replicate
+          // (full replication, not failure-chunks-only); elsewhere the runtime keeps its handover timer (an unproven gap).
+          if (_replicationEnabled && journalSyncApplier && !failureReplicationTransport.failureOnly && !_prDescriptionHandover) {
+            const handover = new PrDescriptionHandover('trust-grant-record');
+            _prDescriptionHandover = handover;
+            const noteHolder = (): void => {
+              const self = coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId;
+              if (self) handover.noteLeaseHolder(leaseCoordinatorRef?.currentHolder() ?? null, self);
+            };
+            noteHolder();
+            const handoverWatch = setInterval(() => { try { noteHolder(); } catch { /* @silent-fallback-ok: a lease read fault is retried on the next 15 s tick; with no predecessor known the handover stays pending until a peer exchanges, and is raised past its bound */ } }, 15_000);
+            handoverWatch.unref?.();
+          }
           const _journalDeltaDeps =
             _replicationEnabled && journalSyncApplier
               ? {
@@ -35623,6 +35644,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   // Work Board §6: when an exchange with a peer completed and what it advertised.
                   onJournalExchange: (machineId: string, peerAdvert: Record<string, { incarnation: string; lastSeq: number }>) => {
                     _workBoardRuntime?.noteJournalExchange(machineId, peerAdvert, journalSyncApplier?.getAdvertState()[machineId] ?? {});
+                    // Round 11: the description route's handover evidence (the trust record kind).
+                    _prDescriptionHandover?.noteJournalExchange(machineId, peerAdvert, journalSyncApplier?.getAdvertState()[machineId] ?? {});
                   },
                 }
               : {};
@@ -37980,6 +38003,14 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Always on: authority replication and proof checks are never behind a flag (spec 6a).
     try {
       const { initializeTrustJourneyRuntime, journalSink } = await import('../core/trustJourney/TrustJourneyRuntime.js');
+      const { createGitHubTokenResolver } = await import('../core/githubRuntime.js');
+      const _tjGithubToken = createGitHubTokenResolver({ stateDir: config.stateDir });
+      let _tjDescriptionReadback: import('../core/trustJourney/prDescriptionReadback.js').PrDescriptionReadback | null = null;
+      // Hard floors and tunable defaults (pr-description-route.md): every default reads trustJourney.prDescription.tuning
+      // from the live config, and each override is logged with its value and source.
+      const { bindPrDescriptionTuning } = await import('../core/trustJourney/prDescriptionTuning.js');
+      bindPrDescriptionTuning(() => config as unknown as Record<string, unknown>, (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`));
+      const { buildViewTunnelUrl: _tjViewUrl } = await import('../server/viewTunnelUrl.js');
       const tjStore = await import('../core/trustJourney/TrustJourneyStore.js');
       const { slackOwnerUserId: tjSlackOwner } = await import('../server/mobileSlackRoutes.js');
       const tjSink = coherenceJournal && replicatedRecordEmitter && replicatedPeerStreamReader
@@ -38015,6 +38046,18 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
           })
         : undefined;
+      // Round 10, ownership-gated side effects: a server message to a session (a re-invocation or a pushed result) goes only
+      // to a session running on this machine at delivery time, and only while this machine holds the lease.
+      // Round 11, independent review: a description re-invocation or pushed result names its caller by the server-issued
+      // session id captured at proposal (`sid:<id>`, prDescriptionCallerBinding), never by a caller-supplied name. This
+      // answers the tmux session to send to, only while this machine holds the lease and that exact id runs here; a
+      // plain name (an older record) or an id no longer running answers null, so nothing is delivered.
+      const _ownedBoundSession = (bound: string): string | null => {
+        try {
+          if (leaseCoordinatorRef && !leaseCoordinatorRef.holdsLease()) return null;
+          return resolveBoundCaller(bound, sessionManager.listRunningSessions().map((x) => ({ id: x.id, tmuxSession: x.tmuxSession })));
+        } catch { return null; } // @silent-fallback-ok: not delivered; the caller retries with backoff and then reaches the Chief
+      };
       const initializedTrust = await initializeTrustJourneyRuntime({
         outcomeSink: tjOutcomeSink,
         stateDir: config.stateDir,
@@ -38065,6 +38108,31 @@ export async function startServer(options: StartOptions): Promise<void> {
         },
         boardPolicyBound: (await import('../core/trustJourney/boundBoardPolicyPort.js')).createBoundPolicyPort(() => _workBoardRuntime?.svc ?? null),
         holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
+        // The description route spec, section 3, F1: a description dispatch is fenced by the lease epoch (no coordinator: one machine, epoch 0).
+        leaseEpoch: () => (leaseCoordinatorRef ? leaseCoordinatorRef.currentEpoch() : 0),
+        // Round 11, independent review (HIGH): when this machine began holding `epoch`, from the lease coordinator. A
+        // renewal re-signs the same acquiredAt, so this is the acquisition time; a lease at another epoch or held by
+        // another machine gives null (the runtime then uses the time it first saw itself holding the epoch).
+        leaseHeldSinceMs: (epoch: number): number | null => {
+          const l = leaseCoordinatorRef?.currentLease();
+          const self = coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId;
+          if (!l || l.epoch !== epoch || !self || l.holder !== self) return null;
+          const ms = Date.parse(l.acquiredAt);
+          return Number.isFinite(ms) ? ms : null;
+        },
+        // Round 11: evidence that the previous holder's last trust-journal entry is applied here. Read lazily. Round 14:
+        // null only where no evidence source exists (trust records do not replicate): the runtime's timer fallback, an
+        // unproven gap (spec Residuals). With a source, no exchange yet is false: pending, raised past its bound. The lease holder is
+        // also noted by a 15-second watch where the evidence is created, so the predecessor is known before a takeover.
+        handoverCaughtUp: (sinceMs: number): boolean | null => {
+          const h = _prDescriptionHandover;
+          if (!h) return null;
+          const self = coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId;
+          if (self) h.noteLeaseHolder(leaseCoordinatorRef?.currentHolder() ?? null, self);
+          return h.caughtUp(sinceMs);
+        },
+        // Round 14: when the machines the handover waits on were last heard; past the bound a kept request is raised.
+        handoverLastHeardMs: (): number | null => _prDescriptionHandover?.lastHeardMs() ?? null,
         machineId: coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId ?? 'self', // SEC-162: the lease's own id first, so a settings card's machine binding never falls back to a shared placeholder when the mesh step failed
         legacyImport: await (async () => {
           const { configuredMcpServers, operationLogServices } = await import('../core/trustJourney/legacyImport.js');
@@ -38105,12 +38173,284 @@ export async function startServer(options: StartOptions): Promise<void> {
             log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
           });
         })(),
+        // Rounds 9 and 10: the re-invocation of the asking session for its approved kept or split edit (the approved body
+        // travels only in this message; no capability). Ownership-gated at delivery time: only to a session running on
+        // this machine right now, while this machine holds the lease; otherwise false (not delivered, retried, then Chief).
+        reinvoke: async (bound: string, text: string) => {
+          const session = _ownedBoundSession(bound);
+          if (!session) return false;
+          try {
+            const r = await messageRouter.send(
+              { agent: config.projectName, session: 'server', machine: _meshSelfId ?? 'self' },
+              { agent: config.projectName, session, machine: 'local' },
+              'request', 'high', 'Approved description edit: make it now', text,
+            );
+            return r.phase !== 'failed';
+          } catch { return false; } // @silent-fallback-ok: recorded not-delivered, retried with backoff, then raised to the Chief
+        },
         log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        // Description route: the description diff card reads the live pull request with the server's own GitHub credential.
+        githubToken: _tjGithubToken,
+        onDescriptionDispatch: () => { void _tjDescriptionReadback?.tick(); },
+        onDescriptionReadback: (record) => { void _tjDescriptionReadback?.notify(record.approvalId); },
+        // Section 3, full-diff card: the complete diff as a private view, linked from the card through the tunnel. Round 6:
+        // where no private viewer link is available, it is attached as a document through the existing documents surface
+        // (the agent's own POST /docs over loopback, bearer-authenticated). Neither: null, and readiness keeps the guard in
+        // observe mode (fullDiffSurface below).
+        publishFullDiff: async (title, markdown) => {
+          // A viewer whose new pages are replaced by documents would refuse create (§3.9b); use the documents path below then.
+          if (!viewer.newViewsAreRefused() && _tjViewUrl(tunnel, config.authToken, 'probe')) {
+            const view = viewer.create(title, markdown, undefined, { source: { type: 'pr-description-full-diff', id: title.slice(0, 80) } });
+            const url = _tjViewUrl(tunnel, config.authToken, view.id);
+            if (url) return { viewId: view.id, url };
+          }
+          const { isDocumentsEnabled } = await import('../documents/gate.js');
+          if (!isDocumentsEnabled(config)) return null;
+          try {
+            const r = await fetch(`http://127.0.0.1:${config.port}/docs`, {
+              method: 'POST', signal: AbortSignal.timeout(3_000),
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.authToken ?? ''}` },
+              body: JSON.stringify({ title, markdown }),
+            });
+            const body = await r.json().catch(() => null) as { id?: unknown; url?: unknown } | null;
+            return r.status === 201 && typeof body?.id === 'string' && typeof body.url === 'string' && /^https:\/\//.test(body.url) ? { viewId: `doc:${body.id}`, url: body.url } : null;
+          } catch { return null; } // @silent-fallback-ok: no document means the too-large answer, and readiness reports observe mode
+        },
       }, (tjr) => {
         if (telegram) telegram.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
         if (slackAdapter) slackAdapter.onTrustAccountPathReceipt = (r) => tjr.ingest(r);
       });
       _trustJourneyRuntime = initializedTrust.runtime;
+      // The description route spec, sections 4 and 6: the server reads back every description edit that went through a card, and
+      // checks the route's readiness for the shell guard. Both act on the lease holder only.
+      {
+        const { PrDescriptionReadback } = await import('../core/trustJourney/prDescriptionReadback.js');
+        const { PrDescriptionReadiness, prDescriptionCanarySourceConfigured } = await import('../core/trustJourney/prDescriptionReadiness.js');
+        const { readRepository } = await import('../core/trustJourney/prDescriptionDiff.js');
+        const { PrDescriptionCanaryPull } = await import('../core/trustJourney/prDescriptionCanaryPull.js');
+        const { SecretStore: CanarySourceSecretStore } = await import('../core/SecretStore.js');
+        const { DegradationReporter } = await import('../monitoring/DegradationReporter.js');
+        const tjr = _trustJourneyRuntime;
+        const selfId = coordinator?.identity?.machineId ?? _meshSelfId ?? cjOwnMachineId ?? 'self';
+        let attentionMessage: { id: string; messageId: number } | null = null;
+        // Raised results and listed closures, kept on disk so a restart never repeats a Chief notice. Entries
+        // older than two days are dropped on write (a result is rebuilt only within 24 hours).
+        const noticeLedgerFile = path.join(config.stateDir, 'state', 'pr-description-readback-notices.json');
+        const noticeLedgerRead = (): Record<string, number> => {
+          try { const v = JSON.parse(fs.readFileSync(noticeLedgerFile, 'utf8')); return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, number> : {}; }
+          catch { return {}; } // @silent-fallback-ok: a missing or unreadable ledger repeats at most one notice per result
+        };
+        const readback = new PrDescriptionReadback({
+          noticeLedger: {
+            has: (key) => key in noticeLedgerRead(),
+            add: (key) => {
+              const cutoff = Date.now() - 48 * 3_600_000;
+              const kept = Object.fromEntries(Object.entries(noticeLedgerRead()).filter(([, at]) => typeof at === 'number' && at >= cutoff));
+              kept[key] = Date.now();
+              try {
+                fs.mkdirSync(path.dirname(noticeLedgerFile), { recursive: true });
+                fs.writeFileSync(`${noticeLedgerFile}.tmp`, JSON.stringify(kept));
+                fs.renameSync(`${noticeLedgerFile}.tmp`, noticeLedgerFile);
+              } catch (err) { console.warn(`  [trust-journey] pr-description-readback-ledger-write-failed ${err instanceof Error ? err.message : String(err)}`); } // @silent-fallback-ok: an unwritten entry repeats at most one notice after a restart
+            },
+          },
+          store: tjr.store,
+          holdsLease: () => tjr.holdsLease(),
+          read: (repository, prNumber, deadlineMs) => tjr.readPullRequest(repository, prNumber, deadlineMs),
+          // Raised in the Chief of Staff conversation; later findings in the same hour edit that one message.
+          raiseAttention: async (item) => {
+            const topic = _cosTopicId();
+            if (!telegram || topic === null) throw new Error('no-chief-of-staff-conversation');
+            const text = `${item.title}\n\n${item.lines.map((l) => `• ${l}`).join('\n')}`;
+            if (attentionMessage?.id === item.id) {
+              const edited = await telegram.editTopicLinkMessage(attentionMessage.messageId, text);
+              if (edited !== 'missing') return;
+            }
+            const sent = await withNotificationEnvelope(stampNotification(), async () => telegram.sendToTopic(topic, text));
+            const messageId = (sent as { messageId?: unknown }).messageId;
+            if (typeof messageId === 'number') attentionMessage = { id: item.id, messageId };
+          },
+          // Decision 12: a closure capability is never posted as text in a topic, and nothing is sent to a session by name.
+          // The caller's capability was returned in the answer to its own request; the Chief's capability goes privately to
+          // the Chief of Staff conversation's own session (the Chief's private item).
+          deliverToChief: async (text) => {
+            const topic = _cosTopicId();
+            const chiefSession = topic === null ? null : telegram?.getSessionForTopic?.(topic) ?? null;
+            if (!chiefSession) return false;
+            const r = await messageRouter.send(
+              { agent: config.projectName, session: 'server', machine: selfId },
+              { agent: config.projectName, session: chiefSession, machine: 'local' },
+              'alert', 'high', 'Pull request description readback: closure capability', text,
+            );
+            return r.phase !== 'failed';
+          },
+          // A server-carried split proposes its next part when the previous part reads back as `match`.
+          onMatch: (approvalId) => tjr.onDescriptionMatch(approvalId),
+          // Round 6, No Manual Work: a request refused because this approval's baseline was held is proposed by the server.
+          onSettled: (approvalId) => tjr.onDescriptionSettled(approvalId),
+          // Round 7: every kept request drains on the readback's 30-second pass, settlement or not.
+          drainWaiting: () => tjr.drainWaiting(), claimantGone: (c) => tjr.claimantGone(c),
+          // Round 9: approved kept and split edits are made by re-invoking the asking session (reinvokeApproved).
+          reinvokeApproved: () => tjr.reinvokeApproved(),
+          // Round 10, No Manual Work: a recorded result is pushed to the calling session, ownership-gated like the
+          // re-invocation; the caller's capability still reads it on the results route.
+          deliverToCaller: async (bound, text) => {
+            const session = _ownedBoundSession(bound);
+            if (!session) return false;
+            try {
+              const r = await messageRouter.send(
+                { agent: config.projectName, session: 'server', machine: _meshSelfId ?? 'self' },
+                { agent: config.projectName, session, machine: 'local' },
+                'info', 'medium', 'Description edit readback result', text,
+              );
+              return r.phase !== 'failed';
+            } catch { return false; } // @silent-fallback-ok: the result stays listed for the caller's capability and reaches the Chief on schedule
+          },
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        // Section 6, "How Echo reads the canary": a server that is not itself running the canary (Echo) pulls the test
+        // agent's latest canary result over loopback from trustJourney.prDescriptionCanarySource ({host: '127.0.0.1',
+        // port, tokenSecret, machineId?}: the NAME of a vault secret holding the test agent's bearer token, never the
+        // token). A machineId naming another machine is refused (decision 11). The test agent itself (canary switch on)
+        // reads its own journal.
+        const canaryRunsHere = () => ((config as { trustJourney?: { prDescriptionCanary?: { enabled?: unknown } } }).trustJourney?.prDescriptionCanary?.enabled === true);
+        const canaryPull = new PrDescriptionCanaryPull({
+          store: tjr.store,
+          source: () => (config as { trustJourney?: { prDescriptionCanarySource?: unknown } }).trustJourney?.prDescriptionCanarySource,
+          selfMachineId: () => selfId,
+          resolveSecret: (name) => {
+            const v = new CanarySourceSecretStore({ stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey }).get(name);
+            return typeof v === 'string' && v ? v : null;
+          },
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        const readiness = new PrDescriptionReadiness({
+          store: tjr.store,
+          // Round 10: the observe reasons only the live server knows are persisted in the agent config, so the shell guard
+          // keeps observing for that repository through a server outage. Atomic write (temp file + rename); the in-memory
+          // config is updated to match.
+          persistObserveReasons: (reasons) => {
+            const file = path.join(config.stateDir, 'config.json');
+            const cur = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown> : {};
+            const tj = (cur.trustJourney && typeof cur.trustJourney === 'object' ? cur.trustJourney : {}) as Record<string, unknown>;
+            const pd = (tj.prDescription && typeof tj.prDescription === 'object' ? tj.prDescription : {}) as Record<string, unknown>;
+            if (reasons) pd.observeReasons = reasons; else delete pd.observeReasons;
+            tj.prDescription = pd; cur.trustJourney = tj;
+            const tmp = `${file}.tmp-${process.pid}`;
+            fs.writeFileSync(tmp, JSON.stringify(cur, null, 2) + '\n');
+            fs.renameSync(tmp, file);
+            const live = config as unknown as { trustJourney?: { prDescription?: Record<string, unknown> } };
+            live.trustJourney = live.trustJourney ?? {};
+            live.trustJourney.prDescription = { ...(live.trustJourney.prDescription ?? {}), ...(reasons ? { observeReasons: reasons } : {}) };
+            if (!reasons) delete live.trustJourney.prDescription.observeReasons;
+          },
+          holdsLease: () => tjr.holdsLease(),
+          machineId: selfId,
+          currentHolder: () => (leaseCoordinatorRef ? (leaseCoordinatorRef.currentLease()?.holder ?? null) : selfId),
+          cardOn: () => (config as { trustJourney?: { prDescriptionCard?: unknown } }).trustJourney?.prDescriptionCard === true,
+          guardOn: () => (config as { github?: { prDescriptionGuard?: { enabled?: unknown } } }).github?.prDescriptionGuard?.enabled === true,
+          approvalPathAvailable: async () => (await tjr.service.approvalDelivery('owner')).state === 'accepted'
+            || !!tjr.store.acceptance('owner', 'telegram') || !!tjr.store.acceptance('owner', 'slack'),
+          protectedRepositories: () => {
+            const listed = (config as { github?: { prDescriptionGuard?: { repositories?: unknown } } }).github?.prDescriptionGuard?.repositories;
+            const extra = Array.isArray(listed) ? listed.filter((r): r is string => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)) : [];
+            return [...new Set(['JKHeadley/instar', ...extra].map((r) => r.toLowerCase()))];
+          },
+          readRepository: (repository) => readRepository(repository, _tjGithubToken(), 10_000),
+          // Round 6/7: no server-credential push check. Readiness claims the route is reachable and the bytes landed (the canary), not who wrote them.
+          // Round 6: a full-diff surface exists when a private viewer link can be made or the documents surface is on;
+          // with neither, the guard is kept in observe mode for this installation.
+          fullDiffSurface: () => !!_tjViewUrl(tunnel, config.authToken, 'probe') || (config as { documents?: { enabled?: unknown } }).documents?.enabled === true,
+          canaryRecords: (repository) => (canaryRunsHere() ? tjr.store.canaryRecords(repository) : canaryPull.records(repository)),
+          canaryPull: async (repository) => (canaryRunsHere() ? { ok: true as const } : canaryPull.pullForReadiness(repository)),
+          // Round 8, Migration Parity: an upgraded installation with no canary source (and not itself the test agent) can
+          // never prove readiness, so the guard observes there instead of enforcing until the source is provisioned.
+          canaryConfigured: () => canaryRunsHere() || prDescriptionCanarySourceConfigured(config),
+          enforcementAfterReadiness: () => (config as { github?: { prDescriptionGuard?: { enforcement?: unknown } } }).github?.prDescriptionGuard?.enforcement === 'after-readiness',
+          stateDir: config.stateDir,
+          // A recoverable degradation: it rides the existing self-heal-before-notify path, with no separate notice.
+          degrade: (message) => {
+            if (message === null) { DegradationReporter.getInstance().resolveFeature('pr-description-readiness'); return; }
+            DegradationReporter.getInstance().report({
+              feature: 'pr-description-readiness',
+              primary: 'The shell guard refuses raw pull request description edits while the description card route is ready',
+              fallback: 'The shell guard keeps refusing raw description edits and names the lapse; they wait for the route',
+              reason: message,
+              impact: message,
+            });
+          },
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        // F5: the end-to-end canary. Its routes refuse unless this server is a fixture test agent with the canary switch
+        // on, so it is inert on Echo and every live agent; it only ever reports the readiness degradation, never clears it.
+        const { PrDescriptionCanary, liveAgentNames } = await import('../core/trustJourney/prDescriptionCanary.js');
+        const { accountHomeDir } = await import('../core/ThrowawayAgentGuard.js');
+        const { parseCanaryTargets } = await import('../core/trustJourney/prDescriptionCanary.js');
+        const canaryCfg = () => ((config as { trustJourney?: { prDescriptionCanary?: { enabled?: unknown; targets?: unknown; repository?: unknown; prNumber?: unknown } } }).trustJourney?.prDescriptionCanary ?? {});
+        const canary = new PrDescriptionCanary({
+          store: tjr.store,
+          // Round 10, Refusal Stays a Refusal: a local trace line per refused canary call, on this machine only, bounded at
+          // 1 MB (past it, only the log line remains).
+          traceRefusal: (entry) => {
+            const file = path.join(config.stateDir, 'state', 'pr-description-canary-refusals.jsonl');
+            try { if (fs.existsSync(file) && fs.statSync(file).size > 1024 * 1024) { console.log(`  [trust-journey] pr-description-canary-refused ${JSON.stringify(entry)}`); return; } } catch { /* @silent-fallback-ok: appended below */ }
+            fs.appendFileSync(file, JSON.stringify(entry) + '\n');
+          },
+          holdsLease: () => tjr.holdsLease(),
+          canaryOn: () => canaryCfg().enabled === true,
+          cardOn: () => (config as { trustJourney?: { prDescriptionCard?: unknown } }).trustJourney?.prDescriptionCard === true,
+          // M: trustJourney.prDescriptionCanary.targets, a list of {repository, prNumber, maxRunsPerDay?, maxProbesPerDay?};
+          // the single {repository, prNumber} form is read as a one-entry list.
+          targets: () => {
+            const c = canaryCfg();
+            const list = parseCanaryTargets(c.targets);
+            return list.length ? list : parseCanaryTargets([{ repository: c.repository, prNumber: c.prNumber }]);
+          },
+          fixture: () => {
+            const accountHome = accountHomeDir();
+            const mm = (config as { multiMachine?: { enabled?: unknown; meshTransport?: { enabled?: unknown } } }).multiMachine;
+            return { projectName: config.projectName, home: process.env.HOME, accountHome, stateDir: config.stateDir, host: config.host,
+              multiMachineEnabled: mm?.enabled, meshTransportEnabled: mm?.meshTransport?.enabled, liveProjectNames: liveAgentNames(accountHome) };
+          },
+          readRepository: (repository) => readRepository(repository, _tjGithubToken(), 10_000),
+          // Round 6/7: no server-credential push check before the scripted approval. A run's match proves the route was reachable
+          // and the approved bytes landed; it does not prove which account wrote them.
+          // Round 7: the operator's reset of the canary write breaker, a time in config; nothing else resets it but a readback match.
+          writeBreakerResetAt: () => { const v = (canaryCfg() as { writeBreakerResetAt?: unknown }).writeBreakerResetAt; return typeof v === 'string' ? v : undefined; },
+          ingest: (r) => tjr.ingest(r),
+          readbackNextReadAt: (approvalId) => readback.nextReadAt(approvalId),
+          machineId: selfId,
+          degrade: (message) => {
+            DegradationReporter.getInstance().report({
+              feature: 'pr-description-readiness',
+              primary: 'The description route is proven end to end by the daily canary',
+              fallback: 'The repository is reported not ready until a canary run matches',
+              reason: message,
+              impact: message,
+            });
+          },
+          log: (event, detail) => console.log(`  [trust-journey] ${event} ${JSON.stringify(detail)}`),
+        });
+        tjr.prDescription.readback = readback;
+        tjr.prDescription.readiness = readiness;
+        tjr.prDescription.canary = canary;
+        _tjDescriptionReadback = readback;
+        const readbackTimer = setInterval(() => { void readback.tick().catch(() => {}); }, 30_000); // @silent-fallback-ok: a failed pass leaves the dispatch pending; the next pass retries it
+        readbackTimer.unref?.();
+        const readinessTimer = setInterval(() => { void readiness.tick().catch(() => {}); }, 15 * 60_000); // @silent-fallback-ok: a failed check keeps the last published state; the guard's 7-hour freshness bounds it
+        // K: every machine with a local canary source, holder or standby, pulls over its own loopback; the records replicate.
+        const { tuned: _tjTuned } = await import('../core/trustJourney/prDescriptionTuning.js');
+        const canaryPullTimer = setInterval(() => {
+          if (canaryRunsHere()) return;
+          const listed = (config as { github?: { prDescriptionGuard?: { repositories?: unknown; enabled?: unknown } } }).github?.prDescriptionGuard;
+          if (listed?.enabled !== true) return;
+          const extra = Array.isArray(listed.repositories) ? listed.repositories.filter((r): r is string => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)) : [];
+          void canaryPull.pullAll([...new Set(['JKHeadley/instar', ...extra].map((r) => r.toLowerCase()))]).catch(() => {});
+        }, _tjTuned('canaryPullEveryMs')); // @silent-fallback-ok: a failed pull leaves readiness not ready with its reason; the next pass retries
+        canaryPullTimer.unref?.();
+        readinessTimer.unref?.();
+        setTimeout(() => { void readiness.tick().catch(() => {}); }, 60_000).unref?.(); // @silent-fallback-ok: the 15-minute timer retries
+      }
       const { narrowed, legacy } = initializedTrust;
       console.log(pc.dim(`  [trust-journey] legacy import: ${legacy.imported} kind(s) recorded; hook fallback file ${legacy.fileWritten ? 'written' : `NOT written${legacy.skipped ? ` (${legacy.skipped})` : ''}`}`));
       console.log(pc.dim(`  [trust-journey] account path ready (${_trustJourneyRuntime.store.sinkDescription}); proof check at load restored ${narrowed.length} setting(s)`));

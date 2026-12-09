@@ -144,6 +144,7 @@ describe('every page writer is known (the guard covers callers that do not know 
     };
     walk(root);
     expect(hits.sort()).toEqual([
+      'commands/server.ts:viewer.create(',
       'server/AgentServer.ts:viewer!.create(',
       'server/routes.ts:noDocumentHome: true',
       'server/routes.ts:noDocumentHome: true',
