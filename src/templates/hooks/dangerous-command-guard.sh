@@ -41,13 +41,17 @@ ALWAYS_BLOCK_PATTERNS=(
   # (Learned from Portal production data loss incident 2026-02-22)
   "--accept-data-loss"
   "prisma migrate reset"
+  # Deleting an agent and everything it remembers (instar nuke) has no way back, and its
+  # confirmation prompt is skipped by --yes. It stays a person-at-the-terminal act: an agent
+  # session never runs it, with or without the flag (D-140).
+  "instar[^ ]* nuke"
+  "cli.js nuke"
 )
 
 for pattern in "${ALWAYS_BLOCK_PATTERNS[@]}"; do
   if echo "$INPUT" | grep -qi -e "$pattern"; then
     echo "BLOCKED: Catastrophic command detected: $pattern" >&2
-    echo "This command is always blocked regardless of safety level." >&2
-    echo "If you genuinely need to run this, the user must execute it directly." >&2
+    echo "This command is always refused. There is no approval for it, and no one is asked to run it. Stop and say plainly what you were trying to do." >&2
     exit 2
   fi
 done

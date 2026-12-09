@@ -1,0 +1,125 @@
+{
+  "ts": "2026-12-09T06:39:05.033Z",
+  "slug": "one-decision-card-leaks",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 50,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 34,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, monitor, retry or self-triggered path is added: a message wording change, a guard pattern, and a refusal branch on an existing route."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small corrections: the PIN is no longer sent into chat, the guards always-blocked tier names the agent-delete command with a plain refusal, and switching the session watchdog off needs the owners approval. Each removes a leak or a no-way-back path; nothing new is granted. Green screen: sleak on the M5 (unit 1945/1945, integration 61/61, e2e 1/1). Non-author harm pass: Echo Bugs 222f0f43, CONCUR, no real harm. Push turn under Chief 46a4316e.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T06-38-29-132Z-one-decision-card-leaks-fc48d3e7.json",
+      "hash": "9595152214d6e6e7649be6d4891364a1a0cf00bd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/one-decision-card-leaks.md",
+      "hash": "5ec4ff692f4646f769fac17d63f1de25306dbddc",
+      "stagedHash": "5ec4ff692f4646f769fac17d63f1de25306dbddc"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 578
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 304
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 194
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 117
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 315
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 130
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 47
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 377
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "3179da04fcb1e9394009ef9c70a3d80ec60d694a",
+        "stagedBlob": "7b11e00304faeea43ff242ab640aea5cdc067b4b"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 10,
+        "baseBlob": "63bd93ed1387d21488a1e327327ab042bbdd5e03",
+        "stagedBlob": "5c339db25a6f9e523dbdea051c33779f6b404afe"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "f77107c81c6be81b2cff69aba81d562e8b59221a",
+        "stagedBlob": "e4f6fb694fd5f6093eb77799b866e6df756c8768"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 12,
+        "deleted": 0,
+        "baseBlob": "53cab018b79f7128bcf45f0840e7ebd7285df4b3",
+        "stagedBlob": "46a53e79176175f534f6189437fa8c2e7175645e"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "1c247871396db29036a8e623c63ba16fa304c9d7",
+        "stagedBlob": "b7f316e851fc52f3b114e05702f1deb89abc3763"
+      }
+    ]
+  }
+}
