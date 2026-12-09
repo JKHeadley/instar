@@ -5007,7 +5007,8 @@ async function wireOwnedRepos(h: {
       authToken: config.authToken,
       atRisk: () => { const l = h.diskLevel(); return l === 'warn' || l === 'escalate'; },
       emit: h.emitter ? (rec) => { h.emitter!.emit(OWNED_REPO_STORE_KEY, deriveOwnedRepoRecordKey(rec.machineId, rec.repoId), buildOwnedRepoRecordData(rec)); } : undefined,
-      loadReplicas: h.peerStreams ? () => [...h.peerStreams!.loadAllOriginRecords(OWNED_REPO_STORE_KEY).values()].flat().map((r) => ({ origin: r.origin, data: r.data })) : undefined,
+      // Peer streams only: the consumer drops this machine's own rows, and reading them re-parsed the own stream after every own write.
+      loadReplicas: h.peerStreams ? () => [...h.peerStreams!.loadPeerOriginRecords(OWNED_REPO_STORE_KEY).values()].flat().map((r) => ({ origin: r.origin, data: r.data })) : undefined,
       agentHomes: () => loadRegistry().entries.map((e) => e.path).filter((x): x is string => typeof x === 'string'),
       hookEvents: h.hookEvents as never,
     });
@@ -30661,9 +30662,30 @@ export async function startServer(options: StartOptions): Promise<void> {
                   recentShedMs: c?.recentShedMs ?? dflt.recentShedMs,
                 };
               };
+              // Set only while the 15 s timer callback runs (its reads are all synchronous): the
+              // pin fold is refreshed and the run registry read ONCE per tick instead of once per
+              // topic, which blocked the event loop for seconds exactly while this machine was
+              // overloaded. Outside the callback it is null and every read is live, as before.
+              let shedTick: { fold?: true; jobs?: ReturnType<typeof autoSessionsMod.listAutonomousJobs> } | null = null;
+              // _pinPlacementMetadata's own steps, minus the repeat refresh within one tick.
+              const shedMeta = (key: string): ReturnType<NonNullable<typeof _pinPlacementMetadata>> | undefined => {
+                const t = shedTick;
+                if (!t) return _pinPlacementMetadata?.(key);
+                const localMeta = _topicPinStore?.asTopicMetadata(key);
+                try {
+                  if (!resolveDevAgentGate(ws13Cfg().ws13PinReplicate, config)) return localMeta;
+                  if (!t.fold) { pinFoldView.refresh(); t.fold = true; }
+                  return pinFoldView.effectiveTopicMetadata(key, _topicPinStore?.get(key) ?? null);
+                } catch { return localMeta; /* @silent-fallback-ok — a fold fault degrades to the local pin, as _pinPlacementMetadata does */ }
+              };
+              const shedHasLiveRun = (key: string): boolean => {
+                const t = shedTick;
+                const jobs = t ? (t.jobs ??= autoSessionsMod.listAutonomousJobs(config.stateDir)) : autoSessionsMod.listAutonomousJobs(config.stateDir);
+                return !!jobs.find((j) => j.topic === key && j.active && !j.paused);
+              };
               const shedPinned = (key: string): boolean => {
                 try {
-                  const meta = _pinPlacementMetadata?.(key) ?? _topicPinStore?.asTopicMetadata(key);
+                  const meta = shedMeta(key) ?? _topicPinStore?.asTopicMetadata(key);
                   return !!(meta?.preferredMachine || meta?.pinned);
                 } catch { return true; /* @silent-fallback-ok — an unreadable pin view treats the topic as pinned (never moved) */ }
               };
@@ -30688,7 +30710,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const r = ownReg.read(key);
                   if (r?.status !== 'active' || r.ownerMachineId !== _meshSelfId) return false;
                   if (shedPinned(key) || shedProofTopics().has(Number(key))) return false;
-                  try { return !autoSessionsMod.listAutonomousJobs(config.stateDir).find((j) => j.topic === key && j.active && !j.paused); }
+                  try { return !shedHasLiveRun(key); }
                   catch { return false; /* @silent-fallback-ok: unreadable run registry: treat the topic as not movable */ }
                 },
               });
@@ -30723,10 +30745,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   pendingHeavy: (m) => heavyReservations.count(m), // resource-aware placement §1
                 }),
                 hasLiveAutonomousRun: (sessionKey) => {
-                  try {
-                    return !!autoSessionsMod.listAutonomousJobs(config.stateDir)
-                      .find((j) => j.topic === sessionKey && j.active && !j.paused);
-                  } catch { return true; /* @silent-fallback-ok — unreadable run registry: never propose moving the topic */ }
+                  try { return shedHasLiveRun(sessionKey); }
+                  catch { return true; /* @silent-fallback-ok — unreadable run registry: never propose moving the topic */ }
                 },
                 statePath: path.join(config.stateDir, 'overload-shed.json'),
                 auditPath: path.join(config.stateDir, '..', 'logs', 'overload-shed.jsonl'),
@@ -30815,8 +30835,11 @@ export async function startServer(options: StartOptions): Promise<void> {
               }));
               _overloadShedTimer = setInterval(() => {
                 // The scan is cheap to skip: it only matters while this machine is a source.
-                if (planner.status().isSource === true) void quietScanner.refresh(); else quietScanner.clear();
-                try { planner.tick(); } catch (err) { console.log(pc.yellow(`  [overload-shed] tick failed: ${err instanceof Error ? err.message : String(err)}`)); /* @silent-fallback-ok (logged) — the next tick retries */ }
+                shedTick = {};
+                try {
+                  if (planner.status().isSource === true) void quietScanner.refresh(); else quietScanner.clear();
+                  try { planner.tick(); } catch (err) { console.log(pc.yellow(`  [overload-shed] tick failed: ${err instanceof Error ? err.message : String(err)}`)); /* @silent-fallback-ok (logged) — the next tick retries */ }
+                } finally { shedTick = null; }
               }, 15_000);
               _overloadShedTimer.unref?.();
               console.log(pc.green(`  Overload shed enabled${shedCfg().dryRun ? ' (dry-run: logs would-move, moves nothing)' : ''}`));

@@ -23534,7 +23534,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // A topic no machine can name shows its bound project's title instead (kept apart from verified names,
     // which `topics` alone carries). 2026-11-20: ~60 names were lost on every machine in the Studio rebuild.
     let projectTitles = new Map<number, string>();
-    try { projectTitles = projectTitlesByTopic(ctx.chiefOfStaffLoop?.projectsSummary() ?? []); } catch { /* @silent-fallback-ok — a fallback title is optional */ }
+    // Only when a topic is unnamed: projectsSummary reads the journal and folds every project on the main thread.
+    try { if (unresolved.length) projectTitles = projectTitlesByTopic(ctx.chiefOfStaffLoop?.projectsSummary() ?? []); } catch { /* @silent-fallback-ok — a fallback title is optional */ }
     const fallbacks = unresolved.filter((id) => projectTitles.has(id)).map((id) => ({ topicId: id, title: projectTitles.get(id)!, source: 'project' as const }));
     res.json({
       topics: filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId),

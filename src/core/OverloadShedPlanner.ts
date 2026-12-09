@@ -257,7 +257,11 @@ export class OverloadShedPlanner {
     const caps = safe(() => this.d.capacities(), [] as MachineCapacity[]);
     // Peers seen refusing work are not targets for recentShedMs (D3).
     for (const m of caps) {
-      if (m.machineId !== self && isRefusingWork(m)) { this.state.lastRefusingAt[m.machineId] = now; dirty = true; }
+      if (m.machineId !== self && isRefusingWork(m)) {
+        // Same once-a-minute rule as the episode heartbeat: no state write every sample while a peer keeps refusing.
+        if (this.state.lastRefusingAt[m.machineId] === undefined || now - this.episodePersistedAt >= 60_000) dirty = true;
+        this.state.lastRefusingAt[m.machineId] = now;
+      }
     }
 
     // ── Reservation + entry upkeep (D4).

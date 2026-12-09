@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "phone-poll-journal-stall",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T21:50:51.000Z",
+  "artifactPath": "upgrades/side-effects/phone-poll-journal-stall.md",
+  "artifactSha256": "cba5b94297b645721ddb22a048cc8b3be8ffb4ec72c20caa3adcd630c354f195",
+  "coveredFiles": [
+    "docs/specs/phone-poll-journal-stall.eli16.md",
+    "src/commands/server.ts",
+    "src/core/ConversationUnreadService.ts",
+    "src/core/OverloadShedPlanner.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/unit/conversation-unread-no-log-scan.test.ts",
+    "tests/unit/overload-shed-refusing-peer-write-throttle.test.ts",
+    "upgrades/next/phone-poll-journal-stall.md",
+    "upgrades/side-effects/phone-poll-journal-stall.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 33d4d49f",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new trigger: pinFoldView.refresh() runs at most once per overload-shed tick (memoised in shedTick) inside the existing interval, and the quietScanner.refresh() line is the existing call moved inside a try/finally. Neither re-arms or reacts to its own output."
+  }
+}
