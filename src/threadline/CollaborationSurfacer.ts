@@ -119,7 +119,7 @@ export class CollaborationSurfacer {
       const topicId = await this.ensureHubTopic(state);
       const gist = this.readableGist(input.text);
       const peer = this.readablePeer(input.senderName);
-      const body = `🧵 ${peer} started a Threadline conversation:\n${gist}\n\n(reply in-thread, or say "open this" to give it its own topic)`;
+      const body = `🧵 ${peer} started a Threadline conversation:\n${gist}\n\n(Reply here if you want to weigh in.)`;
       const receipt = await withNotificationEnvelope(stampNotification(), async () => (this.telegram)!.sendToTopic(topicId, body, { silent: true }));
       if (isQuietReceipt(receipt)) { this.trimAndSave(state); return { surfaced: false, recorded: true, quietId: receipt.quietId, reason: 'quiet-recorded', topicId }; }
 

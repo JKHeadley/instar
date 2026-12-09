@@ -1,0 +1,124 @@
+{
+  "ts": "2026-12-09T07:56:10.126Z",
+  "slug": "one-decision-card-batch2",
+  "headCommit": "509bb6d70fc0b1040980b656fb3e1815cb1be93c",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 281,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/lifeline/TelegramLifeline.ts",
+      "src/monitoring/PromiseBeacon.ts",
+      "src/monitoring/SystemReviewer.ts",
+      "src/threadline/CollaborationSurfacer.ts"
+    ],
+    "addedLines": 89,
+    "deletedLines": 192
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action is added; the automatic repair session is removed and only a person starts it."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Removes owner reply-command asks from notices, deletes the automatic lifeline repair session, and limits acting lifeline commands to the Telegram allowlist. Green screen: mcar4v4 on the Mini. Non-author harm pass: Machine Stewardship CONCUR 30c08c1c after round 1 (d8d7887b) named the unattended repair session, which was deleted (Chief 46a4316e).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-00-00-000Z-one-decision-card-batch2-9b7ccd75.json",
+      "hash": "faf0e9462ce9cf8fca10ea110c786978e0d256da",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/one-decision-card-batch2.md",
+      "hash": "b0694d7925956a4cc4a54a81c75e77cc69c24548",
+      "stagedHash": "b0694d7925956a4cc4a54a81c75e77cc69c24548"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 596
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 814
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 364
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 242
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 633
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 409
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 200
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 419
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 33,
+        "deleted": 108,
+        "baseBlob": "fe17dd2f8d5c1dc21edd0712f8149e5748a0b93d",
+        "stagedBlob": "1bd4c57c9e3abc0d4cef6afd5af3a042d10291d8"
+      },
+      {
+        "path": "src/lifeline/TelegramLifeline.ts",
+        "added": 45,
+        "deleted": 72,
+        "baseBlob": "5a1897ace6643266c6d344c1891e5de308e538a7",
+        "stagedBlob": "d1f4b2a4e926916a1278f57d6fdfe5fe40ca82fe"
+      },
+      {
+        "path": "src/monitoring/PromiseBeacon.ts",
+        "added": 5,
+        "deleted": 6,
+        "baseBlob": "94f2b550c9e35cf709f2c8a0963cf290345e6432",
+        "stagedBlob": "df2dc5b55669b2afe12f356cd3c78577b06ab84f"
+      },
+      {
+        "path": "src/monitoring/SystemReviewer.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "4d029261d9f9e33b61ffb1d16490f04ae9a2e02b",
+        "stagedBlob": "100006585201ed08fc7082563c8ad48b5e265374"
+      },
+      {
+        "path": "src/threadline/CollaborationSurfacer.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "478a6a1eb62e26ddca9e7eccd4eef3a2502b37bc",
+        "stagedBlob": "29ca6e26f4d7abe30ffc1dcf4fcb3800a8a02a00"
+      }
+    ]
+  }
+}

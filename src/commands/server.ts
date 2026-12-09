@@ -754,37 +754,47 @@ export async function handleFixCommand(topicId: number, text: string, deps: FixC
           // lookup and returns false silently ("the stop that does not stop").
           // killSessionByTmuxName is the single place that resolution lives.
           deps.sessionManager.killSessionByTmuxName(s.tmuxSession);
-        } catch { /* best effort */ }
+        } catch { /* @silent-fallback-ok: best-effort cleanup of one stale session; the reply below still reports it and the next request retries */ }
       }
       await send(`Found ${stale.length} stuck session${stale.length === 1 ? '' : 's'} and cleaned ${stale.length === 1 ? 'it' : 'them'} up. New sessions will start fresh when needed.`);
     }
     return true;
   }
 
-  if (cmd === 'fix lifeline') {
-    // Lifeline is managed by the separate lifeline process, not the server.
-    // Best we can do is suggest the right command.
-    await send('The lifeline runs separately from the main server. Head over to the Lifeline topic and say "restart" — it will reset everything and bring the server back up.');
-    return true;
-  }
-
-  if (cmd === 'fix output') {
-    if (!deps.coherenceMonitor) {
-      await send('The coherence monitor is still starting up. Try again in a minute.');
-      return true;
-    }
-    const report = deps.coherenceMonitor.runCheck();
-    const outputCheck = report.checks.find(c => c.name === 'output-sanity');
-    if (!outputCheck || outputCheck.passed) {
-      await send('Output check passed — no bad patterns found in recent messages. The earlier issue may have resolved itself.');
-    } else {
-      await send(`Output check still showing issues — your agent is including internal links in messages that users can't access. Your agent should be using your public domain instead. This will be flagged to your agent in its next session.`);
-    }
-    return true;
-  }
-
   // Not a recognized fix command
   return false;
+}
+
+/**
+ * Coherence check failures in plain words. No "Reply fix X" offers where the repair
+ * runs on its own (the monitor sets the PIN itself). The missing API token keeps
+ * "fix auth" for now: an automatic token write needs the lifeline to re-read the
+ * token first (follow-up). The shadow install, which deletes files in the project
+ * folder, keeps its command because a person decides it.
+ */
+export function formatCoherenceFailure(checkName: string, message: string): string {
+  switch (checkName) {
+    case 'output-sanity':
+      return `Some of my recent messages may contain placeholder text or internal links you cannot open. Nothing is needed from you.`;
+    case 'readiness-auth-token':
+      return `My API doesn't have an auth token set, which means anyone with the URL could access it. Reply "fix auth" to lock it down.`;
+    case 'readiness-telegram-token':
+      return `I can't connect to Telegram — the bot token is missing from my config. Check .instar/config.json to set it up.`;
+    case 'config-file-valid':
+      return `My config file looks damaged, which might cause unexpected behavior. I have left it untouched so nothing in it is lost.`;
+    case 'process-version-mismatch': {
+      // Extract versions from message like "Running v0.21.0 but disk has v0.21.1 — restart needed"
+      const versionMatch = message.match(/v[\d.]+/g);
+      const newVersion = versionMatch && versionMatch.length >= 2 ? versionMatch[1] : 'A newer version';
+      return `${newVersion} is installed and takes effect at my next restart.`;
+    }
+    case 'shadow-installation':
+      return `A local copy of instar is overriding the global install, which blocks auto-updates. Reply "fix shadow" to remove it.`;
+    case 'state-topic-registry':
+      return `My topic routing file is damaged, so some messages might land in the wrong threads. I have left it untouched so nothing in it is lost.`;
+    default:
+      return `${checkName}: ${message}`;
+  }
 }
 
 interface StartOptions {
@@ -3633,7 +3643,6 @@ export function wireTelegramRouting(
             await withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId,
               `I didn't recognize that command. Available fix commands:\n` +
               `• "fix auth" — Generate an API security token\n` +
-              `• "fix lifeline" — Restart the crash-recovery system\n` +
               `• "fix shadow" — Remove shadow installation\n` +
               `• "clean processes" — Kill external Claude processes\n` +
               `• "restart" — Restart the server\n` +
@@ -5511,36 +5520,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           `configured — surfaced loudly per Inbound-Delivery-Is-Sacred (configure an attention topic so these reach you).`,
         );
       }
-    }
-  }
-
-  /**
-   * Translate coherence check failures into human-readable, actionable messages.
-   */
-  function formatCoherenceFailure(checkName: string, message: string): string {
-    switch (checkName) {
-      case 'output-sanity':
-        return `I noticed some of my recent messages might contain placeholder text or raw internal references. Reply "fix output" and I'll clean that up.`;
-      case 'readiness-auth-token':
-        return `My API doesn't have an auth token set, which means anyone with the URL could access it. Reply "fix auth" to lock it down.`;
-      case 'readiness-dashboard-pin':
-        return `The dashboard doesn't have a PIN yet. Reply "fix dashboard" to set one up.`;
-      case 'readiness-telegram-token':
-        return `I can't connect to Telegram — the bot token is missing from my config. Check .instar/config.json to set it up.`;
-      case 'config-file-valid':
-        return `My config file looks damaged, which might cause unexpected behavior. Reply "fix config" and I'll try to repair it.`;
-      case 'process-version-mismatch': {
-        // Extract versions from message like "Running v0.21.0 but disk has v0.21.1 — restart needed"
-        const versionMatch = message.match(/v[\d.]+/g);
-        const newVersion = versionMatch && versionMatch.length >= 2 ? versionMatch[1] : 'a newer version';
-        return `There's an update ready (${newVersion}). Reply "restart" to apply it.`;
-      }
-      case 'shadow-installation':
-        return `A local copy of instar is overriding the global install, which blocks auto-updates. Reply "fix shadow" to remove it.`;
-      case 'state-topic-registry':
-        return `My topic routing got corrupted — messages might be landing in the wrong threads. Reply "fix registry" to rebuild it.`;
-      default:
-        return `${checkName}: ${message}`;
     }
   }
 
@@ -21108,60 +21087,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
           promiseBeacon.start();
           (globalThis as Record<string, unknown>).__instarPromiseBeacon = promiseBeacon;
-
-          // ── "keep watching" resume detector ─────────────────────────────
-          // When a user replies on a topic that has any auto-paused beacons,
-          // a literal "keep watching" match resumes them. Brittle detector
-          // (regex) with no blocking authority — it only triggers the
-          // structurally-symmetric /resume endpoint. False-positive cost:
-          // one extra heartbeat that re-pauses on next idle cycle.
-          const KEEP_WATCHING_RE = /\bkeep[\s-]?watching\b/i;
-          const previousTelegramHook = telegram?.onMessageLogged;
-          if (telegram) telegram.onMessageLogged = (entry) => {
-            if (previousTelegramHook) previousTelegramHook(entry);
-            if (!entry.fromUser) return;
-            if (!entry.topicId) return;
-            if (!entry.text || !KEEP_WATCHING_RE.test(entry.text)) return;
-            const topicId = entry.topicId;
-            const paused = commitmentTracker
-              .getActive()
-              .filter(c => c.topicId === topicId && c.beaconPaused);
-            if (paused.length === 0) return;
-            (async () => {
-              let resumed = 0;
-              for (const c of paused) {
-                try {
-                  const url = `http://localhost:${config.port}/commitments/${c.id}/resume`;
-                  const resp = await fetch(url, {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      'Authorization': `Bearer ${config.authToken}`,
-                    },
-                  });
-                  if (resp.ok) resumed += 1;
-                  else console.warn(`[PromiseBeacon] resume call returned ${resp.status} for ${c.id}`);
-                } catch (err) {
-                  console.warn(`[PromiseBeacon] resume call failed for ${c.id}:`, (err as Error).message);
-                }
-              }
-              let ackText: string;
-              if (resumed === paused.length && resumed > 0) {
-                ackText = `⏳ resumed ${resumed === 1 ? 'watcher' : `${resumed} watchers`} on this topic.`;
-              } else if (resumed > 0) {
-                ackText = `⏳ resumed ${resumed} of ${paused.length} watchers — ${paused.length - resumed} didn't resume. Try again or open the dashboard.`;
-              } else {
-                ackText = `⚠️ couldn't resume the watcher${paused.length === 1 ? '' : 's'} on this topic — try again or open the dashboard.`;
-              }
-              try {
-                await sendAutomationReply('promise-beacon-resume', topicId, {
-                  text: ackText, metadata: { source: 'promise-beacon', isProxy: true, tier: 1 },
-                }, deterministicAutomationAuthor());
-              } catch (err) {
-                console.warn('[PromiseBeacon] resume ack send failed:', (err as Error).message);
-              }
-            })();
-          };
         } catch (err) {
           console.warn('[PromiseBeacon] init failed:', (err as Error).message);
         }

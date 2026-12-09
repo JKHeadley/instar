@@ -2,8 +2,8 @@
  * Unit tests for PromiseBeacon UX fixes:
  *  - Heartbeat messages include a "re: <promise excerpt>" suffix.
  *  - After N consecutive unchanged-snapshot cycles, the beacon auto-pauses,
- *    emits a single final "auto-paused — reply 'keep watching' to resume"
- *    message, and stops firing. Status stays `pending`.
+ *    emits a single final "paused these updates" line (no ask), and stops
+ *    firing. Status stays `pending`.
  *  - Resume clears the paused flag, resets the counter, and re-arms.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -111,8 +111,9 @@ describe('PromiseBeacon — UX fixes', () => {
 
     // Last message should be the auto-pause notice.
     const last = sent[sent.length - 1].text;
-    expect(last).toMatch(/auto-paused/i);
-    expect(last).toMatch(/keep watching/i);
+    expect(last).toMatch(/paused these updates/i);
+    // No ask: the "keep watching" reply was removed (One Decision Card batch 2).
+    expect(last).not.toMatch(/keep watching|reply/i);
     expect(last).toContain('re: will keep an eye on the build');
 
     // Commitment is paused but not terminal.
@@ -214,7 +215,7 @@ describe('PromiseBeacon — UX fixes', () => {
       await beacon.fire(c.id);
     }
 
-    const pauseIndex = sent.findIndex(m => /auto-paused/i.test(m.text));
+    const pauseIndex = sent.findIndex(m => /paused these updates/i.test(m.text));
     expect(pauseIndex).toBeGreaterThan(0);
     // Default is 4 unchanged cycles: with seed-fire counted, pause lands no
     // later than the 6th sent message (seed + 4 unchanged + pause). The bound
