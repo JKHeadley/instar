@@ -91,6 +91,7 @@ import { reconcileTrialScopes } from './trialExecutionScope.js';
 import { SAMPLE_DEADLINE_MS, readSmallPeerMemory, smallPeerMemoryAllows, smallPeerStartHasHeadroom, parseSmallPeerTrialPolicy, type SmallPeerTrialPolicy } from './smallPeerMemory.js';
 import { FIRST_PART_LIMITS, boundLikelyFailingWire, parseFirstPartSetting, type FirstPartGroup, type FirstPartInput, type FirstPartSetting, type FirstPartSummary, type LikelyFailingWire } from './firstPart.js';
 import { LikelyFailingStore, type LikelyFailingInfo } from './likelyFailingList.js';
+import { SharedFailureWatch, type SharedFailure } from './sharedFailureWatch.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
 
@@ -1141,6 +1142,8 @@ export class LocalVerifyService {
   private likelyFailingFirstOff: (() => void) | null = null;
   /** The likely-failing list: ONE store, shared by the recorder (complete()) and the run input (start() and a hand-off to a peer). */
   readonly likelyFailing: LikelyFailingStore;
+  /** Two changes on the current `main` head failing the same file: `main` itself is probably red (sharedFailureWatch.ts). */
+  private readonly sharedFailures = new SharedFailureWatch();
   /** The coordinator's assignment of pull requests to the trial's two groups. */
   private readonly firstPartGroups: FirstPartGroups;
   readonly firstPartReport: FirstPartReport;
@@ -1950,6 +1953,25 @@ export class LocalVerifyService {
   }
 
   /* @self-action-controller: local-verify-main-schedule */
+  /**
+   * Two different changes on the current `main` head failed the same file: raise one alert and verify
+   * `main` now, since no merge will trigger it (sharedFailureWatch.ts). The verify's own result moves
+   * main health through its usual two-strike path; this alert does not change merge admission.
+   */
+  private onSharedFailure(shared: SharedFailure): void {
+    const head = this.mainObs.head;
+    if (head === null) return;
+    this.audit({ event: 'main-shared-failure', headSha: head, file: shared.file, prs: shared.prs });
+    try {
+      this.seams.signal?.(`local-verify:main-shared-failure:${head.slice(0, 12)}`, {
+        headSha: head, file: shared.file, prs: shared.prs,
+        note: `Two different changes (#${shared.prs.join(', #')}) failed ${shared.file} on the current main head ${head.slice(0, 12)}. Main itself is probably red; a main verify has been started.`,
+      });
+    } catch { /* @silent-fallback-ok: a signal sink failure never changes the line */ }
+    const snap = this.health.snapshot();
+    if (snap.state === 'healthy' || (snap.state === 'main-suspect' && snap.redHead === null)) this.enqueueMain(head, 'head-changed');
+  }
+
   private enqueueMain(sha: string, why: 'head-changed' | 'rerun'): void {
     const f = this.inFlight;
     // A `main` verify running on a peer counts as in flight: it is never replaced (that would
@@ -5915,6 +5937,8 @@ export class LocalVerifyService {
       const cut = new Set(record.rerunCutOff ?? []);
       const counted = record.failedFiles.filter((f) => !cut.has(f));
       if (counted.length > 0) this.likelyFailing.record({ pr: record.pr, files: counted, at: Date.parse(record.finishedAt) });
+      const shared = this.sharedFailures.note(this.mainObs.head, { pr: record.pr, baseSha: record.baseSha, files: counted });
+      if (shared) this.onSharedFailure(shared);
     }
     this.seams.onRecord?.(record);
     this.operatorOnResult(record);

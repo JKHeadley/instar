@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-09T17:17:40.171Z",
+  "slug": "local-verify-main-shared-failure",
+  "headCommit": "ca599f6910dce2638a581dc6cb4ade3d8f519e6c",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 73,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/sharedFailureWatch.ts"
+    ],
+    "addedLines": 72,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "New capability (SharedFailureWatch), risk floor 2. Screen mredmain GREEN-FOCUSED (Turns 9cda79e0); reviewer Increasing Throughput CONCUR 0ff190c9",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T17-15-48-000Z-local-verify-main-shared-failure-e36966c7.json",
+      "hash": "a68ff32a8f4612c82c0be76e2768f575c90cb05b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-main-shared-failure.md",
+      "hash": "e3d0dcb4d0c2688ae185341edc35acc0159d2b46",
+      "stagedHash": "e3d0dcb4d0c2688ae185341edc35acc0159d2b46"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-main-shared-failure.md",
+      "hash": "760579d418d2442fb4ac1c0e28e23c35ed0b843b",
+      "stagedHash": "760579d418d2442fb4ac1c0e28e23c35ed0b843b",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 164
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 214
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 154
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 111
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 39
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 213
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 42
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 91
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 36
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 394
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 24,
+        "deleted": 0,
+        "baseBlob": "02446b91ed664caec7b0fb95e8f38a9103a44bd8",
+        "stagedBlob": "db490e5327164f548938d388d87b6bfa002a1977"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "62a4543c81e785fe41d69034a1969e7eff99b508",
+        "stagedBlob": "a83cbfa6683cf7fadf131a638a1c52478591946c"
+      },
+      {
+        "path": "src/localVerify/sharedFailureWatch.ts",
+        "added": 47,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a84563d3bf99712bc2a5d477ce3d57e8371d1b6c"
+      }
+    ]
+  }
+}
