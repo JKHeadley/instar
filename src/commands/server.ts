@@ -26487,6 +26487,33 @@ export async function startServer(options: StartOptions): Promise<void> {
             accountSwap ? { configHome: accountSwap.configHome, accountId: accountSwap.accountId } : undefined);
           return telegramRef.getSessionForTopic(topicId) ?? sessionName;
         },
+        // Account move of a session bound to no conversation (started with
+        // POST /sessions/create as headless). SessionRefresh has already killed
+        // it and placed its conversation in the target login. Everything the
+        // session was started with comes from its own record, so it comes back
+        // under the same tmux name (the name the move brakes and inter-session
+        // messages are keyed on), in the same folder, on the same model, with
+        // the same memory place (without the place a restart reads as an
+        // unknown place and drops the conversation). Nothing is sent to any
+        // conversation: the follow-up line is typed into the session's own pane.
+        unboundRespawner: async (prior, resumeSessionId, followUpPrompt, accountSwap): Promise<string> => {
+          const newSessionName = await sessionManager.spawnInteractiveSession(
+            followUpPrompt ?? 'Session moved to another account — continue where you left off.',
+            prior.name,
+            {
+              resumeSessionId,
+              framework: CLAUDE_CODE_FRAMEWORK,
+              ...(typeof prior.model === 'string' && prior.model.length > 0 ? { defaultModel: prior.model } : {}),
+              ...(prior.cwd ? { cwd: prior.cwd } : {}),
+              ...(prior.triggeredBy ? { triggeredBy: prior.triggeredBy } : {}),
+              ...(prior.memoryPlaceInput?.memoryPlaceKey ? { memoryPlaceKey: prior.memoryPlaceInput.memoryPlaceKey } : {}),
+              ...(prior.memoryPlaceInput?.memoryPlace ? { memoryPlace: prior.memoryPlaceInput.memoryPlace } : {}),
+              ...(accountSwap.configHome ? { configHome: accountSwap.configHome } : {}),
+              ...(accountSwap.accountId ? { subscriptionAccountId: accountSwap.accountId } : {}),
+            },
+          );
+          return newSessionName || prior.tmuxSession;
+        },
       });
     }
 
