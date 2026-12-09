@@ -8,7 +8,7 @@
  * in the tree is the state; the tool event was only a symbol).
  *
  * Read-only by construction: every git invocation goes through the injected
- * `readGit` (SafeGitExecutor.readSync shape), bounded (per-root timeout, total
+ * `readGit` (SafeGitExecutor read shape), bounded (per-root timeout, total
  * budget, 200-path clamp), and runs in-process on the server at judge-fire only.
  */
 
@@ -42,8 +42,11 @@ export interface SweepResult {
 }
 
 export interface SweepDeps {
-  /** SafeGitExecutor.readSync shape: throws on failure. */
-  readGit: (args: string[], cwd: string, timeoutMs?: number) => string;
+  /**
+   * Read-only git: throws or rejects on failure. The server passes an awaited
+   * reader (SafeGitExecutor.read) so a long sweep does not hold the main thread.
+   */
+  readGit: (args: string[], cwd: string, timeoutMs?: number) => string | Promise<string>;
   now?: () => number;
   /** Per-root git budget in ms (default 4000). */
   perRootTimeoutMs?: number;
@@ -174,9 +177,16 @@ interface SweepRoot {
   startSha: string | null;
   /** R48: shared roots get HEAD-only committed attribution. */
   shared: boolean;
+  /** A worktree whose anchor (`git merge-base`) is resolved when its turn comes, inside the budget. */
+  anchorBase?: SweepBaseRoot;
 }
 
-export function runAccretionSweep(record: AutonomousRunRecord, deps: SweepDeps): SweepResult {
+/**
+ * Git calls are awaited ONE AT A TIME on purpose: the server keeps answering
+ * during a sweep, and hundreds of worktrees never become hundreds of git
+ * processes at once.
+ */
+export async function runAccretionSweep(record: AutonomousRunRecord, deps: SweepDeps): Promise<SweepResult> {
   const now = deps.now ?? (() => Date.now());
   const t0 = now();
   const perRoot = deps.perRootTimeoutMs ?? 4000;
@@ -203,10 +213,14 @@ export function runAccretionSweep(record: AutonomousRunRecord, deps: SweepDeps):
       return path.resolve(p);
     }
   };
-  const addRoot = (root: string, startSha: string | null, shared: boolean): void => {
+  // A Set, not a rescan of `roots`: the rescan re-ran realpathSync for every
+  // earlier root on every add (about 80,000 sync calls at 400 worktrees).
+  const rootKeys = new Set<string>();
+  const addRoot = (root: string, startSha: string | null, shared: boolean, anchorBase?: SweepBaseRoot): void => {
     const norm = canon(root);
-    if (roots.some((r) => canon(r.root) === norm)) return;
-    roots.push({ root, startSha, shared });
+    if (rootKeys.has(norm)) return;
+    rootKeys.add(norm);
+    roots.push({ root, startSha, shared, anchorBase });
   };
 
   for (const base of record.baseRoots as SweepBaseRoot[]) {
@@ -214,12 +228,12 @@ export function runAccretionSweep(record: AutonomousRunRecord, deps: SweepDeps):
     if (budgetLeft() <= 0) break;
     // Every checkout in `git worktree list` for this base root.
     try {
-      const out = deps.readGit(['worktree', 'list', '--porcelain'], base.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
+      const out = await deps.readGit(['worktree', 'list', '--porcelain'], base.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
       for (const line of out.split('\n')) {
         if (!line.startsWith('worktree ')) continue;
         const wt = line.slice('worktree '.length).trim();
         if (!wt || path.resolve(wt) === path.resolve(base.root)) continue;
-        addRoot(wt, resolveWorktreeAnchor(record, wt, base, deps, newWorktrees), false);
+        addRoot(wt, null, false, base);
       }
     } catch {
       degraded = true;
@@ -243,7 +257,7 @@ export function runAccretionSweep(record: AutonomousRunRecord, deps: SweepDeps):
         const created = Math.min(st.birthtimeMs || Infinity, st.mtimeMs || Infinity);
         if (Number.isFinite(startedMs) && created < startedMs) continue;
         const base = (record.baseRoots as SweepBaseRoot[]).find((b) => !b.shared) ?? record.baseRoots[0];
-        if (base) addRoot(p, resolveWorktreeAnchor(record, p, base, deps, newWorktrees), false);
+        if (base) addRoot(p, null, false, base);
       }
     } catch {
       /* @silent-fallback-ok — a missing .worktrees dir is the normal single-checkout
@@ -284,13 +298,17 @@ export function runAccretionSweep(record: AutonomousRunRecord, deps: SweepDeps):
       degraded = true;
       break;
     }
+    // Anchored here, after the budget check: resolving every listed worktree
+    // up front ran one `git merge-base` per unseen worktree with no total
+    // bound, and spent the budget before the base root itself was swept.
+    if (r.anchorBase) r.startSha = await resolveWorktreeAnchor(record, r.root, r.anchorBase, deps, newWorktrees);
     if (!r.startSha) {
       // Not a git repo at registration — porcelain-only best effort.
       try {
         // --untracked-files=all: a freshly-created directory must list its
         // FILES (`?? docs/specs/foo.md`), not collapse to `?? docs/` (which no
         // class glob matches — the exact heredoc-evasion blind spot).
-        const st = deps.readGit(['status', '--porcelain', '--untracked-files=all'], r.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
+        const st = await deps.readGit(['status', '--porcelain', '--untracked-files=all'], r.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
         for (const e of parsePorcelainStatus(st)) record1(e.path, r.root, false, e.deleted);
         rootsSwept++;
       } catch {
@@ -309,7 +327,7 @@ export function runAccretionSweep(record: AutonomousRunRecord, deps: SweepDeps):
           // switch-back is a normal-workflow escape; local branches only, so
           // fetched peer work is never attributed).
           ['log', '--branches', '--not', r.startSha, '--diff-filter=ACR', '--name-only', '--pretty=format:'];
-      const out = deps.readGit(logArgs, r.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
+      const out = await deps.readGit(logArgs, r.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
       for (const line of out.split('\n')) {
         const p = line.trim();
         if (p) record1(p, r.root, true, false);
@@ -324,7 +342,7 @@ export function runAccretionSweep(record: AutonomousRunRecord, deps: SweepDeps):
     // Uncommitted arm — porcelain mapping FIXED per R42 (-uall so untracked
     // dirs list their files; see the note above).
     try {
-      const st = deps.readGit(['status', '--porcelain', '--untracked-files=all'], r.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
+      const st = await deps.readGit(['status', '--porcelain', '--untracked-files=all'], r.root, Math.min(perRoot, Math.max(budgetLeft(), 1)));
       for (const e of parsePorcelainStatus(st)) record1(e.path, r.root, false, e.deleted);
     } catch {
       degraded = true;
@@ -358,19 +376,19 @@ export function runAccretionSweep(record: AutonomousRunRecord, deps: SweepDeps):
  * first-sight SHA if we have one, else merge-base with the base root's start
  * SHA, falling back to the registration-time base-root SHA.
  */
-function resolveWorktreeAnchor(
+async function resolveWorktreeAnchor(
   record: AutonomousRunRecord,
   wtPath: string,
   base: SweepBaseRoot,
   deps: SweepDeps,
   newWorktrees: Record<string, string>,
-): string | null {
+): Promise<string | null> {
   const known = record.worktreeFirstSeen?.[wtPath];
   if (known) return known;
   let anchor: string | null = base.startSha;
   if (base.startSha) {
     try {
-      const mb = deps.readGit(['merge-base', 'HEAD', base.startSha], wtPath, deps.perRootTimeoutMs ?? 4000).trim();
+      const mb = (await deps.readGit(['merge-base', 'HEAD', base.startSha], wtPath, deps.perRootTimeoutMs ?? 4000)).trim();
       if (/^[0-9a-f]{7,40}$/.test(mb)) anchor = mb;
     } catch {
       /* @silent-fallback-ok — merge-base can fail on an unrelated-history worktree;

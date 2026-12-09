@@ -110,6 +110,11 @@ export interface OrphanedWorkSentinelDeps {
    * "could not look" can never be silently reported as "nothing stranded".
    */
   listWorktrees: () => WorktreeEnumeration<OrphanedWorktreeInfo>;
+  /**
+   * Same listing, awaited. The timed scan uses it when present: the blocking
+   * `git worktree list` held the server's main thread for seconds every scan.
+   */
+  listWorktreesAsync?: () => Promise<WorktreeEnumeration<OrphanedWorktreeInfo>>;
   /** True when the worktree has uncommitted or untracked changes (the "work"). */
   hasUncommittedWork: (path: string) => boolean;
   /** A stable short signature of the current dirty state (for episode dedup). */
@@ -218,7 +223,7 @@ export class OrphanedWorkSentinel extends EventEmitter {
     try {
       // `ok` narrowing is mandatory; an enumeration failure aborts the pass
       // rather than scanning an empty list that looks like a clean machine.
-      const enumeration = this.deps.listWorktrees();
+      const enumeration = this.deps.listWorktreesAsync ? await this.deps.listWorktreesAsync() : this.deps.listWorktrees();
       if (!enumeration.ok) {
         // Named event, never 'error' — see the reaper: an unlistened 'error' emit
         // throws, and would escape from the scan timer in the exact failure case

@@ -119,6 +119,27 @@ describe('runDetection', () => {
     expect(emitted[0].summary).toContain(fs.realpathSync(misplaced));
   });
 
+  it('does not run git on the caller thread: the caller continues before the result is reported', async () => {
+    // Harm guarded: a sync git call here held every server start for the
+    // whole listing (2.1 s with ~480 worktrees). With a sync call the item
+    // below is emitted before runDetection even returns its promise.
+    git(['worktree', 'add', '-b', 'feat-async', path.join(fix.tmpRoot, 'misplaced-async')], fix.bareRepo);
+
+    let callerContinued = false;
+    let continuedBeforeEmit: boolean | null = null;
+    const pending = runDetection({
+      instarRepo: fix.bareRepo,
+      stateDir: fix.stateDir,
+      safeRoots: [],
+      emitAttention: () => { continuedBeforeEmit = callerContinued; },
+    });
+    callerContinued = true;
+
+    const result = await pending;
+    expect(continuedBeforeEmit).toBe(true);
+    expect(result.misplacedCount).toBe(1);
+  });
+
   it('FLOOD INVARIANT: many misplaced worktrees still emit exactly ONE item (2026-06-05 regression)', async () => {
     // The live incident: a transiently-wrong safe-root list made 110
     // properly-placed worktrees look misplaced — and the per-worktree

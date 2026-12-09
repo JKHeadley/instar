@@ -157,6 +157,7 @@ import { repairSlackReplyRelayIfStale, slackReplyRelayReadiness } from '../core/
 import { SlackRefusedHold, setActiveSlackRefusedHold } from '../core/SlackRefusedHold.js';
 import { activeUsageLimitWatch, setActiveUsageLimitWatch, UsageLimitWatch } from '../core/UsageLimitWatch.js';
 import { claimSuspensionExcludesPin } from '../core/TopicClaimAnnotationStore.js';
+import { trimLogToTail } from '../core/trimLogToTail.js';
 import { parseProfileTrigger, platformMessageIdFrom } from '../core/topicProfileIngress.js';
 import { NewTopicDefaultStore, evaluateSessionPoolLocalClaim, createSpawnForTopic, createDashboardPoolClaimOps, seedTopicProfileAtCreation } from '../core/dashboardTopicProfile.js';
 import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, SESSION_BACK_NOTICE, SESSION_LIMITED_ACCESS_NOTICE } from '../messaging/userNotices.js';
@@ -5006,7 +5007,8 @@ async function wireOwnedRepos(h: {
       authToken: config.authToken,
       atRisk: () => { const l = h.diskLevel(); return l === 'warn' || l === 'escalate'; },
       emit: h.emitter ? (rec) => { h.emitter!.emit(OWNED_REPO_STORE_KEY, deriveOwnedRepoRecordKey(rec.machineId, rec.repoId), buildOwnedRepoRecordData(rec)); } : undefined,
-      loadReplicas: h.peerStreams ? () => [...h.peerStreams!.loadAllOriginRecords(OWNED_REPO_STORE_KEY).values()].flat().map((r) => ({ origin: r.origin, data: r.data })) : undefined,
+      // Peer streams only: the consumer drops this machine's own rows, and reading them re-parsed the own stream after every own write.
+      loadReplicas: h.peerStreams ? () => [...h.peerStreams!.loadPeerOriginRecords(OWNED_REPO_STORE_KEY).values()].flat().map((r) => ({ origin: r.origin, data: r.data })) : undefined,
       agentHomes: () => loadRegistry().entries.map((e) => e.path).filter((x): x is string => typeof x === 'string'),
       hookEvents: h.hookEvents as never,
     });
@@ -5285,12 +5287,7 @@ function setupServerLog(stateDir: string): void {
 
   // Truncate if over 5MB
   try {
-    const stat = fs.statSync(logPath);
-    if (stat.size > 5 * 1024 * 1024) {
-      // Keep last 1MB
-      const content = fs.readFileSync(logPath, 'utf-8');
-      fs.writeFileSync(logPath, content.slice(-1024 * 1024));
-    }
+    trimLogToTail(logPath, 5 * 1024 * 1024, 1024 * 1024); // keep last 1MB
   } catch { /* file doesn't exist yet */ }
 
   const logStream = fs.createWriteStream(logPath, { flags: 'a' });
@@ -10887,22 +10884,33 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
             }
           : undefined;
-        const detectionResult = await detector.runDetection({
+        // Not awaited: boot must not wait on a signal-only check. Awaited, it
+        // held every start for the 2 s git timeout and then reported nothing.
+        void detector.runDetection({
           instarRepo: repo,
           stateDir: config.stateDir,
           safeRoots,
           emitAttention,
-        });
-        if (detectionResult.misplacedCount > 0 || detectionResult.timedOut) {
-          const channel = telegram ? 'Telegram' : 'JSONL fallback';
+          // 2 s was shorter than the listing takes with ~480 worktrees, so the
+          // check never produced a result; off the boot path 15 s costs nothing.
+          gitTimeoutMs: 15_000,
+        }).then((detectionResult) => {
+          if (detectionResult.misplacedCount > 0 || detectionResult.timedOut) {
+            const channel = telegram ? 'Telegram' : 'JSONL fallback';
+            console.log(pc.yellow(
+              `  Worktree detector: ${detectionResult.misplacedCount} misplaced worktree(s) flagged via ${channel} ` +
+                `(${detectionResult.emitted} aggregated item(s), ` +
+                `enumerated=${detectionResult.enumerated} skipped=${detectionResult.skipped}` +
+                `${detectionResult.deduped ? ` deduped=${detectionResult.deduped}` : ''}` +
+                `${detectionResult.timedOut ? ' [timeout]' : ''})`,
+            ));
+          }
+        }).catch((err) => {
+          // @silent-fallback-ok: signal-only check; logs the same skip line as the catch below, and without this a git failure is an unhandled rejection.
           console.log(pc.yellow(
-            `  Worktree detector: ${detectionResult.misplacedCount} misplaced worktree(s) flagged via ${channel} ` +
-              `(${detectionResult.emitted} aggregated item(s), ` +
-              `enumerated=${detectionResult.enumerated} skipped=${detectionResult.skipped}` +
-              `${detectionResult.deduped ? ` deduped=${detectionResult.deduped}` : ''}` +
-              `${detectionResult.timedOut ? ' [timeout]' : ''})`,
+            `  Worktree detector: skipped (${err instanceof Error ? err.message : String(err)})`,
           ));
-        }
+        });
       }
     } catch (err) {
       console.log(pc.yellow(
@@ -21802,13 +21810,14 @@ export async function startServer(options: StartOptions): Promise<void> {
     scopeVerifier.loadTopicBindings();
 
     const projectMapper = new ProjectMapper({ projectDir: config.projectDir, stateDir: config.stateDir });
-    try {
-      projectMapper.generateAndSave();
-      console.log(pc.green('  Project map generated'));
-    } catch (err) {
+    // Not awaited: nothing in boot reads the fresh map (sessions and GET /project-map read the
+    // saved files, which keep the previous boot's map until this finishes), and the synchronous
+    // build held a starting server for 2-17s here.
+    void projectMapper.generateAndSaveAsync().then(
+      () => console.log(pc.green('  Project map generated')),
       // @silent-fallback-ok — project map non-critical
-      console.error(`  Project map generation failed (non-critical): ${err instanceof Error ? err.message : err}`);
-    }
+      (err) => console.error(`  Project map generation failed (non-critical): ${err instanceof Error ? err.message : err}`),
+    );
 
     // Cartographer doc-tree — hierarchical semantic map with git-hash staleness
     // (cartographer-doc-tree-schema spec #1). Ships dark behind cartographer.enabled;
@@ -30653,9 +30662,30 @@ export async function startServer(options: StartOptions): Promise<void> {
                   recentShedMs: c?.recentShedMs ?? dflt.recentShedMs,
                 };
               };
+              // Set only while the 15 s timer callback runs (its reads are all synchronous): the
+              // pin fold is refreshed and the run registry read ONCE per tick instead of once per
+              // topic, which blocked the event loop for seconds exactly while this machine was
+              // overloaded. Outside the callback it is null and every read is live, as before.
+              let shedTick: { fold?: true; jobs?: ReturnType<typeof autoSessionsMod.listAutonomousJobs> } | null = null;
+              // _pinPlacementMetadata's own steps, minus the repeat refresh within one tick.
+              const shedMeta = (key: string): ReturnType<NonNullable<typeof _pinPlacementMetadata>> | undefined => {
+                const t = shedTick;
+                if (!t) return _pinPlacementMetadata?.(key);
+                const localMeta = _topicPinStore?.asTopicMetadata(key);
+                try {
+                  if (!resolveDevAgentGate(ws13Cfg().ws13PinReplicate, config)) return localMeta;
+                  if (!t.fold) { pinFoldView.refresh(); t.fold = true; }
+                  return pinFoldView.effectiveTopicMetadata(key, _topicPinStore?.get(key) ?? null);
+                } catch { return localMeta; /* @silent-fallback-ok — a fold fault degrades to the local pin, as _pinPlacementMetadata does */ }
+              };
+              const shedHasLiveRun = (key: string): boolean => {
+                const t = shedTick;
+                const jobs = t ? (t.jobs ??= autoSessionsMod.listAutonomousJobs(config.stateDir)) : autoSessionsMod.listAutonomousJobs(config.stateDir);
+                return !!jobs.find((j) => j.topic === key && j.active && !j.paused);
+              };
               const shedPinned = (key: string): boolean => {
                 try {
-                  const meta = _pinPlacementMetadata?.(key) ?? _topicPinStore?.asTopicMetadata(key);
+                  const meta = shedMeta(key) ?? _topicPinStore?.asTopicMetadata(key);
                   return !!(meta?.preferredMachine || meta?.pinned);
                 } catch { return true; /* @silent-fallback-ok — an unreadable pin view treats the topic as pinned (never moved) */ }
               };
@@ -30680,7 +30710,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const r = ownReg.read(key);
                   if (r?.status !== 'active' || r.ownerMachineId !== _meshSelfId) return false;
                   if (shedPinned(key) || shedProofTopics().has(Number(key))) return false;
-                  try { return !autoSessionsMod.listAutonomousJobs(config.stateDir).find((j) => j.topic === key && j.active && !j.paused); }
+                  try { return !shedHasLiveRun(key); }
                   catch { return false; /* @silent-fallback-ok: unreadable run registry: treat the topic as not movable */ }
                 },
               });
@@ -30715,10 +30745,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   pendingHeavy: (m) => heavyReservations.count(m), // resource-aware placement §1
                 }),
                 hasLiveAutonomousRun: (sessionKey) => {
-                  try {
-                    return !!autoSessionsMod.listAutonomousJobs(config.stateDir)
-                      .find((j) => j.topic === sessionKey && j.active && !j.paused);
-                  } catch { return true; /* @silent-fallback-ok — unreadable run registry: never propose moving the topic */ }
+                  try { return shedHasLiveRun(sessionKey); }
+                  catch { return true; /* @silent-fallback-ok — unreadable run registry: never propose moving the topic */ }
                 },
                 statePath: path.join(config.stateDir, 'overload-shed.json'),
                 auditPath: path.join(config.stateDir, '..', 'logs', 'overload-shed.jsonl'),
@@ -30807,8 +30835,11 @@ export async function startServer(options: StartOptions): Promise<void> {
               }));
               _overloadShedTimer = setInterval(() => {
                 // The scan is cheap to skip: it only matters while this machine is a source.
-                if (planner.status().isSource === true) void quietScanner.refresh(); else quietScanner.clear();
-                try { planner.tick(); } catch (err) { console.log(pc.yellow(`  [overload-shed] tick failed: ${err instanceof Error ? err.message : String(err)}`)); /* @silent-fallback-ok (logged) — the next tick retries */ }
+                shedTick = {};
+                try {
+                  if (planner.status().isSource === true) void quietScanner.refresh(); else quietScanner.clear();
+                  try { planner.tick(); } catch (err) { console.log(pc.yellow(`  [overload-shed] tick failed: ${err instanceof Error ? err.message : String(err)}`)); /* @silent-fallback-ok (logged) — the next tick retries */ }
+                } finally { shedTick = null; }
               }, 15_000);
               _overloadShedTimer.unref?.();
               console.log(pc.green(`  Overload shed enabled${shedCfg().dryRun ? ' (dry-run: logs would-move, moves nothing)' : ''}`));

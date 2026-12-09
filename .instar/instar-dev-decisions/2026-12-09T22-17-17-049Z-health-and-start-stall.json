@@ -1,0 +1,99 @@
+{
+  "ts": "2026-12-09T22:17:17.049Z",
+  "slug": "health-and-start-stall",
+  "headCommit": "36c8937147281a9fefef0ea3eb5bc4437491a392",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 281,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/AgentWorktreeDetector.ts",
+      "src/core/ProjectMapper.ts",
+      "src/core/trimLogToTail.ts",
+      "src/monitoring/MaturationLadderService.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 233,
+    "deletedLines": 48
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One-shot timers, not loops: the ledger prune first pass moves from the constructor to a single unref setTimeout 60 s after start (its existing periodic prune is unchanged), and the ladder refresh one-shot at 15 s now skips when the scorer already refreshed. Neither re-arms itself or triggers on its own output."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR af22e9db",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T21-50-39-000Z-health-and-start-stall-2f06edee.json",
+      "hash": "33b94bf566649c90c2baea84c40c8e54c2138bf9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 30,
+        "deleted": 22,
+        "baseBlob": "84782bdac2bd35a90ca524932a1a9a3a6f7a240d",
+        "stagedBlob": "b534dd71a22abb394f527178e776b054af77b0be"
+      },
+      {
+        "path": "src/core/AgentWorktreeDetector.ts",
+        "added": 9,
+        "deleted": 7,
+        "baseBlob": "ad36e26d1d82eb0c4043caf6f0066f24f2000854",
+        "stagedBlob": "c519647d8d232f033cf509e22e03ba696e63566e"
+      },
+      {
+        "path": "src/core/ProjectMapper.ts",
+        "added": 128,
+        "deleted": 14,
+        "baseBlob": "9a763bff4268c7fb866ce7c646451dd941d01db0",
+        "stagedBlob": "7220098b9ca290680f58644df9a82bcae79ff143"
+      },
+      {
+        "path": "src/core/trimLogToTail.ts",
+        "added": 22,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "24ea770b44c6fd4651ccc788267b63303ff1761d"
+      },
+      {
+        "path": "src/monitoring/MaturationLadderService.ts",
+        "added": 20,
+        "deleted": 2,
+        "baseBlob": "71ee2555e63f9303ec0c0b6b5ecdfab599c59b3a",
+        "stagedBlob": "4e007ba6fd8d0768b9fa558df05ad844af7866f2"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "f93a17e4923467a2257be2380380d68f9149b145",
+        "stagedBlob": "61d123cc1a7c4836b362d0fb088d2f6f6f9b98a0"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 18,
+        "deleted": 1,
+        "baseBlob": "7d4f0a16c9607c9b7790c5cee400e9b8a6b5dc42",
+        "stagedBlob": "46cf8f7e6f7534e62de4eb08181627bc8b51e800"
+      }
+    ]
+  }
+}

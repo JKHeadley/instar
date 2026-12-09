@@ -249,6 +249,13 @@ export class JobRunHistory {
   private cachedSize = 0;
   private cachedMtimeMs = 0;
   private lastReadHealthy = true;
+  // The de-duplicated view, kept so the per-call Map over every row (118k rows
+  // on the lead machine) is not rebuilt on the main thread for each reader.
+  // Rows change only by a new array (readLines, compact) or a push (appendLine),
+  // so (array, length) names the rows it was built from.
+  private dedupedRuns: JobRun[] = [];
+  private dedupedFrom: JobRun[] | null = null;
+  private dedupedLen = 0;
 
   /**
    * Read a single stable ledger generation asynchronously. Pages contain only
@@ -680,15 +687,8 @@ export class JobRunHistory {
    * runs that start within the same millisecond.
    */
   getLastHandoff(slug: string): { handoffNotes: string; stateSnapshot?: Record<string, unknown>; fromRunId: string; fromSession: string; completedAt: string } | null {
-    // Read all lines and deduplicate (last entry per runId wins)
-    const all = this.readLines();
-    const byId = new Map<string, JobRun>();
-    for (const run of all) {
-      byId.set(run.runId, run);
-    }
-
-    // Convert to array and scan in reverse append order (most recent last in file)
-    const deduped = Array.from(byId.values());
+    // Last entry per runId wins, in order of each runId's first appearance in the file.
+    const deduped = this.getDeduplicatedRuns();
 
     // Reverse so we check most recently appended first
     for (let i = deduped.length - 1; i >= 0; i--) {
@@ -721,14 +721,19 @@ export class JobRunHistory {
 
   /**
    * Read all entries and deduplicate by runId (last entry wins).
+   * The returned array is shared between calls: callers must not sort or change it.
    */
   private getDeduplicatedRuns(): JobRun[] {
     const all = this.readLines();
+    if (all === this.dedupedFrom && all.length === this.dedupedLen) return this.dedupedRuns;
     const byId = new Map<string, JobRun>();
     for (const run of all) {
       byId.set(run.runId, run);
     }
-    return Array.from(byId.values());
+    this.dedupedRuns = Array.from(byId.values());
+    this.dedupedFrom = all;
+    this.dedupedLen = all.length;
+    return this.dedupedRuns;
   }
 
   private ensureDirectory(): void {
