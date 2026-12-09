@@ -557,6 +557,127 @@ export function validateBranchName(branch: string, repoPath: string): void {
   }
 }
 
+/**
+ * The steps that make a checkout usable for commits: git identity, dependencies
+ * built for this Node, active husky hooks, and the hook Node pin. Shared by
+ * `worktree create` and `worktree provision`, so a folder made any other way
+ * (raw `git worktree add`, a lane script) gets exactly the same setup instead
+ * of a hand-copied one that silently runs no hooks.
+ */
+export function provisionWorktreeFolder(p: {
+  agentHome: string;
+  instarRepo: string;
+  worktreePath: string;
+  shareNodeModules: boolean;
+  stateDir?: string;
+  nodeModulesShareMode?: 'clone' | 'symlink';
+}): { verifiedDependencyOutcome: VerifiedDependencyOutcome; nodeModulesShared: 'clone' | 'symlink' | null } {
+  const { agentHome, instarRepo, worktreePath, shareNodeModules } = p;
+  setLocalGitIdentity(worktreePath, instarRepo, p.stateDir ?? path.join(agentHome, '.instar'));
+
+  // Share node_modules BEFORE activating hooks: the prepare script is `husky`, a
+  // node_modules binary, and a fresh worktree has none of its own. Activating first
+  // failed every real create with "husky: not found".
+  // A folder made by hand may already hold node_modules. A symlink there is the
+  // borrowed-install class (wrong lockfile; `npm ci` through it empties the
+  // source), so refuse it. A real folder is kept and must pass the probe below.
+  const nodeModulesPath = path.join(worktreePath, 'node_modules');
+  const existing = fs.lstatSync(nodeModulesPath, { throwIfNoEntry: false });
+  if (existing?.isSymbolicLink()) {
+    throw new Error(`${nodeModulesPath} is a link to another install. Remove the link (not its target) and run this again so the folder gets its own dependencies.`);
+  }
+  const verifiedDependencyOutcome = existing
+    ? 'disabled'
+    : provisionVerifiedWorktreeDependencies(agentHome, worktreePath, shareNodeModules);
+  let nodeModulesShared: 'clone' | 'symlink' | null = verifiedDependencyOutcome === 'verified-clone' ? 'clone' : null;
+  if (!existing && shareNodeModules && verifiedDependencyOutcome === 'disabled') {
+    nodeModulesShared = maybeShareNodeModules(
+      instarRepo,
+      worktreePath,
+      p.nodeModulesShareMode ?? (process.platform === 'darwin' ? 'clone' : 'symlink'),
+    );
+  }
+  const runtimeEnv = { ...process.env, PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter) };
+  const manifestPath = path.join(worktreePath, 'package.json');
+  const needsSqlite = fs.existsSync(manifestPath) &&
+    Boolean(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).dependencies?.['better-sqlite3']);
+  if (verifiedDependencyOutcome === 'private-install' || (needsSqlite && shareNodeModules && !fs.existsSync(path.join(worktreePath, 'node_modules')))) {
+    try {
+      withSyncOp(() => execFileSync('npm', ['ci'], { cwd: worktreePath, env: runtimeEnv, stdio: 'inherit', timeout: 300_000 }));
+    } catch (cause) {
+      throw new Error(`Dependency installation failed in ${worktreePath} using ${process.execPath}. Inspect the private checkout before retrying.`, { cause });
+    }
+  }
+  if (needsSqlite) {
+    const sqlitePackage = path.join(worktreePath, 'node_modules', 'better-sqlite3');
+    try {
+      const probe = [
+        "import { createRequire } from 'node:module';",
+        "const Database = createRequire(import.meta.url)(process.argv[1]);",
+        "new Database(':memory:').close();",
+      ].join('\n');
+      withSyncOp(() => execFileSync(process.execPath, ['--input-type=module', '-e', probe, sqlitePackage], {
+        cwd: worktreePath, env: runtimeEnv, stdio: 'inherit', timeout: 15_000,
+      }));
+    } catch (cause) {
+      throw new Error(`Worktree SQLite check failed in ${worktreePath} using ${process.execPath} (ABI ${process.versions.modules}).`, { cause });
+    }
+  }
+  ensureHuskyHooksActive(worktreePath, runtimeEnv);
+  if (needsSqlite && fs.existsSync(path.join(worktreePath, 'scripts/check-worktree-sqlite.cjs'))) {
+    fs.writeFileSync(path.join(worktreePath, '.husky', '_', 'instar-node'), process.execPath + '\n');
+  }
+  return { verifiedDependencyOutcome, nodeModulesShared };
+}
+
+export interface ProvisionWorktreeOptions {
+  /** The existing checkout to set up (made by `git worktree add` or a lane script). */
+  worktreePath: string;
+  shareNodeModules?: boolean;
+  stateDir?: string;
+  resolveAgentHomeOpts?: ResolveAgentHomeOptions;
+  resolveInstarRepoOpts?: ResolveInstarRepoOptions;
+}
+
+export interface ProvisionWorktreeResult {
+  worktreePath: string;
+  instarRepo: string;
+  verifiedDependencyOutcome: VerifiedDependencyOutcome;
+  nodeModulesShared: 'clone' | 'symlink' | null;
+  hookNode: string | null;
+}
+
+/**
+ * Give a checkout that was not made by `worktree create` the same setup:
+ * active hooks, the hook Node pin, and dependencies that load under that Node.
+ * Refuses a folder that is not a checkout of the resolved instar repo.
+ */
+export function provisionExistingWorktree(opts: ProvisionWorktreeOptions): ProvisionWorktreeResult {
+  const { agentHome } = resolveAgentHome(opts.resolveAgentHomeOpts);
+  const { repoPath: instarRepo } = resolveInstarRepo(opts.resolveInstarRepoOpts);
+  const op = 'src/core/InstarWorktreeManager.ts:provisionExistingWorktree';
+  if (!isRealDirectory(opts.worktreePath)) {
+    throw new Error(`${opts.worktreePath} is not a folder`);
+  }
+  const worktreePath = fs.realpathSync(opts.worktreePath);
+  const commonDir = (dir: string): string | null => {
+    const r = tryGit(['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], dir, op, 'read');
+    return r.ok && r.stdout ? realpathOrNull(r.stdout) : null;
+  };
+  const target = commonDir(worktreePath);
+  if (!target || target !== commonDir(instarRepo)) {
+    throw new Error(`${worktreePath} is not a checkout of the instar repo at ${instarRepo}. Set INSTAR_REPO to the repo it belongs to.`);
+  }
+  const outcome = provisionWorktreeFolder({
+    agentHome, instarRepo, worktreePath,
+    shareNodeModules: opts.shareNodeModules ?? true,
+    stateDir: opts.stateDir,
+  });
+  const pinPath = path.join(worktreePath, '.husky', '_', 'instar-node');
+  const hookNode = fs.existsSync(pinPath) ? fs.readFileSync(pinPath, 'utf8').trim() : null;
+  return { worktreePath, instarRepo, ...outcome, hookNode };
+}
+
 // ── Create worktree ──────────────────────────────────────────────────────
 
 export async function createWorktree(opts: CreateWorktreeOptions): Promise<CreateWorktreeResult> {
@@ -635,51 +756,11 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
   // Per-worktree git identity. Cosmetic attribution, not authority. Signing
   // configuration (user.signingkey, commit.gpgsign, gpg.format,
   // gpg.ssh.allowedSignersFile) is deliberately untouched.
-  setLocalGitIdentity(worktreePath, instarRepo, opts.stateDir ?? path.join(agentHome, '.instar'));
-
-  // Share node_modules BEFORE activating hooks: the prepare script is `husky`, a
-  // node_modules binary, and a fresh worktree has none of its own. Activating first
-  // failed every real create with "husky: not found".
   const shareNodeModules = opts.shareNodeModules ?? true;
-  const verifiedDependencyOutcome = provisionVerifiedWorktreeDependencies(agentHome, worktreePath, shareNodeModules);
-  let nodeModulesShared: 'clone' | 'symlink' | null = verifiedDependencyOutcome === 'verified-clone' ? 'clone' : null;
-  if (shareNodeModules && verifiedDependencyOutcome === 'disabled') {
-    nodeModulesShared = maybeShareNodeModules(
-      instarRepo,
-      worktreePath,
-      opts.nodeModulesShareMode ?? (process.platform === 'darwin' ? 'clone' : 'symlink'),
-    );
-  }
-  const runtimeEnv = { ...process.env, PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter) };
-  const manifestPath = path.join(worktreePath, 'package.json');
-  const needsSqlite = fs.existsSync(manifestPath) &&
-    Boolean(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).dependencies?.['better-sqlite3']);
-  if (verifiedDependencyOutcome === 'private-install' || (needsSqlite && shareNodeModules && !fs.existsSync(path.join(worktreePath, 'node_modules')))) {
-    try {
-      withSyncOp(() => execFileSync('npm', ['ci'], { cwd: worktreePath, env: runtimeEnv, stdio: 'inherit', timeout: 300_000 }));
-    } catch (cause) {
-      throw new Error(`Dependency installation failed in ${worktreePath} using ${process.execPath}. Inspect the private checkout before retrying.`, { cause });
-    }
-  }
-  if (needsSqlite) {
-    const sqlitePackage = path.join(worktreePath, 'node_modules', 'better-sqlite3');
-    try {
-      const probe = [
-        "import { createRequire } from 'node:module';",
-        "const Database = createRequire(import.meta.url)(process.argv[1]);",
-        "new Database(':memory:').close();",
-      ].join('\n');
-      withSyncOp(() => execFileSync(process.execPath, ['--input-type=module', '-e', probe, sqlitePackage], {
-        cwd: worktreePath, env: runtimeEnv, stdio: 'inherit', timeout: 15_000,
-      }));
-    } catch (cause) {
-      throw new Error(`Worktree SQLite check failed in ${worktreePath} using ${process.execPath} (ABI ${process.versions.modules}).`, { cause });
-    }
-  }
-  ensureHuskyHooksActive(worktreePath, runtimeEnv);
-  if (needsSqlite && fs.existsSync(path.join(worktreePath, 'scripts/check-worktree-sqlite.cjs'))) {
-    fs.writeFileSync(path.join(worktreePath, '.husky', '_', 'instar-node'), process.execPath + '\n');
-  }
+  const { verifiedDependencyOutcome, nodeModulesShared } = provisionWorktreeFolder({
+    agentHome, instarRepo, worktreePath, shareNodeModules,
+    stateDir: opts.stateDir, nodeModulesShareMode: opts.nodeModulesShareMode,
+  });
 
   // Audit ledger — local and durable mirror.
   const stateDir = opts.stateDir ?? path.join(agentHome, '.instar');
@@ -1025,6 +1106,33 @@ export function ensureHuskyHooksActive(worktreePath: string, env = process.env):
 
   if (!hasRunnableHookShim(shimHookPath)) {
     throw new Error('husky: prepare completed but the generated pre-commit shim is still missing or not executable');
+  }
+
+  // The shim alone is not enough: git runs it only when core.hooksPath names
+  // .husky/_. A folder with hand-copied shims and no hooksPath commits with no
+  // checks and says nothing (27 Nov: commit 981c5835, hooksPath empty).
+  const op = 'src/core/InstarWorktreeManager.ts:ensureHuskyHooksActive';
+  const shimDir = path.join(worktreePath, '.husky', '_');
+  const wanted = realpathOrNull(shimDir);
+  const effective = (): string | null => {
+    const r = tryGit(['-C', worktreePath, 'config', '--get', 'core.hooksPath'], worktreePath, op, 'read');
+    return r.ok && r.stdout ? realpathOrNull(path.resolve(worktreePath, r.stdout)) : null;
+  };
+  if (effective() !== wanted) {
+    // With extensions.worktreeConfig on, a value in this folder's own
+    // config.worktree overrides the shared one, so writing the shared value
+    // alone would change nothing. Clear the folder's override first.
+    const perWorktree = tryGit(['-C', worktreePath, 'config', '--get', 'extensions.worktreeConfig'], worktreePath, op, 'read');
+    if (perWorktree.ok && perWorktree.stdout === 'true') {
+      tryGit(['-C', worktreePath, 'config', '--worktree', '--unset', 'core.hooksPath'], worktreePath, op, 'write');
+    }
+    if (effective() !== wanted) {
+      const set = tryGit(['-C', worktreePath, 'config', 'core.hooksPath', '.husky/_'], worktreePath, op, 'write');
+      if (!set.ok) throw new Error(`husky: could not point core.hooksPath at .husky/_ in ${worktreePath}: ${set.error}`);
+    }
+    if (effective() !== wanted) {
+      throw new Error(`husky: core.hooksPath in ${worktreePath} still does not resolve to .husky/_ after repair; commits there would run no hooks`);
+    }
   }
 }
 

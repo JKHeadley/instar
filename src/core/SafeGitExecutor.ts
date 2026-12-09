@@ -1980,12 +1980,29 @@ function isSourceTreeWorktreeManagerInvocation(verb: string, verbArgs: readonly 
       // Read forms only: a write form of symbolic-ref gets the source-tree guard (EVO-029).
       return classifyGitInvocation(verb, verbArgs) === 'read';
     case 'config':
-      return isReadOnlyConfigInvocation(verbArgs) === 'read' || isWorktreeIdentityConfigWrite(verbArgs);
+      return isReadOnlyConfigInvocation(verbArgs) === 'read'
+        || isWorktreeIdentityConfigWrite(verbArgs)
+        || isHuskyHooksPathRepair(verbArgs);
     case 'worktree':
       return isAllowedWorktreeManagerSubcommand(verbArgs);
     default:
       return false;
   }
+}
+
+/**
+ * The two writes `ensureHuskyHooksActive` needs so a checkout's hooks run:
+ * point core.hooksPath at exactly `.husky/_` (husky's own value), or drop a
+ * per-worktree core.hooksPath override. Nothing else: no other value, key,
+ * scope or flag. Without these, a checkout with copied shims and an empty or
+ * foreign hooksPath commits with no checks (27 Nov, commit 981c5835).
+ */
+function isHuskyHooksPathRepair(verbArgs: readonly string[]): boolean {
+  if (verbArgs.length === 2) return verbArgs[0] === 'core.hooksPath' && verbArgs[1] === '.husky/_';
+  if (verbArgs.length === 3) {
+    return verbArgs[0] === '--worktree' && verbArgs[1] === '--unset' && verbArgs[2] === 'core.hooksPath';
+  }
+  return false;
 }
 
 function isWorktreeIdentityConfigWrite(verbArgs: readonly string[]): boolean {
