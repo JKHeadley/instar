@@ -1,0 +1,7 @@
+# A code-quality test now blames the change that caused the problem (ELI16)
+
+One of our tests counts "silent fallbacks": places in the code where an error is caught and quietly ignored without telling anyone. We want that number to only go down, so the test had a fixed limit and failed if the total across the whole program went above it. The trouble is that the total included everyone's work. When one person added a new silent fallback and it reached the main copy, the next unrelated change to be checked against main went over the limit and failed, even though it had added nothing. That happened twenty times on nineteen changes in about a week, and people kept raising the limit by hand just to get unstuck.
+
+Now, when the test runs on a change that is not yet in main, it looks only at the files that change touched. For each of those files it counts the silent fallbacks before and after the change. If a file gained one, the test fails and points at that change, which is the one that should fix it. Files the change did not touch are left for their own owners. On the main copy itself, and whenever the test cannot work out what a change touched, it falls back to the old whole-program count, so nothing slips through just because information was missing.
+
+The one known rough edge: if a computer's copy of main is out of date, a change can be blamed for something main already had. That gives an extra failure, never a missed one. Nothing in the product changes; only this test does.
