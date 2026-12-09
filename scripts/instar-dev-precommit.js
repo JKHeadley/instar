@@ -1068,7 +1068,7 @@ if (staged.includes(spec) && !staged.includes(eli16Rel)) {
 }
 } // end specPaperwork
 
-// ─── Step 7.5: orphan deferrals must be tracked ───────────────────────────
+// ─── Step 7.5: orphan deferrals are warned about (refused until 2026-12-08) ─
 // Why: on 2026-05-20 PR #284 shipped four of five fixes for a version-skew
 // failure class and explicitly deferred the fifth ("lifeline auto-restart on
 // server upgrade — out of scope today"). Two days later that exact deferral
@@ -1105,7 +1105,7 @@ if (staged.includes(spec) && !staged.includes(eli16Rel)) {
 
 // The spec the trace names when it was read; in paperwork warn mode, when it
 // was owed (no trace spec, or not readable), every readable staged spec
-// instead: this check keeps refusing in warn mode (spec: "What stays refusing").
+// instead (a warning since 2026-12-08, Chief b743adc4).
 if (specContent !== undefined) enforceNoOrphanDeferrals(spec, specContent);
 else for (const s of stagedSpecTexts()) enforceNoOrphanDeferrals(s.spec, s.content);
 
@@ -1133,32 +1133,16 @@ function enforceNoOrphanDeferrals(spec, content) {
         );
       } catch { /* logging is best-effort */ }
     } else {
-      blockCommit(
-        inScopeFiles,
+      // A warning, not a refusal (Chief b743adc4, 2026-12-08, under the owner's
+      // keep-it-simple rule): the check prevents none of the five real harms,
+      // and promises are tracked as dated commitments. Fix the wording or add
+      // `<!-- tracked: <id> -->` within 200 chars when the later work is real.
+      console.warn(
         [
-          `Spec ${spec} contains ${orphans.length} orphan deferral mention(s) — each must be tracked.`,
-          '',
+          `[instar-dev-precommit] WARN: Spec ${spec} contains ${orphans.length} orphan deferral mention(s) — not refused.`,
           ...orphans.map(o => `  • line ${o.lineNo}: "${o.match}"`),
-          '',
-          'Why this rule exists:',
-          '  On 2026-05-20 a PR shipped 4 of 5 fixes for a failure class and',
-          '  explicitly deferred the 5th. Two days later that exact deferral',
-          '  produced the same outage. Deferrals are how regressions happen.',
-          '',
-          'How to resolve each one:',
-          '  (a) Move the work into this PR (preferred — eliminates the deferral).',
-          '  (b) Add a tracked marker within 200 chars of the mention:',
-          '      `<!-- tracked: <id> -->` where <id> is an issue, topic, or',
-          '      commitment-action ID that owns the follow-up.',
-          '  (c) Rephrase the sentence so it no longer promises a deferral',
-          '      (e.g. quote the historical phrase verbatim with surrounding',
-          '      context that makes the non-prescriptive intent obvious).',
-          '',
-          'Emergency override (logged + audited):',
-          '  INSTAR_DEV_ALLOW_ORPHAN_DEFERRALS=1 git commit ...',
-          '  Use only when the deferral language is in a non-prescriptive context',
-          '  (e.g. quoting an old spec). Every use lands in',
-          '  .instar/instar-dev-traces/orphan-deferral-overrides.jsonl for review.',
+          '  If this names real later work, record it as a dated commitment or add',
+          '  `<!-- tracked: <id> -->` within 200 chars of the mention.',
         ].join('\n'),
       );
     }
