@@ -119,6 +119,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SafeGitExecutor } from '../../src/core/SafeGitExecutor.js';
+import { checkReleaseFragment } from '../../scripts/check-release-fragment.mjs';
 
 describe('Pre-push gate integration — malformed NEXT.md', () => {
   let scratch: string;
@@ -137,7 +138,7 @@ describe('Pre-push gate integration — malformed NEXT.md', () => {
     // script would still see the production __dirname and walk the production
     // tree — making the integration test sensitive to unrelated changes in
     // the rest of the repo. Copying isolates the test to its scratch dir.
-    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js']) {
+    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'check-release-fragment.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js']) {
       fs.copyFileSync(
         path.join(ROOT, 'scripts', file),
         path.join(scratch, 'scripts', file),
@@ -617,7 +618,7 @@ describe('Pre-push gate integration — release-note fragments', () => {
       path.join(scratch, 'package.json'),
       JSON.stringify({ name: 'instar-test', version: '0.28.999' }),
     );
-    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js']) {
+    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'check-release-fragment.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js']) {
       fs.copyFileSync(path.join(ROOT, 'scripts', file), path.join(scratch, 'scripts', file));
     }
   });
@@ -833,7 +834,7 @@ describe('Pre-push gate integration — release-note fragments', () => {
 // ── Paperwork warn mode (scripts/lib/paperwork-mode.mjs) ─────────────
 //
 // One switch, OFF by default, that turns the gate's PAPERWORK refusals
-// (sections 1, 2, 3b, 3c, 5) into a warning plus an owed record in
+// (sections 1, 2, 3c, 5) into a warning plus an owed record in
 // $HOME/.instar/paperwork-owed.jsonl. Engineering refusals (lints, adapter
 // contract evidence, the URL.pathname guard) keep refusing in warn mode.
 
@@ -852,7 +853,7 @@ describe('Pre-push gate integration — paperwork warn mode', () => {
       path.join(scratch, 'package.json'),
       JSON.stringify({ name: 'instar-test', version: '0.28.999' }),
     );
-    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js', 'lib/paperwork-mode.mjs']) {
+    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'check-release-fragment.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js', 'lib/paperwork-mode.mjs']) {
       fs.copyFileSync(path.join(ROOT, 'scripts', file), path.join(scratch, 'scripts', file));
     }
   });
@@ -916,5 +917,87 @@ describe('Pre-push gate integration — paperwork warn mode', () => {
     expect(stdout).toContain('URL.pathname for filesystem paths');
     // The paperwork half of the same run was still only recorded, not refused.
     expect(owedLines().map((r) => r.check)).toContain('release-note-missing');
+  });
+
+  // ── 3b is not paperwork: the release note for a release-relevant push ──
+  //
+  // The landing tool (scripts/safe-merge.mjs) refuses a head that changes a
+  // release-relevant path without a note, with no switch, and only after the
+  // full test run. So the push gate refuses the same miss in either mode, with
+  // the landing tool's own reason string (#4444 and #4448, 8 Dec 2026).
+
+  function git(...args: string[]): void {
+    SafeGitExecutor.execSync(['-c', 'commit.gpgsign=false', ...args], {
+      cwd: scratch,
+      operation: 'pre-push-gate-test:fixture-git',
+      env: { ...process.env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.test',
+        GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.test' },
+    });
+  }
+
+  function writeNote(file: string): void {
+    fs.mkdirSync(path.join(scratch, 'upgrades', 'next'), { recursive: true });
+    fs.writeFileSync(path.join(scratch, 'upgrades', 'next', file), [
+      '# Upgrade Guide — vNEXT', '', '<!-- bump: patch -->',
+      '', '## What Changed', '', 'The fixture keeps its files in a private workspace for the length of one run, and the workspace is removed when the run ends.',
+      '', '## What to Tell Your User', '', 'Each run keeps its files to itself, and nothing is left behind when it ends. You do not need to do anything.',
+      '', '## Summary of New Capabilities', '', 'A private workspace for every run, removed when the run ends.',
+      '',
+    ].join('\n'));
+  }
+
+  /** A main that already holds one well-formed note, and a work branch carrying `files`. */
+  function branchWith(files: Record<string, string>, note: string | null): void {
+    fs.copyFileSync(path.join(ROOT, 'scripts', 'check-release-fragment.mjs'), path.join(scratch, 'scripts', 'check-release-fragment.mjs'));
+    writeNote('from-main.md');
+    git('init', '-b', 'main');
+    git('add', 'package.json', 'scripts', 'upgrades');
+    git('commit', '-m', 'baseline');
+    git('checkout', '-b', 'work');
+    for (const [rel, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(scratch, rel)), { recursive: true });
+      fs.writeFileSync(path.join(scratch, rel), content);
+    }
+    if (note) writeNote(note);
+    git('add', ...Object.keys(files), 'upgrades');
+    git('commit', '-m', 'branch change');
+  }
+
+  const landingReason = checkReleaseFragment({ files: ['src/runtime.ts'] }).reason as string;
+
+  for (const mode of ['off', 'warn'] as const) {
+    it(`switch ${mode}: a release-relevant change with no note is refused with the landing tool's reason`, () => {
+      branchWith({ 'src/runtime.ts': 'export const enabled = true;\n' }, null);
+      const { status, stdout } = runGate(mode);
+      expect(landingReason).toBe('release-relevant-no-fragment');
+      expect(status).toBe(1);
+      expect(stdout).toContain(`❌ ${landingReason}: 1 release-relevant file(s) changed`);
+      expect(stdout).toContain('src/runtime.ts');
+      // Refused, not recorded as owed.
+      expect(owedLines().map((r) => r.check)).not.toContain('release-note-missing');
+    });
+
+    it(`switch ${mode}: the same change with its note passes`, () => {
+      branchWith({ 'src/runtime.ts': 'export const enabled = true;\n' }, 'branch-change.md');
+      const { status, stdout } = runGate(mode);
+      expect(stdout).not.toContain(landingReason);
+      expect(status).toBe(0);
+    });
+
+    it(`switch ${mode}: a change with no release-relevant path needs no note`, () => {
+      branchWith({ 'docs/notes.md': 'A page of notes.\n', 'tests/unit/thing.test.ts': 'export {};\n' }, null);
+      const { status, stdout } = runGate(mode);
+      expect(stdout).not.toContain(landingReason);
+      expect(status).toBe(0);
+    });
+  }
+
+  it('a note this push only deletes does not count', () => {
+    branchWith({ 'src/runtime.ts': 'export const enabled = true;\n' }, null);
+    git('rm', '-q', 'upgrades/next/from-main.md');
+    git('commit', '-m', 'delete the note main already held');
+    const { status, stdout } = runGate('off');
+    expect(status).toBe(1);
+    expect(stdout).toContain(`❌ ${landingReason}: 1 release-relevant file(s) changed`);
   });
 });

@@ -4,11 +4,13 @@
  * scripts/pre-push-gate.js and scripts/instar-dev-precommit.js from REFUSE into
  * WARN-AND-RECORD.
  *
- * Paperwork = release-note presence/format, version-not-lower, release-fragment
- * presence, internal-only fragment lane, side-effects review recency, the
+ * Paperwork = release-note presence/format, version-not-lower, internal-only
+ * fragment lane, side-effects review recency, the
  * /instar-dev trace + artifact, and the Tier-2 spec stamps. Engineering checks
  * (lints, adapter contract evidence, URL.pathname guard, secret scan, …) are
- * NOT governed by this switch and keep refusing.
+ * NOT governed by this switch and keep refusing. Neither is the release note for
+ * a release-relevant push (pre-push-gate.js 3b): the landing tool refuses that
+ * miss with no switch, so warning here only moved the refusal after the full run.
  *
  * OFF by default. ON only when:
  *   - the environment variable INSTAR_PAPERWORK_MODE is exactly "warn", or

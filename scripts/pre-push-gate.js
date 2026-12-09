@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateGuideContent } from './upgrade-guide-validator.mjs';
 import { assembleNextMd, gatherFragmentInputs, hasInternalOnlyMarker } from './assemble-next-md.mjs';
-import { isReleaseRelevant } from './release-relevant-paths.mjs';
+import { checkReleaseFragment } from './check-release-fragment.mjs';
 import { detectReleaseCut } from './release-cut-diff.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -74,8 +74,9 @@ function isolatedGitEnv() {
 // ── Paperwork mode (scripts/lib/paperwork-mode.mjs) ───────────────────
 // One switch, OFF by default: with INSTAR_PAPERWORK_MODE=warn (or
 // ~/.instar/paperwork-mode containing "warn") the PAPERWORK checks below
-// (sections 1, 2, 3b, 3c, 5) warn and append an owed record instead of
-// refusing. Engineering checks keep refusing either way. Loaded dynamically so
+// (sections 1, 2, 3c, 5) warn and append an owed record instead of
+// refusing. Engineering checks keep refusing either way, and so does 3b: the
+// landing tool refuses the same miss with no switch, after the full run. Loaded dynamically so
 // a fixture that copies only this gate (without scripts/lib/) still runs in
 // refuse mode — exactly today's behavior.
 let paperworkLib = null;
@@ -344,26 +345,32 @@ try {
     .split('\n')
     .filter(Boolean)
     .filter(f => f.startsWith('upgrades/next/') || f === 'upgrades/NEXT.md');
-  // Release-relevance is now the SHARED predicate (scripts/release-relevant-paths.mjs),
-  // the same one the server-side Layer-1 PR gate uses — so "needs a release note?"
-  // has one answer in both places. This BROADENS the old src/**.ts-only check to
-  // also catch scripts/, .github/workflows/, package.json, and skill code/templates
-  // (all of which ship behavior but previously slipped this local gate).
-  const releaseRelevantChanges = changedFiles.filter(isReleaseRelevant);
-  const releaseCut = (releaseRelevantChanges.length > 0 && fragmentChanges.length === 0)
+  // "Needs a release note?" is answered by checkReleaseFragment, the SAME function
+  // the landing tool calls (scripts/safe-merge.mjs localFloorBodyChecks) and the
+  // server-side Layer-1 PR gate runs — one answer, one reason string, in all three.
+  // It is asked here, in seconds, because the landing tool asks it only after the
+  // full test run. Paths under upgrades/ are dropped and only the ADDED or MODIFIED
+  // notes handed back in, so a deleted note still does not count (see above).
+  const noteCheck = checkReleaseFragment({
+    files: [...changedFiles.filter(f => !f.startsWith('upgrades/')), ...fragmentChanges],
+  });
+  const releaseCut = !noteCheck.ok
     ? detectReleaseCut({ cwd: ROOT, baseRef: mainBase ?? 'HEAD~1' })
     : null;
   if (releaseCut && releaseCut.isCut) {
     console.log(`  ✅ Release cut v${releaseCut.version} recognised (only version fields + the versioned guide + consumed fragments) — release-fragment check not applicable.`);
   }
-  if (releaseRelevantChanges.length > 0 && fragmentChanges.length === 0 && !(releaseCut && releaseCut.isCut)) {
-    paperworkError(
-      'release-note-missing',
-      `${releaseRelevantChanges.length} release-relevant file(s) changed but no release-note fragment was added. ` +
+  // Always a refusal, never owed paperwork: warn mode let this through the push and
+  // the landing tool then refused the same head after its ~50-minute green run
+  // (#4444, #4448, 8 Dec 2026).
+  if (!noteCheck.ok && !(releaseCut && releaseCut.isCut)) {
+    errors.push(
+      `${noteCheck.reason}: ${noteCheck.relevant.length} release-relevant file(s) changed but no release-note fragment was added. ` +
+      `The landing tool refuses this head for the same reason after the full test run. ` +
       `Without upgrades/next/<slug>.md (or upgrades/NEXT.md), publish.yml SILENTLY SKIPS the ` +
       `release — your change would merge but never ship. Add a fragment describing the change:\n` +
-      releaseRelevantChanges.slice(0, 5).map(f => `      • ${f}`).join('\n') +
-      (releaseRelevantChanges.length > 5 ? `\n      • ...and ${releaseRelevantChanges.length - 5} more` : '')
+      noteCheck.relevant.slice(0, 5).map(f => `      • ${f}`).join('\n') +
+      (noteCheck.relevant.length > 5 ? `\n      • ...and ${noteCheck.relevant.length - 5} more` : '')
     );
   }
 

@@ -247,7 +247,7 @@ describe('Pre-push gate integration — release cut commits (§3b exemption)', (
 
   beforeEach(() => {
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'prepush-cut-'));
-    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js']) {
+    for (const file of ['pre-push-gate.js', 'upgrade-guide-validator.mjs', 'assemble-next-md.mjs', 'release-relevant-paths.mjs', 'check-release-fragment.mjs', 'release-cut-diff.mjs', 'lint-no-direct-destructive.js', 'lint-no-direct-llm-http.js']) {
       write(`scripts/${file}`, fs.readFileSync(path.join(ROOT, 'scripts', file), 'utf-8'));
     }
     fs.mkdirSync(path.join(scratch, 'src'), { recursive: true });
