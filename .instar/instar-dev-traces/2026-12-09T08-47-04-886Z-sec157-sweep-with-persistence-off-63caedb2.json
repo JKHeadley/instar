@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "sec157-sweep-with-persistence-off",
+  "sessionId": "73ebf9d8-ba27-41ea-a6a6-dc97afca72a4",
+  "timestamp": "2026-12-09T08:47:04.886Z",
+  "artifactPath": "upgrades/side-effects/sec157-sweep-with-persistence-off.md",
+  "artifactSha256": "1627b502a36921c12f1f9b569bb46a85a8abf52b53624f840892e9443403adb4",
+  "coveredFiles": [
+    "docs/eli16/sec157-sweep-with-persistence-off.eli16.md",
+    "src/server/routes.ts",
+    "tests/integration/secret-drop-store-first.test.ts",
+    "upgrades/next/sec157-sweep-with-persistence-off.md",
+    "upgrades/side-effects/sec157-sweep-with-persistence-off.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Two-line gate change in the Secret Drop routes: the SEC-157 age-limit sweep of stored copies now runs whether or not persistDrops is on (route start when the store exists; submission with persistence off sweeps an existing store, stores nothing). No new route, config, schema or timer. Security-sensitive, so a second pass is attached.",
+  "eli16Path": "docs/eli16/sec157-sweep-with-persistence-off.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/sec157-sweep-with-persistence-off.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "harmPass": {
+    "reviewer": "Claude Sonnet independent subagent (non-author)",
+    "at": "2026-12-09T08:46:00Z",
+    "verdict": "concur",
+    "blocking": 0,
+    "nonBlocking": 3,
+    "recordedIn": "upgrades/side-effects/sec157-sweep-with-persistence-off.md ## Second-pass review and harm pass (non-author)"
+  }
+}
