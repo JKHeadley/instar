@@ -5,6 +5,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ChromeCdpReloginBrowser, resolveChromeExecutable } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { startPasskeyFixture, type PasskeyFixture } from '../../src/core/PasskeyWebAuthnFixture.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useBrowserLane } from '../setup/browserLane.js';
+
+useBrowserLane();
 
 // Spec docs/specs/agent-held-google-passkey.md §3.6 / §8 "page-class ordering fixtures":
 // every redacted fixture page carries the STRUCTURE of one closed Google page AND prose

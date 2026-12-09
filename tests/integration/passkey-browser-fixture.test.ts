@@ -5,6 +5,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ChromeCdpReloginBrowser, resolveChromeExecutable, type WebAuthnCredential } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { startPasskeyFixture, type PasskeyFixture } from '../../src/core/PasskeyWebAuthnFixture.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useBrowserLane } from '../setup/browserLane.js';
+
+useBrowserLane();
 
 // Spec docs/specs/agent-held-google-passkey.md §3.5 / §8 — the browser foundation,
 // exercised against the local WebAuthn fixture with REAL headless Chrome. Every

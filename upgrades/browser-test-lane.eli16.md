@@ -1,0 +1,7 @@
+# Tests that open a real Chrome now take turns (ELI16)
+
+A few of our tests open a real Chrome browser in the background and drive it, for example to check a sign-in page or a passkey screen. Opening Chrome is heavy work for a computer. When we run the full test suite, it is split into several separate programs running side by side, and each one ran its own Chrome tests whenever it liked. So two or three Chromes could start at the same moment on an already busy machine. Then Chrome was too slow to answer, and the test failed with a timeout or a blank page, even though the same test passes every time when it runs alone. One such failure turns a whole shared test run red for a change that never touched the browser code.
+
+Now every test file that opens a real Chrome first takes a shared "turn" token, a small lock file in a fixed place that all those separate programs can see, and gives it back when it is done. Only one Chrome test file runs at a time on a machine. If the program holding the token crashed, the next one notices and takes the token over. If a holder is still alive but takes more than fifteen minutes, the waiting test fails with a clear message instead of waiting forever. If the computer does not allow the shared folder, the test just runs without taking turns, which is how it behaves today.
+
+The cost is a few extra minutes at most on the slowest part of a run. Nothing in the product changes; only how these tests share the machine.

@@ -8,6 +8,9 @@ import {
   resolveChromeExecutable,
 } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useBrowserLane } from '../setup/browserLane.js';
+
+useBrowserLane();
 
 const dirs: string[] = [];
 afterEach(async () => {
