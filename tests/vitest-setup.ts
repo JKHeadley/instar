@@ -115,6 +115,9 @@ const INSTAR_ENV_ALLOWLIST = new Set([
   // it got 16 skipped tests and a red suite (found 5 Dec 2026 replaying #4306 on the Mini).
   // It steers the test runner's fixture location only; product code never reads it.
   'INSTAR_TEST_EMBEDDING_CACHE',
+  // Opt-out for the outbound-fetch guard below, for a deliberate live test. It chooses
+  // which hosts a test may reach, never what the code under test does.
+  'INSTAR_TEST_ALLOW_NETWORK',
 ]);
 for (const key of Object.keys(process.env)) {
   if (key.startsWith('INSTAR_') && !INSTAR_ENV_ALLOWLIST.has(key)) {
@@ -182,6 +185,59 @@ afterAll(() => assertNoGraphVerdictMemoDivergence('after the last test of this f
       ? realListen2.call(this, '127.0.0.1', 0, 4, ...rest)
       : realListen2.call(this, address, port, addressType, ...rest);
   };
+}
+
+// Tests reach loopback only: a fetch to any other host fails at once.
+//
+// A test that forgets to stub fetch sends a real request from the machine running the
+// suite: feedback POSTs to example.com, Telegraph pages, Slack users.info. With a live
+// token in the environment that can be a real message to a real person, and without a
+// network it is a red test on a change that never touched the code (a slow DNS answer
+// outlasts the test timeout). Here any fetch to a host other than 127.0.0.0/8, ::1,
+// localhost or *.localhost rejects with a message naming the host, before anything is
+// sent. A test that stubs fetch (vi.spyOn, vi.stubGlobal, assigning globalThis.fetch)
+// replaces this wrapper and is unaffected; a stub that passes unknown URLs on to the
+// fetch it saved passes them here, so they are checked too. Only fetch is covered, not
+// node:http/https. A deliberate live test sets INSTAR_TEST_ALLOW_NETWORK=1 (read per
+// call, so a test may set it itself). Redirects are followed one hop at a time and each hop
+// is checked the same way. Guard: tests/unit/test-setup-network-guard.test.ts.
+{
+  const realFetch = globalThis.fetch;
+  const isLoopbackHost = (host: string) =>
+    host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
+  const refuse = (host: string) =>
+    new Error(`test tried to reach ${host}; stub fetch or use a loopback server (INSTAR_TEST_ALLOW_NETWORK=1 for a deliberate live test)`);
+  const hostOf = (url: string): string | null => {
+    try { return new URL(url).hostname; } catch { return null; } // not absolute: real fetch rejects it itself
+  };
+  // A loopback server can answer with a redirect to an outside host, and fetch follows redirects by
+  // itself. So unless the test chose its own redirect mode, redirects are followed here, one hop at a
+  // time, and every hop's host is checked before it is requested.
+  const MAX_HOPS = 20;
+  globalThis.fetch = async function loopbackOnlyFetch(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) {
+    if (process.env.INSTAR_TEST_ALLOW_NETWORK === '1') return realFetch(input, init);
+    let url = input instanceof Request ? input.url : String(input);
+    const first = hostOf(url);
+    if (first !== null && !isLoopbackHost(first)) throw refuse(first);
+    const mode = init?.redirect ?? (input instanceof Request ? input.redirect : 'follow');
+    if (mode !== 'follow') return realFetch(input, init);
+    let res = await realFetch(input, { ...init, redirect: 'manual' });
+    let method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    let body = init?.body;
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    for (let hop = 0; hop < MAX_HOPS && res.status >= 300 && res.status < 400 && res.headers.get('location'); hop++) {
+      const next = new URL(res.headers.get('location')!, url).toString();
+      const host = hostOf(next);
+      if (host !== null && !isLoopbackHost(host)) throw refuse(host);
+      // As fetch does: 303, and 301/302 after a POST, continue as a GET without a body; and a
+      // redirect to another origin (another port included) drops the credentials.
+      if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) { method = 'GET'; body = undefined; }
+      if (new URL(next).origin !== new URL(url).origin) for (const h of ['authorization', 'cookie', 'proxy-authorization']) headers.delete(h);
+      url = next;
+      res = await realFetch(url, { ...init, method, body, headers, redirect: 'manual' });
+    }
+    return res;
+  } as typeof fetch;
 }
 
 // Force the Codex user-config home onto a per-process temp dir. Every test
