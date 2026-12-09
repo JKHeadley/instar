@@ -5,8 +5,8 @@
 /**
  * Tests for the no-deferrals enforcement added to
  * scripts/instar-dev-precommit.js. The pre-commit hook scans the staged
- * spec for orphan deferral language and blocks the commit unless each instance
- * is linked to a tracked marker. A reference list for the shipped
+ * spec for orphan deferral language and warns (since 2026-12-08; it used to
+ * refuse) unless each instance is linked to a tracked marker. A reference list for the shipped
  * MigrationPerEntryAction closed enum is distinguished from prose without
  * hiding Markdown containers that can carry real scope decisions.
  *
@@ -287,24 +287,26 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     expect(Array.isArray(entry.riskFloorReasons)).toBe(true);
   });
 
-  it('blocks when spec contains orphan "out of scope today"', async () => {
+  it('warns when spec contains orphan "out of scope today"', async () => {
     stageFixture({
       specFrontmatter: 'title: Bad spec\napproved: true\nreview-convergence: tactical\neli16-overview: fixture.eli16.md',
       specBody: 'This is the plan. The other fix is out of scope today.',
     });
     const result = await runHook(process.env, sandbox);
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/WARN: Spec .* orphan deferral/);
     expect(result.stderr).toMatch(/orphan deferral/i);
     expect(result.stderr).toMatch(/out of scope today/i);
   });
 
-  it('blocks on "deferred" without tracked marker', async () => {
+  it('warns on "deferred" without tracked marker', async () => {
     stageFixture({
       specFrontmatter: 'title: spec\napproved: true\nreview-convergence: tactical\neli16-overview: x.md',
       specBody: 'The runtime instrumentation is deferred for v2.',
     });
     const result = await runHook(process.env, sandbox);
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/WARN: Spec .* orphan deferral/);
     expect(result.stderr).toMatch(/deferred/i);
   });
 
@@ -331,14 +333,15 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     expect(result.status).toBe(0);
   });
 
-  it('still blocks authorial prose beside an ignored inline-code value', async () => {
+  it('still warns on authorial prose beside an ignored inline-code value', async () => {
     stageFixture({
       specFrontmatter: 'title: Mixed spec\napproved: true\nreview-convergence: tactical\neli16-overview: fixture.eli16.md',
       specBody:
         'The `deferred-in-flight` value is part of telemetry. Runtime wiring is deferred for v2.',
     });
     const result = await runHook(process.env, sandbox);
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/WARN: Spec .* orphan deferral/);
     expect(result.stderr).toMatch(/deferred/i);
   });
 
@@ -355,14 +358,16 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     ['fenced enum list', '```\n`migrated` and `deferred-in-flight`\n```'],
     ['blockquoted fenced enum list', '> ~~~\n> `migrated` and `deferred-in-flight`\n> ~~~'],
     ['list-nested fenced enum list', '- ~~~\n  `migrated` and `deferred-in-flight`\n  ~~~'],
-  ])('still blocks a real deferral in a %s', async (_label, specBody) => {
+  ])('still warns on a real deferral in a %s', async (_label, specBody) => {
     stageFixture({
       specFrontmatter: 'title: Refusal spec\napproved: true\nreview-convergence: tactical\neli16-overview: fixture.eli16.md',
       specBody,
     });
     const result = await runHook(process.env, sandbox);
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toMatch(/deferred/i);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/WARN: Spec .* orphan deferral/);
+    // Each row's phrase (deferred or follow-up) is named on the warning line.
+    expect(result.stderr).toMatch(/line \d+: "(deferred|follow-up)/i);
   });
 
   it('does not exempt the same known enum token when it is ordinary prose', async () => {
@@ -371,7 +376,8 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
       specBody: 'Runtime is deferred-in-flight.',
     });
     const result = await runHook(process.env, sandbox);
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/WARN: Spec .* orphan deferral/);
     expect(result.stderr).toMatch(/deferred/i);
   });
 
@@ -386,7 +392,7 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     expect(result.status).toBe(0);
   });
 
-  it('frontmatter "deferrals-tracked" is NO LONGER a wave-through (reviewer 2026-05-22 — loophole closed)', async () => {
+  it('frontmatter "deferrals-tracked" is NO LONGER a wave-through (still warns) (reviewer 2026-05-22 — loophole closed)', async () => {
     // Pre-fix: frontmatter `deferrals-tracked:` short-circuited the entire
     // body scan. A future author could write `deferrals-tracked: see below`
     // and ship orphan deferrals undetected. Post-fix: every body hit must
@@ -397,7 +403,8 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
         'Everything in scope. The runtime instrumentation is deferred until Tier-3 lands.',
     });
     const result = await runHook(process.env, sandbox);
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/WARN: Spec .* orphan deferral/);
     expect(result.stderr).toMatch(/deferred/i);
   });
 
@@ -427,23 +434,25 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     expect(log).toMatch(/out of scope today/);
   });
 
-  it('catches "not in this PR"', async () => {
+  it('warns on "not in this PR"', async () => {
     stageFixture({
       specFrontmatter: 'title: spec\napproved: true\nreview-convergence: tactical\neli16-overview: x.md',
       specBody: 'The full architecture work is NOT in this PR.',
     });
     const result = await runHook(process.env, sandbox);
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/WARN: Spec .* orphan deferral/);
     expect(result.stderr).toMatch(/not in this pr/i);
   });
 
-  it('catches "preemptive fix" without tracker', async () => {
+  it('warns on "preemptive fix" without tracker', async () => {
     stageFixture({
       specFrontmatter: 'title: spec\napproved: true\nreview-convergence: tactical\neli16-overview: x.md',
       specBody: 'The preemptive fix lives elsewhere.',
     });
     const result = await runHook(process.env, sandbox);
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/WARN: Spec .* orphan deferral/);
     expect(result.stderr).toMatch(/preemptive fix/i);
   });
 
@@ -457,14 +466,15 @@ describe('instar-dev pre-commit — orphan deferrals enforcement', () => {
     expect(result.status).toBe(0);
   });
 
-  it('blocks plural "deferrals" without tracker (reviewer broadening)', async () => {
+  it('warns on plural "deferrals" without tracker (reviewer broadening)', async () => {
     stageFixture({
       specFrontmatter: 'title: spec\napproved: true\nreview-convergence: tactical\neli16-overview: fixture.eli16.md',
       specBody:
         'Several deferrals exist in this scope.',
     });
     const result = await runHook(process.env, sandbox);
-    expect(result.status).not.toBe(0);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toMatch(/WARN: Spec .* orphan deferral/);
     expect(result.stderr).toMatch(/deferrals/i);
   });
 });
