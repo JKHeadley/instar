@@ -510,8 +510,19 @@ describe('UsageWallRescue.spawnAccount (tagging + walled-default guard)', () => 
     expect(rescue.spawnAccount()).toBeNull();
   });
 
-  it('switched off → the default login, exactly as before', () => {
-    expect(makeRescue({ cfg: { wallRescue: { enabled: false } } }).rescue.spawnAccount()).toBeNull();
+  it('moves switched off → new spawns are still tagged (2026-12-08: six sessions started on an expired default login)', async () => {
+    const { rescue, swap } = makeRescue({ cfg: { wallRescue: { enabled: false } } });
+    expect(rescue.spawnAccount()?.accountId).toBe('roomy');
+    expect(rescue.status().pinning).toBe('all-spawns');
+    // The switch still does its own job: no running session is moved.
+    expect(await rescue.onUsageWall('s1')).toBe('disabled');
+    expect(swap).not.toHaveBeenCalled();
+  });
+
+  it('an explicit autoSwapOnRateLimit:false keeps the default login, exactly as before', () => {
+    const { rescue } = makeRescue({ cfg: { autoSwapOnRateLimit: false } });
+    expect(rescue.spawnAccount()).toBeNull();
+    expect(rescue.status().pinning).toBe('off');
   });
 });
 

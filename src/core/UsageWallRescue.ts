@@ -590,7 +590,8 @@ export class UsageWallRescue {
       disabledBy: off ?? (usable < 2 ? 'fewer-than-2-usable-accounts' : null),
       effective,
       usableAccounts: usable,
-      pinning: !effective ? 'off' : cfg?.pinSessionsToPool === false ? 'walled-default-only' : 'all-spawns',
+      // Tagging follows spawnAccount's own rule, not the move switch.
+      pinning: off === 'autoSwapOnRateLimit' || usable < 2 ? 'off' : cfg?.pinSessionsToPool === false ? 'walled-default-only' : 'all-spawns',
       defaultAccountId: this.cachedDefaultAccountId,
       movesLastHour: this.attemptTimes.filter((t) => nowMs - t < HOUR_MS).length,
       recent: [...this.recent],
@@ -673,17 +674,22 @@ export class UsageWallRescue {
    * Picks among usable claude accounts with a FRESH reading under the
    * threshold (a successful recent poll is evidence the login works), the one
    * with the most room. Unread accounts are never picked.
-   *  - Rescue effective and pinning not explicitly off → tag every claude-code
+   *  - 2+ usable accounts and pinning not explicitly off → tag every claude-code
    *    spawn, so no session rides the default login untagged.
    *  - Pinning explicitly off → only the guard: when the default login is
    *    KNOWN walled, launch on an account with room instead.
    *  - Otherwise, or nothing qualifies → null: the default login, as before.
+   *
+   * `wallRescue.enabled: false` stops MOVES of running sessions only. It does
+   * not stop tagging: on 2026-12-08 switching moves off on one machine sent
+   * every new session there to the machine's default login, which was an
+   * expired personal one, and six sessions started signed out.
    */
   spawnAccount(ctx?: SpawnPlacementContext): { configHome: string; accountId: string } | null {
     const cfg = this.deps.readConfig();
     const accounts = this.deps.listAccounts();
     const framework: SubscriptionFramework = 'claude-code';
-    if (!wallRescueEffective(cfg, accounts, framework)) return null;
+    if (cfg?.autoSwapOnRateLimit === false || usableAccounts(accounts, framework).length < 2) return null;
     const nowMs = this.now();
     const soft = this.soft(cfg);
     let exclude: string | null = null;

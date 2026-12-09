@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "sessions-and-accounts-survive-the-night",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-09T09:50:13.911Z",
+  "artifactPath": "upgrades/side-effects/sessions-and-accounts-survive-the-night.md",
+  "artifactSha256": "9f74400f44597aab651077ebf45417484c7c2cd6bb153bd7e324e055e0094915",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionRefresh.ts",
+    "src/core/UsageWallRescue.ts",
+    "upgrades/next/new-sessions-keep-pool-account-when-moves-are-off.md",
+    "upgrades/side-effects/sessions-and-accounts-survive-the-night.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Paperwork-only follow-up to car 8 (cb81a1a0): names the non-author harm pass over the whole car. Screen mcar8 green. Harm pass: echo-small-failures-big-delays, concur, no named harm.",
+  "eli16Path": "upgrades/next/new-sessions-keep-pool-account-when-moves-are-off.md",
+  "sideEffectsPath": "upgrades/side-effects/sessions-and-accounts-survive-the-night.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "Carried from car 8 (cb81a1a0): the widened move runs only inside the registered usage-wall rescue (decideRescueGate, WALL_RESCUE_LIMITS) with its existing per-session and per-machine brakes; person-facing, job, confined, memory-bounded, non-Claude and nothing-to-resume sessions are refused with nothing stopped."
+    }
+  }
+}
