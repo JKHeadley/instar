@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "test-dist-build-once",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:50:00.824Z",
+  "artifactPath": "upgrades/side-effects/test-dist-build-once.md",
+  "artifactSha256": "31c114c43ba0ab67a1430869fcbe2524a74a568d168be1b7b1ca9dc8fde42e3e",
+  "coveredFiles": [
+    "tests/setup/build-dist.globalSetup.ts",
+    "tests/setup/distBuildLock.ts",
+    "tests/unit/dist-build-lock.test.ts",
+    "tests/unit/no-in-place-test-build-ratchet.test.ts",
+    "upgrades/next/test-dist-build-once.md",
+    "upgrades/side-effects/test-dist-build-once.md",
+    "upgrades/test-dist-build-once.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test harness setup only; no product code, no spec",
+  "eli16Path": "upgrades/test-dist-build-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-dist-build-once.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
