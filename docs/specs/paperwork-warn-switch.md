@@ -6,6 +6,7 @@ eli16-overview: docs/specs/paperwork-warn-switch.eli16.md
 status: tier-1
 created: 2026-12-04
 tier: 1
+parent-principle: "A Safeguard Must Leave a Benefit"
 ---
 
 # Paperwork warn-and-record switch
