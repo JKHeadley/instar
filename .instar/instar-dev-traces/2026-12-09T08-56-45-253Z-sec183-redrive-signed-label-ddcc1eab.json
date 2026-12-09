@@ -1,0 +1,46 @@
+{
+  "version": 3,
+  "slug": "sec183-redrive-signed-label",
+  "sessionId": "fb124ddf-a54c-4535-996b-eb9f47f4b18b",
+  "timestamp": "2026-12-09T08:56:45.253Z",
+  "artifactPath": "upgrades/side-effects/sec183-redrive-signed-label.md",
+  "artifactSha256": "ddcc1eab9596b9c9345438b40b711c086f9d48b2bf9606cd28fdb5e6bdebd0f3",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/shared/signedInbound.ts",
+    "src/monitoring/neverSilent/NeverSilentStore.ts",
+    "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+    "src/monitoring/neverSilent/neverSilentWiring.ts",
+    "tests/unit/neverSilent-sec183-signed-redrive.test.ts",
+    "tests/unit/sec106-signed-label-carry.test.ts",
+    "upgrades/next/sec183-redrive-signed-label.md",
+    "upgrades/side-effects/sec183-redrive-signed-label.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Security correction to a switched-off path: the never-silent engine-move re-drive now carries the SEC-106 agent-signed label (path G) from in-process ingress state, never text. Removes authority only; the unlabelled re-drive is unchanged. Mini screen msec183 green (4 files + readers + rule files); non-author harm pass hp-sec183-a761d855 PROCEED, its one follow-up taken as a comment.",
+  "eli16Path": "upgrades/next/sec183-redrive-signed-label.md",
+  "sideEffectsPath": "upgrades/side-effects/sec183-redrive-signed-label.md",
+  "screen": "msec183",
+  "harmPassId": "hp-sec183-a761d855",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no self-triggered action added or changed in count or timing; the existing one-per-incident engine-move re-drive only carries a label on text it already sends"
+  },
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "verified": false
+    },
+    "reviewSkills": [
+      {
+        "name": "independent-second-pass",
+        "outcome": "concurred",
+        "verified": false
+      }
+    ]
+  }
+}

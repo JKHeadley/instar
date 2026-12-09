@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NeverSilentStore, type ConversationPlatform } from './NeverSilentStore.js';
-import { NeverSilentWatcher, parseAskCallback, type NeverSilentConfig, type NoticeUndelivered, type SessionFacts, type OwnerPushResult } from './NeverSilentWatcher.js';
+import { NeverSilentWatcher, parseAskCallback, type LabelledRedrive, type NeverSilentConfig, type NoticeUndelivered, type SessionFacts, type OwnerPushResult } from './NeverSilentWatcher.js';
 import type { PushBatch } from './NeverSilentStore.js';
 import { ConversationSilenceJudge, type RefereeRoute } from './ConversationSilenceJudge.js';
 import { ENGINE_LOGIN_READERS } from '../../providers/adapters/engineSessionHooks.js';
@@ -55,7 +55,8 @@ export interface NeverSilentWiringInput {
   // topic profile (Telegram topics only)
   profileFor: (topicId: number) => { framework?: string | null; updatedBy?: string } | null;
   writeFramework: (topicId: number, framework: string | null, updatedBy: string) => Promise<boolean>;
-  respawnTopic: (topicId: number, tmuxSession: string | null, text: string) => Promise<boolean>;
+  /** `labelled` (SEC-183): frame the waiting messages as agent-written; `text` is the unlabelled form. */
+  respawnTopic: (topicId: number, tmuxSession: string | null, text: string, labelled?: LabelledRedrive) => Promise<boolean>;
   // judge
   readJevKey: () => string | null;
   /** A referee provider for an engine (built once per engine by the caller), or null when that engine has none. */
@@ -86,6 +87,8 @@ export interface NeverSilentWiring {
   watcher: NeverSilentWatcher;
   /** Feed one logged conversation row. */
   observeLogged: (platform: ConversationPlatform, key: string, row: { messageId: string; text: string; fromUser: boolean; provenance?: string; senderName?: string }) => void;
+  /** SEC-183: the ingress point that owns the signed label reports an agent-signed inbound message. */
+  observeSigned: (platform: ConversationPlatform, key: string, messageId: string, signedByAgent: string) => void;
   handleTelegramTap: (tap: { data: string; fromIsOwner: boolean }) => Promise<string>;
   /** A reader-visible send on this platform succeeded (egress hook). */
   onPlatformSendOk: (platform: ConversationPlatform) => void;
@@ -184,7 +187,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
     observeLoginExpired: input.observeLoginExpired,
     ...(input.inPlaceRefreshPossible ? { inPlaceRefreshPossible: input.inPlaceRefreshPossible } : {}),
     swap: input.swap,
-    applyFallback: async (platform, key, target, by, text) => {
+    applyFallback: async (platform, key, target, by, text, labelled) => {
       if (platform !== 'telegram') return { ok: false, from: null, fromUpdatedBy: null, reason: 'engine moves need a Telegram topic' };
       const topicId = Number(key);
       const tmux = input.sessionForTelegramTopic(topicId);
@@ -200,7 +203,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       const wrote = await input.writeFramework(topicId, target, by === 'tap' ? `${NEVER_SILENT_SYSTEM_PRINCIPAL}:tap` : NEVER_SILENT_SYSTEM_PRINCIPAL);
       if (!wrote) return { ok: false, from, fromUpdatedBy, reason: 'profile write refused' };
       let respawned = false;
-      try { respawned = await input.respawnTopic(topicId, tmux, text); } catch { respawned = false; }
+      try { respawned = await (labelled ? input.respawnTopic(topicId, tmux, text, labelled) : input.respawnTopic(topicId, tmux, text)); } catch { respawned = false; }
       if (!respawned) {
         // Undo the write so the conversation is exactly as it was (including who chose its engine).
         await input.writeFramework(topicId, from, rawBy ?? `${NEVER_SILENT_SYSTEM_PRINCIPAL}:rollback`).catch(() => false);
@@ -271,6 +274,7 @@ export function buildNeverSilent(input: NeverSilentWiringInput): NeverSilentWiri
       if (isSystemOrProxyMessage(text)) return;
       watcher.onReply(platform, key);
     },
+    observeSigned: (platform, key, messageId, signedByAgent) => watcher.onSignedInbound(platform, key, messageId, signedByAgent),
     onPlatformSendOk: (platform) => watcher.onPlatformSendOk(platform),
     handleTelegramTap: async (tap) => {
       const nonce = parseAskCallback(tap.data);

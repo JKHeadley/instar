@@ -61,7 +61,7 @@ describe('framingLabel — every framing site counts once (decision 9)', () => {
     expect(framingLabel({ userId: 1 } as never, 'C')).toBeUndefined();
     expect(framingLabel(null, 'D')).toBeUndefined();
     const snap = signedInboundSnapshot();
-    expect(snap.delivered).toEqual({ live: 0, A: 1, B: 0, C: 0, D: 0, F: 0 });
+    expect(snap.delivered).toEqual({ live: 0, A: 1, B: 0, C: 0, D: 0, F: 0, G: 0 });
     expect(snap.invalid).toBe(1);
   });
   it('an agent literally named unknown-agent is a valid label, counted as delivered', () => {
@@ -315,12 +315,13 @@ describe('source pins — writers, readers and every framing site (decisions 2, 
     // (b) the mesh receive store keeps the peer's envelope unchanged (no rebuild).
     expect(server).toContain('senderEnvelope: msg.senderEnvelope ?? null,');
   });
-  it('path A, B, C, D and F each frame through framingLabel', () => {
+  it('path A, B, C, D, F and G each frame through framingLabel', () => {
     expect(server).toContain("framingLabel(sender, 'A',");
     expect(server).toContain("framingLabel(sender, 'B',");
     expect(server).toContain("framingLabel(signedLabelSource, 'C',");
     expect(server).toContain("framingLabel(fwdEnvelope, 'D',");
     expect(server).toContain("framingLabel(signedLabelSource, isReplay ? 'F' : 'live'");
+    expect(server).toContain("framingLabel(labelled.label, 'G', { topicId })"); // SEC-183: the never-silent engine-move re-drive
     // All three D sites go through the receiver helper.
     expect(server).toContain('const injectForwarded = (session: string, sessionText: string): boolean => {');
     expect(server.split('injectForwarded(').length - 1).toBe(2); // the inject and the waiter call sites
