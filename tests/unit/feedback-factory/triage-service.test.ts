@@ -392,6 +392,36 @@ describe('stale-write guard (floor 9) and re-queue throttle (floor 10)', () => {
     expect(h.store.get(old)!.state).toBe('queued');
     expect(h.store.get(fresh)!.state).toBe('work');
   });
+  it('a spent retry allowance with fresh reports decided is not reported as the call limit', async () => {
+    h = await createHarness();
+    const old = await h.addItem('old');
+    h.decide.fn = dispositionFor({ old: { disposition: 'hold', reason: 'needs-evidence' } });
+    await h.service.tick();
+    h.store.requeue(1, old, 'evidence-truncated', { truncatedRetry: true });
+    h.store.reserveSubcap(1, 'retriage', 50, 50);
+    await h.addItem('fresh');
+    h.decide.fn = dispositionFor({ fresh: { disposition: 'work', reason: 'actionable' } });
+    h.now.value += 31_000;
+    const result = await h.service.tick();
+    expect(result.decided).toBe(1);
+    expect(result.reason).toBeUndefined();
+    expect(result.result).toBe('succeeded');
+  });
+  it('a spent retry allowance with nothing else decided keeps the call-limit reason', async () => {
+    h = await createHarness();
+    const old = await h.addItem('old');
+    h.decide.fn = dispositionFor({ old: { disposition: 'hold', reason: 'needs-evidence' } });
+    await h.service.tick();
+    h.store.requeue(1, old, 'evidence-truncated', { truncatedRetry: true });
+    h.store.reserveSubcap(1, 'retriage', 50, 50);
+    h.now.value += 31_000;
+    const callsBefore = h.calls.length;
+    const result = await h.service.tick();
+    expect(result.decided).toBe(0);
+    expect(h.calls).toHaveLength(callsBefore);
+    expect(result.reason).toBe('call-cap-reached');
+    expect(h.store.get(old)!.state).toBe('queued');
+  });
 });
 
 describe('operator changes win', () => {
