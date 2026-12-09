@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "design-feedback-manual-preview",
+  "sessionId": "fb13da5f-f345-49b0-ae95-e0ae56c0da39",
+  "timestamp": "2026-12-09T08:50:05.485Z",
+  "artifactPath": "upgrades/side-effects/design-feedback-manual-preview.md",
+  "artifactSha256": "4d1c205837b6ca0da4f6694424ceefb86e2521d449cc36778ee431f3153bdfd5",
+  "specPath": "docs/specs/design-standard-enforcement.md",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-11-23T16-11-37-215Z-design-feedback-manual-preview.json",
+    ".instar/instar-dev-traces/2026-11-23T16-10-41-394Z-design-feedback-manual-preview-3bf12422.json",
+    ".instar/instar-dev-traces/2026-11-28T03-15-57-009Z-design-feedback-manual-preview-c875406d.json",
+    ".instar/instar-dev-traces/2026-12-09T08-50-05-485Z-design-feedback-manual-preview-replay1209.json",
+    "docs/design/manual-inspection.md",
+    "src/cli.ts",
+    "src/commands/designInspect.ts",
+    "src/data/awareness/manual-design-policy-inspection.md",
+    "src/designGate/feedbackHistory.ts",
+    "src/designGate/gitInspection.ts",
+    "tests/e2e/design-policy-cli-lifecycle.test.ts",
+    "tests/fixtures/designPolicyGitRepo.ts",
+    "tests/fixtures/designStandardForEntries.ts",
+    "tests/integration/design-policy-git-inspection.test.ts",
+    "upgrades/next/design-feedback-manual-preview.md",
+    "upgrades/side-effects/design-feedback-manual-preview.eli16.md",
+    "upgrades/side-effects/design-feedback-manual-preview.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Replay of PR 3691's own delta (66f83c00e..7fe506f7b) onto the replayed 3690 (20bd2965c); applied cleanly. Reviewer fixes in this head: --full-tree literal listing for the feedback folder in gitInspection.ts and corrected notes on what --feedback reports today. Non-author harm pass: fresh Claude Opus 5.5 reviewer (2026-12-09 00:46 PT), CONCERN on text and the listing, all fixed except the both-trees duplicate findings, left as a documented follow-up. Screen id: mds3688 (Studio Turns screen on the Mini, covering the whole stack).",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
