@@ -123,7 +123,7 @@ export class SlackPermissionGate {
         'refuse',
         'unregistered',
         `I don't have you registered yet, ${principal.name}, so I can't action requests for you. ` +
-          `I've flagged an admin to set you up — once that's done I'll be able to help.`,
+          `An admin can register you; once that's done I'll be able to help.`,
       );
     }
 
@@ -171,8 +171,7 @@ export class SlackPermissionGate {
           'step-up',
           'anomaly-stepup',
           `This is a bit different from what you usually ask, ${principal.name}, and a ${label} is a protected ` +
-            `action — so I want to confirm it's really you before I move on it. I've sent a confirmation to ` +
-            `${this.stepUpChannels[0]}; once you confirm there, I'll proceed.`,
+            `action, so I'm not acting on it from this message.`,
           { anomaly, stepUp: { channels: this.stepUpChannels, reason: anomaly.reasons.join('; ') || 'out-of-character request' } },
         );
       }

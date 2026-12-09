@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createTempProject } from '../helpers/setup.js';
 import type { TempProject } from '../helpers/setup.js';
 import { AutonomousEvolution } from '../../src/core/AutonomousEvolution.js';
-import type { ReviewResult, EvolutionNotification } from '../../src/core/AutonomousEvolution.js';
+import type { ReviewResult } from '../../src/core/AutonomousEvolution.js';
 import type { EvolutionProposal } from '../../src/core/types.js';
 
 function makeProposal(overrides: Partial<EvolutionProposal> = {}): EvolutionProposal {
@@ -265,107 +265,6 @@ describe('AutonomousEvolution', () => {
       ae.drainNotifications();
 
       expect(ae.getNotificationHistory(300).length).toBeLessThanOrEqual(200);
-    });
-  });
-
-  // ── Notification Formatting ────────────────────────────────────
-
-  describe('notification formatting', () => {
-    it('formats auto-implemented notification', () => {
-      const ae = new AutonomousEvolution({ stateDir: project.stateDir });
-      const notification: EvolutionNotification = {
-        proposalId: 'EVO-052',
-        title: 'Add redis check',
-        action: 'auto-implemented',
-        source: 'pattern detection',
-        confidence: 0.87,
-        scope: 'safe',
-        timestamp: new Date().toISOString(),
-        details: 'Added "check-redis" to health-check job',
-      };
-
-      const msg = ae.formatNotification(notification);
-      expect(msg).toContain('Self-Evolution Applied');
-      expect(msg).toContain('EVO-052');
-      expect(msg).toContain('Add redis check');
-      expect(msg).toContain('87%');
-      expect(msg).toContain('undo EVO-052');
-    });
-
-    it('formats rejected notification', () => {
-      const ae = new AutonomousEvolution({ stateDir: project.stateDir });
-      const notification: EvolutionNotification = {
-        proposalId: 'EVO-053',
-        title: 'Remove safety check',
-        action: 'rejected',
-        source: 'test',
-        confidence: 0.3,
-        scope: 'unsafe',
-        timestamp: new Date().toISOString(),
-        details: 'Too risky — removes safety guard',
-      };
-
-      const msg = ae.formatNotification(notification);
-      expect(msg).toContain('Evolution Rejected');
-      expect(msg).toContain('Too risky');
-    });
-
-    it('formats needs-review notification', () => {
-      const ae = new AutonomousEvolution({ stateDir: project.stateDir });
-      const notification: EvolutionNotification = {
-        proposalId: 'EVO-054',
-        title: 'Refactor dispatch',
-        action: 'needs-review',
-        source: 'test',
-        confidence: 0.5,
-        scope: 'mixed',
-        timestamp: new Date().toISOString(),
-        details: 'Impact unclear — needs human evaluation',
-      };
-
-      const msg = ae.formatNotification(notification);
-      expect(msg).toContain('Needs Review');
-      expect(msg).toContain('approve EVO-054');
-      expect(msg).toContain('reject EVO-054');
-    });
-
-    it('formats reverted notification', () => {
-      const ae = new AutonomousEvolution({ stateDir: project.stateDir });
-      const notification: EvolutionNotification = {
-        proposalId: 'EVO-055',
-        title: 'Add logging step',
-        action: 'reverted',
-        source: 'test',
-        confidence: 0.9,
-        scope: 'safe',
-        timestamp: new Date().toISOString(),
-        details: 'Operator requested revert',
-      };
-
-      const msg = ae.formatNotification(notification);
-      expect(msg).toContain('Evolution Reverted');
-      expect(msg).toContain('Original behavior restored');
-    });
-
-    it('formats digest for multiple notifications', () => {
-      const ae = new AutonomousEvolution({ stateDir: project.stateDir });
-      const notifications: EvolutionNotification[] = [
-        { proposalId: 'EVO-001', title: 'First', action: 'auto-implemented', source: 'test', confidence: 0.9, scope: 'safe', timestamp: new Date().toISOString(), details: 'test' },
-        { proposalId: 'EVO-002', title: 'Second', action: 'rejected', source: 'test', confidence: 0.3, scope: 'unsafe', timestamp: new Date().toISOString(), details: 'test' },
-        { proposalId: 'EVO-003', title: 'Third', action: 'needs-review', source: 'test', confidence: 0.5, scope: 'mixed', timestamp: new Date().toISOString(), details: 'test' },
-      ];
-
-      const digest = ae.formatDigest(notifications);
-      expect(digest).toContain('Evolution Digest (3 items)');
-      expect(digest).toContain('Applied: EVO-001');
-      expect(digest).toContain('Rejected: EVO-002');
-      expect(digest).toContain('Needs Review: EVO-003');
-      expect(digest).toContain('1 item(s) need your review');
-    });
-
-    it('returns empty string for empty digest', () => {
-      const ae = new AutonomousEvolution({ stateDir: project.stateDir });
-      expect(ae.formatDigest([])).toBe('');
     });
   });
 

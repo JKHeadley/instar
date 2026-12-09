@@ -1853,7 +1853,7 @@ export const CAPABILITY_INDEX: readonly CapabilityEntry[] = [
       endpoints: ctx.operationGate
         ? [
             'POST /operations/classify — classify an operation (risk level)',
-            'POST /operations/evaluate — full gate evaluation (proceed/show-plan/suggest-alternative/block)',
+            'POST /operations/evaluate — full gate evaluation (proceed/suggest-alternative/block)',
             'GET /operations/log — recent operation history',
             'GET /operations/permissions/:service — service permissions',
             'POST /sentinel/classify — test message classification',
@@ -1957,7 +1957,7 @@ const FEATURE_GUIDE_TRIGGERS: ReadonlyArray<{ context: string; action: string }>
   { context: 'About to deploy, push, or modify files outside project', action: 'Run coherence check FIRST (POST /coherence/check). Verify you are in the right project for the current topic.' },
   { context: 'Working on a topic tied to a specific project', action: 'Check topic-project binding (GET /topic-bindings). If unbound, bind it (POST /topic-bindings) to prevent cross-project confusion.' },
   { context: 'Unsure what project this is or what files exist', action: 'Check project map (GET /project-map?format=compact) for spatial awareness — project type, key files, deployment targets.' },
-  { context: 'About to call an external service API (email, calendar, messaging)', action: 'Evaluate through operation gate FIRST (POST /operations/evaluate). The gate classifies risk and decides proceed/show-plan/suggest-alternative/block.' },
+  { context: 'About to call an external service API (email, calendar, messaging)', action: 'Evaluate through operation gate FIRST (POST /operations/evaluate). The gate classifies risk and decides proceed/suggest-alternative/block.' },
   { context: 'User says to stop, cancel, or abort', action: 'MessageSentinel intercepts these automatically. For manual classification: POST /sentinel/classify.' },
   { context: 'User says "you don\'t need to ask me about X"', action: 'Widening trust needs the person\'s own approval from their direct chat, not your token: POST /trust/grant answers 403 operator-approval-required. Open the exact request (POST /trust/requests { change }); the server sends the card to their direct chat and the setting changes only when they reply approve <code> to it. Never approve, retry or route around it yourself. Narrowing ("ask me first", "never do X") applies at once through the same route.' },
   { context: 'User asks about autonomy, trust level, approval settings, or how much freedom the agent has', action: 'Show autonomy summary (GET /autonomy/summary). Present in natural language — never show CLI commands.' },
@@ -1992,7 +1992,6 @@ export const INTERNAL_PREFIXES: ReadonlyArray<{ prefix: string; reason: string }
   { prefix: 'jev-circles', reason: 'Jev "going in circles" shadow (jev-circles-shadow spec) — GET /jev-circles/summary reads a dark, log-only research instrument; the agent learns it via the CLAUDE.md awareness card, not /capabilities, until the soak decides whether a nudge is worth building' },
   { prefix: 'jev-audit', reason: 'Jev job-completion audit (jev-job-supervision spec) — POST /jev-audit/batch is the cadence trigger the jev-completion-audit built-in job calls; ships dark (503 unless constructed; inert without an enabled soak); the agent learns it via the CLAUDE.md awareness card, not /capabilities, and it has no read surface by design' },
   { prefix: 'mcp', reason: 'Dynamic MCP Lifecycle (DYNAMIC-MCP-LIFECYCLE-SPEC) — ships dark/experimental behind sessions.dynamicMcp.enabled (the routes 503 when off); the agent learns it via the CLAUDE.md awareness section, not /capabilities, until it matures past dark' },
-  { prefix: 'users', reason: 'POST /users/allow-test-identity (silent-loss-refusal-conservation §2.D) — a dashboard-PIN-gated route that mints a signed allow-marker for a legitimate user whose id collides with a known test-identity marker; operator/support-only, not an agent-invokable conversational capability' },
   { prefix: 'a2a', reason: 'same-machine agent-to-agent transport — peers discover each other via AgentRegistry, not /capabilities' },
   { prefix: 'gate', reason: 'operator/internal admission-check namespace; POST /gate/between-window-admission validates W27 charter-opening evidence packages and is not a user/agent-invokable runtime capability' },
   { prefix: 'health', reason: 'basic liveness check, no auth' },

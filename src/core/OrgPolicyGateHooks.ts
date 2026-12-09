@@ -40,8 +40,8 @@ process.stdin.on('end', async () => {
   if (!input) {
     note('hook input unreadable');
     // Block mode (or a mode we couldn't read) holds an action it can't read; observe adds a note.
-    if (block || !cfgOk) return out({ permissionDecision: 'deny', permissionDecisionReason: "I couldn't read this action to check it against your organization's policy. Try again, or ask your person." });
-    return out({ additionalContext: "Your organization's policy check couldn't read this action. If it might break a rule, ask your person first." });
+    if (block || !cfgOk) return out({ permissionDecision: 'deny', permissionDecisionReason: "I couldn't read this action to check it against your organization's policy. Try again." });
+    return out({ additionalContext: "Your organization's policy check couldn't read this action, so it was not checked." });
   }
   if (!cfgOk) note('config unreadable; asking the server on the default port');
   const ti = input.tool_input || {};
@@ -61,8 +61,8 @@ process.stdin.on('end', async () => {
   if (!r) {
     note('server did not answer');
     // Block mode, or a mode we couldn't read: hold rather than let it through (EXO 3.0 never fail open).
-    if (block || !cfgOk) return out({ permissionDecision: 'deny', permissionDecisionReason: "I couldn't check this against your organization's policy right now. Try again in a moment, or ask your person." });
-    return out({ additionalContext: "Your organization's policy check didn't answer for this action. If it might break a rule, ask your person first." });
+    if (block || !cfgOk) return out({ permissionDecision: 'deny', permissionDecisionReason: "I couldn't check this against your organization's policy right now. Try again in a moment." });
+    return out({ additionalContext: "Your organization's policy check didn't answer for this action, so it was not checked." });
   }
   if (r.decision === 'deny') return out({ permissionDecision: 'deny', permissionDecisionReason: String(r.reason || 'Blocked by your organization policy.') });
   if (r.note) return out({ additionalContext: String(r.note) });

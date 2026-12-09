@@ -909,13 +909,23 @@ export class PresenceProxy {
 
   /**
    * Handle user commands: unstick, restart, quiet, resume
+   *
+   * `senderAuthorizedByChannel`: the calling channel already checked the sender
+   * against its own allowlist. Slack sets it: its ids ("U0123ABC") are not numbers and
+   * are never in the numeric list getAuthorizedUserIds() returns, so the numeric check
+   * below would silently drop every Slack standby command (One Decision Card D-067).
    */
-  async handleCommand(topicId: number, command: string, userId: number): Promise<boolean> {
+  async handleCommand(
+    topicId: number,
+    command: string,
+    userId: number,
+    opts?: { senderAuthorizedByChannel?: boolean },
+  ): Promise<boolean> {
     const normalizedCmd = command.trim().toLowerCase();
 
     // Check authorization for action commands
     const authorized = this.config.getAuthorizedUserIds();
-    if (authorized.length > 0 && !authorized.includes(userId)) {
+    if (opts?.senderAuthorizedByChannel !== true && authorized.length > 0 && !authorized.includes(userId)) {
       return false; // Silently ignore unauthorized users
     }
 

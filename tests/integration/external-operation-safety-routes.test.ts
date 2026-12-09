@@ -131,7 +131,7 @@ describe('External Operation Safety API routes', () => {
 
   describe('POST /operations/evaluate', () => {
     it('returns only the canonical action vocabulary', async () => {
-      const canonicalActions = ['proceed', 'show-plan', 'suggest-alternative', 'block'];
+      const canonicalActions = ['proceed', 'suggest-alternative', 'block'];
       const cases = [
         {
           service: 'gmail',
@@ -218,7 +218,7 @@ describe('External Operation Safety API routes', () => {
       expect(res.body.reason).toContain('read-only');
     });
 
-    it('requires approval for gmail writes (per config)', async () => {
+    it('refuses gmail writes that need approval (per config), naming the person (D-031)', async () => {
       const res = await request(app)
         .post('/operations/evaluate')
         .set(auth())
@@ -230,8 +230,9 @@ describe('External Operation Safety API routes', () => {
         });
 
       expect(res.status).toBe(200);
-      expect(res.body.action).toBe('show-plan');
-      expect(res.body.plan).toBeDefined();
+      expect(res.body.action).toBe('block');
+      expect(res.body.needsPerson).toBe(true);
+      expect(res.body.plan).toBeUndefined();
     });
 
     it('includes checkpoint for batch operations', async () => {

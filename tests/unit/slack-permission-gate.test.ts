@@ -161,6 +161,8 @@ describe('SlackPermissionGate — scenario suite (Pillar 4 Layer-A)', () => {
     });
     expect(wire.decision).toBe('step-up');
     expect(wire.stepUp?.channels?.length).toBeGreaterThan(0);
+    // Nothing sends a step-up confirmation, so the reply must not say one was sent.
+    expect(wire.message).not.toMatch(/sent a confirmation|once you confirm/i);
   });
 });
 
@@ -194,6 +196,8 @@ describe('SlackPermissionGate — units', () => {
     });
     expect(v.decision).toBe('refuse');
     expect(v.basis).toBe('unregistered');
+    // Nothing notifies an admin, so the reply must not say one was flagged.
+    expect(v.message).not.toMatch(/flagged an admin/i);
   });
 
   it('enforces role ceiling on a non-floor action and offers a path', async () => {

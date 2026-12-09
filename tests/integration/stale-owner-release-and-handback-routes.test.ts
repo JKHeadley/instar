@@ -10,9 +10,7 @@
  *    status + latch record when constructed (latch visibility survives dark).
  *  - POST /pool/lease-handback/latch: Bearer writes the operator-flip marker
  *    (the R-r2-5 playbook POST step — suppressing automation is the safe direction).
- *  - DELETE /pool/lease-handback/latch: PIN-GATED — clearing RE-ENABLES
- *    automation against a human decision; the agent Bearer token is
- *    structurally insufficient.
+ *  - There is no early clear (One Decision Card D-102): the latch expires on its own.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import express from 'express';
@@ -25,7 +23,7 @@ import type { RouteContext } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
 import { StaleOwnerReleaseEngine, DEFAULT_STALE_OWNER_RELEASE_CONFIG } from '../../src/core/StaleOwnerReleaseEngine.js';
 import { LeaseHandbackReconciler, DEFAULT_LEASE_HANDBACK_CONFIG } from '../../src/core/LeaseHandbackReconciler.js';
-import { writeHandbackLatch, readHandbackLatchRecord, clearHandbackLatch, readHandbackLatchUntilMs } from '../../src/core/handbackLatch.js';
+import { writeHandbackLatch, readHandbackLatchRecord, readHandbackLatchUntilMs } from '../../src/core/handbackLatch.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { SessionOwnershipRecord } from '../../src/core/SessionOwnership.js';
 
@@ -139,7 +137,6 @@ function makeLeaseHandbackCtx(stateDir: string) {
   return {
     status: () => reconciler.status(),
     latchWrite: (reason?: string) => writeHandbackLatch(stateDir, 86_400_000, reason),
-    latchClear: () => clearHandbackLatch(stateDir),
     latchRecord: () => readHandbackLatchRecord(stateDir),
   };
 }
@@ -251,21 +248,13 @@ describe('GET/POST/DELETE /pool/lease-handback (status + the R-r2-5 latch levers
     expect(readHandbackLatchUntilMs(stateDir)).not.toBeNull();
   });
 
-  it('DELETE latch is PIN-GATED: Bearer alone 403s; the correct PIN clears', async () => {
+  it('there is no early clear: DELETE latch is not a route, and the latch stays until it expires', async () => {
     const stateDir = mkTmp();
     const app = appWith({ leaseHandback: makeLeaseHandbackCtx(stateDir) });
     await request(app).post('/pool/lease-handback/latch').set(auth()).send({});
     expect(readHandbackLatchUntilMs(stateDir)).not.toBeNull();
-    // No PIN → 403 and the latch STAYS (the human's flip is not the agent's to clear).
-    const noPin = await request(app).delete('/pool/lease-handback/latch').set(auth()).send({});
-    expect(noPin.status).toBe(403);
+    const res = await request(app).delete('/pool/lease-handback/latch').set(auth()).send({ pin: PIN });
+    expect(res.status).toBe(404);
     expect(readHandbackLatchUntilMs(stateDir)).not.toBeNull();
-    // Wrong PIN → 403.
-    const wrongPin = await request(app).delete('/pool/lease-handback/latch').set(auth()).send({ pin: '000000' });
-    expect(wrongPin.status).toBe(403);
-    // Correct PIN → cleared.
-    const ok = await request(app).delete('/pool/lease-handback/latch').set(auth()).send({ pin: PIN });
-    expect(ok.status).toBe(200);
-    expect(readHandbackLatchUntilMs(stateDir)).toBeNull();
   });
 });

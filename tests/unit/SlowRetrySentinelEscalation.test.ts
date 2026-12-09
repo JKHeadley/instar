@@ -112,6 +112,12 @@ describe('wiring integrity: supervisor emits, lifeline delivers (source-shape pi
   it('the lifeline listens for sentinelStalled and delivers the one-shot operator message', () => {
     expect(lifelineSrc).toContain("this.supervisor.on('sentinelStalled'");
     expect(lifelineSrc).toContain('notifySentinelStalled');
-    expect(lifelineSrc).toContain('/lifeline reset');
+    // The message offers no /lifeline command and starts no repair session by itself
+    // (that session can edit code and restart the server; only a person starts it).
+    const start = lifelineSrc.indexOf('private async notifySentinelStalled(');
+    const block = lifelineSrc.slice(start, lifelineSrc.indexOf('// ── Doctor Session', start));
+    expect(block.length).toBeGreaterThan(0);
+    expect(block).not.toContain('startDoctor');
+    expect(block).not.toContain('/lifeline');
   });
 });

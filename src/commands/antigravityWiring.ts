@@ -1324,7 +1324,7 @@ export async function wireAgyQuotaGate(d: {
             const gate = _extOperationGateRef;
             if (!gate) return 'proceed'; // the owner's recorded approval is the authority
             const d = await gate.evaluate({ service: 'google-ai-studio', mutability: 'write', reversibility: 'reversible', description });
-            return d.action === 'proceed' || d.action === 'show-plan' ? 'proceed' : 'refuse';
+            return d.action === 'proceed' || d.needsPerson ? 'proceed' : 'refuse';
           },
           // D53: a boot card only when setup's wizard did not ask (no setup record of the ask).
           bootCardAllowed: !fs.existsSync(path.join(config.stateDir, 'state', 'agy-internal-key-wizard-answer.json.applied')) || fs.existsSync(askFile),

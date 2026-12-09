@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "one-decision-card-release-a",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-09T07:35:10.863Z",
+  "artifactPath": "upgrades/side-effects/one-decision-card-release-a.md",
+  "artifactSha256": "93d143487e6c8818b95b84f6688802a857b4e45a0d36292b758d61f000980d40",
+  "coveredFiles": [
+    "docs/specs/one-decision-card-release-a.eli16.md",
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/server/workBoardRoutes.ts",
+    "tests/integration/bulk-approve-phone-only.test.ts",
+    "tests/integration/one-decision-card-pin-refused.test.ts",
+    "tests/unit/one-decision-card-reader.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A read-only decision field and a phone-only check on bulk approve. Green screen: scar3 (car 3) on the M5. Non-author harm pass: Machine Stewardship CONCUR db3af8d6, no real harm found (Chief 46a4316e).",
+  "eli16Path": "docs/specs/one-decision-card-release-a.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/one-decision-card-release-a.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No loop, monitor, retry or self-triggered path is added."
+  }
+}

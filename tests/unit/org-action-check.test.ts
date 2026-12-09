@@ -254,6 +254,8 @@ describe('the hook script', () => {
     fs.writeFileSync(path.join(project, '.instar', 'config.json'), '{not json');
     const out = JSON.parse((await runHook(project, { port: 1 }, { tool_name: 'Bash', tool_input: {} })).stdout).hookSpecificOutput;
     expect(out.permissionDecision).toBe('deny');
+    // One Decision Card D-033: the refusal no longer sends the agent to ask its person, who cannot run the check either.
+    expect(out.permissionDecisionReason).not.toContain('ask your person');
     expect(fs.readFileSync(path.join(project, '.instar', 'org', 'action-checks.jsonl'), 'utf-8')).toContain('config unreadable');
   }, 20000);
 
@@ -274,7 +276,10 @@ describe('the hook script', () => {
     const silent = await serve(null);
     fs.writeFileSync(path.join(project, '.instar', 'config.json'), JSON.stringify({ port: silent.port }));
     const t0 = Date.now();
-    expect(JSON.parse((await runHook(project, silent, { tool_name: 'Bash', tool_input: {} })).stdout).hookSpecificOutput).toMatchObject({ additionalContext: expect.stringContaining("didn't answer") });
+    const unanswered = JSON.parse((await runHook(project, silent, { tool_name: 'Bash', tool_input: {} })).stdout).hookSpecificOutput;
+    expect(unanswered).toMatchObject({ additionalContext: expect.stringContaining("didn't answer") });
+    expect(unanswered.additionalContext).toContain('so it was not checked');
+    expect(unanswered.additionalContext).not.toContain('ask your person');
     expect(Date.now() - t0).toBeLessThan(11000);
     fs.writeFileSync(path.join(project, '.instar', 'config.json'), JSON.stringify({ port: silent.port, orgPolicy: { actions: { mode: 'block', blockingApproved: true } } }));
     expect(JSON.parse((await runHook(project, silent, { tool_name: 'Bash', tool_input: {} })).stdout).hookSpecificOutput.permissionDecision).toBe('deny');

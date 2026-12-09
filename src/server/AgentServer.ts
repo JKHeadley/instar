@@ -1698,7 +1698,6 @@ export class AgentServer {
     leaseHandback?: {
       status(): import('../core/LeaseHandbackReconciler.js').LeaseHandbackStatus;
       latchWrite(reason?: string): import('../core/handbackLatch.js').HandbackLatchRecord;
-      latchClear(): void;
       latchRecord(): import('../core/handbackLatch.js').HandbackLatchRecord | null;
     };
     /** Pool Dashboard Streaming (§2.3) — shared single-use ticket store the
@@ -11177,7 +11176,6 @@ export class AgentServer {
     }
     this.desktopMeshBroker?.close();
     this.directDesktopAccess?.killSwitch();
-    if (this.directDesktopAccess) this.telegramAdapter?.setDesktopApprovalHandler?.(null);
     this.desktopStreamManager?.closeAll();
     this.desktopHelperNotice?.stop();
     this.desktopTunnelListenerOff?.();

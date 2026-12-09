@@ -1262,7 +1262,7 @@ Two reconcilers keep a multi-machine mesh from drifting into the wrong shape. Bo
 - **Stale-owner release (U4.2):** when a topic's owner machine is provably dead/dark, the serving-lease holder force-claims its topics behind a fail-closed evidence bar (observer-stamped death evidence + unreachable on EVERY owner-authenticated transport + quorum + claimant self-connectivity proof + side-effect recency over a fresh mirror). Every verdict INCLUDING refusals lands in \`logs/stale-owner-release.jsonl\`; ambiguity past the ceiling raises ONE deduped attention item ("your call: demote or wait") — an operator "no" durably blocks the episode's claims on every machine.
 - **Is auto-failover healthy? / soak telemetry:** \`curl -H "Authorization: Bearer $AUTH" http://localhost:${port}/pool/stale-owner-release\` → attempts, would-claims (dry-run), refusals BY REASON, evidence classes, P19 give-ups, probe-breaker state, open episodes (503 when dark).
 - **Lease hand-back (U4.4):** after a failover, the serving lease is handed BACK to the F4 preferred captain (\`preferredAwakeMachineId\`) once it is continuously healthy (10m hysteresis), at a clean boundary, claim-before-release via a holder-signed single-use consent token — a failed claim leaves the holder holding (zero-holder impossible). Status: \`GET /pool/lease-handback\`.
-- **The human always wins:** an operator captain-flip writes the latch (\`POST /pool/lease-handback/latch\`) and the reconciler goes fully inert for 24h — a lease move WITHOUT the marker is just a lease move. Clearing early is PIN-gated (\`DELETE /pool/lease-handback/latch\`); NEVER clear the latch to route around a human decision.
+- **The human always wins:** an operator captain-flip writes the latch (\`POST /pool/lease-handback/latch\`) and the reconciler goes fully inert for 24h — a lease move WITHOUT the marker is just a lease move. It expires on its own; there is no early clear.
 - **When to use** (PROACTIVE — these are the triggers): user asks "why did my conversation move machines by itself?" → read the claim trace (\`logs/stale-owner-release.jsonl\`) + \`GET /pool/placement?topic=N\` and explain the episode honestly. "why did serving move back to the Mini by itself?" → the hand-back reconciler; \`GET /pool/lease-handback\` names the episode + latch state. "is auto-failover healthy?" → \`GET /pool/stale-owner-release\`.
 `;
 }
@@ -1293,7 +1293,7 @@ Beyond the tone gate, a response-review pipeline (nine specialist reviewers driv
 }
 
 /** The one `google-passkey` bullet inside the Playwright Profile Registry section (also patched into existing CLAUDE.md files). */
-export const PASSKEY_LOGIN_METHOD_CLAUDEMD_BULLET = `- **Passkey login method (\`google-passkey\`, ⚗️ dark)**: an account may carry \`loginMethod: "google-passkey"\` with a \`vaultBindings.passkey\` entry KEY (a machine-local passkey store key, never material; refused unless that store exists on this machine). The registry records the method it REPLACED as \`priorLoginMethod\`. Rollback lever: \`POST /passkeys/revert-method\` with the dashboard PIN (\`{"pin":"…"}\`, optional \`accounts:[{profileId,service,identity}]\`; default = every passkey account) restores the prior method and lists accounts with none as \`noPriorMethod\` — it never guesses a method. Repair for a passkey account is admitted ONLY when its cell is \`ready\`; on this build the cell always reads unknown, so the path is inert.\n- **Passkey grants + issuers (per account × machine, ⚗️ dark)**: a passkey may be minted/loaded on a machine only under a GRANT written on that machine. Read them: \`GET /passkeys/grants\` (grants, issued peer-grant copies, confirmed issuers, revoke high-water, \`issuerBootstrapRequired\`). PIN levers: \`POST /passkeys/grant\` \`{"pin":"…","email":"…"}\`, \`POST /passkeys/revoke\` \`{"pin":"…","email":"…"}\` (stops THIS agent's passkey path only — live sessions and stored passwords remain), \`POST /passkeys/issuer-add\` / \`issuer-remove\` \`{"pin":"…","machineId":"…"}\`. Add \`targetMachineId\` to act on a PEER: the op is signed with this machine's identity key as a \`passkey-cell\` mandate and delivered to the peer's \`POST /passkeys/cell-action\`, which accepts it only from a machine the operator confirmed as an issuer on THAT machine's own dashboard (no trust-on-first-use), once per nonce, within 15 minutes (revokes never expire). On a multi-machine agent the first grant is refused with \`issuer-bootstrap-required\` until a peer issuer is confirmed. NEVER ask the user to paste the PIN into chat — point them at the dashboard.\n`;
+export const PASSKEY_LOGIN_METHOD_CLAUDEMD_BULLET = `- **Passkey login method (\`google-passkey\`, ⚗️ dark)**: an account may carry \`loginMethod: "google-passkey"\` with a \`vaultBindings.passkey\` entry KEY (a machine-local passkey store key, never material; refused unless that store exists on this machine). The registry records the method it REPLACED as \`priorLoginMethod\`. Rollback lever: \`POST /passkeys/revert-method\` with the dashboard PIN (\`{"pin":"…"}\`, optional \`accounts:[{profileId,service,identity}]\`; default = every passkey account) restores the prior method and lists accounts with none as \`noPriorMethod\` — it never guesses a method. Repair for a passkey account is admitted ONLY when its cell is \`ready\`; on this build the cell always reads unknown, so the path is inert.\n- **Passkey grants + issuers (per account × machine, ⚗️ dark)**: a passkey may be minted/loaded on a machine only under a GRANT written on that machine. Read them: \`GET /passkeys/grants\` (grants, issued peer-grant copies, confirmed issuers, revoke high-water, \`issuerBootstrapRequired\`). PIN levers: \`POST /passkeys/grant\` \`{"pin":"…","email":"…"}\`, \`POST /passkeys/revoke\` \`{"pin":"…","email":"…"}\` (stops THIS agent's passkey path only — live sessions and stored passwords remain), \`POST /passkeys/issuer-add\` / \`issuer-remove\` \`{"pin":"…","machineId":"…"}\`. Add \`targetMachineId\` to act on a PEER: the op is signed with this machine's identity key as a \`passkey-cell\` mandate and delivered to the peer's \`POST /passkeys/cell-action\`, which accepts it only from a machine the operator confirmed as an issuer on THAT machine's own dashboard (no trust-on-first-use), once per nonce, within 15 minutes (revokes never expire). On a multi-machine agent the first grant is refused with \`issuer-bootstrap-required\` until a peer issuer is confirmed. NEVER ask the user to paste the PIN into chat. No dashboard screen offers these passkey levers yet, so never send the user to one.\n`;
 
 /**
  * Codex device-limit tripwire (docs/specs/codex-device-limit-tripwire.md §11): the one bullet
@@ -11494,7 +11494,7 @@ setTimeout(() => process.exit(0), 2000);
     // dashboard screen that does not exist. Each stale instruction is matched
     // on its own, but only on the line that carries it (the arm-route line;
     // the "only watching" line), so an edited neighbouring sentence does not
-    // stop the fix and the passkey section's own pointer (row D-100) is untouched.
+    // stop the fix and the passkey section's own pointer (row D-100, fixed by its own step) is untouched.
     {
       const staleHogPointer = /^(.*\/external-hog\/arm.*?)NEVER ask the user to paste the PIN into chat — point them at the dashboard\./m;
       if (staleHogPointer.test(content)) {
@@ -11609,6 +11609,17 @@ setTimeout(() => process.exit(0), 2000);
       else content += `\n${addition}`;
       patched = true;
       result.upgraded.push('CLAUDE.md: added passkey login method + revert-method awareness');
+    }
+    // One Decision Card D-100: the passkey bullet sent the user to the dashboard, but no dashboard
+    // screen calls the passkey PIN routes. Matched only on the line that carries the passkey
+    // issuer levers, so another section's pointer is untouched. Idempotent: the new text has no pointer.
+    {
+      const stalePasskeyPointer = /^(.*\/passkeys\/issuer-add.*?)NEVER ask the user to paste the PIN into chat — point them at the dashboard\./m;
+      if (stalePasskeyPointer.test(content)) {
+        content = content.replace(stalePasskeyPointer, (_m, lead: string) => `${lead}NEVER ask the user to paste the PIN into chat. No dashboard screen offers these passkey levers yet, so never send the user to one.`);
+        patched = true;
+        result.upgraded.push('CLAUDE.md: passkey instruction no longer points at a dashboard screen that does not exist');
+      }
     }
 
     // Session Listing Hygiene (CMT-1936) — Agent Awareness Standard + Migration
@@ -17074,7 +17085,7 @@ How it works:
 1. The \`external-operation-gate.js\` hook intercepts all \`mcp__*\` tool calls
 2. It classifies the operation by mutability (read/write/modify/delete) and reversibility
 3. For non-read operations, it calls the gate API: \`POST http://localhost:${port}/operations/evaluate\`
-4. The gate returns: \`proceed\`, \`block\`, \`show-plan\` (requires user approval), or \`suggest-alternative\`
+4. The gate returns: \`proceed\`, \`block\` (an action that needs the person's approval is refused with a plain reason), or \`suggest-alternative\`
 
 **If an operation is blocked**, you'll see an error message with the reason. Do NOT try to bypass it.
 **If an operation requires a plan**, show the plan to the user and get explicit approval before proceeding.
@@ -25992,26 +26003,6 @@ process.stdin.on('end', async () => {
         process.stderr.write('WAITING FOR APPROVAL: ' + (decision.reason || 'This action needs approval from the person.') + '\\n');
         process.stderr.write('Service: ' + service + ', Action: ' + action + '\\n');
         process.exit(2);
-      }
-
-      if (actionDecision === 'show-plan') {
-        const ctx = [
-          '=== EXTERNAL OPERATION GATE: APPROVAL REQUIRED ===',
-          'Operation: ' + description,
-          'Risk: ' + (decision.riskLevel || 'unknown'),
-          decision.plan ? 'Plan: ' + decision.plan : '',
-          decision.checkpoint ? 'Checkpoint: pause after ' + decision.checkpoint.afterCount + ' items' : '',
-          '',
-          'Show this plan to the user and get explicit approval before proceeding.',
-          'If the user has not approved this specific operation, DO NOT PROCEED.',
-          '=== END GATE ===',
-        ].filter(Boolean).join('\\n');
-
-        process.stdout.write(JSON.stringify({
-          decision: 'approve',
-          additionalContext: ctx,
-        }));
-        process.exit(0);
       }
 
       if (actionDecision === 'suggest-alternative' && decision.alternative) {
