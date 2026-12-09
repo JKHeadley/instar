@@ -20,6 +20,15 @@ import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 
 // ─── Types ──────────────────────────────────────────────────────────
 
+/** The fields the cross-session queries filter on (see loadMatching). */
+interface DigestIndexEntry {
+  file: string;
+  themesLower: string[];
+  significance: number;
+  startedAt: string;
+  endedAt: string;
+}
+
 export type BoundarySignal =
   | 'topic_shift'       // Conversation changed direction
   | 'task_complete'     // Commit, test run, deployment
@@ -94,6 +103,7 @@ export class EpisodicMemory {
   private readonly sessionsDir: string;
   private readonly pendingDir: string;
   private readonly sentinelStatePath: string;
+  private readonly digestIndex = new Map<string, { mtimeMs: number; entries: DigestIndexEntry[] }>();
 
   constructor(config: EpisodicMemoryConfig) {
     this.episodesDir = path.join(config.stateDir, 'episodes');
@@ -139,6 +149,9 @@ export class EpisodicMemory {
       path.join(sessionDir, `${id}.json`),
       JSON.stringify(fullDigest, null, 2)
     );
+    // Two writes inside one filesystem clock tick leave the directory mtime
+    // unchanged, so drop this session's index entry rather than trust mtime.
+    this.digestIndex.delete(digest.sessionId);
 
     return id;
   }
@@ -206,22 +219,8 @@ export class EpisodicMemory {
    * Get digests across all sessions within a time range.
    */
   getByTimeRange(start: string, end: string): ActivityDigest[] {
-    const allDigests: ActivityDigest[] = [];
-    if (!fs.existsSync(this.activitiesDir)) return allDigests;
-
-    for (const sessionDir of fs.readdirSync(this.activitiesDir)) {
-      const sessionPath = path.join(this.activitiesDir, sessionDir);
-      if (!fs.statSync(sessionPath).isDirectory()) continue;
-
-      for (const file of fs.readdirSync(sessionPath).filter(f => f.endsWith('.json'))) {
-        const digest = JSON.parse(fs.readFileSync(path.join(sessionPath, file), 'utf-8')) as ActivityDigest;
-        if (digest.startedAt >= start && digest.endedAt <= end) {
-          allDigests.push(digest);
-        }
-      }
-    }
-
-    return allDigests.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    return this.loadMatching(e => e.startedAt >= start && e.endedAt <= end)
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   }
 
   /**
@@ -229,57 +228,41 @@ export class EpisodicMemory {
    */
   getByTheme(theme: string): ActivityDigest[] {
     const themeLower = theme.toLowerCase();
-    const matches: ActivityDigest[] = [];
-    if (!fs.existsSync(this.activitiesDir)) return matches;
-
-    for (const sessionDir of fs.readdirSync(this.activitiesDir)) {
-      const sessionPath = path.join(this.activitiesDir, sessionDir);
-      if (!fs.statSync(sessionPath).isDirectory()) continue;
-
-      for (const file of fs.readdirSync(sessionPath).filter(f => f.endsWith('.json'))) {
-        const digest = JSON.parse(fs.readFileSync(path.join(sessionPath, file), 'utf-8')) as ActivityDigest;
-        if (digest.themes.some(t => t.toLowerCase().includes(themeLower))) {
-          matches.push(digest);
-        }
-      }
-    }
-
-    return matches.sort((a, b) => b.significance - a.significance);
+    return this.loadMatching(e => e.themesLower.some(t => t.includes(themeLower)))
+      .sort((a, b) => b.significance - a.significance);
   }
 
   /**
    * Get the most significant digests across all sessions.
    */
   getBySignificance(minSignificance: number): ActivityDigest[] {
-    const matches: ActivityDigest[] = [];
-    if (!fs.existsSync(this.activitiesDir)) return matches;
-
-    for (const sessionDir of fs.readdirSync(this.activitiesDir)) {
-      const sessionPath = path.join(this.activitiesDir, sessionDir);
-      if (!fs.statSync(sessionPath).isDirectory()) continue;
-
-      for (const file of fs.readdirSync(sessionPath).filter(f => f.endsWith('.json'))) {
-        const digest = JSON.parse(fs.readFileSync(path.join(sessionPath, file), 'utf-8')) as ActivityDigest;
-        if (digest.significance >= minSignificance) {
-          matches.push(digest);
-        }
-      }
-    }
-
-    return matches.sort((a, b) => b.significance - a.significance);
+    return this.loadMatching(e => e.significance >= minSignificance)
+      .sort((a, b) => b.significance - a.significance);
   }
 
   /**
    * Get recent activity across all sessions (for working memory).
+   *
+   * Runs on every session start and compaction recovery (GET
+   * /context/working-memory), on the server's main thread. A session directory
+   * whose own mtime is older than the cutoff cannot hold a recent digest: a
+   * digest is a new file, written after the activity it describes ended, and
+   * creating a file bumps the directory's mtime. Skipping those directories
+   * turns a read-and-parse of every digest ever written (23,000 files, several
+   * seconds, on a long-lived agent) into a stat per session plus the last
+   * day's files.
    */
   getRecentActivity(hours: number, limit: number): ActivityDigest[] {
-    const cutoff = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
+    const cutoffMs = Date.now() - hours * 60 * 60 * 1000;
+    const cutoff = new Date(cutoffMs).toISOString();
     const recent: ActivityDigest[] = [];
     if (!fs.existsSync(this.activitiesDir)) return recent;
 
     for (const sessionDir of fs.readdirSync(this.activitiesDir)) {
       const sessionPath = path.join(this.activitiesDir, sessionDir);
-      if (!fs.statSync(sessionPath).isDirectory()) continue;
+      const st = fs.statSync(sessionPath);
+      if (!st.isDirectory()) continue;
+      if (st.mtimeMs < cutoffMs) continue;
 
       for (const file of fs.readdirSync(sessionPath).filter(f => f.endsWith('.json'))) {
         const digest = JSON.parse(fs.readFileSync(path.join(sessionPath, file), 'utf-8')) as ActivityDigest;
@@ -292,6 +275,54 @@ export class EpisodicMemory {
     return recent
       .sort((a, b) => b.endedAt.localeCompare(a.endedAt))
       .slice(0, limit);
+  }
+
+  /**
+   * Cross-session queries (theme, significance, time range) used to read and
+   * parse every digest file on every call; compaction recovery makes up to
+   * three theme queries per request. This keeps the few fields those queries
+   * filter on, per session directory, and re-reads a directory only when its
+   * mtime changed (digests are write-once files, so a new or removed digest
+   * always changes it). Only matching digests are read in full.
+   */
+  private loadMatching(match: (e: DigestIndexEntry) => boolean): ActivityDigest[] {
+    const out: ActivityDigest[] = [];
+    if (!fs.existsSync(this.activitiesDir)) return out;
+
+    const seen = new Set<string>();
+    for (const sessionDir of fs.readdirSync(this.activitiesDir)) {
+      const sessionPath = path.join(this.activitiesDir, sessionDir);
+      const st = fs.statSync(sessionPath);
+      if (!st.isDirectory()) continue;
+      seen.add(sessionDir);
+
+      let cached = this.digestIndex.get(sessionDir);
+      if (!cached || cached.mtimeMs !== st.mtimeMs) {
+        const entries: DigestIndexEntry[] = [];
+        for (const file of fs.readdirSync(sessionPath).filter(f => f.endsWith('.json'))) {
+          const d = JSON.parse(fs.readFileSync(path.join(sessionPath, file), 'utf-8')) as ActivityDigest;
+          entries.push({
+            file,
+            themesLower: d.themes.map(t => t.toLowerCase()),
+            significance: d.significance,
+            startedAt: d.startedAt,
+            endedAt: d.endedAt,
+          });
+        }
+        cached = { mtimeMs: st.mtimeMs, entries };
+        this.digestIndex.set(sessionDir, cached);
+      }
+
+      for (const e of cached.entries) {
+        if (!match(e)) continue;
+        out.push(JSON.parse(fs.readFileSync(path.join(sessionPath, e.file), 'utf-8')) as ActivityDigest);
+      }
+    }
+
+    for (const key of this.digestIndex.keys()) {
+      if (!seen.has(key)) this.digestIndex.delete(key);
+    }
+    return out;
   }
 
   // ─── Sentinel State ─────────────────────────────────────────────
