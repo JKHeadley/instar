@@ -9,9 +9,10 @@
  * substituted. Both sides of each boundary are covered.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { runResumeHeartbeatTick } from '../../src/core/ResumeHeartbeat.js';
 import { TopicResumeMap } from '../../src/core/TopicResumeMap.js';
 import { resetRolloutLookupState, rolloutLookupStats } from '../../src/providers/adapters/openai-codex/observability/sessionPaths.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -148,6 +149,42 @@ describe('TopicResumeMap — framework-scoped transcript check', () => {
       map.refreshResumeMappings(new Map([[7, { sessionName: 'sess', framework: 'claude-code' }]]));
       expect(map.getEntryRaw(7)).toEqual(before);
     });
+  });
+
+  it('refreshes a healthy binding and prunes inactive state while preserving a timed-out active mapping', async () => {
+    const old = { uuid: uuidV4Like(81), savedAt: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(), sessionName: 'echo-instar-agent-management' };
+    const healthy = uuidV4Like(82);
+    fs.writeFileSync(path.join(stateDir, 'topic-resume-map.json'), JSON.stringify({
+      1: old,
+      3: { ...old, sessionName: 'gone' },
+    }));
+    writeClaudeTranscript(healthy, '.claude-work');
+
+    const actualLookup = map.jsonlExistsAsync.bind(map);
+    let settle!: (found: boolean) => void;
+    const stalled = new Promise<boolean>(resolve => { settle = resolve; });
+    const lookup = vi.spyOn(map, 'jsonlExistsAsync')
+      .mockImplementation((uuid, framework, signal) => uuid === CLAUDE_UUID ? stalled : actualLookup(uuid, framework, signal));
+    try {
+      await runResumeHeartbeatTick({
+        topicResumeMap: map,
+        listRunningSessions: () => [
+          { tmuxSession: 'echo-instar-agent-management', claudeSessionId: CLAUDE_UUID, framework: 'claude-code' },
+          { tmuxSession: 'echo-threadline-dev', claudeSessionId: healthy, framework: 'claude-code' },
+        ],
+        telegramTopicSessions: () => [[1, 'echo-instar-agent-management'], [2, 'echo-threadline-dev'], [3, 'gone']],
+      });
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(map.getEntryRaw(1)).toEqual(old);
+      expect(map.getEntryRaw(2)?.uuid).toBe(healthy);
+      expect(map.getEntryRaw(3)).toBeNull();
+      settle(true);
+      await stalled;
+      expect(map.getEntryRaw(1)).toEqual(old);
+    } finally {
+      settle(false);
+      lookup.mockRestore();
+    }
   });
 
   describe('get() and findUuidForSession()', () => {

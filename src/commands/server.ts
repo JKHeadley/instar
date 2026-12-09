@@ -15107,22 +15107,20 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Gemini archive discovery (2026-10-13 server-loop freeze).
       const slackForHeartbeat = _slackAdapter;
       const resumeHeartbeatInterval = setInterval(() => {
-        try {
-          runResumeHeartbeatTick({
-            topicResumeMap: _topicResumeMap!,
-            listRunningSessions: () => sessionManager.listRunningSessions(),
-            telegramTopicSessions: telegram ? () => telegram.getAllTopicSessions() : undefined,
-            slack: slackForHeartbeat
-              ? {
-                  getChannelRegistry: () => slackForHeartbeat.getChannelRegistry(),
-                  saveChannelResume: (channelId, uuid, sessionName) => slackForHeartbeat.saveChannelResume(channelId, uuid, sessionName),
-                  channelToSyntheticId: slackChannelToSyntheticId,
-                }
-              : undefined,
-          });
-        } catch (err) {
+        void runResumeHeartbeatTick({
+          topicResumeMap: _topicResumeMap!,
+          listRunningSessions: () => sessionManager.listRunningSessions(),
+          telegramTopicSessions: telegram ? () => telegram.getAllTopicSessions() : undefined,
+          slack: slackForHeartbeat
+            ? {
+                getChannelRegistry: () => slackForHeartbeat.getChannelRegistry(),
+                saveChannelResume: (channelId, uuid, sessionName) => slackForHeartbeat.saveChannelResume(channelId, uuid, sessionName),
+                channelToSyntheticId: slackChannelToSyntheticId,
+              }
+            : undefined,
+        }).catch((err) => {
           console.error('[server] Resume heartbeat error:', err);
-        }
+        });
       }, 60_000);
       // Don't prevent process exit
       resumeHeartbeatInterval.unref();

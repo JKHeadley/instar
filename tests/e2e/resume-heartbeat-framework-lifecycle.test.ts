@@ -84,8 +84,8 @@ describe('resume lookups follow the session framework — production lifecycle',
     });
   };
 
-  const tick = (): void => {
-    runResumeHeartbeatTick({
+  const tick = (): Promise<void> => {
+    return runResumeHeartbeatTick({
       topicResumeMap: topicMap,
       listRunningSessions: () => project.state.listSessions({ status: 'running' }),
       telegramTopicSessions: () => [[61449, 'echo-instar-agent-management'], [9210, 'echo-threadline-dev'], [777, 'echo-codex-topic']],
@@ -126,7 +126,7 @@ describe('resume lookups follow the session framework — production lifecycle',
     expect(src).toContain('new TopicResumeMap(config.stateDir, config.sessions.projectDir, config.sessions.tmuxPath)');
   });
 
-  it('1. stale claude ids: ticks keep both mappings, substitute nothing, never read the Codex archive', () => {
+  it('1. stale claude ids: ticks keep both mappings, substitute nothing, never read the Codex archive', async () => {
     writeClaudeTranscript(uuidV4Like(4242)); // a newer transcript for some OTHER session
     writeRollout(home, STALE_A, '2026/09/26'); // the stale id also exists as a Codex rollout — irrelevant to a Claude session
     topicMap.save(61449, STALE_A, 'echo-instar-agent-management');
@@ -135,9 +135,9 @@ describe('resume lookups follow the session framework — production lifecycle',
     const b = topicMap.getEntryRaw(9210);
     resetRolloutLookupState();
 
-    tick();
-    tick();
-    tick();
+    await tick();
+    await tick();
+    await tick();
 
     expect(topicMap.getEntryRaw(61449)).toEqual(a);
     expect(topicMap.getEntryRaw(9210)).toEqual(b);
@@ -154,11 +154,11 @@ describe('resume lookups follow the session framework — production lifecycle',
     expect(archiveReads()).toBe(0);
   });
 
-  it('2. the transcript appears (pooled login home) → the next tick refreshes the mapping, still without the archive', () => {
+  it('2. the transcript appears (pooled login home) → the next tick refreshes the mapping, still without the archive', async () => {
     writeClaudeTranscript(STALE_B, '.claude-pool');
     resetRolloutLookupState();
     const before = topicMap.getEntryRaw(9210);
-    tick();
+    await tick();
     const after = topicMap.getEntryRaw(9210);
     expect(after?.uuid).toBe(STALE_B);
     expect(after?.framework).toBe('claude-code');
@@ -167,6 +167,22 @@ describe('resume lookups follow the session framework — production lifecycle',
     expect(topicMap.get(9210)).toBe(STALE_B);
     expect(topicMap.getEntryRaw(61449)?.uuid).toBe(STALE_A); // the other stale mapping is still kept
     expect(rolloutLookupStats().syncDirectoryReads + rolloutLookupStats().asyncEnumerations).toBe(0);
+  });
+
+  it('does not overwrite a mapping changed while an asynchronous transcript lookup is in flight', async () => {
+    const map = new TopicResumeMap(project.stateDir, project.dir, tmuxPath);
+    const topic = 8111;
+    const baseline = uuidV4Like(8111);
+    const fromHeartbeat = uuidV4Like(8112);
+    const concurrent = uuidV4Like(8113);
+    const binding = { sessionName: 'echo-instar-agent-management', claudeSessionId: fromHeartbeat, framework: 'claude-code' };
+    map.save(topic, baseline, binding.sessionName);
+    const input = new Map([[topic, binding]]);
+    await map.refreshResumeMappingsAsync(input, () => input, new AbortController().signal, async () => {
+      map.save(topic, concurrent, binding.sessionName);
+      return true;
+    });
+    expect(map.getEntryRaw(topic)?.uuid).toBe(concurrent);
   });
 
   it('3. codex topic + codex thread resolve a present rollout via the partition hint; a claude thread with no transcript is null with zero Codex reads', () => {

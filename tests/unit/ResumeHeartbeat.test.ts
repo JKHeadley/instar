@@ -13,12 +13,12 @@ import { buildResumeHeartbeatInput, runResumeHeartbeatTick, type ResumeHeartbeat
 const ROOT = path.resolve(__dirname, '..', '..');
 
 function deps(overrides: Partial<ResumeHeartbeatDeps> = {}): ResumeHeartbeatDeps & { refresh: ReturnType<typeof vi.fn>; exists: ReturnType<typeof vi.fn>; saveSlack: ReturnType<typeof vi.fn> } {
-  const refresh = vi.fn();
-  const exists = vi.fn((_uuid: string, framework?: string) => framework === 'claude-code');
+  const refresh = vi.fn(async (..._args: unknown[]) => 0);
+  const exists = vi.fn(async (_uuid: string, framework?: string) => framework === 'claude-code');
   const saveSlack = vi.fn();
   return {
     refresh, exists, saveSlack,
-    topicResumeMap: { refreshResumeMappings: refresh, jsonlExistsPublic: exists } as never,
+    topicResumeMap: { refreshResumeMappingsAsync: refresh, jsonlExistsAsync: exists } as never,
     listRunningSessions: () => [
       { tmuxSession: 'echo-claude', claudeSessionId: 'ba7cbe23-6ce3-4eb1-a924-c6b2271bd0d4', framework: 'claude-code' },
       { tmuxSession: 'echo-codex', claudeSessionId: '01a0de4a-bc5e-7761-a89d-e44faaeadb00', framework: 'codex-cli' },
@@ -56,27 +56,63 @@ describe('buildResumeHeartbeatInput', () => {
 });
 
 describe('runResumeHeartbeatTick', () => {
-  it('hands the framework-tagged set to refreshResumeMappings', () => {
+  it('hands the framework-tagged set to refreshResumeMappings', async () => {
     const d = deps();
-    const enriched = runResumeHeartbeatTick(d);
+    await runResumeHeartbeatTick(d);
     expect(d.refresh).toHaveBeenCalledTimes(1);
-    expect(d.refresh).toHaveBeenCalledWith(enriched);
-    expect(enriched.get(61449)?.framework).toBe('claude-code');
+    expect((d.refresh.mock.calls[0][0] as ReturnType<typeof buildResumeHeartbeatInput>).get(61449)?.framework).toBe('claude-code');
   });
 
-  it('writes a Slack channel resume only when the id resolves IN THE SESSION\'S framework layout', () => {
+  it('writes a Slack channel resume only when the id resolves IN THE SESSION\'S framework layout', async () => {
     const d = deps();
-    runResumeHeartbeatTick(d);
-    expect(d.exists).toHaveBeenCalledWith('ba7cbe23-6ce3-4eb1-a924-c6b2271bd0d4', 'claude-code');
-    expect(d.exists).toHaveBeenCalledWith('01a0de4a-bc5e-7761-a89d-e44faaeadb00', 'codex-cli');
+    await runResumeHeartbeatTick(d);
+    expect(d.exists).toHaveBeenCalledWith('ba7cbe23-6ce3-4eb1-a924-c6b2271bd0d4', 'claude-code', expect.any(AbortSignal));
+    expect(d.exists).toHaveBeenCalledWith('01a0de4a-bc5e-7761-a89d-e44faaeadb00', 'codex-cli', expect.any(AbortSignal));
     expect(d.saveSlack).toHaveBeenCalledTimes(1);
     expect(d.saveSlack).toHaveBeenCalledWith('C111', 'ba7cbe23-6ce3-4eb1-a924-c6b2271bd0d4', 'echo-claude');
   });
 
-  it('a channel whose session has no id never calls the transcript check', () => {
+  it('a channel whose session has no id never calls the transcript check', async () => {
     const d = deps({ slack: { getChannelRegistry: () => ({ C333: { sessionName: 'echo-noid' } }), saveChannelResume: vi.fn(), channelToSyntheticId: () => -333 } });
-    runResumeHeartbeatTick(d);
+    await runResumeHeartbeatTick(d);
     expect(d.exists).not.toHaveBeenCalled();
+  });
+});
+
+describe('deadline and real in-flight accounting', () => {
+  it('keeps a hung lookup from duplicating or starving a healthy topic on the same or next pass', async () => {
+    const d = deps({ slack: undefined });
+    let settle!: (found: boolean) => void;
+    const hung = new Promise<boolean>(resolve => { settle = resolve; });
+    const lookedUp: Array<[string, boolean]> = [];
+    const slowId = 'legacy-id';
+    d.exists.mockImplementation((uuid: string) => uuid === slowId ? hung : Promise.resolve(true));
+    d.refresh.mockImplementation(async (bindings, _current, _signal, lookup) => {
+      const exists = lookup as (uuid: string, framework?: string) => Promise<boolean>;
+      for (const [topic, binding] of bindings as ReturnType<typeof buildResumeHeartbeatInput>) {
+        if ((topic === 1 || topic === 61449) && binding.claudeSessionId) {
+          lookedUp.push([binding.claudeSessionId, await exists(binding.claudeSessionId, binding.framework)]);
+        }
+      }
+      return 2;
+    });
+    await runResumeHeartbeatTick(d);
+    await runResumeHeartbeatTick(d);
+    expect(lookedUp.filter(([id, found]) => id === slowId && !found)).toHaveLength(2);
+    expect(lookedUp.filter(([id, found]) => id !== slowId && found)).toHaveLength(2);
+    expect(d.exists.mock.calls.filter(([id]) => id === slowId)).toHaveLength(1);
+    settle(true);
+    await hung;
+  });
+
+  it('keeps a Slack resume untouched if the binding changes while its lookup is pending', async () => {
+    let id = 'old-id';
+    const d = deps({
+      listRunningSessions: () => [{ tmuxSession: 'echo-claude', claudeSessionId: id, framework: 'claude-code' }],
+    });
+    d.exists.mockImplementation(async () => { id = 'new-id'; return true; });
+    await runResumeHeartbeatTick(d);
+    expect(d.saveSlack).not.toHaveBeenCalled();
   });
 });
 

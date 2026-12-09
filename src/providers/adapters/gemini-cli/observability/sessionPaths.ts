@@ -33,6 +33,7 @@
  */
 
 import { readdirSync, statSync, readFileSync } from 'node:fs';
+import * as fs from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -147,6 +148,51 @@ export function findGeminiSessionFileSync(uuid: string, geminiHome?: string): st
     }
   }
 
+  return bodyFallback;
+}
+
+/** Async equivalent for deadline-bound background callers. */
+export async function findGeminiSessionFile(uuid: string, signal: AbortSignal): Promise<string | null> {
+  const root = sessionsRoot();
+  const want = shortIdFromUuid(uuid);
+  const list = async (dir: string): Promise<string[]> => {
+    signal.throwIfAborted();
+    try { return await fs.readdir(dir); }
+    catch { return []; } // @silent-fallback-ok: unreadable session directories are misses
+  };
+  let bodyFallback: string | null = null;
+  for (const projectHash of await list(root)) {
+    const chatsDir = path.join(root, projectHash, 'chats');
+    for (const file of await list(chatsDir)) {
+      if (!isSessionFile(file)) continue;
+      const short = shortIdFromFilename(file);
+      if (short !== want && (short !== null || bodyFallback !== null)) continue;
+      signal.throwIfAborted();
+      const full = path.join(chatsDir, file);
+      try {
+        if (!(await fs.stat(full)).isFile()) continue;
+        signal.throwIfAborted();
+        const handle = await fs.open(full, 'r');
+        try {
+          signal.throwIfAborted();
+          const buffer = Buffer.alloc(4096);
+          const { bytesRead } = await handle.read(buffer);
+          const head = buffer.toString('utf8', 0, bytesRead);
+          if (!head.includes(uuid)) {
+            const parsed = JSON.parse(head.split('\n', 1)[0]) as { sessionId?: string };
+            if (parsed.sessionId !== uuid) continue;
+          }
+          if (short === want) return full;
+          bodyFallback = full;
+        } finally {
+          await handle.close();
+        }
+      } catch {
+        signal.throwIfAborted();
+        // @silent-fallback-ok: an unreadable candidate cannot establish transcript identity
+      }
+    }
+  }
   return bodyFallback;
 }
 

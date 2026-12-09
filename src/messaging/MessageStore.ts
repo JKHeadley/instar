@@ -34,6 +34,7 @@ import type {
 } from './types.js';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
+import { measureSyncFs } from '../monitoring/SyncCallRecorder.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { isSafeFileId, MAX_FILE_ID_BYTES } from '../core/safeFileId.js';
 
@@ -659,13 +660,13 @@ export class MessageStore implements IMessageStore {
 
     // Scan dead-letter for files past retention (30 days default)
     const dlDir = path.join(this.basePath, 'dead-letter');
-    if (fs.existsSync(dlDir)) {
+    if (measureSyncFs('message-store-housekeeping', 'message-retention', 'existsSync', dlDir, () => fs.existsSync(dlDir))) {
       const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60_000;
       for (const file of fs.readdirSync(dlDir)) {
         if (!file.endsWith('.json')) continue;
         const filePath = path.join(dlDir, file);
         try {
-          const stat = fs.statSync(filePath);
+          const stat = measureSyncFs('message-store-housekeeping', 'message-retention', 'statSync', filePath, () => fs.statSync(filePath));
           if (stat.mtimeMs < thirtyDaysAgo) {
             SafeFsExecutor.safeUnlinkSync(filePath, { operation: 'src/messaging/MessageStore.ts:415' });
             deleted++;
@@ -678,13 +679,13 @@ export class MessageStore implements IMessageStore {
 
     // Archived ended messages: the same 30-day retention.
     const archiveDir = path.join(this.basePath, 'archive');
-    if (fs.existsSync(archiveDir)) {
+    if (measureSyncFs('message-store-housekeeping', 'message-retention', 'existsSync', archiveDir, () => fs.existsSync(archiveDir))) {
       const cutoff = Date.now() - 30 * 24 * 60 * 60_000;
       for (const file of fs.readdirSync(archiveDir)) {
         if (!file.endsWith('.json')) continue;
         const filePath = path.join(archiveDir, file);
         try {
-          if (fs.statSync(filePath).mtimeMs < cutoff) { SafeFsExecutor.safeUnlinkSync(filePath, { operation: 'src/messaging/MessageStore.ts:archive-retention' }); deleted++; }
+          if (measureSyncFs('message-store-housekeeping', 'message-retention', 'statSync', filePath, () => fs.statSync(filePath)).mtimeMs < cutoff) { SafeFsExecutor.safeUnlinkSync(filePath, { operation: 'src/messaging/MessageStore.ts:archive-retention' }); deleted++; }
         } catch {
           // @silent-fallback-ok — best-effort cleanup of expired archive files
         }
