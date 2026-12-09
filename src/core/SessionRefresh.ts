@@ -47,6 +47,7 @@ import type { StateManager } from './StateManager.js';
 import type { Session } from './types.js';
 import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import type { TopicResumeMap } from './TopicResumeMap.js';
+import { CLAUDE_CODE_FRAMEWORK } from './frameworkFacts.js';
 import {
   buildMitigationPayload,
   type MitigationInbound,
@@ -155,6 +156,21 @@ export interface SessionRefreshDeps {
    * docs. Same kill contract as `respawner`: SessionRefresh kills first.
    */
   slackRespawner?: SlackRespawner | null;
+  /**
+   * Respawner for a session bound to NO conversation (optional + additive).
+   * Used only for an account move (`configHome` set, not `fresh`). Wired by
+   * server bootstrap to start the session again under its recorded name,
+   * working directory, model and memory place, resuming `resumeSessionId`
+   * under the target login. Same kill contract as `respawner`: SessionRefresh
+   * kills first. It sends nothing to any conversation: there is none.
+   * Null/omitted = unbound sessions are refused, as before.
+   */
+  unboundRespawner?: ((
+    prior: Session,
+    resumeSessionId: string,
+    followUpPrompt: string | undefined,
+    accountSwap: { configHome?: string; accountId?: string },
+  ) => Promise<string>) | null;
   /** Rate-guard config. Defaults: 5 refreshes per 10-minute rolling window. */
   rateLimit?: { maxPerWindow: number; windowMs: number };
   /**
@@ -221,6 +237,9 @@ export type RefreshResult =
       platform?: 'slack';
       /** §10.5 conversation key (`slack:<channel>[:<thread>]`). Slack only. */
       conversationKey?: string;
+      /** The session serves no conversation (an unbound account move).
+       *  `topicId` is then 0, which is no topic. */
+      unbound?: true;
     }
   | {
       ok: false;
@@ -472,10 +491,31 @@ export class SessionRefresh {
     return ` "${sessionName}" looks like a display name — pass the tmux session name instead (${liveClause}not running but still bound to its topic, so a refresh of it respawns from the saved conversation: ${q(deadBound)}; see tmuxSession in GET /sessions?include=all).`;
   }
 
+  /**
+   * Why an unbound session cannot be moved to another account, or null when it
+   * can. Each line names what would be lost by restarting it anyway.
+   */
+  private unboundMoveBlocker(s: Session): string | null {
+    // The scheduler restarts its own runs; a second start here would run the job twice.
+    if (s.jobSlug || s.launchLane) return 'it is a job or one-shot run, which its scheduler restarts';
+    // Only the Claude conversation copy between logins is done on this path.
+    if ((s.framework ?? CLAUDE_CODE_FRAMEWORK) !== CLAUDE_CODE_FRAMEWORK) return 'only Claude Code sessions carry their conversation to another login on this path';
+    // A plain restart would drop the confined tool list.
+    if (s.confinedTools) return 'it runs with a confined tool list that a plain restart would drop';
+    // Inside a memory boundary a restart starts a new conversation, so the work would be lost.
+    if (s.memoryScopeDir) return 'it runs inside a memory boundary, where a restart starts a new conversation';
+    // A person talks to it over WhatsApp, iMessage or the app: a move there is not yet proven
+    // never to re-send or drop a message to them (check due 10 Dec 2026, CMT-3434).
+    if (s.memoryPlaceInput?.memoryPlaceKey) return 'it is a conversation with a person (WhatsApp, iMessage or the app), which this path does not move yet';
+    // Nothing to resume: the restart would be an empty session.
+    if (!s.claudeSessionId) return 'no conversation id is recorded for it yet, so there is nothing to resume';
+    return null;
+  }
+
   /** Detect phase shared by refreshSession() and precheckRefusal(). */
-  private resolveTarget(sessionName: string):
+  private resolveTarget(sessionName: string, move?: { configHome?: string; fresh?: boolean }):
     | { ok: false; refusal: Extract<RefreshResult, { ok: false }> }
-    | { ok: true; topicId: number | null; slackRoutingKey: string | null; stateSession: Session } {
+    | { ok: true; topicId: number | null; slackRoutingKey: string | null; stateSession: Session; unbound?: true } {
     // ── detect ─────────────────────────────────────────────────────────
     if (!this.deps.telegram && !this.deps.slack) {
       return { ok: false, refusal: {
@@ -521,11 +561,32 @@ export class SessionRefresh {
       // sessions remain a follow-up — the respawn path is built around
       // conversation-key → context routing. Code kept as 'not_telegram_bound'
       // for back-compat with existing consumers/log greps.
-      return { ok: false, refusal: {
-        ok: false,
-        code: 'not_telegram_bound',
-        message: `Session "${sessionName}" is not bound to a Telegram topic${this.deps.slack ? ' or Slack conversation' : ''} (checked in-memory + disk registry); cannot self-refresh.${this.displayNameHint(sessionName)}`,
-      } };
+      const unboundRefusal = (tail: string) => ({ ok: false as const, refusal: {
+        ok: false as const,
+        code: 'not_telegram_bound' as const,
+        message: `Session "${sessionName}" is not bound to a Telegram topic${this.deps.slack ? ' or Slack conversation' : ''} (checked in-memory + disk registry); ${tail}`,
+      } });
+      // The one exception: an account move. Not `fresh` (an unbound session has
+      // no conversation to rebuild from, so a fresh start would be an empty
+      // session) and not a plain refresh (callers of those pass `fresh` or
+      // prompts written for a conversation).
+      if (!move?.configHome || move.fresh || !this.deps.unboundRespawner) {
+        return unboundRefusal(`cannot self-refresh.${this.displayNameHint(sessionName)}`);
+      }
+      const unboundSession = this.deps.state.listSessions({ status: 'running' })
+        .find(s => s.tmuxSession === sessionName);
+      if (!unboundSession) {
+        return { ok: false, refusal: {
+          ok: false,
+          code: 'session_not_found',
+          message: `No running session found for tmux name "${sessionName}".${this.displayNameHint(sessionName)}`,
+        } };
+      }
+      const blocker = this.unboundMoveBlocker(unboundSession);
+      if (blocker) {
+        return unboundRefusal(`it cannot be moved to another account: ${blocker}. Nothing was stopped.`);
+      }
+      return { ok: true, topicId: null, slackRoutingKey: null, stateSession: unboundSession, unbound: true };
     }
 
     if (topicId === null && slackRoutingKey !== null && !this.deps.slackRespawner) {
@@ -569,9 +630,10 @@ export class SessionRefresh {
   async refreshSession(opts: RefreshOptions): Promise<RefreshResult> {
     const { sessionName, followUpPrompt, reason, fresh } = opts;
 
-    const target = this.resolveTarget(sessionName);
+    const target = this.resolveTarget(sessionName, { configHome: opts.configHome, fresh });
     if (!target.ok) return target.refusal;
     const { topicId, slackRoutingKey, stateSession } = target;
+    const unbound = target.unbound === true;
 
     // ── in-flight guard ────────────────────────────────────────────────
     if (this.inFlight.has(sessionName)) {
@@ -589,6 +651,22 @@ export class SessionRefresh {
     let followUpWithMitigations = followUpPrompt;
     let proceededOverBusy = false;
     try {
+      // An unbound session has no topic history to start again from, so its
+      // conversation must be readable in the target login BEFORE anything is
+      // stopped. A bound session that misses this starts from recent topic
+      // messages; an unbound one would come back empty (or exit at "No
+      // conversation found") with its work gone.
+      if (unbound) {
+        const placed = await placeResumeTranscript(stateSession.claudeSessionId!, opts.configHome!);
+        if (placed !== 'present' && placed !== 'copied' && placed !== 'replaced' && placed !== 'forked') {
+          return {
+            ok: false,
+            code: 'not_telegram_bound',
+            message: `Session "${sessionName}" is not bound to a Telegram topic or Slack conversation; it cannot be moved to another account: its conversation could not be placed in the target login (${placed}). Nothing was stopped.`,
+          };
+        }
+      }
+
       // ── work gate (swap-continuity-antithrash §4.2) — BEFORE the rate
       // guard: a deferred or refused attempt consumes ZERO rate budget,
       // otherwise a busy session's own deferrals would exhaust the budget
@@ -634,7 +712,17 @@ export class SessionRefresh {
       // dance, which would silently no-op (findUuidForSession requires
       // claudeSessionId as second arg; without it, the mtime fallback was
       // removed deliberately and the call returns null).
-      this.deps.sessionManager.killSession(stateSession.id);
+      const killed = this.deps.sessionManager.killSession(stateSession.id);
+      // Unbound only: a kill that did not happen leaves the old pane under the
+      // same name, and the spawn below would reuse it and report a move that
+      // never took place, leaving the session at its limit.
+      if (unbound && killed === false) {
+        return {
+          ok: false,
+          code: 'refresh_in_progress',
+          message: `Session "${sessionName}" could not be stopped (another stop is in progress or its outcome is unknown); it was not restarted.`,
+        };
+      }
 
       // Fresh respawn: drop the resume UUID that beforeSessionKill just saved,
       // so the respawner finds no entry and spawns a brand-new conversation
@@ -755,6 +843,23 @@ export class SessionRefresh {
           conversationKey,
           ...(proceededOverBusy ? { proceededOverBusy: true } : {}),
         };
+      }
+
+      // Unbound account move: same name, same conversation, the target login.
+      // Guarded non-null by resolveTarget (configHome, respawner and
+      // conversation id are all required for `unbound`).
+      if (unbound) {
+        let newSessionName: string;
+        try {
+          newSessionName = await this.deps.unboundRespawner!(stateSession, stateSession.claudeSessionId!, followUpWithMitigations, accountSwap!);
+        } catch (err) {
+          // The old session is already stopped and no inbound message will ever
+          // bring an unbound session back, so say exactly what restarts it.
+          console.error(`[SessionRefresh] Unbound "${sessionName}" was stopped for an account move and its restart failed (${err instanceof Error ? err.message : String(err)}). Its conversation ${stateSession.claudeSessionId} is in ${accountSwap!.configHome}; start it again by resuming that conversation.`);
+          throw err;
+        }
+        console.log(`[SessionRefresh] Moved unbound "${sessionName}" → "${newSessionName}" (no conversation; resume ${stateSession.claudeSessionId})${reason ? ` reason="${reason}"` : ''}`);
+        return { ok: true, newSessionName, topicId: 0, unbound: true, ...(proceededOverBusy ? { proceededOverBusy: true } : {}) };
       }
 
       const newSessionName = await this.deps.respawner(sessionName, topicId!, followUpWithMitigations, accountSwap);

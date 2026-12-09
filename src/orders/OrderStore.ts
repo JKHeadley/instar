@@ -82,21 +82,28 @@ export class OrderStore {
   /**
    * Append events to an order and reproject the commitment row from the replay:
    * status, date, and the hold (cleared once closed). Events already present
-   * (by id) are skipped, so a retried write changes nothing.
+   * (by id) are skipped (and, for an order action, its patch too), so a retried
+   * write changes nothing.
    */
-  async appendEvents(orderId: string, events: OrderEvent[], patch?: Partial<Pick<OrderBlock, 'creationNotice' | 'adoptedBy' | 'expectedResult' | 'kind'>>): Promise<LocalOrder> {
+  async appendEvents(orderId: string, events: OrderEvent[], patch?: Partial<Pick<OrderBlock, 'creationNotice' | 'adoptedBy' | 'expectedResult' | 'kind'>>, opts: { patchOnlyWithNewEvents?: boolean } = {}): Promise<LocalOrder> {
     const found = this.findLocal(orderId);
     if (!found) throw new OrderError('order-not-found', `no order ${orderId} on this machine`, 404);
     const updated = await this.tracker.mutate(found.commitment.id, (c) => {
       if (!c.order) return c;
       const have = new Set(c.order.history.map((e) => e.eventId));
       const fresh = events.filter((e) => !have.has(e.eventId));
+      // For an order action (opts.patchOnlyWithNewEvents) the patch rides with its event:
+      // when the event was already present (a retry, or the loser of two simultaneous
+      // calls with one id) the patch is not applied either, so the losing call cannot
+      // overwrite the details the winning call set. Other writers (adoption marks, the
+      // pass stamping creationNotice) keep applying their patch.
+      const applyPatch = !opts.patchOnlyWithNewEvents || events.length === 0 || fresh.length > 0;
       const block: OrderBlock = {
         ...c.order,
-        ...(patch ?? {}),
+        ...(applyPatch ? (patch ?? {}) : {}),
         history: [...c.order.history, ...fresh].slice(-ORDER_HISTORY_MAX),
       };
-      if (patch && 'adoptedBy' in patch && patch.adoptedBy === undefined) delete block.adoptedBy;
+      if (applyPatch && patch && 'adoptedBy' in patch && patch.adoptedBy === undefined) delete block.adoptedBy;
       return projectRow(c, block);
     });
     const block = updated.order!;

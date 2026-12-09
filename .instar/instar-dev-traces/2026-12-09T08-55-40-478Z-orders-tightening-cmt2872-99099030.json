@@ -1,0 +1,59 @@
+{
+  "version": 2,
+  "slug": "orders-tightening-cmt2872",
+  "sessionId": "fcbcff44-5d3f-40fc-a231-1b15800e5435",
+  "timestamp": "2026-12-09T08:55:40.478Z",
+  "artifactPath": "upgrades/side-effects/orders-tightening-cmt2872.md",
+  "artifactSha256": "ade66ec27f4066fd4748090ded9b3d91ab816272761d32547074859b60c1fa41",
+  "coveredFiles": [
+    "docs/specs/orders-come-back.md",
+    "src/orders/FollowThroughPass.ts",
+    "src/orders/OrderService.ts",
+    "src/orders/OrderStore.ts",
+    "src/orders/SentLedger.ts",
+    "src/orders/orderModel.ts",
+    "src/orders/orderWiring.ts",
+    "src/server/routes.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/unit/orders-model.test.ts",
+    "tests/unit/orders-pass.test.ts",
+    "tests/unit/orders-store-service.test.ts",
+    "upgrades/eli16/orders-tightening-cmt2872.md",
+    "upgrades/next/orders-tightening-cmt2872.md",
+    "upgrades/side-effects/orders-tightening-cmt2872.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow tightening of the Orders feature: input validation, a retry brake and a wait removal; a revert fully restores the old behaviour and no stored data needs repair.",
+  "eli16Path": "upgrades/eli16/orders-tightening-cmt2872.md",
+  "sideEffectsPath": "upgrades/side-effects/orders-tightening-cmt2872.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "gateInstallationOverridden": true,
+  "gateInstallationReason": "core.hooksPath is \".husky/_\" but that directory does not exist \u2014 husky is not installed in this worktree (run `npm ci` then `npx husky`)",
+  "harmPass": {
+    "reviewer": "independent reviewer subagent (Claude, non-author), read-only on the uncommitted diff",
+    "verdict": "concur",
+    "rounds": 3,
+    "counts": {
+      "round1": {
+        "blocking": 0,
+        "nonBlocking": 6
+      },
+      "round2": {
+        "blocking": 2,
+        "nonBlocking": 2
+      },
+      "round3": {
+        "blocking": 0,
+        "nonBlocking": 2
+      }
+    },
+    "disposition": "all blocking fixed; non-blocking fixed except the pre-existing same-machine refusal finding, tracked as CMT-160"
+  },
+  "selfAction": {
+    "controller": "order-follow-through-pass",
+    "boundK": 18,
+    "ratchet": "tests/unit/self-action-convergence.test.ts"
+  }
+}

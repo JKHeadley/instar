@@ -115,6 +115,9 @@ const REGISTERED_STORES = [
   // The independent sidecar owns its admission handle for its process lifetime;
   // short-lived SSH/install callers unregister in their explicit close().
   'src/recovery/RecoveryAdmission.ts',
+  // SEC-164 1d credential sweeper: its per-file state and write-intent database is opened once
+  // and kept for the server's lifetime; it registers the handle and unregisters in stop().
+  'src/core/credentialSweepRunner.ts',
 ];
 
 /**

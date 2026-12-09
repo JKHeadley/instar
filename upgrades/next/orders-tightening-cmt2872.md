@@ -1,0 +1,18 @@
+<!-- bump: patch -->
+## What Changed
+Five tightening fixes in Orders Come Back, the last items from the independent check of the first Orders change.
+
+1. The order pass's record of what it sent (`SentLedger`) took rows from the agent's other machines as sent. Now each row is checked before it is used: the key must be one this record writes, the state known, the attempt count a whole number within the cap, and the time readable, inside the 30-day window and not in the future. Rows it takes are written to disk, so a restart does not forget them and send again. Between two rows still waiting, the higher attempt count wins.
+2. An action on an order (`deliver`, `reschedule` and the rest) may carry its own event id so a retry is applied once. An id that already named a different event was dropped as a "retry", so the new action vanished while the call answered success. Now a real retry (same action, same caller, same details) answers with the order as it stands, even after it closed, and any other reuse is refused with `409 order-event-id-taken`. Ids starting with `adopt:` are kept for the server (`400 order-event-id-reserved`).
+3. A notice whose send was refused (the router answered "not delivered") used up one of its three attempts, so three passes of a refusing router silenced an overdue notice for good. A refused send now gives the attempt back and waits 5 minutes, doubling up to 6 hours, before trying again; after sixteen refusals (about two and a half days) the reminder stops, and the order stays on the issuer's morning list and the Chief of Staff copy. A send that failed in a way that may still have delivered counts as an attempt, as before.
+4. `POST /messages/send` waited up to 1.5 seconds for a dated hand-off to a session on another machine to be recorded as an order. It now waits only when the recipient was found on this machine (a local write). A remote recipient's order is still recorded, in the background.
+5. A Slack conversation key in an order may now hold only letters, digits, `_`, `.`, `:` and `-`, the characters real Slack keys use, since keys are printed outside the untrusted fence.
+
+## What to Tell Your User
+Nothing to do. Order follow-ups are a little sturdier: an overdue reminder that could not be delivered keeps trying instead of going quiet, a repeated action on an order is never silently lost, and sending a dated hand-off to another machine no longer adds a pause.
+
+## Summary of New Capabilities
+No new capability.
+
+## Evidence
+Findings 4 to 8 of the 2026-12-07 independent check of the first Orders change, tracked as CMT-2872, plus the Slack key item left from the review of the Orders hardening change. Read on main at ae91dea7d: `SentLedger.absorb` stored peer rows after checking only the key type and state and never wrote them to disk; `OrderService.act` passed a caller event id to `appendEvents`, which drops an event whose id is already present; `FollowThroughPass.notify` called `beginAttempt` before every send and never gave the attempt back on a refusal, and the existing unit test "gives up a key after three failed sends" showed the give-up; the send route raced the capture against a 1.5 second timer for every recipient. New unit tests cover each case: a refused overdue notice still pending with no attempts used after six passes and sent once the router recovers; the 5-minute to 6-hour wait and its reload; absorb refusing twelve kinds of bad row, taking two good ones and keeping them after a reload; absorb never weakening a sent row; a repeated event id refused for a different time, caller, kind or the creation event; a retried deliver answering after the order closed; the reserved `adopt:` prefix; and the Slack key pattern.

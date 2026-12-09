@@ -4,6 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  ORDER_CONV_KEY_RE,
   deriveOrderId, normalizeConversationKey, replayOrder, mergeOrderCopies, isOverdue, isDueSoon,
   isUnconfirmedExpired, daysOverdue, buildIssuerDigest, renderIssuerDigest, renderAssigneeNotice,
   isEmptyDigest, fenceUntrusted, ORDER_UNCONFIRMED_TTL_MS,
@@ -45,6 +46,11 @@ describe('order ids and keys', () => {
     expect(normalizeConversationKey('slack:C1:2')).toBe('slack:C1:2');
     expect(normalizeConversationKey('app:abc12345')).toBe('app:abc12345');
     expect(normalizeConversationKey(' abc12345 ')).toBe('app:abc12345');
+  });
+
+  it('a Slack conversation key may only hold the characters real Slack keys use', () => {
+    for (const ok of ['slack:C0123ABC', 'slack:C0123ABC:1733700000.123456', 'slack:m_9a4a7b:42']) expect(ORDER_CONV_KEY_RE.test(ok)).toBe(true);
+    for (const bad of ['slack:C1<untrusted>', 'slack:C1"x', 'slack:C1/../x', 'slack:C1`x`', 'slack:']) expect(ORDER_CONV_KEY_RE.test(bad)).toBe(false);
   });
 });
 

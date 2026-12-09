@@ -36,6 +36,8 @@ function makeDeps(overrides: {
   topicForSession?: (sessionName: string) => number | null;
   /** What getSessionForTopic answers (the topic's CURRENT binding). */
   sessionForTopic?: string | null;
+  /** Wire the unbound (no conversation) respawner; `true` = a recording default. */
+  unboundRespawner?: true | ((prior: { name?: string; tmuxSession: string }, resumeSessionId: string) => Promise<string>);
 } = {}) {
   const topicId = overrides.topicId === undefined ? 9235 : overrides.topicId;
   const stateSession = overrides.stateSession === undefined
@@ -88,17 +90,25 @@ function makeDeps(overrides: {
         return 'new-tmux-session';
       });
 
+  const unboundRespawner = overrides.unboundRespawner === undefined
+    ? undefined
+    : vi.fn(async (prior: { name?: string; tmuxSession: string }, resumeSessionId: string, _prompt: string | undefined, _swap: { configHome?: string; accountId?: string }) => {
+        callOrder.push('unboundRespawner');
+        return overrides.unboundRespawner === true ? prior.tmuxSession : overrides.unboundRespawner!(prior, resumeSessionId);
+      });
+
   const refresh = new SessionRefresh({
     sessionManager: sessionManager as SessionManager,
     state: state as StateManager,
     telegram: overrides.noTelegram ? null : (telegram as TelegramAdapter),
     topicResumeMap: topicResumeMap as TopicResumeMap,
     respawner,
+    ...(unboundRespawner ? { unboundRespawner: unboundRespawner as never } : {}),
     rateLimit: overrides.rateLimit,
     clock: overrides.clock,
   });
 
-  return { refresh, telegram, topicResumeMap, sessionManager, state, respawner, callOrder };
+  return { refresh, telegram, topicResumeMap, sessionManager, state, respawner, unboundRespawner, callOrder };
 }
 
 describe('SessionRefresh', () => {
@@ -591,6 +601,172 @@ describe('SessionRefresh', () => {
       expect(respawner).toHaveBeenCalled();
     });
   });
+  // 8 Dec 2026: working sessions started with no topic stopped at their account's
+  // usage limit and could not be moved (not_telegram_bound) until a person
+  // restarted them by hand. An account move now carries them across.
+  describe('unbound account move — a session bound to no conversation', () => {
+    const UUID = '11111111-2222-4333-8444-555555555555';
+    let targetHome: string;
+    beforeEach(() => {
+      targetHome = fs.mkdtempSync(path.join(os.tmpdir(), 'refresh-unbound-home-'));
+    });
+    afterEach(() => {
+      try { SafeFsExecutor.safeRmSync(targetHome, { recursive: true, force: true, operation: 'tests/unit/SessionRefresh.test.ts:cleanup-unbound' }); } catch { /* @silent-fallback-ok */ }
+    });
+
+    /** The conversation as Claude stores it, already readable in the target login. */
+    function transcriptPath(): string {
+      return path.join(targetHome, 'projects', '-agent-home', `${UUID}.jsonl`);
+    }
+    function writeTranscript(): void {
+      fs.mkdirSync(path.dirname(transcriptPath()), { recursive: true });
+      fs.writeFileSync(transcriptPath(), `${JSON.stringify({ cwd: '/agent/home', entrypoint: 'cli', timestamp: '2026-12-08T06:00:00.000Z' })}\n`);
+    }
+    function unboundSession(extra: Record<string, unknown> = {}) {
+      return {
+        id: 'state-unbound-1',
+        tmuxSession: 'echo-burn-ladder-observer',
+        name: 'Burn Ladder Observer',
+        framework: 'claude-code',
+        claudeSessionId: UUID,
+        ...extra,
+      } as unknown as { id: string; tmuxSession: string };
+    }
+
+    it('moves it: kills first, then restarts under the same name on the same conversation, and sends nothing to a topic', async () => {
+      writeTranscript();
+      const { refresh, unboundRespawner, respawner, sessionManager, callOrder } = makeDeps({
+        topicId: null,
+        stateSession: unboundSession(),
+        unboundRespawner: true,
+      });
+      const result = await refresh.refreshSession({
+        sessionName: 'echo-burn-ladder-observer',
+        configHome: targetHome,
+        accountId: 'acct-2',
+        reason: 'quota-swap: acct-1 → acct-2',
+      });
+      expect(result).toEqual({ ok: true, newSessionName: 'echo-burn-ladder-observer', topicId: 0, unbound: true });
+      expect(sessionManager.killSession).toHaveBeenCalledWith('state-unbound-1');
+      expect(callOrder).toEqual(['killSession', 'unboundRespawner']);
+      // The record it was started from, its conversation id, and the target login.
+      expect(unboundRespawner).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Burn Ladder Observer', tmuxSession: 'echo-burn-ladder-observer' }),
+        UUID,
+        undefined,
+        { configHome: targetHome, accountId: 'acct-2' },
+      );
+      // The conversation is in the login the session restarts under.
+      expect(fs.existsSync(transcriptPath())).toBe(true);
+      // The topic respawner (the only path that posts to a conversation) is never used.
+      expect(respawner).not.toHaveBeenCalled();
+    });
+
+    it('refuses, and stops nothing, when no conversation id is recorded (nothing to resume)', async () => {
+      const { refresh, unboundRespawner, sessionManager } = makeDeps({
+        topicId: null,
+        stateSession: unboundSession({ claudeSessionId: undefined }),
+        unboundRespawner: true,
+      });
+      const result = await refresh.refreshSession({ sessionName: 'echo-burn-ladder-observer', configHome: targetHome, accountId: 'acct-2' });
+      expect(result).toMatchObject({ ok: false, code: 'not_telegram_bound' });
+      expect((result as { message: string }).message).toMatch(/nothing to resume/);
+      expect((result as { message: string }).message).toMatch(/Nothing was stopped/);
+      expect(sessionManager.killSession).not.toHaveBeenCalled();
+      expect(unboundRespawner).not.toHaveBeenCalled();
+    });
+
+    it('refuses, and stops nothing, when the conversation cannot be placed in the target login', async () => {
+      // No transcript anywhere for this id: a restart would come back empty.
+      const { refresh, unboundRespawner, sessionManager } = makeDeps({
+        topicId: null,
+        stateSession: unboundSession(),
+        unboundRespawner: true,
+      });
+      const result = await refresh.refreshSession({ sessionName: 'echo-burn-ladder-observer', configHome: targetHome, accountId: 'acct-2' });
+      expect(result).toMatchObject({ ok: false, code: 'not_telegram_bound' });
+      expect((result as { message: string }).message).toMatch(/could not be placed in the target login \(not-found\)/);
+      expect(sessionManager.killSession).not.toHaveBeenCalled();
+      expect(unboundRespawner).not.toHaveBeenCalled();
+    });
+
+    it('refuses a job run, a confined session, a non-Claude session and a WhatsApp, iMessage or app conversation, each with its reason', async () => {
+      writeTranscript();
+      const cases: Array<[Record<string, unknown>, RegExp]> = [
+        [{ jobSlug: 'nightly' }, /job or one-shot run/],
+        [{ launchLane: 'headless' }, /job or one-shot run/],
+        [{ confinedTools: ['Read'] }, /confined tool list/],
+        [{ memoryScopeDir: '/scopes/x' }, /memory boundary/],
+        [{ framework: 'codex-cli' }, /only Claude Code sessions/],
+        [{ memoryPlaceInput: { memoryPlaceKey: 'whatsapp:+15550100' } }, /conversation with a person/],
+      ];
+      for (const [extra, why] of cases) {
+        const { refresh, unboundRespawner, sessionManager } = makeDeps({
+          topicId: null,
+          stateSession: unboundSession(extra),
+          unboundRespawner: true,
+        });
+        const result = await refresh.refreshSession({ sessionName: 'echo-burn-ladder-observer', configHome: targetHome, accountId: 'acct-2' });
+        expect(result).toMatchObject({ ok: false, code: 'not_telegram_bound' });
+        expect((result as { message: string }).message).toMatch(why);
+        expect(sessionManager.killSession).not.toHaveBeenCalled();
+        expect(unboundRespawner).not.toHaveBeenCalled();
+      }
+    });
+
+    it('a plain refresh, a fresh restart and the precheck still refuse an unbound session (only an account move is carried)', async () => {
+      writeTranscript();
+      const { refresh, unboundRespawner, sessionManager } = makeDeps({
+        topicId: null,
+        stateSession: unboundSession(),
+        unboundRespawner: true,
+      });
+      expect(await refresh.refreshSession({ sessionName: 'echo-burn-ladder-observer' })).toMatchObject({ ok: false, code: 'not_telegram_bound' });
+      // `fresh` would restart it with no conversation: an empty session.
+      expect(await refresh.refreshSession({ sessionName: 'echo-burn-ladder-observer', fresh: true, configHome: targetHome, accountId: 'acct-2' }))
+        .toMatchObject({ ok: false, code: 'not_telegram_bound' });
+      expect(refresh.precheckRefusal('echo-burn-ladder-observer')).toMatchObject({ ok: false, code: 'not_telegram_bound' });
+      expect(refresh.canRefreshSession('echo-burn-ladder-observer')).toBe(false);
+      expect(sessionManager.killSession).not.toHaveBeenCalled();
+      expect(unboundRespawner).not.toHaveBeenCalled();
+    });
+
+    it('without the unbound respawner wired an account move is refused as before', async () => {
+      writeTranscript();
+      const { refresh, sessionManager } = makeDeps({ topicId: null, stateSession: unboundSession() });
+      const result = await refresh.refreshSession({ sessionName: 'echo-burn-ladder-observer', configHome: targetHome, accountId: 'acct-2' });
+      expect(result).toMatchObject({ ok: false, code: 'not_telegram_bound' });
+      expect(sessionManager.killSession).not.toHaveBeenCalled();
+    });
+
+    it('does not report a move when the old session could not be stopped', async () => {
+      writeTranscript();
+      const { refresh, unboundRespawner, sessionManager } = makeDeps({
+        topicId: null,
+        stateSession: unboundSession(),
+        unboundRespawner: true,
+      });
+      (sessionManager.killSession as ReturnType<typeof vi.fn>).mockReturnValue(false);
+      const result = await refresh.refreshSession({ sessionName: 'echo-burn-ladder-observer', configHome: targetHome, accountId: 'acct-2' });
+      expect(result).toMatchObject({ ok: false, code: 'refresh_in_progress' });
+      expect(unboundRespawner).not.toHaveBeenCalled();
+    });
+
+    it('shares the rate guard under the unchanged name, so a second wall cannot restart it in a loop', async () => {
+      writeTranscript();
+      const { refresh, unboundRespawner } = makeDeps({
+        topicId: null,
+        stateSession: unboundSession(),
+        unboundRespawner: true,
+        rateLimit: { maxPerWindow: 1, windowMs: 60_000 },
+      });
+      const move = { sessionName: 'echo-burn-ladder-observer', configHome: targetHome, accountId: 'acct-2' };
+      expect((await refresh.refreshSession(move)).ok).toBe(true);
+      expect(await refresh.refreshSession(move)).toMatchObject({ ok: false, code: 'rate_limited' });
+      expect(unboundRespawner).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('respawnDeadBound — a mapped topic session whose process is gone', () => {
     function deadDeps(opts: { mappedTo?: string | null; alive?: boolean; topicId?: number | null } = {}) {
       const d = makeDeps({ stateSession: null, topicId: opts.topicId === undefined ? 52075 : opts.topicId });

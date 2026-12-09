@@ -550,6 +550,10 @@ import {
 import {
   UnjustifiedStopGate,
   assembleReminder,
+  resolveStopGateTimeBudget,
+  stopGateFailOpenKind,
+  isStopGateShortCircuit,
+  type StopGateFailOpenKind,
   type EvaluateInput,
   type AuthorityOutcome,
   type EvidenceMetadata,
@@ -557,6 +561,7 @@ import {
 } from '../core/UnjustifiedStopGate.js';
 import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
+import { StopGateShortCircuitCoalescer } from './stopGateFailOpen.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
 import { execFile as execFileCb } from 'node:child_process';
@@ -1961,6 +1966,8 @@ export interface RouteContext {
   /** Token-usage ledger (read-only observability over Claude Code JSONL
    *  transcripts). Null when stateDir is unavailable. */
   tokenLedger: import('../monitoring/TokenLedger.js').TokenLedger | null;
+  /** SEC-164 part 1d: the credential sweeper; null where it could not start. */
+  credentialSweeper?: import('../core/credentialSweepRunner.js').CredentialSweepRunner | null;
   /** Unified usage ledger read routes (docs/specs/unified-usage-ledger.md). Absent/null = ledger off (503). */
   usageRouteDeps?: () => import('./usageRoutes.js').UsageRouteDeps | null;
   /** Zero-spend live codex quota reader (`codex app-server` →
@@ -7957,6 +7964,10 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json({
       ...state,
       breaker: ctx.unjustifiedStopGate?.breakerState() ?? null,
+      // The ONE stop-check time budget (CMT-2817). The Stop hook waits
+      // `hookTimeoutMs` on evaluate instead of a hardcoded number; with no
+      // authority the configured value is still reported.
+      timeBudget: ctx.unjustifiedStopGate?.timeBudget() ?? resolveStopGateTimeBudget(ctx.config),
     });
   });
 
@@ -8016,8 +8027,36 @@ export function createRoutes(ctx: RouteContext): Router {
   const STOP_GATE_SHADOW_MAX_IN_FLIGHT = 4;
   let stopGateShadowInFlight = 0;
   let stopGateShadowSkipped = 0;
+  // Every fail-open writes a row (CMT-2817), but a breaker short-circuit (no
+  // provider call) writes at most one row per breaker cooldown; the rest are
+  // counted here and in the breaker's own suppressedCount.
+  const stopGateShortCircuitRows = new StopGateShortCircuitCoalescer(
+    () => ctx.unjustifiedStopGate?.timeBudget().breakerCooldownMs ?? 5 * 60_000,
+  );
+  const stopGateBreakerJson = (extra: Record<string, unknown> = {}): string | null => {
+    try {
+      const b = ctx.unjustifiedStopGate?.breakerState();
+      if (!b) return Object.keys(extra).length ? JSON.stringify(extra) : null;
+      return JSON.stringify({
+        open: b.open,
+        consecutiveFailures: b.consecutiveFailures,
+        openUntil: b.openUntil,
+        firstOpenedAt: b.firstOpenedAt,
+        suppressedCount: b.suppressedCount,
+        ...extra,
+      });
+    } catch { /* @silent-fallback-ok — breaker telemetry is optional on a log row */
+      return null;
+    }
+  };
 
   const stopGateEvaluate = async (req: ExpressRequest, res: ExpressResponse): Promise<void> => {
+    // One row per stop (CMT-2817): every row this request writes marks it, so
+    // the outer route-error handler never adds a second row for the same stop.
+    const recordStopGateRow = (store: StopGateDb, event: Parameters<StopGateDb['recordEvent']>[0]): void => {
+      store.recordEvent(event);
+      res.locals.stopGateRowWritten = true;
+    };
     const body = (req.body ?? {}) as Partial<{
       sessionId: string;
       evidenceMetadata: EvaluateInput['evidenceMetadata'];
@@ -8134,7 +8173,7 @@ export function createRoutes(ctx: RouteContext): Router {
     if (priorCount >= CONTINUE_CEILING) {
       if (db) {
         db.setStuck(sessionId, ts);
-        db.recordEvent({
+        recordStopGateRow(db, {
           eventId,
           sessionId,
           agentId,
@@ -8248,7 +8287,7 @@ export function createRoutes(ctx: RouteContext): Router {
         );
         if (verifyFailure) {
           if (db) {
-            db.recordEvent({
+            recordStopGateRow(db, {
               eventId,
               sessionId,
               agentId,
@@ -8313,7 +8352,7 @@ export function createRoutes(ctx: RouteContext): Router {
           }
         : {};
       if (db) {
-        db.recordEvent({
+        recordStopGateRow(db, {
           eventId,
           sessionId,
           agentId,
@@ -8358,26 +8397,38 @@ export function createRoutes(ctx: RouteContext): Router {
         lastActivity: stopLastAgentMessage(body.untrustedContent.recentTurns, reasonPreview),
       });
     } else {
-      // Fail-open: allow. Log with the failure kind so guardian-pulse
-      // can surface patterns. A `breakerOpen` short-circuit is NOT a real
-      // evaluation failure (the breaker deliberately skipped the LLM after
-      // repeated provider failures), so it's excluded from the failure rollup
-      // and the degradation report — recording it would skew the gate's
+      // Fail-open: allow. EVERY fail-open writes a row (CMT-2817) with its
+      // precise kind and the breaker state, so a half-open probe or a long-open
+      // breaker leaves a trace in /internal/stop-gate/log. A breaker
+      // short-circuit (no provider call) is bounded: at most one row per
+      // cooldown window, carrying how many were coalesced since the last row.
+      // A `breakerOpen` outcome is still NOT a failure in the rollup or the
+      // per-event degradation report — counting it would skew the gate's
       // failure-rate analytics with the very churn the breaker exists to stop.
-      if (db && outcome.failure.kind !== 'breakerOpen') {
-        db.recordEvent({
+      const failOpenKind = stopGateFailOpenKind(outcome.failure);
+      const shortCircuit = isStopGateShortCircuit(outcome.failure);
+      const rowAdmission = shortCircuit ? stopGateShortCircuitRows.admit(ts, ctx.unjustifiedStopGate?.breakerState().firstOpenedAt) : { record: true, coalesced: 0 };
+      if (db && rowAdmission.record) {
+        recordStopGateRow(db, {
           eventId,
           sessionId,
           agentId,
           ts,
           mode,
+          // null (not 'allow'): a fail-open is not an authority verdict, and
+          // existing readers count decision='allow' as one. `failOpen` records
+          // that the stop was allowed and why.
           decision: null,
           rule: null,
           invalidKind: outcome.failure.kind,
           evidencePointerJson: null,
           latencyMs: outcome.failure.latencyMs,
           reasonPreview,
+          failOpen: failOpenKind,
+          breakerJson: stopGateBreakerJson(shortCircuit ? { coalesced: rowAdmission.coalesced } : {}),
         });
+      }
+      if (db && outcome.failure.kind !== 'breakerOpen') {
         db.rollupAggregate({
           agentId,
           dayKey: dayKeyFor(ts),
@@ -8428,6 +8479,31 @@ export function createRoutes(ctx: RouteContext): Router {
           impact: 'One Stop event was allowed and may not have been recorded.',
         });
       } catch { /* @silent-fallback-ok — reporting must not re-raise into the fatal handler */ }
+      // No silent fail-open: a route error also leaves a row (CMT-2817).
+      try {
+        const db = ctx.stopGateDb;
+        const body = (req.body ?? {}) as { sessionId?: unknown; untrustedContent?: { stopReason?: unknown } };
+        // Only when this stop has no row yet: a throw AFTER its row was written
+        // (rollup, degradation report, respond, deferred shadow) must not add a second.
+        if (db && res.locals.stopGateRowWritten !== true) {
+          const failOpen: StopGateFailOpenKind = 'routeError';
+          db.recordEvent({
+            eventId: cryptoRandomUUID(),
+            sessionId: typeof body.sessionId === 'string' && body.sessionId ? body.sessionId : 'unknown',
+            agentId: ctx.config.projectName ?? 'unknown',
+            ts: Date.now(),
+            mode: getMode() as EvalMode,
+            decision: null,
+            rule: null,
+            invalidKind: null,
+            evidencePointerJson: null,
+            latencyMs: 0,
+            reasonPreview: typeof body.untrustedContent?.stopReason === 'string' ? body.untrustedContent.stopReason.slice(0, 200) : '',
+            failOpen,
+            breakerJson: stopGateBreakerJson(),
+          });
+        }
+      } catch { /* @silent-fallback-ok — the row is best-effort; the degradation above already reported */ }
       if (!res.headersSent) res.json({ decision: 'allow', rule: null, reminder: '', failOpen: 'route-error' });
     });
   });
@@ -26611,6 +26687,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     });
   });
 
+  // ── SEC-164 part 1d: the credential sweeper's status (docs/specs/credential-scrub-at-rest.md §6) ──
+  // Counts by kind, the first pass's progress, bytes pending and unmeasured files by hashed name and
+  // reason. Never a value, never a path. Machine-local: the pool view is each machine's own route.
+  router.get('/credential-scrub', (_req, res) => {
+    const sweeper = ctx.credentialSweeper;
+    if (!sweeper) { res.status(503).json({ error: 'credential-sweeper-unavailable', detail: 'The credential sweeper did not start on this machine.' }); return; }
+    try {
+      res.json(sweeper.status());
+    } catch (err) {
+      res.status(500).json({ error: 'credential-scrub-status-failed', detail: operatorError(err, res.app?.locals?.stateDir) });
+    }
+  });
+
   router.get('/slack/channels', async (req, res) => {
     if (!ctx.slack) {
       res.status(503).json({ error: 'Slack not configured' });
@@ -32712,8 +32801,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   const secretDrop = new SecretDrop(ctx.config.projectName || 'Agent');
   // SEC-157: stored Secret Drop copies older than their age limit are removed when the routes start.
   // Only when a secret store already exists here: never creates one, and never throws during route setup
-  // (a minimal context with no state folder has none).
-  if (ctx.config.secrets?.persistDrops !== false && typeof ctx.config.stateDir === 'string' && ctx.config.stateDir) {
+  // (a minimal context with no state folder has none). This runs whether or not persistDrops is on:
+  // persistence controls new writes, never cleanup of copies stored before it was switched off.
+  if (typeof ctx.config.stateDir === 'string' && ctx.config.stateDir) {
     try {
       const bootStore = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });
       if (bootStore.exists) {
@@ -33187,6 +33277,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // use, so a keychain/disk hiccup must not 500 the user's submission. Opt out with
     // config.secrets.persistDrops=false. NEVER log the secret value.
     // A browser password is not persisted: a refused one must not outlive the received-submission cap.
+    if (ctx.config.secrets?.persistDrops === false) {
+      // SEC-157: with persistence off, nothing new is stored, but copies stored before it was switched off
+      // still age out on each submission. Only an existing store is opened; none is ever created.
+      try {
+        const store = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });
+        if (store.exists) sweepExpiredDurableDrops(store as never, Date.now());
+      } catch { /* @silent-fallback-ok — nothing is persisted on this path; the boot sweep and the retrieve fallback refuse expired copies */ }
+    }
     if (ctx.config.secrets?.persistDrops !== false && !submission.browserHost) {
       try {
         const store = new SecretStore({ stateDir: ctx.config.stateDir, forceFileKey: ctx.config.secrets?.forceFileKey });
@@ -42468,7 +42566,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   ctx.checkInReminderTicker = ctx.commitmentTracker ? checkInReminderTicker : null;
 
   /** Set below: records an unconfirmed order from a dated handoff/request message (spec, proposal 1 item 2). */
-  let orderCaptureFromSend: ((m: { messageId: string; type: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string }) => Promise<string | null>) | null = null;
+  // Returns null when the message is not an order, else the record in flight and whether the
+  // send's answer may wait for it (only when the recipient was found on this machine).
+  let orderCaptureFromSend: ((m: { messageId: string; type: string; fromSession: string; to: { session?: string; machine?: string }; subject: string; body: string }) => { waitForAnswer: boolean; record: Promise<string | null> } | null) | null = null;
   // ── Orders come back (docs/specs/orders-come-back.md, proposal 1) ──
   // Built whenever a commitment store exists; every route and the timer read
   // `followThrough.enabled` live, so turning it off takes effect without a restart.
@@ -42560,16 +42660,19 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
           }
         },
         send: async (to, msg) => {
-          if (!ctx.messageRouter) return { ok: false, reason: 'messaging not available' };
+          if (!ctx.messageRouter) return { ok: false, reason: 'messaging not available', refused: true };
           try {
             const r = await ctx.messageRouter.send(
               ctx.messageRouter.forceLocalSender({ agent: ctx.config.projectName ?? 'self', session: 'order-pass', machine: 'local' } as never),
               { agent: ctx.config.projectName ?? 'self', session: to.session, machine: to.machineId } as never,
               'info' as MessageType, 'medium' as MessagePriority, msg.subject, msg.body, undefined,
             ) as { phase?: string; delivered?: boolean; failureReason?: string };
-            if (r.phase === 'failed' && r.delivered === false) return { ok: false, reason: r.failureReason ?? 'delivery failed' };
+            if (r.phase === 'failed' && r.delivered === false) return { ok: false, reason: r.failureReason ?? 'delivery failed', refused: true };
             return { ok: true };
-          } catch (err) { return { ok: false, reason: err instanceof Error ? err.message : String(err) }; }
+          } catch (err) {
+            // A thrown send may have left this machine, so it is not marked refused: it counts as an attempt.
+            return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+          }
         },
         startConversation: ordersBridge?.startConversation ? (k, brief, o) => ordersBridge.startConversation!(k, brief, o) : undefined,
         startBlocked: (key) => {
@@ -42606,7 +42709,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         },
       });
       ctx.orderRuntime = runtime;
-      orderCaptureFromSend = async (m) => {
+      orderCaptureFromSend = (m) => {
         if (ftCfg<boolean>('enabled', true) === false) return null;
         if (m.type !== 'handoff' && m.type !== 'request') return null;
         if (!m.to.session || m.to.session === m.fromSession) return null;
@@ -42615,24 +42718,27 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         if (!found || found.dueAtMs <= Date.now()) return null;
         const issuer = conversationOfTmux(m.fromSession);
         if (!issuer) return null;
-        let assignee: string | null = null;
-        if (!m.to.machine || m.to.machine === 'local' || m.to.machine === selfId()) assignee = conversationOfTmux(m.to.session);
-        if (!assignee) {
-          const listing = await poolListing().catch((err: unknown) => {
-            // The send itself is unaffected; only the order record is skipped. Reported so a lost order is visible.
-            DegradationReporter.getInstance().report({ feature: 'FollowThrough.capture', primary: 'Record a dated hand-off to a session on another machine as an order', fallback: 'The message was sent but no order was recorded for it', reason: `The pool session listing failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'One dated hand-off will not come back if it goes overdue.' });
-            return null;
-          }) as { sessions?: Array<Record<string, unknown>> } | null;
-          const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === m.to.session && (!m.to.machine || m.to.machine === 'local' || r.machineId === m.to.machine));
-          assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
-        }
-        if (!assignee) return null;
-        const out = await runtime.service.create(
-          { assignee, softDeadlineAt: new Date(found.dueAtMs).toISOString(), expectedResult: m.subject, kind: 'routine', retryId: m.messageId, body: found.sentence },
-          { session: m.fromSession, conversationKey: issuer, verified: false },
-          { unconfirmed: true, sourceMessageId: m.messageId, localOnly: true },
-        );
-        return out.block.orderId;
+        const localAssignee = (!m.to.machine || m.to.machine === 'local' || m.to.machine === selfId()) ? conversationOfTmux(m.to.session) : null;
+        const record = (async (): Promise<string | null> => {
+          let assignee: string | null = localAssignee;
+          if (!assignee) {
+            const listing = await poolListing().catch((err: unknown) => {
+              // The send itself is unaffected; only the order record is skipped. Reported so a lost order is visible.
+              DegradationReporter.getInstance().report({ feature: 'FollowThrough.capture', primary: 'Record a dated hand-off to a session on another machine as an order', fallback: 'The message was sent but no order was recorded for it', reason: `The pool session listing failed: ${err instanceof Error ? err.message : String(err)}`, impact: 'One dated hand-off will not come back if it goes overdue.' });
+              return null;
+            }) as { sessions?: Array<Record<string, unknown>> } | null;
+            const row = (listing?.sessions ?? []).find((r) => r && r.tmuxSession === m.to.session && (!m.to.machine || m.to.machine === 'local' || r.machineId === m.to.machine));
+            assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
+          }
+          if (!assignee) return null;
+          const out = await runtime.service.create(
+            { assignee, softDeadlineAt: new Date(found.dueAtMs).toISOString(), expectedResult: m.subject, kind: 'routine', retryId: m.messageId, body: found.sentence },
+            { session: m.fromSession, conversationKey: issuer, verified: false },
+            { unconfirmed: true, sourceMessageId: m.messageId, localOnly: true },
+          );
+          return out.block.orderId;
+        })();
+        return { waitForAnswer: !!localAssignee, record };
       };
       if (ordersBridge) {
         ordersBridge.applyForwarded = async (p) => (ftCfg<boolean>('enabled', true) !== false
@@ -47915,11 +48021,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         const msgId = (result as { messageId?: unknown }).messageId;
         const fromSession = (ctx.messageRouter.forceLocalSender(from) as { session?: unknown }).session;
         if (orderCaptureFromSend && typeof msgId === 'string' && typeof fromSession === 'string' && typeof body === 'string' && typeof subject === 'string') {
-          // The send already happened; recording waits at most 1.5 s for the answer. A slower
-          // record (a remote recipient's lookup) finishes in the background without orderRecorded.
+          // The send already happened. A recipient found on this machine needs only a local
+          // write, so the answer waits for it (bounded at 1.5 s as a safety net). A recipient on
+          // another machine needs the pool session listing, so the answer never waits for that:
+          // the record finishes in the background and the answer carries no orderRecorded.
           const capture = orderCaptureFromSend({ messageId: msgId, type: String(type), fromSession, to, subject, body });
-          capture.catch((err) => console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`)); // @silent-fallback-ok — the message itself was sent
-          orderRecorded = (await Promise.race([capture, new Promise<null>((r) => setTimeout(() => r(null), 1_500).unref?.())])) ?? undefined;
+          if (capture) {
+            capture.record.catch((err) => console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`)); // @silent-fallback-ok — the message itself was sent
+            if (capture.waitForAnswer) {
+              orderRecorded = (await Promise.race([capture.record.catch(() => null /* @silent-fallback-ok — logged by the catch above */), new Promise<null>((r) => setTimeout(() => r(null), 1_500).unref?.())])) ?? undefined;
+            }
+          }
         }
       } catch (err) {
         console.warn(`[orders] capture from message failed: ${err instanceof Error ? err.message : String(err)}`); // @silent-fallback-ok — the message itself was sent

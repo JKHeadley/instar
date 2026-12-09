@@ -33,6 +33,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { MAX_STOP_GATE_TIME_BUDGET_MS, STOP_GATE_HOOK_TRANSPORT_MARGIN_MS } from './stopGateTimeBudget.js';
 
 /** Marker that identifies an instar-owned hook command (for merge-safe replace). */
 export const INSTAR_HOOK_PATH_MARKER = '.instar/hooks/instar/';
@@ -50,6 +51,16 @@ export const CODEX_AUTONOMOUS_HOOK_MARKER = '.claude/skills/autonomous/hooks/aut
  * would turn a governed action's refusal into an admission (trust-journey spec 6a).
  */
 export const EXTERNAL_OPERATION_GATE_TIMEOUT_MS = 12000;
+
+/**
+ * The stop-gate router's Codex hook timeout (ms), CMT-2817 parity with Claude.
+ * The router waits up to 1.5 s on the hot-path read, then on evaluate for the
+ * server-reported stop-check budget plus transport margin (default 8.5 s, at
+ * most MAX_STOP_GATE_TIME_BUDGET_MS + 500 = 20.5 s). The registration must
+ * outlast that, or Codex kills the hook first. A killed hook proceeds, so the
+ * stop is allowed either way; this only keeps the verdict from being cut off.
+ */
+export const STOP_GATE_ROUTER_CODEX_TIMEOUT_MS = 1_500 + MAX_STOP_GATE_TIME_BUDGET_MS + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS + 3_000;
 
 interface CodexHookHandler {
   type: 'command';
@@ -136,7 +147,7 @@ export function buildInstarCodexHookGroups(
     // before enabling — see the spec's Phase 5; worst case the session still continues
     // via the unjustified-stop router, never strands.)
     Stop: [
-      { matcher: '', hooks: [node('stop-gate-router.js'), { ...node('response-review.js'), timeout: 10000 }, node('claim-intercept-response.js'), node('scope-coherence-checkpoint.js'), autonomousLoopHook()] },
+      { matcher: '', hooks: [{ ...node('stop-gate-router.js'), timeout: STOP_GATE_ROUTER_CODEX_TIMEOUT_MS }, { ...node('response-review.js'), timeout: 10000 }, node('claim-intercept-response.js'), node('scope-coherence-checkpoint.js'), autonomousLoopHook()] },
     ],
     // Post-action reporter (scope-accretion R18/R16 framework parity): forwards
     // each tool event — including the Write/Edit `file_path` — to the server's

@@ -11,7 +11,7 @@
  */
 import { OrderStore } from './OrderStore.js';
 import { OrderService, type OrderServiceDeps, type OrderWritePayload, type ForwardOutcome } from './OrderService.js';
-import { SentLedger, type SentRow } from './SentLedger.js';
+import { SentLedger } from './SentLedger.js';
 import { FollowThroughPass, type FollowThroughDeps, type PoolOrderCopy, type SessionLocation } from './FollowThroughPass.js';
 import { FollowThroughTicker, resolveFollowThroughIntervalMs } from './FollowThroughTicker.js';
 import { normalizeConversationKey, validatePeerBlock, type OrderBlock } from './orderModel.js';
@@ -131,20 +131,21 @@ export function buildPeerOrderReader(d: PeerOrderReaderDeps): (opts: { ref?: str
  * cannot be read contributes nothing: at worst one day's list repeats, bounded
  * by the attempt cap.
  */
-export function buildPeerLedgerReader(d: PeerOrderReaderDeps): () => Promise<SentRow[]> {
+export function buildPeerLedgerReader(d: PeerOrderReaderDeps): () => Promise<unknown[]> {
   const cacheMs = d.cacheMs ?? 60_000;
   const now = d.now ?? Date.now;
-  let cache: { at: number; rows: SentRow[] } | null = null;
+  let cache: { at: number; rows: unknown[] } | null = null;
   return async () => {
     if (cache && now() - cache.at < cacheMs) return cache.rows;
-    const rows: SentRow[] = [];
+    // Peer rows are untrusted data: SentLedger.absorb validates each one before using it.
+    const rows: unknown[] = [];
     await Promise.all(d.peers().slice(0, d.maxPeers ?? 16).map(async (p) => {
       try {
         const r = await d.fetchPeer(p, '/follow-through/sent?scope=local');
         if (!r || r.status !== 200) return;
         const body = await r.json() as { schemaVersion?: unknown; rows?: unknown };
         if (body.schemaVersion !== 1 || !Array.isArray(body.rows)) return;
-        for (const row of body.rows.slice(0, 5000)) rows.push(row as SentRow);
+        for (const row of body.rows.slice(0, 5000)) rows.push(row);
       } catch { /* @silent-fallback-ok — an unread ledger can at most repeat one notice per key, capped */ }
     }));
     cache = { at: now(), rows };
@@ -160,7 +161,7 @@ export interface OrderRuntimeDeps {
   leaseHolder: () => string | null;
   conversationKnown: (key: string) => boolean;
   readPeers?: OrderServiceDeps['readPeers'];
-  readPeerLedgers?: () => Promise<SentRow[]>;
+  readPeerLedgers?: () => Promise<unknown[]>;
   forward?: (machineId: string, payload: OrderWritePayload) => Promise<ForwardOutcome>;
   locateSession: FollowThroughDeps['locateSession'];
   send: FollowThroughDeps['send'];

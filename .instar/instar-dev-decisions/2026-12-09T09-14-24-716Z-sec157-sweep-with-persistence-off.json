@@ -1,0 +1,61 @@
+{
+  "ts": "2026-12-09T09:14:24.716Z",
+  "slug": "sec157-sweep-with-persistence-off",
+  "headCommit": "ae91dea7ddda8ccabf7b624a920a0b2ce40f2da3",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 13,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/routes.ts"
+    ],
+    "addedLines": 11,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Two-line gate change in the Secret Drop routes: the SEC-157 age-limit sweep of stored copies now runs whether or not persistDrops is on (route start when the store exists; submission with persistence off sweeps an existing store, stores nothing). No new route, config, schema or timer. Security-sensitive, so a second pass is attached.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-47-04-886Z-sec157-sweep-with-persistence-off-63caedb2.json",
+      "hash": "ab30c288bd95a92461fa9cfeb99e117f5adeb2f9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/sec157-sweep-with-persistence-off.md",
+      "hash": "9d58040b03c3a6d4e1bda8bfa6bf8c0d9a57c998",
+      "stagedHash": "9d58040b03c3a6d4e1bda8bfa6bf8c0d9a57c998"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/routes.ts",
+        "added": 11,
+        "deleted": 2,
+        "baseBlob": "e381a3fc499468735da6fbcfecda35fc1d10fb5d",
+        "stagedBlob": "ed1e6f1649960fc5f5ad6199d213377dc712c1af"
+      }
+    ]
+  }
+}

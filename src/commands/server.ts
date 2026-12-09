@@ -851,6 +851,8 @@ const _slackSpawningChannels = new Map<string, number>();
 // Module-level reference for session resume mapping.
 // Set once in startServer() and used by spawnSessionForTopic/respawnSessionForTopic.
 let _topicResumeMap: import('../core/TopicResumeMap.js').TopicResumeMap | null = null;
+/** SEC-183: set once never-silent is wired; the Telegram ingress reports agent-signed messages here. */
+let _neverSilentSignedSink: ((platform: 'telegram', key: string, messageId: string, signedByAgent: string) => void) | null = null;
 // merge-line-author-eligibility-and-handoff-resume (D2): the topic's open
 // commitments for a no-message respawn's continuation instruction. Late-bound to
 // the real CommitmentTracker once it is constructed; null ⇒ 'unavailable'.
@@ -3398,6 +3400,12 @@ export function wireTelegramRouting(
     };
     if (signedByAgent) {
       console.log(`[telegram] topic ${topicId} message ${inboundMessageId ?? '?'} is agent-signed by "${signedByAgent}" — labelled for the session; operator auto-bind skipped`);
+      // SEC-183: the never-silent obligation for this message keeps the label, so an engine-move
+      // re-drive frames it as agent-written too (path G). Observation only; never blocks delivery.
+      if (inboundMessageId != null && _neverSilentSignedSink) {
+        try { _neverSilentSignedSink('telegram', String(topicId), String(inboundMessageId), signedByAgent); }
+        catch { /* @silent-fallback-ok — the live path is already labelled; only a later re-drive needs this */ }
+      }
     }
 
     // Topic-operator auto-bind (Know Your Principal #898, increment 2e — the
@@ -21315,6 +21323,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           enabled: resolveDevAgentGate(typeof raw.enabled === 'boolean' ? raw.enabled : undefined, config),
           judge: raw.judge !== false,
           actions: raw.actions === true,
+          // Switch record: SEC-183 (an agent-signed waiting message re-driven by an engine move lost its
+          // "written by agent" label) is fixed: the obligation keeps the ingress label and the re-drive
+          // frames through path G. It no longer blocks turning this on, but waiting messages saved before
+          // the SEC-183 upgrade carry no label: let them close (or clear them) before switching it on.
           frameworkFallback: raw.frameworkFallback === true,
           confidenceFloor: typeof raw.confidenceFloor === 'number' ? raw.confidenceFloor : 0.8,
           noticeAfterMs: num(raw.noticeAfterSeconds, 120) * 1000,
@@ -21403,8 +21415,16 @@ export async function startServer(options: StartOptions): Promise<void> {
             return true;
           } catch (err) { console.warn(`[never-silent] profile write refused: ${err instanceof Error ? err.message : String(err)}`); return false; }
         },
-        respawnTopic: async (topicId, tmux, text) => {
+        respawnTopic: async (topicId, tmux, text, labelled) => {
           if (!nsTelegram || !tmux) return false;
+          // SEC-183 (path G): an agent-signed waiting message reaches the new session framed as
+          // agent-written, with Instar's instruction kept outside the label (SEC-106 decision 7).
+          const label = labelled ? framingLabel(labelled.label, 'G', { topicId }) : undefined;
+          if (labelled && label) {
+            await respawnSessionForTopic(sessionManager, nsTelegram, tmux, topicId, labelled.body, topicMemory, undefined, labelled.preamble,
+              { firstMessageLabel: { signedByAgent: label, ...(labelled.label.senderName ? { senderName: labelled.label.senderName } : {}) } });
+            return true;
+          }
           await respawnSessionForTopic(sessionManager, nsTelegram, tmux, topicId, text, topicMemory);
           return true;
         },
@@ -21518,6 +21538,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         };
       }
       if (nsTelegram) {
+        _neverSilentSignedSink = (platform, key, messageId, signedByAgent) => neverSilent.observeSigned(platform, key, messageId, signedByAgent);
         nsTelegram.setNeverSilentAskHandler((tap) => neverSilent.handleTelegramTap(tap));
         const priorNs = nsTelegram.onMessageLogged;
         nsTelegram.onMessageLogged = (entry) => {
@@ -21528,6 +21549,13 @@ export async function startServer(options: StartOptions): Promise<void> {
             neverSilent.observeLogged('telegram', String(entry.topicId), {
               messageId: String(entry.messageId), text: entry.text, fromUser: entry.fromUser, provenance: entry.provenance, senderName: entry.senderName,
             });
+            // SEC-183: label the obligation at log time too, from the classifier's own in-process
+            // verdict bound to this logged text (never content), so a message that never reaches the
+            // ingress label (a refusal, a stalled ingress) is still framed as agent-written on re-drive.
+            if (entry.fromUser && entry.via !== 'mobile-device') {
+              const logLabel = resolveSignedByAgent(getAspClassifierRef(), entry.topicId, entry.messageId, entry.text, { count: false });
+              if (logLabel) neverSilent.observeSigned('telegram', String(entry.topicId), String(entry.messageId), logLabel);
+            }
           } catch { /* @silent-fallback-ok — observation only; the sweep still runs */ }
         };
       }
@@ -24893,6 +24921,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (sharedIntelligence && stopGateDb) {
         try {
           const { UnjustifiedStopGate, resolveStopGateReplayInput } = await import('../core/UnjustifiedStopGate.js');
+          const { stopGateTimeOptionsFromConfig } = await import('../server/stopGateFailOpen.js');
+          // CMT-2817: ONE derived time budget (monitoring.unjustifiedStopGate.timeBudgetMs,
+          // default 8000ms) + the once-per-episode long-open breaker alarm.
+          const stopGateTime = stopGateTimeOptionsFromConfig(config);
           const { stopGateBreakerKey } = await import('../core/StopGateBreakerState.js');
           const { resolveDevAgentGate } = await import('../core/devAgentGate.js');
           // Turn-End Self-Deferral Guard (Phase A / shadow) — dev-gated dark:
@@ -24905,6 +24937,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           );
           unjustifiedStopGate = new UnjustifiedStopGate({
             intelligence: sharedIntelligence,
+            clientTimeoutMs: stopGateTime.clientTimeoutMs,
+            llmTimeoutMs: stopGateTime.llmTimeoutMs,
+            onBreakerLongOpen: stopGateTime.onBreakerLongOpen,
             selfDeferralGuardEnabled,
             // CMT-2204: scrubbed replay input on the provenance row, live on dev
             // agents and dark on the fleet (byte-identical rows there).
@@ -26576,6 +26611,33 @@ export async function startServer(options: StartOptions): Promise<void> {
           await respawnSessionForTopic(sessionManager, telegramRef, sessionName, topicId, followUpPrompt, topicMemory, undefined, undefined,
             accountSwap ? { configHome: accountSwap.configHome, accountId: accountSwap.accountId } : undefined);
           return telegramRef.getSessionForTopic(topicId) ?? sessionName;
+        },
+        // Account move of a session bound to no conversation (started with
+        // POST /sessions/create as headless). SessionRefresh has already killed
+        // it and placed its conversation in the target login. Everything the
+        // session was started with comes from its own record, so it comes back
+        // under the same tmux name (the name the move brakes and inter-session
+        // messages are keyed on), in the same folder, on the same model, with
+        // the same memory place (without the place a restart reads as an
+        // unknown place and drops the conversation). Nothing is sent to any
+        // conversation: the follow-up line is typed into the session's own pane.
+        unboundRespawner: async (prior, resumeSessionId, followUpPrompt, accountSwap): Promise<string> => {
+          const newSessionName = await sessionManager.spawnInteractiveSession(
+            followUpPrompt ?? 'Session moved to another account — continue where you left off.',
+            prior.name,
+            {
+              resumeSessionId,
+              framework: CLAUDE_CODE_FRAMEWORK,
+              ...(typeof prior.model === 'string' && prior.model.length > 0 ? { defaultModel: prior.model } : {}),
+              ...(prior.cwd ? { cwd: prior.cwd } : {}),
+              ...(prior.triggeredBy ? { triggeredBy: prior.triggeredBy } : {}),
+              ...(prior.memoryPlaceInput?.memoryPlaceKey ? { memoryPlaceKey: prior.memoryPlaceInput.memoryPlaceKey } : {}),
+              ...(prior.memoryPlaceInput?.memoryPlace ? { memoryPlace: prior.memoryPlaceInput.memoryPlace } : {}),
+              ...(accountSwap.configHome ? { configHome: accountSwap.configHome } : {}),
+              ...(accountSwap.accountId ? { subscriptionAccountId: accountSwap.accountId } : {}),
+            },
+          );
+          return newSessionName || prior.tmuxSession;
         },
       });
     }

@@ -1,0 +1,128 @@
+{
+  "ts": "2026-12-09T08:59:29.802Z",
+  "slug": "sec183-redrive-signed-label",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 152,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/shared/signedInbound.ts",
+      "src/monitoring/neverSilent/NeverSilentStore.ts",
+      "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+      "src/monitoring/neverSilent/neverSilentWiring.ts"
+    ],
+    "addedLines": 141,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no self-triggered action added or changed in count or timing; the existing one-per-incident engine-move re-drive only carries a label on text it already sends"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Security correction to a switched-off path: the never-silent engine-move re-drive now carries the SEC-106 agent-signed label (path G) from in-process ingress state, never text. Removes authority only; the unlabelled re-drive is unchanged. Mini screen msec183 green (4 files + readers + rule files); non-author harm pass hp-sec183-a761d855 PROCEED, its one follow-up taken as a comment.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-56-45-253Z-sec183-redrive-signed-label-ddcc1eab.json",
+      "hash": "5c14ab3806a4f05d042ca93069f2611c18ecf0db",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/sec183-redrive-signed-label.md",
+      "hash": "edf3058dcfa8fbc9b50824f38932125a38c7c61b",
+      "stagedHash": "edf3058dcfa8fbc9b50824f38932125a38c7c61b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 267
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 494
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 237
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 155
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 11
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 345
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 156
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 130
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 95
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1429
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 29,
+        "deleted": 1,
+        "baseBlob": "63bd93ed1387d21488a1e327327ab042bbdd5e03",
+        "stagedBlob": "d54d4b54793e976f91133508327584c760cd010b"
+      },
+      {
+        "path": "src/messaging/shared/signedInbound.ts",
+        "added": 3,
+        "deleted": 3,
+        "baseBlob": "e25dcad37950f05eb9cc0b31c9e8e589b22832a6",
+        "stagedBlob": "65c8b8b1ecd2baa67a496aed02d6a1a7ba816e46"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentStore.ts",
+        "added": 45,
+        "deleted": 0,
+        "baseBlob": "d972f3504cd72f8795e0f5b8dcb8aa921c7dc060",
+        "stagedBlob": "0898af427be5dae97d86a7d25fb769de82b82487"
+      },
+      {
+        "path": "src/monitoring/neverSilent/NeverSilentWatcher.ts",
+        "added": 56,
+        "deleted": 3,
+        "baseBlob": "7999c2ad57fddc602d3bd2e61135f280f97776e5",
+        "stagedBlob": "428e0c77dd66e14f6b2bcad680828a89d6332bd1"
+      },
+      {
+        "path": "src/monitoring/neverSilent/neverSilentWiring.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "4aa53fdec6e8caf599680e2f647bed8dee735106",
+        "stagedBlob": "a7d3a1add6b383172c65e294890d12daedddc9be"
+      }
+    ]
+  }
+}

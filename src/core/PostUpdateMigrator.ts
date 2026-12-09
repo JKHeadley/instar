@@ -177,6 +177,7 @@ import {
 import { AWARENESS_REGISTRY_MARKER_PREFIX, defaultRegistry, emptyRegistry, findRegistryBlock, holdRegistryBlock, unreportedRegistryErrorLines, withoutRegistryBlock, type AwarenessRegistry } from '../awareness/registry.js';
 import { getMigrationDefaults, applyDefaults, SKILL_LEARNING_DEFAULTS } from '../config/ConfigDefaults.js';
 import { normalizeSkillFrontmatter } from './skillCanonicalFrontmatter.js';
+import { DEFAULT_STOP_GATE_TIME_BUDGET_MS, MAX_STOP_GATE_TIME_BUDGET_MS, STOP_GATE_HOOK_TRANSPORT_MARGIN_MS } from './stopGateTimeBudget.js';
 import { CANONICAL_FEEDBACK_URL, LEGACY_FEEDBACK_URLS } from './canonicalFeedback.js';
 import { getDefaultJobs, installBuiltinSkills, installBrowserScripts } from '../commands/init.js';
 import { crossesBreaking, writeLifelineRestartSignal } from './version-skew.js';
@@ -21978,6 +21979,18 @@ if [ "\$(uname -s)" = "Linux" ] && ! command -v powershell.exe >/dev/null 2>&1; 
   echo "Before saying a browser task can't be done, check GET /browser/state. not-built and broken have a nextStep there; neither means no browser."
 fi
 
+# Auth token for the topic context, scope reset and capabilities calls below. They sent
+# none and were answered 401, so a session started without its conversation's history.
+# Env first; plaintext-config fallback with a string-type guard. Only ever a curl header.
+HOOK_TOKEN="\${INSTAR_AUTH_TOKEN:-}"
+if [ -z "\$HOOK_TOKEN" ] && [ -f "$INSTAR_DIR/config.json" ]; then
+  HOOK_TOKEN=\$(python3 -c "import json; v=json.load(open('$INSTAR_DIR/config.json')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
+fi
+# A vaulted agent keeps a marker, not the token, in config.json: read the vault last.
+if [ -z "\$HOOK_TOKEN" ] && [ -f "$INSTAR_DIR/scripts/secret-get.mjs" ]; then
+  HOOK_TOKEN=\$(node "$INSTAR_DIR/scripts/secret-get.mjs" authToken 2>/dev/null)
+fi
+
 # TOPIC CONTEXT (loaded FIRST — highest priority context)
 if [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then
   TOPIC_ID="\$INSTAR_TELEGRAM_TOPIC"
@@ -21985,7 +21998,11 @@ if [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then
   if [ -f "\$CONFIG_FILE" ]; then
     PORT=\$(grep -oE '"port"[[:space:]]*:[[:space:]]*[0-9]+' "\$CONFIG_FILE" | head -1 | grep -oE '[0-9]+' | head -1)
     if [ -n "\$PORT" ]; then
-      TOPIC_CTX=\$(curl -s "http://localhost:\${PORT}/topic/context/\${TOPIC_ID}?recent=30" 2>/dev/null)
+      TOPIC_CTX=\$(curl -s --max-time 2 -H "Authorization: Bearer \${HOOK_TOKEN}" "http://localhost:\${PORT}/topic/context/\${TOPIC_ID}?recent=30" 2>/dev/null)
+      if [ -z "\$TOPIC_CTX" ] || ! echo "\$TOPIC_CTX" | grep -q '"totalMessages"'; then
+        echo ""
+        echo "CONVERSATION CONTEXT NOT LOADED for topic \${TOPIC_ID}: the server did not return it. Read this conversation's recent messages (GET /topic/context/\${TOPIC_ID}?recent=30, with the auth header) before replying or resuming work."
+      fi
       if [ -n "\$TOPIC_CTX" ] && echo "\$TOPIC_CTX" | grep -q '"totalMessages"'; then
         TOTAL=\$(echo "\$TOPIC_CTX" | grep -o '"totalMessages":[0-9]*' | cut -d':' -f2)
         TOPIC_NAME=\$(echo "\$TOPIC_CTX" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('topicName') or 'Unknown')" 2>/dev/null || echo "Unknown")
@@ -22436,9 +22453,9 @@ if [ -f "$INSTAR_DIR/config.json" ]; then
     # Reset scope coherence state — prevents accumulated counts from prior sessions
     # leaking into this session and causing false-positive hook triggers.
     # Endpoint: POST /scope-coherence/reset (routes.ts)
-    curl -s -X POST "http://localhost:\${PORT}/scope-coherence/reset" -o /dev/null 2>/dev/null || true
+    curl -s --max-time 2 -X POST -H "Authorization: Bearer \${HOOK_TOKEN}" "http://localhost:\${PORT}/scope-coherence/reset" -o /dev/null 2>/dev/null || true
     # Load full capabilities for tunnel + feature guide
-    CAPS=\$(curl -s "http://localhost:\${PORT}/capabilities" 2>/dev/null)
+    CAPS=\$(curl -s --max-time 2 -H "Authorization: Bearer \${HOOK_TOKEN}" "http://localhost:\${PORT}/capabilities" 2>/dev/null)
     TUNNEL_URL=\$(echo "\$CAPS" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('tunnel',{}).get('url',''))" 2>/dev/null)
     [ -n "\$TUNNEL_URL" ] && echo "Cloudflare Tunnel active: \$TUNNEL_URL"
     # Inject feature guide — proactive capability awareness at every session start
@@ -23617,6 +23634,9 @@ if [ -z "\$CB_PACKET_SHOWN" ] && [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then
       if [ -z "\$AWARENESS_TOKEN" ]; then
         AWARENESS_TOKEN=\$(python3 -c "import json; v=json.load(open('\$CONFIG_FILE')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
       fi
+      if [ -z "\$AWARENESS_TOKEN" ] && [ -f "\$(dirname "\$CONFIG_FILE")/scripts/secret-get.mjs" ]; then
+        AWARENESS_TOKEN=\$(node "\$(dirname "\$CONFIG_FILE")/scripts/secret-get.mjs" authToken 2>/dev/null)
+      fi
       AWARENESS_AGENT_ID="\${INSTAR_AGENT_ID:-}"
       if [ -z "\$AWARENESS_AGENT_ID" ]; then
         AWARENESS_AGENT_ID=\$(python3 -c "import json; print(json.load(open('\$CONFIG_FILE')).get('projectName',''))" 2>/dev/null)
@@ -23627,8 +23647,8 @@ if [ -z "\$CB_PACKET_SHOWN" ] && [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then
           -H "X-Instar-AgentId: \${AWARENESS_AGENT_ID}" \\
           "http://localhost:\${PORT}/topic-intent/\${TOPIC_ID}/briefing" 2>/dev/null)
       else
-        TOPIC_BRIEFING=\$(curl -sf --max-time 2 \\
-          "http://localhost:\${PORT}/topic-intent/\${TOPIC_ID}/briefing" 2>/dev/null)
+        # No token at all: an unauthenticated call is only answered 401.
+        TOPIC_BRIEFING=""
       fi
       if [ -n "\$TOPIC_BRIEFING" ]; then
         echo "\$TOPIC_BRIEFING"
@@ -23641,8 +23661,12 @@ if [ -z "\$CB_PACKET_SHOWN" ] && [ -n "\$INSTAR_TELEGRAM_TOPIC" ]; then
           -H "X-Instar-AgentId: \${AWARENESS_AGENT_ID}" \\
           "http://localhost:\${PORT}/topic/context/\${TOPIC_ID}?recent=20" 2>/dev/null)
       else
-        TOPIC_CTX=\$(curl -sf --max-time 2 \\
-          "http://localhost:\${PORT}/topic/context/\${TOPIC_ID}?recent=20" 2>/dev/null)
+        # No token at all: the line below says the context did not load.
+        TOPIC_CTX=""
+      fi
+      if [ -z "\$TOPIC_CTX" ] || ! echo "\$TOPIC_CTX" | grep -q '"totalMessages"'; then
+        echo ""
+        echo "CONVERSATION CONTEXT NOT LOADED for topic \${TOPIC_ID}: the server did not return it. Read this conversation's recent messages (GET /topic/context/\${TOPIC_ID}?recent=20, with the auth header) before replying or resuming work."
       fi
       if [ -n "\$TOPIC_CTX" ] && echo "\$TOPIC_CTX" | grep -q '"totalMessages"'; then
         TOTAL=\$(echo "\$TOPIC_CTX" | grep -o '"totalMessages":[0-9]*' | cut -d':' -f2)
@@ -23792,7 +23816,15 @@ if [ -f "\$CONFIG_FILE" ]; then
   if [ "\$HEALTH" = "200" ]; then
     echo ""
     echo "Instar server: RUNNING on port \${PORT}"
-    CAPS=\$(curl -s --max-time 2 "http://localhost:\${PORT}/capabilities" 2>/dev/null)
+    # Same token resolution as the working-memory call below; /capabilities sent none and got 401.
+    CAPS_TOKEN="\${INSTAR_AUTH_TOKEN:-}"
+    if [ -z "\$CAPS_TOKEN" ]; then
+      CAPS_TOKEN=\$(python3 -c "import json; v=json.load(open('\$CONFIG_FILE')).get('authToken',''); print(v if isinstance(v, str) else '')" 2>/dev/null)
+    fi
+    if [ -z "\$CAPS_TOKEN" ] && [ -f "\$(dirname "\$CONFIG_FILE")/scripts/secret-get.mjs" ]; then
+      CAPS_TOKEN=\$(node "\$(dirname "\$CONFIG_FILE")/scripts/secret-get.mjs" authToken 2>/dev/null)
+    fi
+    CAPS=\$(curl -s --max-time 2 -H "Authorization: Bearer \${CAPS_TOKEN}" "http://localhost:\${PORT}/capabilities" 2>/dev/null)
     if echo "\$CAPS" | grep -q '"featureGuide"' 2>/dev/null; then
       echo ""
       echo "--- YOUR CAPABILITIES ---"
@@ -27328,6 +27360,10 @@ if (!reviewEnabled) {
 
   private getStopGateRouterHook(): string {
     const port = this.config.port;
+    // Baked into the hook text: the default wait (budget + transport margin)
+    // and the hard ceiling for a server-reported wait.
+    const STOP_GATE_HOOK_DEFAULT_WAIT_MS = DEFAULT_STOP_GATE_TIME_BUDGET_MS + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS;
+    const STOP_GATE_HOOK_MAX_WAIT_MS = MAX_STOP_GATE_TIME_BUDGET_MS + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS;
     return `#!/usr/bin/env node
 // Unjustified Stop Gate router.
 //
@@ -27658,6 +27694,15 @@ if (!reviewEnabled) {
     const userTurns = (hot && hot.selfDeferralGuardOn) ? readRecentUserTurns(input.transcript_path) : [];
     const recentTurns = userTurns.concat(message ? [{ source: 'agent', text: message }] : []);
 
+    // ONE stop-check time budget (CMT-2817): the server reports how long to
+    // wait (budget + transport margin) on the hot-path read. Fallback when it
+    // is missing or invalid: the shipped default, never the old fixed 2500ms
+    // that a loaded machine's real verdicts could not fit.
+    const budgetWaitMs = (hot && hot.timeBudget && typeof hot.timeBudget.hookTimeoutMs === 'number'
+      && isFinite(hot.timeBudget.hookTimeoutMs) && hot.timeBudget.hookTimeoutMs > 0)
+      ? Math.min(hot.timeBudget.hookTimeoutMs, ${STOP_GATE_HOOK_MAX_WAIT_MS})
+      : ${STOP_GATE_HOOK_DEFAULT_WAIT_MS};
+
     const result = await postJson('/internal/stop-gate/evaluate', {
       sessionId: sessionId,
       evidenceMetadata: evidenceMetadata,
@@ -27665,7 +27710,7 @@ if (!reviewEnabled) {
         stopReason: stopReason,
         recentTurns: recentTurns,
       },
-    }, 2500);
+    }, budgetWaitMs);
 
     if (hot.mode === 'enforce' && result && result.decision === 'continue' && result.reminder) {
       process.stdout.write(JSON.stringify({ decision: 'block', reason: result.reminder }));

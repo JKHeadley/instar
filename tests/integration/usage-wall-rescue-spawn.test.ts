@@ -118,10 +118,21 @@ describe('usage-wall-rescue spawn tagging (integration)', () => {
     expect(configDirArg()).toBeUndefined();
   });
 
-  it('switched off: the default login, untagged', async () => {
-    add('a', 10);
+  // 2026-12-08: with moves switched off, new sessions fell to an expired default login.
+  it('moves switched off: the spawn is still tagged', async () => {
+    const a = add('a', 10);
     add('b', 20);
     wire({ wallRescue: { enabled: false } });
+    vi.mocked(execFileSync).mockClear();
+    const session = await manager.spawnSession({ name: 'off', prompt: 'p' });
+    expect(session.subscriptionAccountId).toBe('a');
+    expect(configDirArg()).toBe(`CLAUDE_CONFIG_DIR=${a}`);
+  });
+
+  it('an explicit autoSwapOnRateLimit:false: the default login, untagged', async () => {
+    add('a', 10);
+    add('b', 20);
+    wire({ autoSwapOnRateLimit: false });
     vi.mocked(execFileSync).mockClear();
     const session = await manager.spawnSession({ name: 'off', prompt: 'p' });
     expect(session.subscriptionAccountId).toBeUndefined();

@@ -14,7 +14,7 @@ import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { OrderStore } from '../../src/orders/OrderStore.js';
 import { OrderService } from '../../src/orders/OrderService.js';
-import { SentLedger, SENT_MAX_ATTEMPTS } from '../../src/orders/SentLedger.js';
+import { SentLedger, SENT_MAX_ATTEMPTS, SENT_MAX_REFUSALS } from '../../src/orders/SentLedger.js';
 import { FollowThroughPass, type FollowThroughDeps, type SessionLocation, type PoolOrderCopy } from '../../src/orders/FollowThroughPass.js';
 import { FollowThroughTicker } from '../../src/orders/FollowThroughTicker.js';
 import { replayOrder, deriveOrderId } from '../../src/orders/orderModel.js';
@@ -296,7 +296,7 @@ describe('FollowThroughPass', () => {
     expect(seen).toEqual([block.createdAt]);
   });
 
-  it('gives up a key after three failed sends', async () => {
+  it('gives up a key after three sends that may have been delivered', async () => {
     sendOk = false;
     const { svc, pass, ledger } = rig();
     const { block } = await svc.create(order(), issuer);
@@ -304,9 +304,112 @@ describe('FollowThroughPass', () => {
     for (let i = 0; i < SENT_MAX_ATTEMPTS + 2; i++) await pass.run();
     expect(ledger.get(`n:${block.orderId}:created`)?.state).toBe('gave-up');
   });
+
+  it('a refused overdue notice waits and tries again instead of giving up after three passes', async () => {
+    let refuse = true;
+    const { svc, pass, ledger } = rig({
+      send: async (to, msg) => { if (refuse) return { ok: false, reason: 'not delivered', refused: true }; sends.push({ to, ...msg }); return { ok: true }; },
+    });
+    const { block } = await svc.create(order(), issuer);
+    live.set('telegram:2', { state: 'live', session: 'a2', machineId: 'local' });
+    now = T0 + 5 * H; // overdue
+    const key = `n:${block.orderId}:${new Date(T0 + 4 * H).toISOString()}:overdue`;
+    for (let i = 0; i < 6; i++) { await pass.run(); now += 5 * 60_000; }
+    const row = ledger.get(key)!;
+    expect(row.state).toBe('pending');
+    expect(row.attempts).toBe(0);
+    expect(row.failures).toBeGreaterThanOrEqual(2);
+    // Held while waiting: a pass inside the wait does not send.
+    expect(ledger.shouldSend(key)).toBe(false);
+    refuse = false;
+    now += 7 * H; // past the longest wait
+    await pass.run();
+    expect(sends.some((m) => m.subject.includes('overdue'))).toBe(true);
+    expect(ledger.get(key)?.state).toBe('sent');
+  });
 });
 
 describe('SentLedger', () => {
+  it('gives a key up after SENT_MAX_REFUSALS refused sends, the brake for a router that never accepts', () => {
+    let t = T0;
+    const l = new SentLedger(tmpDir, () => t);
+    let sends = 0;
+    // One pass every 5 minutes, every send refused, until the key leaves 'pending'.
+    for (let i = 0; i < 5000 && (l.get('n:o:created')?.state ?? 'pending') === 'pending'; i++) {
+      if (l.shouldSend('n:o:created') && l.beginAttempt('n:o:created')) { sends++; l.recordFailure('n:o:created'); }
+      t += 5 * 60_000;
+    }
+    expect(sends).toBe(SENT_MAX_REFUSALS);
+    expect(l.get('n:o:created')).toMatchObject({ state: 'gave-up', failures: SENT_MAX_REFUSALS });
+    expect(l.shouldSend('n:o:created')).toBe(false);
+  });
+
+  it('a refused send gives its attempt back and waits 5 minutes, then 10, at most 6 hours', () => {
+    let t = T0;
+    const l = new SentLedger(tmpDir, () => t);
+    expect(l.beginAttempt('n:o:overdue')).toBe(true);
+    l.recordFailure('n:o:overdue');
+    expect(l.get('n:o:overdue')).toMatchObject({ state: 'pending', attempts: 0, failures: 1 });
+    expect(l.shouldSend('n:o:overdue')).toBe(false);
+    t += 5 * 60_000;
+    expect(l.shouldSend('n:o:overdue')).toBe(true);
+    l.beginAttempt('n:o:overdue'); l.recordFailure('n:o:overdue');
+    expect(Date.parse(l.get('n:o:overdue')!.holdUntil!) - t).toBe(10 * 60_000);
+    for (let i = 0; i < 10; i++) { l.beginAttempt('n:o:overdue'); l.recordFailure('n:o:overdue'); }
+    expect(l.get('n:o:overdue')!.failures).toBe(12);
+    expect(Date.parse(l.get('n:o:overdue')!.holdUntil!) - t).toBe(6 * H);
+    // The wait survives a reload; a later success clears it.
+    const again = new SentLedger(tmpDir, () => t);
+    expect(again.shouldSend('n:o:overdue')).toBe(false);
+    t += 6 * H;
+    expect(again.beginAttempt('n:o:overdue')).toBe(true);
+    again.markSent('n:o:overdue');
+    expect(again.get('n:o:overdue')).toEqual({ key: 'n:o:overdue', state: 'sent', attempts: 1, at: new Date(t).toISOString() });
+  });
+
+  it('absorb checks every row and writes the rows it takes to disk', () => {
+    const t = T0;
+    const l = new SentLedger(tmpDir, () => t);
+    l.beginAttempt('d:telegram:1:2026-12-05');
+    const at = new Date(t).toISOString();
+    const taken = l.absorb([
+      { key: 'n:ord_a:created', state: 'sent', attempts: 1, at },                 // good
+      { key: 'd:telegram:1:2026-12-05', state: 'pending', attempts: 3, at },      // more attempts than mine: taken
+      { key: 'something-else', state: 'sent', attempts: 1, at },                  // not a key this ledger writes
+      { key: 'n:ord_b:created', state: 'done', attempts: 1, at },                 // unknown state
+      { key: 'n:ord_c:created', state: 'sent', attempts: 99, at },                // attempts past the cap
+      { key: 'n:ord_d:created', state: 'sent', attempts: 1.5, at },               // not a whole number
+      { key: 'n:ord_e:created', state: 'sent', attempts: 1, at: 'yesterday' },    // unreadable time
+      { key: 'n:ord_f:created', state: 'sent', attempts: 1, at: new Date(t + 3 * 24 * H).toISOString() }, // future
+      { key: 'n:ord_g:created', state: 'sent', attempts: 1, at: new Date(t - 40 * 24 * H).toISOString() }, // too old
+      { key: 'n:ord_h:created', state: 'sent', attempts: 1, at, failures: -1 },   // bad failure count
+      { key: 'n:ord_i:created', state: 'constructor', attempts: 0, at },         // an object prototype name, not a state
+      null, 'text', 7,
+    ]);
+    expect(taken).toBe(2);
+    expect(l.absorb('not a list')).toBe(0);
+    const reloaded = new SentLedger(tmpDir, () => t);
+    expect(reloaded.get('n:ord_a:created')?.state).toBe('sent');
+    expect(reloaded.get('d:telegram:1:2026-12-05')?.attempts).toBe(3);
+    for (const k of ['something-else', 'n:ord_b:created', 'n:ord_c:created', 'n:ord_d:created', 'n:ord_e:created', 'n:ord_f:created', 'n:ord_g:created', 'n:ord_h:created', 'n:ord_i:created']) {
+      expect(reloaded.get(k)).toBeNull();
+    }
+  });
+
+  it('absorb never weakens a row and does not copy a peer wait', () => {
+    const t = T0;
+    const l = new SentLedger(tmpDir, () => t);
+    l.beginAttempt('n:o1:created'); l.markSent('n:o1:created');
+    const at = new Date(t).toISOString();
+    expect(l.absorb([
+      { key: 'n:o1:created', state: 'pending', attempts: 3, at },
+      { key: 'n:o2:created', state: 'pending', attempts: 1, at, failures: 2, holdUntil: new Date(t + H).toISOString() },
+    ])).toBe(1);
+    expect(l.get('n:o1:created')?.state).toBe('sent');
+    expect(l.get('n:o2:created')?.holdUntil).toBeUndefined();
+    expect(l.shouldSend('n:o2:created')).toBe(true);
+  });
+
   it('survives a reload and drops rows older than 30 days', () => {
     let t = T0;
     const a = new SentLedger(tmpDir, () => t);

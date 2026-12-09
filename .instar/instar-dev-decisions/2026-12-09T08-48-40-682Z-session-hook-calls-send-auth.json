@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-09T08:48:40.682Z",
+  "slug": "session-hook-calls-send-auth",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 47,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 39,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one-shot calls made once per session-start or compaction hook run, each capped at 2 seconds; nothing retries, restarts, respawns or loops"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Session hooks send the agent token as a curl header on three local calls (with a 2 s cap) and print one line when context fails to load; no gate, one revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-39-24-215Z-session-hook-calls-send-auth-b59cc913.json",
+      "hash": "32484bd1d8259ee275528fa31a7b25663ca6d5b9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/session-hook-calls-send-auth.md",
+      "hash": "8f083c78c1ddf5e6f80d94226f5fd0c1e69611be",
+      "stagedHash": "8f083c78c1ddf5e6f80d94226f5fd0c1e69611be"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 81
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 163
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 139
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 12
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 376
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 52
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 99
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 47
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 754
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 39,
+        "deleted": 8,
+        "baseBlob": "f77107c81c6be81b2cff69aba81d562e8b59221a",
+        "stagedBlob": "b2c136831324f63021c6b5b5f88252eb92bef04f"
+      }
+    ]
+  }
+}
