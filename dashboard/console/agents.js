@@ -77,11 +77,11 @@ export async function renderAgents(main, ctx) {
     page.relay.state === 'cant-tell' ? note(page.relay.word + '.') : null,
     page.notes.map((n) => note(n)),
     el('div', { class: 'page-sections' },
-      agentRows.length || page.pairing.state === 'ok' ? section({ id: 'agents', title: 'Agents', rows: agentRows, empty: 'No other agents yet. Use Connect another agent to add one.', onRow: (r) => openAgent(r.agent, deps) }) : null,
+      agentRows.length || page.pairing.state === 'ok' ? section({ id: 'agents', title: 'Agents', rows: agentRows, empty: page.connectClosed ? 'No other agents yet.' : 'No other agents yet. Use Connect another agent to add one.', onRow: (r) => openAgent(r.agent, deps) }) : null,
       pastRows.length ? section({ id: 'past-agents', title: 'Past conversations', collapsed: true, rows: pastRows, onRow: (r) => openAgent(r.agent, deps) }) : null,
       page.pairing.openInvites.length ? section({ id: 'open-invites', title: 'Invites not used yet', collapsed: true, rows: page.pairing.openInvites.map((i) => ({ key: `inv:${i.iid}`, main: 'Unused invitation', sub: `works once · expires at ${localTime(i.exp)}`, invite: i })), onRow: (r) => openInvite(r.invite, deps) }) : null,
     ),
-    page.pairing.state === 'elsewhere' ? note(page.pairing.holder ? `Pairing runs on ${page.pairing.holder.name}; open the console there to connect another agent.` : 'Pairing runs on another of my machines; connect another agent from there.') : el('div', { class: 'page-primary' }, connect),
+    page.pairing.state === 'elsewhere' ? note(page.pairing.holder ? `Pairing runs on ${page.pairing.holder.name}; open the console there to connect another agent.` : 'Pairing runs on another of my machines; connect another agent from there.') : page.connectClosed ? null : el('div', { class: 'page-primary' }, connect),
     footLink(),
   ));
   // The agent's "paste the invite on the dashboard" link (src/threadline/pairingDashboardLink.ts)
@@ -108,7 +108,7 @@ function block(title, ...kids) { return el('section', { class: 'sheet-block' }, 
 
 function relayLine(relay) {
   // warning-path: askLink
-  return el('p', { class: 'tone-line', 'data-tone': relay.tone === 'bad' ? 'bad' : 'attn' }, document.createTextNode(`${relay.word}${relay.since ? ` (since ${relay.since})` : ''}.`), askLink(relay.word));
+  return el('p', { class: 'tone-line', 'data-tone': relay.tone === 'bad' ? 'bad' : relay.tone === 'off' ? 'off' : 'attn' }, document.createTextNode(`${relay.word}${relay.since ? ` (since ${relay.since})` : ''}.`), askLink(relay.word));
 }
 
 // ── Turn on pairing (bearer; the server restarts itself and this page reconnects) ──

@@ -11,6 +11,7 @@
 import { WebSocket } from 'ws';
 import { sign } from '../ThreadlineCrypto.js';
 import { isRelayChallengeNonce, reportRefusedChallenge } from './relayChallenge.js';
+import { RelayWithheldByPolicyError } from './relayPolicyGate.js';
 import type { RegistryClient } from '../ThreadlineMCPServer.js';
 import type { IdentityInfo } from './IdentityManager.js';
 
@@ -27,6 +28,13 @@ export interface RegistryRestClientConfig {
   framework?: string;
   /** Whether to register in the registry */
   listed?: boolean;
+  /**
+   * REQUIRED relay-acquisition guard (docs/specs/threadline-machine-local-pairing-policy.md, item 3).
+   * The registry login opens an authenticated relay socket under the agent's identity (it would
+   * displace the agent's live relay connection, and on an enrolled machine it is a relay acquisition),
+   * so it is checked before the socket is opened and again before the login answer is signed.
+   */
+  acquireAllowed: () => boolean;
 }
 
 export class RegistryRestClient implements RegistryClient {
@@ -48,6 +56,11 @@ export class RegistryRestClient implements RegistryClient {
    * Must be called before using fetch().
    */
   async authenticate(): Promise<void> {
+    const permitted = (): boolean => {
+      try { return typeof this.config.acquireAllowed === 'function' && this.config.acquireAllowed() === true; } catch { return false; }
+    };
+    // Machine-local pairing policy: no relay socket at all while the policy withholds the relay.
+    if (!permitted()) throw new RelayWithheldByPolicyError('the registry login');
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         ws.close();
@@ -66,6 +79,13 @@ export class RegistryRestClient implements RegistryClient {
           const frame = JSON.parse(raw.toString());
 
           if (frame.type === 'challenge') {
+            // Machine-local pairing policy: sign nothing on a socket the policy no longer permits.
+            if (!permitted()) {
+              clearTimeout(timeout);
+              try { ws.close(4003, 'withheld-by-policy'); } catch { /* @silent-fallback-ok — socket already closing */ }
+              reject(new RelayWithheldByPolicyError('the registry login'));
+              return;
+            }
             // SEC-133: never sign relay-chosen bytes of any other shape (see relayChallenge.ts).
             if (!isRelayChallengeNonce(frame.nonce)) {
               reportRefusedChallenge('registry', this.config.relayUrl);

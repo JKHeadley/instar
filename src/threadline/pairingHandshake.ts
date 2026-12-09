@@ -968,6 +968,21 @@ export class PairingHandshake {
     }));
   }
 
+  /**
+   * The host's pairing policy turned to refuse: cancel every in-memory handshake session,
+   * including its resend and finish-grace timers. Stored invites stay in place (the host refuses
+   * to finish one at its trust boundary). The handshake stays usable afterwards; new sessions
+   * start fresh. Returns the number of sessions cancelled.
+   */
+  cancelSessionsForPolicy(): number {
+    const n = this.asInviter.size + this.asRecipient.size;
+    // Session timers only: invite waiting and expiry timers stay, so expiry notices still fire.
+    for (const s of [...this.asInviter.values(), ...this.asRecipient.values()]) for (const cancel of s.timers.values()) cancel();
+    this.asInviter.clear();
+    this.asRecipient.clear();
+    return n;
+  }
+
   /** Cancel every timer (shutdown). */
   dispose(): void {
     for (const s of [...this.asInviter.values(), ...this.asRecipient.values()]) for (const cancel of s.timers.values()) cancel();

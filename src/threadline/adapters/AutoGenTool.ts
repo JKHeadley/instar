@@ -11,7 +11,7 @@
  * import { ThreadlineClient } from '@anthropic-ai/threadline';
  * import { createAutoGenFunctions } from '@anthropic-ai/threadline/adapters/autogen';
  *
- * const client = new ThreadlineClient({ name: 'my-agent' });
+ * const client = new ThreadlineClient({ name: 'my-agent' }); // relay guard defaults to this machine's pairing policy
  * await client.connect();
  *
  * const functions = createAutoGenFunctions(client);

@@ -11,7 +11,7 @@
  * import { ThreadlineClient } from '@anthropic-ai/threadline';
  * import { createCrewAITools } from '@anthropic-ai/threadline/adapters/crewai';
  *
- * const client = new ThreadlineClient({ name: 'my-agent' });
+ * const client = new ThreadlineClient({ name: 'my-agent' }); // relay guard defaults to this machine's pairing policy
  * await client.connect();
  *
  * const tools = createCrewAITools(client);

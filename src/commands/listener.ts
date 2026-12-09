@@ -193,7 +193,7 @@ export async function listenerStatus(opts: { dir?: string }): Promise<void> {
   console.log(`Listener Daemon: ${stateColor} (pid ${pid})`);
   if (health) {
     console.log(`  Uptime:        ${formatUptime(health.uptime as number)}`);
-    console.log(`  Relay:         ${state === 'connected' ? pc.green('session active') : pc.yellow('not connected')}`);
+    console.log(`  Relay:         ${state === 'connected' ? pc.green('session active') : health.policy === 'never-acquire' ? pc.yellow('withheld by this machine\'s pairing policy (waiting, no connection)') : pc.yellow('not connected')}`);
     console.log(`  Last message:  ${health.lastMessage ? formatAge(health.lastMessage as string) : pc.dim('none')}`);
     console.log(`  Messages:      ${health.msgsIn} received, ${health.msgsOut} processed`);
     console.log(`  Disconnects:   ${health.disconnects10m} in last 10 min`);

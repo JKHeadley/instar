@@ -54,7 +54,7 @@ describe('no plaintext chat to an enforce-mode invite peer, by any public send m
 
   beforeEach(() => {
     wire = []; encrypted = [];
-    client = new ThreadlineClient({ name: 'T', stateDir: '/tmp/no-plaintext-chat-test' }, () => 1_791_144_650_402);
+    client = new ThreadlineClient({ acquireAllowed: () => true, name: 'T', stateDir: '/tmp/no-plaintext-chat-test' }, () => 1_791_144_650_402);
     const internals = client as unknown as Record<string, unknown>;
     internals.relayClient = { sendMessage: (e: Wire) => { wire.push(e); } };
     internals.identity = { fingerprint: 'self-fp', privateKey: crypto.randomBytes(32) };

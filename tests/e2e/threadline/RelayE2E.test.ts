@@ -46,6 +46,7 @@ describe('Threadline Relay E2E', () => {
         x25519PublicKey: deriveX25519PublicKey(identity.privateKey),
         createdAt: new Date().toISOString(),
       },
+      { acquireAllowed: () => true },
     );
   };
 
@@ -260,6 +261,7 @@ describe('Threadline Relay E2E', () => {
           visibility: 'public',
         },
         { fingerprint: computeFingerprint(id1.publicKey), publicKey: id1.publicKey, privateKey: id1.privateKey, x25519PublicKey: deriveX25519PublicKey(id1.privateKey), createdAt: new Date().toISOString() },
+        { acquireAllowed: () => true },
       );
       const agent2 = new RelayClient(
         {
@@ -271,6 +273,7 @@ describe('Threadline Relay E2E', () => {
           visibility: 'public',
         },
         { fingerprint: computeFingerprint(id2.publicKey), publicKey: id2.publicKey, privateKey: id2.privateKey, x25519PublicKey: deriveX25519PublicKey(id2.privateKey), createdAt: new Date().toISOString() },
+        { acquireAllowed: () => true },
       );
       const searcher = makeClient(id3, 'searcher-cap', { visibility: 'public' });
 
@@ -464,6 +467,7 @@ describe('Threadline Relay E2E', () => {
           visibility: 'public',
         },
         id1,
+        { acquireAllowed: () => true },
       );
 
       await client1.connect();
@@ -485,6 +489,7 @@ describe('Threadline Relay E2E', () => {
           visibility: 'public',
         },
         id2,
+        { acquireAllowed: () => true },
       );
 
       const sessionId = await client2.connect();
@@ -524,6 +529,7 @@ describe('Threadline Relay E2E', () => {
           visibility: 'public',
         },
         { fingerprint: computeFingerprint(identity.publicKey), publicKey: identity.publicKey, privateKey: identity.privateKey, x25519PublicKey: deriveX25519PublicKey(identity.privateKey), createdAt: new Date().toISOString() },
+        { acquireAllowed: () => true },
       );
 
       try {

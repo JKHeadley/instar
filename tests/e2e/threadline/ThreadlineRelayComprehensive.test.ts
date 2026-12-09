@@ -130,6 +130,7 @@ describe('Threadline Relay Comprehensive E2E', { timeout: 60_000 }, () => {
         x25519PublicKey: agent.x25519PubKey,
         createdAt: new Date().toISOString(),
       },
+      { acquireAllowed: () => true },
     );
   };
 

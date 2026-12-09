@@ -232,7 +232,7 @@ describe('the wire format', () => {
 
   function connectedClient() {
     const sent: Array<Record<string, unknown>> = [];
-    const client = new ThreadlineClient({ name: 'unit', stateDir: '.' } as never);
+    const client = new ThreadlineClient({ acquireAllowed: () => true, name: 'unit', stateDir: '.' } as never);
     Object.assign(client as unknown as Record<string, unknown>, {
       relayClient: { sendMessage: (e: Record<string, unknown>) => sent.push(e) },
       identity: { fingerprint: 'f'.repeat(32) },
@@ -255,7 +255,7 @@ describe('the wire format', () => {
   });
 
   it('sendAck refuses when not connected (the stage swallows it)', () => {
-    const client = new ThreadlineClient({ name: 'unit', stateDir: '.' } as never);
+    const client = new ThreadlineClient({ acquireAllowed: () => true, name: 'unit', stateDir: '.' } as never);
     expect(() => client.sendAck(PEER, 'x')).toThrow('Not connected');
   });
 });

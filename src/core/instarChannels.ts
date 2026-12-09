@@ -57,6 +57,12 @@ export function buildChannelDefinitions(ctx: ChannelProbeContext): ChannelDefini
           if (agent.state === 'unknown') return {
             state: 'unknown', direction: 'none', detail: agent.reason,
           };
+          // Machine-local pairing policy: closed on purpose by the machine in charge. Not working, and
+          // not an unknown outage: say exactly why.
+          if (agent.state === 'withheld-by-policy') return {
+            state: 'broken', direction: 'none',
+            detail: `Withheld on purpose: ${agent.reason} ${agent.ifMachineAway}`,
+          };
           return { state: 'broken', direction: 'none', detail: agent.reason };
         }
         const s = ctx.relayStatus();

@@ -552,7 +552,11 @@ export function createHttpRelayDiscoverer(serverPort: number, agentToken: string
       });
       if (!res.ok) return (lastState = 'unavailable');
       const body = await res.json() as { agent?: { state?: string } };
-      lastState = body.agent?.state === 'reachable' ? 'connected' : body.agent?.state === 'unreachable' ? 'disconnected' : 'unavailable';
+      // Machine-local pairing policy: a withheld agent is named as such, never as an unknown outage.
+      lastState = body.agent?.state === 'reachable' ? 'connected'
+        : body.agent?.state === 'unreachable' ? 'disconnected'
+        : body.agent?.state === 'withheld-by-policy' ? 'withheld-by-policy'
+        : 'unavailable';
       return lastState;
     } catch {
       return (lastState = 'unavailable');

@@ -29,7 +29,7 @@ describe('Threadline duplicate-identity resolution — E2E (live vs dead echo)',
     return d;
   };
   const mkClient = (name: string) =>
-    new ThreadlineClient({ name, relayUrl: `ws://127.0.0.1:${serverPort}/v1/connect`, stateDir: mkdir(), visibility: 'public' });
+    new ThreadlineClient({ acquireAllowed: () => true, name, relayUrl: `ws://127.0.0.1:${serverPort}/v1/connect`, stateDir: mkdir(), visibility: 'public' });
 
   beforeAll(async () => {
     server = new RelayServer({

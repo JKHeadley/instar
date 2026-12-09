@@ -26,7 +26,7 @@ describe('ordinary main bootstrap writers under recovery enrollment',()=>{
  it('the actual generated boot wrapper never runs ABI alias rewriting after recovery enrollment',()=>{
   const project=fs.mkdtempSync(path.join(os.tmpdir(),'recovery-generated-boot-'));dirs.push(project);const wrappers=installBootWrapper(project),state=path.join(project,'.instar');
   fs.mkdirSync(path.join(state,'recovery'),{mode:0o700});fs.writeFileSync(path.join(state,'recovery','host.json'),'{}',{mode:0o600});fs.mkdirSync(path.join(state,'bin'),{mode:0o700});fs.symlinkSync('/approved/retained-node',path.join(state,'bin','node'));
-  const code=fs.readFileSync(wrappers.js,'utf8').replace(/^#![^\n]*\n/,'').split('if (!fs.existsSync(SHADOW_DIR)')[0]+'\nselfHealNodeSymlink();';const subprocess=vi.fn(()=>{throw new Error('unexpected ABI candidate search');});
+  const code=fs.readFileSync(wrappers.js,'utf8').replace(/^#![^\n]*\n/,'').split('var PAIRING_POLICY_CAPABILITY')[0]+'\nselfHealNodeSymlink();';const subprocess=vi.fn(()=>{throw new Error('unexpected ABI candidate search');});
   vm.runInNewContext(code,{require:(name:string)=>name==='fs'?fs:name==='path'?path:name==='os'?os:{execFileSync:subprocess,spawn:subprocess},process:{execPath:'/unexpected/current-node',stderr:{write:vi.fn()}}});
   expect(subprocess).not.toHaveBeenCalled();expect(fs.readlinkSync(path.join(state,'bin','node'))).toBe('/approved/retained-node');expect(fs.existsSync(path.join(state,'bin','node-candidates.json'))).toBe(false);
  });

@@ -72,6 +72,7 @@ describe('/threadline/relay-send — honest delivery outcomes (real relay)', () 
     recipient = new RelayClient(
       { relayUrl, name: 'luna-peer', framework: 'test', capabilities: ['conversation'], version: '1.0.0', visibility: 'public' },
       { fingerprint: recipientFp, publicKey: rid.publicKey, privateKey: rid.privateKey, x25519PublicKey: deriveX25519PublicKey(rid.privateKey), createdAt: new Date().toISOString() },
+      { acquireAllowed: () => true },
     );
     await recipient.connect();
 
@@ -81,7 +82,7 @@ describe('/threadline/relay-send — honest delivery outcomes (real relay)', () 
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'echo-honest' }));
 
-    sender = new ThreadlineClient({ name: 'echo-honest', relayUrl, visibility: 'public', stateDir: path.join(stateDir, 'threadline') });
+    sender = new ThreadlineClient({ acquireAllowed: () => true, name: 'echo-honest', relayUrl, visibility: 'public', stateDir: path.join(stateDir, 'threadline') });
     await sender.connect();
     // Learn the recipient so name resolution is deterministic.
     expect(await sender.resolveAgent('luna-peer')).toBe(recipientFp);

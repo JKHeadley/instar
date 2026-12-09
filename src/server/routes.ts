@@ -967,7 +967,9 @@ import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.
 import { resolveFrameworkBinaryPath } from '../core/frameworkSessionLaunch.js';
 import { codexCliVersionCached, refreshCodexCliVersion } from '../core/codexCapabilities.js';
 import { createGithubOwnerApproval } from '../core/GithubOwnerApproval.js';
-import { operatorOnlyPathsInPatch } from '../config/bearerConfigWrite.js';
+import { operatorOnlyPathsInPatch, mergeConfigPatchOneLevel, pairingPolicySwitchesTurnedOn, pairingPolicyConfigRefusalMessage } from '../config/bearerConfigWrite.js';
+import { refuseIfPairingPolicyRefuses, buildPairingPolicyReadback, pairingPolicyFenceState } from '../threadline/pairingPolicyServer.js';
+import { installRefusalOf } from '../core/UpdateChecker.js';
 import { DISPATCH_ORIGIN_KEYS } from '../config/bearerConfigWrite.js';
 import { cleanTitle as cleanDispatchTitle } from '../core/DispatchManager.js';
 
@@ -21032,10 +21034,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(503).json({ error: 'release-readiness watchdog not configured' });
       return;
     }
-    await ctx.releaseReadinessSentinel.rollback({
+    const rolled: unknown = await ctx.releaseReadinessSentinel.rollback({
       sessionId: typeof req.body?.sessionId === 'string' ? req.body.sessionId : undefined,
       sourceIp: req.ip,
     });
+    // Today this route disables the release-readiness alarm and installs nothing; a typed install
+    // refusal on its result (threadline-machine-local-pairing-policy item 6) still maps to its status.
+    const refusal = installRefusalOf(rolled);
+    if (refusal) {
+      res.status(refusal.httpStatus).json({ error: refusal.code, ...(rolled as Record<string, unknown>) });
+      return;
+    }
     res.json({ ok: true, rolledBack: true });
   });
 
@@ -25398,6 +25407,21 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return payload;
   }
 
+  // ── Machine-local pairing policy readback (threadline-machine-local-pairing-policy) ────────
+  // Bearer-only, read-only, machine-scope. Registered BEFORE /threadline/pairing/:peerFp so
+  // "policy" is never read as a fingerprint, and answered whether or not pairing is enabled (an
+  // enrolled host is exactly where it may be off). PURE: peekPairingPolicy never writes, so a GET
+  // changes no file. `…Text` fields are free text from host-shell files, not verified identities.
+  router.get('/threadline/pairing/policy', (req, res) => {
+    if (!pairingRouteAuthorized(req, res)) return;
+    const machineId = ctx.meshSelfId ?? (ctx.config as { machineId?: string }).machineId ?? 'local';
+    res.json(buildPairingPolicyReadback(ctx.config.stateDir, {
+      machineId,
+      relayHeld: () => ctx.threadlineRelayClient?.relayHeld ?? false,
+      holdsLease: () => { try { return ctx.coordinator?.enabled ? ctx.coordinator.holdsLease() : true; } catch { return false; } }, // @silent-fallback-ok — an unreadable lease reads as not held
+    }));
+  });
+
   // ── Pairing by invite (docs/specs/a2a-pairing-invite-link.md) ─────────────────────────
   // Registered BEFORE /threadline/pairing/:peerFp so "invites" is never read as a fingerprint.
   // Authority (§6): the agent's Bearer token makes, lists, revokes and inspects invites, none of
@@ -25444,6 +25468,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
   router.post('/threadline/pairing/enable', (req, res) => {
     if (!pairingRouteAuthorized(req, res)) return;
+    // Machine-local pairing policy (enforcement item 1): refused before the controller runs, so
+    // there is no config write and no restart flag.
+    if (refuseIfPairingPolicyRefuses(ctx.config.stateDir, 'pairing-enable', res, { relayToo: true })) return;
     if (!connectEnable) {
       connectEnable = new ConnectEnableController({
         stateDir: ctx.config.stateDir,
@@ -25480,6 +25507,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/threadline/pairing/invites', (req, res) => {
     const pi = invitesOrRefuse(req, res);
     if (!pi) return;
+    if (refuseIfPairingPolicyRefuses(ctx.config.stateDir, 'invite-create', res)) return;
     const body = req.body ?? {};
     let ttlMs: number | undefined;
     if (body.ttlMinutes !== undefined) {
@@ -25579,6 +25607,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/threadline/pairing/invites/:iid/approve', (req, res) => {
     const pi = invitesOrRefuse(req, res);
     if (!pi) return;
+    if (refuseIfPairingPolicyRefuses(ctx.config.stateDir, 'invite-approve', res)) return;
     if (!checkMandatePin(req, res)) return;
     const iid = iidParam(req, res);
     if (!iid) return;
@@ -25598,6 +25627,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/threadline/pairing/invites/:iid/finish', (req, res) => {
     const pi = invitesOrRefuse(req, res);
     if (!pi) return;
+    if (refuseIfPairingPolicyRefuses(ctx.config.stateDir, 'invite-finish', res)) return;
     if (!checkMandatePin(req, res)) return;
     const iid = iidParam(req, res);
     if (!iid) return;
@@ -25619,6 +25649,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   router.post('/threadline/pairing/invites/:iid/own-agent', (req, res) => {
     const pi = invitesOrRefuse(req, res);
     if (!pi) return;
+    if (refuseIfPairingPolicyRefuses(ctx.config.stateDir, 'invite-own-agent', res)) return;
     if (!checkMandatePin(req, res)) return;
     const iid = iidParam(req, res);
     if (!iid) return;
@@ -25729,6 +25760,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     if (!pairingRouteAuthorized(req, res)) return; // FD7: /threadline/* skips global auth
+    if (refuseIfPairingPolicyRefuses(ctx.config.stateDir, 'pairing-start', res)) return;
     const trustManager = ctx.unifiedTrust?.trustManager;
     if (!trustManager) {
       res.status(503).json({ error: 'trust manager unavailable' });
@@ -25855,6 +25887,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(400).json({ error: 'send words (12, in order) to confirm, or match:false to deny' });
       return;
     }
+    // Machine-local pairing policy (enforcement item 2): confirming is a grant and is refused; a
+    // deny (match:false, including mistyped-but-valid words) only tightens and stays allowed.
+    if (body.match === true && refuseIfPairingPolicyRefuses(ctx.config.stateDir, 'pairing-verify', res)) return;
 
     if (body.match === false) {
       const ok = trustManager.markVerificationFailed(
@@ -31777,7 +31812,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Prefer AutoUpdater path (coalescing + session-aware gating)
     if (ctx.autoUpdater) {
       try {
-        await ctx.autoUpdater.applyPendingUpdate({ bypassWindow: true, bypassHolds: forceRestart });
+        // A typed refusal (threadline-machine-local-pairing-policy item 6) maps to its own status. Only
+        // this call's own refusal counts: a call that found another apply running did nothing.
+        const refusal = (await ctx.autoUpdater.applyPendingUpdate({ bypassWindow: true, bypassHolds: forceRestart })) ?? null;
+        if (refusal) {
+          res.status(refusal.httpStatus).json({ error: refusal.code, ...ctx.autoUpdater.getStatus() });
+          return;
+        }
         res.json(ctx.autoUpdater.getStatus());
       } catch (err) {
         // @silent-fallback-ok — returns HTTP 500 with error details to caller; not a silent degradation
@@ -31794,6 +31835,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
     try {
       const result = await ctx.updateChecker.applyUpdate();
+      const refusal = installRefusalOf(result);
+      if (refusal) {
+        res.status(refusal.httpStatus).json({ error: refusal.code, ...result });
+        return;
+      }
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
@@ -31815,6 +31861,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
     try {
       const result = await ctx.updateChecker.rollback();
+      const refusal = installRefusalOf(result);
+      if (refusal) {
+        res.status(refusal.httpStatus).json({ error: refusal.code, ...result });
+        return;
+      }
       res.json(result);
     } catch (err) {
       res.status(500).json({ error: operatorError(err, res.app?.locals?.stateDir) });
@@ -41183,6 +41234,31 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
     }
 
+    // ── MACHINE-LOCAL PAIRING POLICY FENCE (threadline-machine-local-pairing-policy items 1 and 6).
+    // Under a refusing policy, a patch whose MERGED result would turn on verified pairing, the relay
+    // or the listener daemon (off before, on after; deleting `verifiedPairing.enabled` on a
+    // development agent counts) is refused. Turning them off is always allowed, as is a patch that
+    // leaves them as they are. While the catch-up flag is set, pin replication cannot be switched on.
+    // `updates.autoApply` is not fenced. Read only when the patch touches the two blocks involved.
+    if (patch && typeof patch === 'object' && ('threadline' in patch || 'multiMachine' in patch)) {
+      const policyState = pairingPolicyFenceState(ctx.config.stateDir);
+      if (policyState.refusing || policyState.catchUpRequired) {
+        let before: Record<string, unknown> = {};
+        try {
+          const cfgPath = path.join(ctx.config.projectDir, '.instar', 'config.json');
+          if (fs.existsSync(cfgPath)) before = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+        } catch {
+          res.status(500).json({ error: 'the config file could not be read, so nothing was changed' });
+          return;
+        }
+        const turnedOn = pairingPolicySwitchesTurnedOn(before, mergeConfigPatchOneLevel(before, patch as Record<string, unknown>), policyState);
+        if (turnedOn.length > 0) {
+          res.status(403).json({ error: 'machine-pairing-policy-refuses', fenced: turnedOn, message: pairingPolicyConfigRefusalMessage(turnedOn) });
+          return;
+        }
+      }
+    }
+
     // ── DISPATCH-ORIGIN FENCE (SEC-153). `dispatches` stays patchable so its feature switch can turn
     // polling on or off, but WHERE dispatches come from and WHICH keys are trusted to sign them are the
     // origin of remote instructions: one Bearer PATCH must not repoint them. Config file only.
@@ -49132,6 +49208,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             connectionState: rc.connectionState,
             lastEvent: ctx.getLastRelayEvent?.() ?? null,
             standby: ctx.a2aRelayForward?.relaySuppressedByStandby === true,
+            // Machine-local pairing policy: the client's cheap read of the policy tick's last result.
+            withheldByPolicy: rc.relayWithheldByPolicy === true,
           };
         },
         agentRelayStatus: agentThreadlineStatus,
@@ -49488,6 +49566,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     return resolveAgentRelayStatus({
       localConnected: ctx.threadlineRelayClient?.connectionState === 'connected',
       localUnknown: !ctx.threadlineRelayClient && !!ctx.listenerManager,
+      // Machine-local pairing policy: this machine withholds its relay on purpose (not a standby).
+      localWithheldByPolicy: !!ctx.threadlineRelayClient
+        && ctx.a2aRelayForward?.relaySuppressedByStandby !== true
+        && ctx.threadlineRelayClient.connectionState !== 'connected'
+        && ctx.threadlineRelayClient.relayWithheldByPolicy === true,
+      leaseHolderMachineId: (() => {
+        try { return ctx.coordinator?.getSyncStatus().leaseHolder ?? null; } catch { return null; } // @silent-fallback-ok — an unreadable lease holder reads as unknown, which the status treats conservatively
+      })(),
       localMachineId: selfId,
       fingerprint: new ThreadlineIdentityManager(ctx.config.stateDir).get()?.fingerprint ?? null,
       peers,
@@ -51252,6 +51338,10 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             const body = await response.json();
             return res.status(response.status).json(body);
           } catch { /* the holder went away; report uncertainty below */ }
+        }
+        // Machine-local pairing policy: a withheld agent is neither reachable nor an unknown outage.
+        if (agent.state === 'withheld-by-policy') {
+          return res.status(503).json({ success: false, error: 'The agent relay is withheld on purpose by the pairing policy of the machine in charge', agentState: 'withheld-by-policy', throughMachine: agent.throughMachine });
         }
         return res.status(503).json({ success: false, error: 'Agent relay holder could not be reached', agentState: 'unknown' });
       }
