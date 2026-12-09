@@ -23,8 +23,7 @@ import crypto from 'node:crypto';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { parseInstrumentAssessment } from '../core/InstrumentAssessment.js';
-import type { JevJobCompletionAudit } from './JevJobCompletionAudit.js';
-import { findClaudeJobTranscript, readJobTranscriptEvidence, renderJobReportForOwner } from './jobTranscriptEvidence.js';
+import { renderJobReportForOwner } from './jobTranscriptEvidence.js';
 
 const execFileAsync = promisify(execFile);
 import path from 'node:path';
@@ -2078,7 +2077,6 @@ export class JobScheduler {
       const rawOutput = [stdout, stderr].filter(Boolean).join('\n');
       const output = rawOutput.slice(-1000);
       const lastAssessment = parseInstrumentAssessment(rawOutput) ?? undefined;
-      const startedAtMs = Date.parse(this.state.getJobState(job.slug)?.lastRun ?? '') || Date.now();
       // Charter clause 1(c): durable job state is saved BEFORE the run-history
       // completion is recorded, matching the model-session and wake-reaper paths.
       // A crash between the two must never leave a completed run pointing at
@@ -2093,14 +2091,6 @@ export class JobScheduler {
         nextScheduled: this.getNextRun(job.slug),
       });
       this.runHistory.recordCompletion({ runId, result: 'success', outputSummary: output || undefined });
-      try {
-        this.jevAudit?.capture({
-          runId, slug: job.slug, goal: job.description ?? job.slug, result: 'success',
-          trigger: 'script', output: rawOutput, declaredEffects: job.declaredEffects, conditionalEffects: job.conditionalEffects,
-          completionAudit: job.completionAudit, workDir: path.dirname(this.stateDir),
-          startedAtMs, instrumentAssessment: lastAssessment,
-        });
-      } catch { /* @silent-fallback-ok — the audit must never break completion handling. */ }
       this.clearFailureAlertState(job.slug);
       this.noteContinuitySuccess(job.slug);
       this.releaseClaim(job.slug, 'success');
@@ -2127,15 +2117,6 @@ export class JobScheduler {
         nextScheduled: this.getNextRun(job.slug),
       });
       this.runHistory.recordCompletion({ runId, result, error: errorMsg, outputSummary: output || undefined });
-      try {
-        this.jevAudit?.capture({
-          runId, slug: job.slug, goal: job.description ?? job.slug, result,
-          trigger: 'script', output: rawOutput, declaredEffects: job.declaredEffects, conditionalEffects: job.conditionalEffects,
-          completionAudit: job.completionAudit, workDir: path.dirname(this.stateDir),
-          startedAtMs: Date.parse(previous?.lastRun ?? '') || Date.now(),
-          instrumentAssessment: lastAssessment,
-        });
-      } catch { /* @silent-fallback-ok — the audit must never break completion handling. */ }
       void this.alertOnConsecutiveFailures(job, consecutiveFailures, errorMsg);
       this.releaseClaim(job.slug, 'failure');
       this.scheduleRetry(job.slug, 'error');
@@ -2898,17 +2879,6 @@ export class JobScheduler {
     }
     const previous = this.state.getJobState(slug);
     let historyRecorded = true;
-    const startedAtMs = Date.parse(startedAt) || Date.now();
-    const captureJev = (result: 'success' | 'failure') => {
-      try {
-        this.jevAudit?.capture({
-          runId, slug, goal: job.description ?? slug, result,
-          trigger: 'script', output: scrubbed, declaredEffects: job.declaredEffects, conditionalEffects: job.conditionalEffects,
-          completionAudit: job.completionAudit, workDir: path.dirname(this.stateDir),
-          startedAtMs, instrumentAssessment: lastAssessment,
-        });
-      } catch { /* @silent-fallback-ok — the audit must never break completion handling. */ }
-    };
 
     if (parsed.result === 'success') {
       this.state.saveJobState({
@@ -2917,7 +2887,6 @@ export class JobScheduler {
       });
       historyRecorded = this.completeScriptHistory(runId, slug, { runId, result: 'success', outputSummary });
       if (historyRecorded) {
-        captureJev('success');
         this.clearRetryState(slug);
         this.clearFailureAlertState(slug);
         this.noteContinuitySuccess(slug);
@@ -2925,7 +2894,7 @@ export class JobScheduler {
       this.releaseClaim(slug, historyRecorded ? 'success' : 'failure');
     } else if (parsed.result === 'skipped') {
       // §5.2: neither success nor failure — consecutiveFailures unchanged
-      // (neither raised nor reset), no retry, no Jev audit capture.
+      // (neither raised nor reset), no retry.
       this.state.saveJobState({
         slug, lastRun: finishedAt, lastResult: 'skipped', lastError: previous?.lastError, lastAssessment,
         consecutiveFailures: previous?.consecutiveFailures ?? 0, nextScheduled: this.getNextRun(slug),
@@ -2941,7 +2910,6 @@ export class JobScheduler {
         consecutiveFailures, nextScheduled: this.getNextRun(slug),
       });
       historyRecorded = this.completeScriptHistory(runId, slug, { runId, result: 'failure', error: errorMsg, outputSummary });
-      captureJev('failure');
       void this.alertOnConsecutiveFailures(job, consecutiveFailures, errorMsg);
       this.releaseClaim(slug, 'failure');
       // An untrusted script cannot be fixed by a retry; the alert is the path.
@@ -3659,16 +3627,6 @@ export class JobScheduler {
   /**
    * Called when a job's session completes. Updates job state and notifies via messenger.
    */
-  /** Observe-only Jev completion audit (spec: jev-job-supervision.md).
-   * Optional; capture() is fire-and-forget and never awaited. */
-  private jevAudit: JevJobCompletionAudit | null = null;
-  setJevAudit(audit: JevJobCompletionAudit | null): void {
-    this.jevAudit = audit;
-  }
-  getJevAudit(): JevJobCompletionAudit | null {
-    return this.jevAudit;
-  }
-
   async notifyJobComplete(sessionId: string, tmuxSession: string): Promise<void> {
     // Find which job this session belongs to by looking up session state
     const session = this.state.getSession(sessionId);
@@ -3746,35 +3704,6 @@ export class JobScheduler {
       }
 
       this.activeRunIds.delete(session.name);
-
-      // Jev completion audit CAPTURE — bounded sync work, everything else
-      // detached; strictly BEFORE the IntegrationGate await below (tested
-      // ordering invariant; spec jev-job-supervision.md §A).
-      try {
-        // The pane is usually gone by now, so `output` is empty for most model-
-        // session jobs. The transcript holds what the job actually did — hand
-        // the audit that, falling back to the pane capture when unavailable.
-        let auditOutput = output;
-        // A skipped run did no work to audit (same as the script runner).
-        if (!skipped && this.jevAudit && (session.framework ?? 'claude-code') === 'claude-code' && session.claudeSessionId) {
-          const evidence = readJobTranscriptEvidence(
-            findClaudeJobTranscript(session.claudeSessionId, session.cwd ?? path.dirname(this.stateDir)),
-          );
-          if (evidence) auditOutput = output.trim() ? `${evidence}\n[pane tail]\n${output}` : evidence;
-        }
-        if (!skipped) this.jevAudit?.capture({
-          runId,
-          slug: job.slug,
-          goal: job.description ?? job.slug,
-          result: session.status === 'killed' ? 'timeout' : (failed ? 'failure' : 'success'),
-          trigger: session.triggeredBy,
-          output: auditOutput,
-          declaredEffects: job.declaredEffects, conditionalEffects: job.conditionalEffects,
-          completionAudit: job.completionAudit,
-          workDir: path.dirname(this.stateDir),
-          startedAtMs: Date.parse(existingState?.lastRun ?? '') || Date.now(),
-        });
-      } catch { /* @silent-fallback-ok — the audit must never break completion handling. */ }
     }
 
     // Signal claim completion (Phase 4C — Gap 5; WS4.3 journal-lease cutover).

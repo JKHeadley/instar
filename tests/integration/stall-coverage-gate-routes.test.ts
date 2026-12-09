@@ -7,12 +7,12 @@
  * backed by a real ApprenticeshipProgram wired to a real
  * ApprenticeshipStallGate + MatrixAcceptanceStore.
  *
- *  - active→complete refused (409, class-id + rule-name reasons) on an
- *    absent/invalid matrix under dryRun:false;
+ *  - REPORT-ONLY since 2026-12-08 (the enforcing mode was deleted): an
+ *    absent/invalid matrix NEVER refuses a transition, even with a stale
+ *    dryRun:false config; the verdict is returned as a can-complete warning
+ *    (class-id + rule-name reasons) and recorded as a decision row;
  *  - would-refuse logged (presence AND validity both suppressed) under
  *    dryRun:true;
- *  - pending→active refused (409, named reasons) on an absent/invalid
- *    provisional matrix under dryRun:false, would-refuse logged under dryRun:true;
  *  - malformed config block resolves to dry-run with a loud log;
  *  - the matrix-acceptance routes: Bearer enumerate; dashboard-PIN bind
  *    (single-use; wrong PIN 403; replay 409; accept-then-edit 409).
@@ -217,7 +217,7 @@ async function bindAcceptanceViaHttp(app: express.Express, id: string): Promise<
 }
 
 describe('stall-coverage gate — real HTTP transition pipeline', () => {
-  it('pending→active is REFUSED (409, named reasons) on an invalid provisional matrix under dryRun:false — and passes once the matrix is complete', async () => {
+  it('pending→active is NOT refused on an invalid provisional matrix, even with a stale dryRun:false — the named rule is recorded', async () => {
     writeConfig({ enabled: true, dryRun: false });
     writeProvenance();
     writeMatrix(fullGapRows().slice(1)); // one class row missing
@@ -225,35 +225,24 @@ describe('stall-coverage gate — real HTTP transition pipeline', () => {
     const app = appFor(makeProgram(store), store);
     await createInstance(app, 'prov');
 
-    const refused = await request(app).post('/apprenticeship/instances/prov/transition').set(auth()).send({ to: 'active' });
-    expect(refused.status).toBe(409);
-    expect(refused.body.reason).toContain('provisional stall-coverage matrix gate refused');
-    expect(refused.body.reason).toContain("rule 'class-row-missing'");
-    expect(refused.body.reason).toContain(`class '${STALL_CLASSES[0].id}'`);
-
-    writeMatrix(fullGapRows());
     await request(app).post('/apprenticeship/instances/prov/transition').set(auth()).send({ to: 'active' }).expect(200);
+    const rows = stallMatrixDecisions().filter((r) => r.instanceId === 'prov' && r.phase === 'provisional');
+    expect(rows.some((r) => JSON.stringify(r.rules ?? []).includes(`${STALL_CLASSES[0].id}:class-row-missing`))).toBe(true);
   });
 
-  it('pending→active on an ABSENT matrix: 409 under dryRun:false; suppressed + would-refuse logged under dryRun:true', async () => {
-    writeConfig({ enabled: true, dryRun: false });
+  it('pending→active on an ABSENT matrix is NOT refused; would-refuse logged under dryRun:true', async () => {
+    writeConfig({ enabled: true, dryRun: true });
     writeProvenance();
     const store = new MatrixAcceptanceStore({ stateDir });
     const app = appFor(makeProgram(store), store);
     await createInstance(app, 'absent');
 
-    const refused = await request(app).post('/apprenticeship/instances/absent/transition').set(auth()).send({ to: 'active' });
-    expect(refused.status).toBe(409);
-    expect(refused.body.reason).toContain('matrix-file-missing');
-
-    // Flip to dryRun live (no restart — the gate reads config at the callsite).
-    writeConfig({ enabled: true, dryRun: true });
     await request(app).post('/apprenticeship/instances/absent/transition').set(auth()).send({ to: 'active' }).expect(200);
     const rows = stallMatrixDecisions().filter((r) => r.instanceId === 'absent');
     expect(rows.some((r) => r.verdict === 'would-refuse' && r.phase === 'provisional')).toBe(true);
   });
 
-  it('active→complete is REFUSED (409, class-id + rule reasons) on an invalid matrix under dryRun:false', async () => {
+  it('active→complete is NOT refused on an invalid matrix; can-complete warns with class-id + rule reasons', async () => {
     writeConfig({ enabled: true, dryRun: false });
     writeProvenance();
     writeMatrix(fullGapRows());
@@ -263,14 +252,17 @@ describe('stall-coverage gate — real HTTP transition pipeline', () => {
     await request(app).post('/apprenticeship/instances/full/transition').set(auth()).send({ to: 'active' }).expect(200);
 
     writeMatrix(fullGapRows().slice(1)); // break the matrix AFTER activation
-    const refused = await request(app).post('/apprenticeship/instances/full/transition').set(auth()).send({ to: 'complete' });
-    expect(refused.status).toBe(409);
-    expect(refused.body.reason).toContain('completion gate refused');
-    expect(refused.body.reason).toContain('stallMatrix:invalid');
-    expect(refused.body.reason).toContain("rule 'class-row-missing'");
+    const preview = await request(app).post('/apprenticeship/instances/full/can-complete').set(auth()).expect(200);
+    expect(preview.body.allow).toBe(true);
+    expect(JSON.stringify(preview.body.warnings ?? [])).toContain("rule 'class-row-missing'");
+    expect(JSON.stringify(preview.body.warnings ?? [])).toContain('report-only');
+
+    const done = await request(app).post('/apprenticeship/instances/full/transition').set(auth()).send({ to: 'complete' });
+    expect(done.status).toBe(200);
+    expect(done.body.instance.status).toBe('complete');
   });
 
-  it('active→complete: acceptance-missing refuses; the PIN-bound acceptance then completes it (the full loop)', async () => {
+  it('active→complete: acceptance-missing is a warning only; the PIN-bound acceptance clears it', async () => {
     writeConfig({ enabled: true, dryRun: false });
     writeProvenance();
     writeMatrix(fullGapRows());
@@ -279,11 +271,13 @@ describe('stall-coverage gate — real HTTP transition pipeline', () => {
     await createInstance(app, 'loop');
     await request(app).post('/apprenticeship/instances/loop/transition').set(auth()).send({ to: 'active' }).expect(200);
 
-    const refused = await request(app).post('/apprenticeship/instances/loop/transition').set(auth()).send({ to: 'complete' });
-    expect(refused.status).toBe(409);
-    expect(refused.body.reason).toContain('acceptance-missing');
+    const before = await request(app).post('/apprenticeship/instances/loop/can-complete').set(auth()).expect(200);
+    expect(before.body.allow).toBe(true);
+    expect(JSON.stringify(before.body.warnings ?? [])).toContain('acceptance-missing');
 
     await bindAcceptanceViaHttp(app, 'loop');
+    const after = await request(app).post('/apprenticeship/instances/loop/can-complete').set(auth()).expect(200);
+    expect(JSON.stringify(after.body.warnings ?? [])).not.toContain('acceptance-missing');
     const done = await request(app).post('/apprenticeship/instances/loop/transition').set(auth()).send({ to: 'complete' });
     expect(done.status).toBe(200);
     expect(done.body.instance.status).toBe('complete');
@@ -402,9 +396,8 @@ describe('stall-coverage gate — real HTTP transition pipeline', () => {
       // Whole-set acceptance alone: the placeholder acceptanceRef FAILS
       // authenticity (the both-sides refusal arm).
       await bindAcceptanceViaHttp(app, 'rowscope');
-      const refInvalid = await request(app).post('/apprenticeship/instances/rowscope/transition').set(auth()).send({ to: 'complete' });
-      expect(refInvalid.status).toBe(409);
-      expect(refInvalid.body.reason).toContain('acceptance-ref-invalid');
+      const refInvalid = await request(app).post('/apprenticeship/instances/rowscope/can-complete').set(auth()).expect(200);
+      expect(JSON.stringify(refInvalid.body.warnings ?? [])).toContain('acceptance-ref-invalid');
 
       // Mint + PIN-bind the rows-scope challenge through the production route.
       const rowsEnum = await request(app)
@@ -427,12 +420,14 @@ describe('stall-coverage gate — real HTTP transition pipeline', () => {
       // substantive fields are hashed).
       writeMatrix([clearedRow(rowsEnum.body.challengeId), ...otherRows('updated by an unrelated codemod pass')]);
       await bindAcceptanceViaHttp(app, 'rowscope'); // whole-set re-accept over the edited file
+      const cleared = await request(app).post('/apprenticeship/instances/rowscope/can-complete').set(auth()).expect(200);
+      expect(JSON.stringify(cleared.body.warnings ?? [])).not.toContain('acceptance-ref-invalid');
       const done = await request(app).post('/apprenticeship/instances/rowscope/transition').set(auth()).send({ to: 'complete' });
       expect(done.status).toBe(200);
       expect(done.body.instance.status).toBe('complete');
     });
 
-    it('a row-scoped acceptance goes INERT when the accepted row itself changes (gate refuses acceptance-ref-invalid)', async () => {
+    it('a row-scoped acceptance goes INERT when the accepted row itself changes (gate reports acceptance-ref-invalid)', async () => {
       writeConfig({ enabled: true, dryRun: false });
       writeProvenance();
       const today = new Date().toISOString().slice(0, 10);
@@ -462,9 +457,9 @@ describe('stall-coverage gate — real HTTP transition pipeline', () => {
       // The accepted row's SUBSTANTIVE content then changes: acceptance inert.
       writeMatrix([seededRow(rowsEnum.body.challengeId, 'reason rewritten AFTER acceptance'), ...rest]);
       await bindAcceptanceViaHttp(app, 'rowvoid');
-      const refused = await request(app).post('/apprenticeship/instances/rowvoid/transition').set(auth()).send({ to: 'complete' });
-      expect(refused.status).toBe(409);
-      expect(refused.body.reason).toContain('acceptance-ref-invalid');
+      const preview = await request(app).post('/apprenticeship/instances/rowvoid/can-complete').set(auth()).expect(200);
+      expect(preview.body.allow).toBe(true); // report-only: never refused
+      expect(JSON.stringify(preview.body.warnings ?? [])).toContain('acceptance-ref-invalid');
     });
 
     it('override challenges are mintable through the PRODUCTION route and bind to (rule, row), inert on row change', async () => {

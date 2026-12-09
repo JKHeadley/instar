@@ -568,22 +568,6 @@ export function buildWriteDomainRegistry(opts: { machineId: string | null }): Wr
     },
   });
 
-  // POST /jev-audit/batch — the Jev job-completion audit batch
-  // (jev-job-supervision spec). Writes ONLY this machine's evidence packs
-  // (.instar/jev-supervision-evidence), verdict rows (logs/) and retention
-  // sweep; each machine audits its own scheduler's runs by design.
-  reg.add({
-    kind: 'route',
-    method: 'POST',
-    pathPrefix: '/jev-audit/',
-    domain: 'machine-local',
-    story: {
-      logical: 'per-machine-path',
-      onSharedGitSyncedPath: false,
-      fileLevel: 'git-sync-excluded',
-      note: 'observe-only research rows about THIS machine\'s scheduler runs; nothing consumes them on any decision path, so no cross-machine convergence is needed',
-    },
-  });
   // POST /memory-picker/session-context — the Jev memory picker
   // (jev-memory-picker spec). Writes ONLY this machine's research rows
   // (logs/jev-memory-picker.jsonl); each machine ranks its own Claude Code

@@ -114,7 +114,6 @@ import {
   jevCorrectionShadowAwareness,
   correctionMeaningGroupingAwareness,
   CORRECTION_GROUPING_CARD_HEADING,
-  jevJobCompletionAuditAwareness,
   jevMemoryPickerAwareness,
   machineLoadAssessmentAwareness,
   jevSignalLiveAwareness,
@@ -1288,10 +1287,10 @@ At startup, Instar checks whether git can actually carry \`.instar/machines/regi
 export function CONTEXT_AWARE_REVIEW_CLAUDEMD_SECTION(port: number): string {
   return `\n### Context-Aware Outbound Review (why was my message flagged / would my reply have been blocked?)
 
-Beyond the tone gate, a response-review pipeline (nine specialist reviewers driven by a Stop hook) evaluates each finished conversational turn. On most installs it is OFF BY CONFIG — \`GET /review/history\` returns 501 there; say so honestly rather than guessing. Where it runs, it is usually in WATCH MODE (\`responseReview.observeOnly: true\`): verdicts are recorded, nothing is blocked. The context-aware layer (⚗️ experimental, dev-gated dark: \`responseReview.conversationalContext\`) feeds the opted-in reviewer a bounded, untrusted-data-enveloped slice of recent conversation so "the operator asked for this technical detail" is an input it can actually judge — a one-way carve-out (it can only move a would-block toward PASS, never license credentials/PII, never touch the deterministic policy layer).
+Beyond the tone gate, a response-review pipeline (nine specialist reviewers driven by a Stop hook) evaluates each finished conversational turn. On most installs it is OFF BY CONFIG — \`GET /review/history\` returns 501 there; say so honestly rather than guessing. Where it runs, it is always in WATCH MODE: verdicts are recorded, and the LLM reviewers block nothing (only the deterministic policy layer can hold a message). The context-aware layer (⚗️ experimental, dev-gated dark: \`responseReview.conversationalContext\`) feeds the opted-in reviewer a bounded, untrusted-data-enveloped slice of recent conversation so "the operator asked for this technical detail" is an input it can actually judge — a one-way carve-out (it can only move a would-block toward PASS, never license credentials/PII, never touch the deterministic policy layer).
 - Recent verdicts: \`curl -H "Authorization: Bearer $AUTH" "http://localhost:${port}/review/history?limit=20"\` (501 when the pipeline is off). The durable would-block audit is \`logs/response-review-decisions.jsonl\` — one line per reviewed turn (\`llmVerdict: "BLOCK"\` + \`observeOnly: true\` = a would-block), plus counterfactual/canary soak rows.
 - **When to use** (PROACTIVE — this is the trigger): user asks "why was my technical reply flagged although I asked for it?" → check the decision row's \`contextMeta\` FIRST — whether conversation context was even available (and under which \`askLicenseMode\`) — before assuming the reviewer erred. No \`contextMeta\` on the row means the reviewer judged the message in isolation.
-- The enforcement flip (\`observeOnly: false\`) is the operator's action alone, gated on a measured clean soak day — never propose it as automatic. Spec: \`docs/specs/context-aware-outbound-review.md\`.\n`;
+- There is no enforcement flip: the LLM reviewers' enforcing mode was deleted (2026-12-08) because it would hold ordinary messages with no named real harm. Spec: \`docs/specs/context-aware-outbound-review.md\`.\n`;
 }
 
 /** The one `google-passkey` bullet inside the Playwright Profile Registry section (also patched into existing CLAUDE.md files). */
@@ -2072,11 +2071,10 @@ Any **audit-shaped** task — a SWEEP over a surface (find-all-X, a security/saf
 export function APPRENTICESHIP_STALL_GATE_CLAUDEMD_SECTION(port: number): string {
   return `\n### Stall-Coverage Matrix Gate (apprenticeship onboarding)
 
-Onboarding a framework REQUIRES a stall-coverage matrix (\`docs/frameworks/<framework>-stall-coverage.md\`): the enumerated session-stop classes × detection + recovery per class. The apprenticeship lifecycle now enforces it: \`pending→active\` needs a PROVISIONAL matrix (complete enumeration; gaps allowed), \`active→complete\` verifies the FULL matrix from live state — closePath refs must resolve to OPEN commitments/actions, \`posture:\` claims are cross-checked against \`GET /guards\`, and sign-off needs a recorded operator acceptance. A refusal is a 409 naming the class id + violated rule ONLY (rejected matrix content is never echoed).
-- **Config knob**: \`apprenticeship.stallCoverageGate\` in \`.instar/config.json\`, read LIVE (no restart). Absence = \`{enabled: true, dryRun: true}\` — dry-run logs would-refuse verdicts to \`logs/apprenticeship-decisions.jsonl\` without blocking; the enforce flip (\`dryRun: false\`) is the operator's, on named evidence.
+Onboarding a framework REQUIRES a stall-coverage matrix (\`docs/frameworks/<framework>-stall-coverage.md\`): the enumerated session-stop classes × detection + recovery per class. The apprenticeship lifecycle REPORTS on it and never refuses a transition (the enforcing mode was deleted on 2026-12-08): \`pending→active\` checks a PROVISIONAL matrix (complete enumeration; gaps allowed), \`active→complete\` checks the FULL matrix from live state — closePath refs must resolve to OPEN commitments/actions, \`posture:\` claims are cross-checked against \`GET /guards\`, and sign-off is expected to carry a recorded operator acceptance. A finding is a can-complete warning naming the class id + violated rule ONLY (rejected matrix content is never echoed); every verdict is logged to \`logs/apprenticeship-decisions.jsonl\`.
 - **On a no-source (fleet npm) install** the verdict is honestly \`matrix-unverifiable-no-source\` — the transition then rides the recorded overseer-acceptance path, NEVER a presence-check refusal for a reason unrelated to matrix quality.
 - **Ratify via the dashboard-PIN acceptance route, never prose**: \`POST http://localhost:${port}/apprenticeship/instances/:id/matrix-acceptance/enumerate\` (Bearer — the server renders the exact enumerated set), then the operator binds it with \`POST .../matrix-acceptance\` \`{"pin":"<dashboard PIN>","challengeId":"MAC-…"}\` (single-use challenge; content-hash-bound — accept-then-edit voids it). An agent-authored prose claim of acceptance is structurally insufficient.
-- **When to use** (PROACTIVE): a \`transition\` 409 naming \`stallMatrix:\` → read the named class/rule and fix the matrix row (or drive the acceptance flow for declared gaps); "why won't this onboarding complete?" → \`POST .../can-complete\` shows the gate report incl. the stall-matrix verdict. Spec: \`docs/specs/framework-stall-coverage-matrix.md\`.
+- **When to use** (PROACTIVE): a can-complete warning naming a class/rule → fix the matrix row (or drive the acceptance flow for declared gaps); \`POST .../can-complete\` shows the gate report incl. the stall-matrix verdict. Spec: \`docs/specs/framework-stall-coverage-matrix.md\`.
 `;
 }
 
@@ -10946,17 +10944,6 @@ setTimeout(() => process.exit(0), 2000);
       result.upgraded.push('CLAUDE.md: added Telegram origin detector health awareness');
     }
 
-    if (!content.includes('### Jev Job-Completion Audit')) {
-      content += jevJobCompletionAuditAwareness();
-      patched = true;
-      result.upgraded.push('CLAUDE.md: added Jev job-completion audit awareness card');
-    } else if (content.includes('.instar/state/jev-supervision-evidence/')) {
-      // EVO-027: the card named a directory the writer never used.
-      content = content.replaceAll('.instar/state/jev-supervision-evidence/', '.instar/jev-supervision-evidence/');
-      patched = true;
-      result.upgraded.push('CLAUDE.md: corrected the Jev evidence-pack path');
-    }
-
     if (!content.includes('### Jev Artefact Signals')) {
       content += jevSignalLiveAwareness();
       patched = true;
@@ -18235,10 +18222,6 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       // framework-agnostic (a Codex/Gemini agent runs on the same mesh and must explain the
       // not-provisioned posture and the adopt-from-a-sibling path honestly too).
       '### One identity across my machines (agent identity)',
-      // Jev job-completion audit: framework-agnostic server behavior (capture
-      // happens in the scheduler), so a Codex/Gemini agent must be able to
-      // explain it honestly too — especially that it is dark by default.
-      '### Jev Job-Completion Audit',
       // Jev live artefact signals: server-side tone-gate behaviour, identical for
       // any framework's sends, so a Codex/Gemini agent must be able to explain it.
       '### Jev Artefact Signals',
@@ -20085,20 +20068,6 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
         result.upgraded.push('config.json: added dark intelligence.jevSignalShadow default block');
       } else {
         result.skipped.push('config.json: intelligence.jevSignalShadow already present');
-      }
-    }
-
-    // Jev job-completion audit (docs/specs/jev-job-supervision.md): add the
-    // DARK default block when absent. Existence-checked, never overwrites.
-    {
-      const intel: Record<string, unknown> = (config.intelligence && typeof config.intelligence === 'object') ? config.intelligence as Record<string, unknown> : {};
-      if (!intel.jevJobCompletionAudit || typeof intel.jevJobCompletionAudit !== 'object') {
-        intel.jevJobCompletionAudit = { enabled: false, model: 'jev-1.13.0', timeoutMs: 2500, soakEndsAt: null, dailyCallCap: 1500, batchIntervalHours: 6 };
-        config.intelligence = intel;
-        patched = true;
-        result.upgraded.push('config.json: added dark intelligence.jevJobCompletionAudit default block');
-      } else {
-        result.skipped.push('config.json: intelligence.jevJobCompletionAudit already present');
       }
     }
 

@@ -63,7 +63,7 @@ describe('maturation ladder — production wiring', () => {
     const res = await request(server.getApp()).get('/maturation/ladder');
     expect(res.status).toBe(200);
     const byId = new Map((res.body.features as Array<{ id: string; rung: string; state: string }>).map(f => [f.id, f]));
-    for (const id of ['intelligence.selfActionGovernor', 'benchmarkDivergence', 'intelligence.jevJobCompletionAudit', 'sessions.dynamicMcp',
+    for (const id of ['intelligence.selfActionGovernor', 'benchmarkDivergence', 'sessions.dynamicMcp',
       'feedbackFactory.receiverPersistence', 'monitoring.collaborationRedrive', 'monitoring.principalCoherence', 'responseReview']) {
       expect(byId.get(id), id).toBeDefined();
     }

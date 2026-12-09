@@ -9651,7 +9651,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Wire detector into SessionManager
       sessionManager.setPromptDetector(detector);
 
-      // Handle detected prompts: classify → auto-approve or relay to Telegram
+      // Handle detected prompts: classify → auto-approve, or leave it (no relay to a person)
       detector.on('prompt', async (prompt: import('../monitoring/PromptGate.js').DetectedPrompt) => {
         try {
           // Non-blocking system prompts (e.g. Claude Code's optional session
@@ -9697,69 +9697,15 @@ export async function startServer(options: StartOptions): Promise<void> {
               detector.onInputSent(prompt.sessionName);
               return;
             }
-            // If handle() returned false, fall through to relay
+            // If handle() returned false, fall through (logged, not relayed)
           }
 
-          // Relay to messaging platform if adapter is available and session has a binding
-          if (classification.action === 'relay' || classification.action === 'auto-approve') {
-            // Settle first: many prompts are answered without a person (account
-            // swap, permission floor, respawn). Relay only one still on screen.
-            const { settleBeforeRelay, DEFAULT_RELAY_SETTLE_MS } = await import('../monitoring/promptRelaySettle.js');
-            const settle = await settleBeforeRelay(prompt, {
-              settleMs: promptGateConfig.relaySettleMs ?? DEFAULT_RELAY_SETTLE_MS,
-              sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-              isAlive: (name) => sessionManager.isSessionAlive(name),
-              capture: (name) => sessionManager.captureOutput(name, 60),
-            });
-            if (!settle.relay) {
-              console.log(`[PromptGate] Not relaying ${prompt.type} prompt for ${prompt.sessionName}: ${settle.reason}`);
-              detector.onInputSent(prompt.sessionName);
-              return;
-            }
-            let relayed = false;
-
-            // Try Telegram first
-            if (telegram) {
-              const topicId = telegram.getTopicForSession(prompt.sessionName);
-              if (topicId) {
-                try {
-                  await telegram.relayPrompt(topicId, prompt);
-                  console.log(`[PromptGate] Relayed ${prompt.type} prompt to Telegram topic ${topicId}`);
-                  relayed = true;
-                } catch (relayErr) {
-                  console.error(`[PromptGate] Telegram relay failed: ${relayErr instanceof Error ? relayErr.message : relayErr}`);
-                }
-              }
-            }
-
-            // Try Slack if not already relayed via Telegram
-            if (!relayed && _slackAdapter) {
-              const channelId = _slackAdapter.getChannelForSession(prompt.sessionName);
-              if (channelId) {
-                try {
-                  const question = prompt.summary || 'Agent needs your input';
-                  const options = (prompt.options || []).map((opt, i) => ({
-                    label: opt.label.slice(0, 75),
-                    value: opt.key,
-                    primary: i === 0,
-                  }));
-                  if (options.length > 0) {
-                    await _slackAdapter.relayPrompt(channelId, prompt.id, question, options);
-                  } else {
-                    await _slackAdapter.sendToChannel(channelId,
-                      `⏳ *Agent needs your input:*\n${question}\n\n_Reply in this channel to respond._`,
-                      // Already-authored mrkdwn (single-asterisk bold) — opt out
-                      // of the GFM->mrkdwn converter (roadmap 0.1).
-                      { formatMode: 'legacy-passthrough' }
-                    );
-                  }
-                  console.log(`[PromptGate] Relayed ${prompt.type} prompt to Slack channel ${channelId}`);
-                } catch (relayErr) {
-                  console.error(`[PromptGate] Slack relay failed: ${relayErr instanceof Error ? relayErr.message : relayErr}`);
-                }
-              }
-            }
-          }
+          // The relay of low-level terminal prompts to the person (Telegram /
+          // Slack) was deleted on 2026-12-08: it sent a person a question only
+          // the agent should answer (a wrong message to a person). A prompt
+          // that is not auto-approved or auto-dismissed is left to the
+          // PermissionPromptAutoResolver and stall triage.
+          console.log(`[PromptGate] Not relaying ${prompt.type} prompt for ${prompt.sessionName}: relay removed`);
         } catch (err) {
           console.error(`[PromptGate] Classification error: ${err instanceof Error ? err.message : err}`);
         }
@@ -10021,27 +9967,6 @@ export async function startServer(options: StartOptions): Promise<void> {
       }
       if (sharedIntelligence) {
         scheduler.setIntelligence(sharedIntelligence);
-      }
-      // Jev job-completion audit (dark by default; spec
-      // docs/specs/jev-job-supervision.md). Always constructed so the live
-      // config can switch it on without a restart; capture is inert unless
-      // enabled + a future soakEndsAt + a vault key. Observe-only: records
-      // only, decides nothing.
-      try {
-        const { buildJevJobCompletionAudit } = await import('../scheduler/JevJobCompletionAudit.js');
-        const { getFeatureMetricsRecorder } = await import('../core/CircuitBreakingIntelligenceProvider.js');
-        const { SecretStore } = await import('../core/SecretStore.js');
-        const jevAudit = buildJevJobCompletionAudit({
-          readLiveIntelligence: () => liveConfig.get<Record<string, unknown>>('intelligence', undefined as never),
-          bootBlock: config.intelligence?.jevJobCompletionAudit,
-          readSecret: (name) => new SecretStore({ stateDir: config.stateDir, forceFileKey: config.secrets?.forceFileKey }).get(name),
-          stateDir: config.stateDir,
-          metrics: { record: (r) => getFeatureMetricsRecorder()?.record(r as never) },
-        });
-        scheduler.setJevAudit(jevAudit);
-        void jevAudit.sweepRetention().catch(() => { /* @silent-fallback-ok — boot sweep retries daily via the batch route. */ });
-      } catch (err) {
-        console.log(pc.yellow(`  Jev job-completion audit: not constructed (${(err as Error)?.message ?? 'unknown'})`));
       }
 
       // Wire IntegrationGate — enforces learning consolidation after job completion
@@ -25056,7 +24981,13 @@ export async function startServer(options: StartOptions): Promise<void> {
           };
         };
         responseReviewGate = new CoherenceGate({
-          config: config.responseReview,
+          // The LLM reviewers are OBSERVE-ONLY, always (2026-12-08): their
+          // enforcing mode was deleted. Measured, it would have held about 1 in 3
+          // ordinary messages to a person with no graded accuracy and no named
+          // real harm; credential leaks are already held by the deterministic
+          // policy layer (PEL), which still blocks in this mode. A stale
+          // `responseReview.observeOnly: false` in an old config is ignored.
+          config: { ...config.responseReview, observeOnly: true },
           stateDir: config.stateDir,
           intelligence: sharedIntelligence,
           relationships: relationships ?? undefined,
@@ -25120,11 +25051,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             },
             writeDecisionRow: (row) => gateForBattery.appendDecisionRow(row),
             isFeatureLive: () => resolveConversationalContext().enabled,
-            isObserveOnly: () =>
-              liveConfig.get<boolean | undefined>(
-                'responseReview.observeOnly',
-                config.responseReview?.observeOnly,
-              ) === true,
+            isObserveOnly: () => true, // the LLM reviewers never enforce (see above)
             isTestEndpointEnabled: () =>
               liveConfig.get<boolean | undefined>(
                 'responseReview.testEndpointDisabled',
@@ -25665,9 +25592,8 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
 
     // Parallel-dev isolation (PARALLEL-DEV-ISOLATION-SPEC.md) — off by default.
-    // When enabled, each topic session spawns in its own git worktree, with
-    // fencing tokens, Ed25519-signed commit trailers, and (at phase='enforce')
-    // an authoritative push gate at GitHub Actions.
+    // When enabled ('shadow'), each topic session spawns in its own git
+    // worktree, with fencing tokens and Ed25519-signed commit trailers.
     let worktreeManager: import('../core/WorktreeManager.js').WorktreeManager | undefined;
     const parallelDevConfig = config.parallelDev;
     if (parallelDevConfig && parallelDevConfig.phase !== 'off') {
