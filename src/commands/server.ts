@@ -22779,17 +22779,22 @@ export async function startServer(options: StartOptions): Promise<void> {
     // recipient session's own transcript. Claude Code sessions only for now; any
     // other framework, or no transcript, answers "cannot tell" (null), which keeps
     // today's behaviour.
-    const { transcriptHolds, findLiveClaudeTranscript } = await import('../messaging/recipientTranscriptRead.js');
+    const { transcriptHolds, findLiveClaudeTranscript, recipientReadVerdict } = await import('../messaging/recipientTranscriptRead.js');
     const { getLastDeliveredAt: lastDeliveredAt } = await import('../messaging/types.js');
     const readByRecipient = (envelope: import('../messaging/types.js').MessageEnvelope): boolean | null => {
-      const name = envelope.delivery.resolvedSession ?? envelope.message.to.session;
       const pin = envelope.delivery.resolvedSessionId;
-      const s = sessionManager.listRunningSessions().find((x) => x.tmuxSession === name && (!pin || x.id === pin));
-      if (!s || (s.framework ?? CLAUDE_CODE_FRAMEWORK) !== CLAUDE_CODE_FRAMEWORK || !s.claudeSessionId) return null;
-      const file = findLiveClaudeTranscript(s.claudeSessionId, s.cwd ?? config.projectDir);
-      if (!file) return null;
       const since = Date.parse(lastDeliveredAt(envelope.delivery) ?? envelope.message.createdAt);
-      return transcriptHolds(file, envelope.message.id, since);
+      return recipientReadVerdict({
+        name: envelope.delivery.resolvedSession ?? envelope.message.to.session,
+        pin,
+        running: sessionManager.listRunningSessions(),
+        // A pinned session that ended or was replaced: its own record, for its transcript.
+        pinnedRecord: () => (pin ? state.getSession(pin) : null),
+        transcriptRead: (s) => {
+          const file = findLiveClaudeTranscript(s.claudeSessionId, s.cwd ?? config.projectDir);
+          return file ? transcriptHolds(file, envelope.message.id, since) : null;
+        },
+      });
     };
 
     // Start delivery retry manager for automatic retries, watchdog, and TTL expiry

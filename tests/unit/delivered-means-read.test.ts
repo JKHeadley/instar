@@ -14,7 +14,7 @@ import { MessageFormatter } from '../../src/messaging/MessageFormatter.js';
 import {
   DeliveryRetryManager, READ_CHECK_AFTER_MS, UNREAD_RESEND_REASON, UNREAD_FAIL_REASON,
 } from '../../src/messaging/DeliveryRetryManager.js';
-import { transcriptHolds, findLiveClaudeTranscript } from '../../src/messaging/recipientTranscriptRead.js';
+import { transcriptHolds, findLiveClaudeTranscript, recipientReadVerdict, type ReadCheckSession } from '../../src/messaging/recipientTranscriptRead.js';
 import { resolveFrameworkTranscriptPath } from '../../src/core/FrameworkSessionStore.js';
 import type { MessageEnvelope, MessageType } from '../../src/messaging/types.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
@@ -132,6 +132,61 @@ describe('delivered means read (rung 6 part B)', () => {
     await manager.tick();
     expect((await store.get(env.message.id))!.delivery.phase).toBe('delivered');
     expect(typed).toBe(0);
+  });
+
+  it('bounces to the sender a message typed into a session that has since ended', async () => {
+    // The recipient restarted or was moved to another account: a new session id.
+    const gone = new DeliveryRetryManager(store, new MessageDelivery(new MessageFormatter(), {
+      getForegroundProcess: () => 'bash', isSessionAlive: () => true, hasActiveHumanInput: () => false,
+      sendKeys: () => { typed++; return true; }, getOutputLineCount: () => 100,
+    }), {
+      agentName: 'test-agent',
+      onDeadLetter: (e, reason) => deadLetters.push({ id: e.message.id, reason }),
+      readByRecipient: () => false,
+      isPinnedSessionLive: () => false,
+    });
+    const env = delivered(); env.delivery.resolvedSession = 'target-session'; env.delivery.resolvedSessionId = 'old-id';
+    await store.save(env);
+    await gone.tick();
+    expect((await store.get(env.message.id))!.delivery.transitions.at(-1)?.reason).toBe(UNREAD_RESEND_REASON);
+    await gone.tick();
+    gone.stop();
+    expect((await store.get(env.message.id))!.delivery).toMatchObject({ phase: 'failed', failureReason: 'resolved-session-ended' });
+    expect(deadLetters).toEqual([{ id: env.message.id, reason: 'resolved-session-ended' }]);
+    expect(typed).toBe(0);
+  });
+});
+
+describe('recipientReadVerdict', () => {
+  const claude = (id: string, tmux = 'target'): ReadCheckSession => ({ id, tmuxSession: tmux, claudeSessionId: crypto.randomUUID() });
+  const ask = (o: Partial<Parameters<typeof recipientReadVerdict>[0]>) => recipientReadVerdict({
+    name: 'target', pin: 'p1', running: [], pinnedRecord: () => null, transcriptRead: () => false, ...o,
+  });
+
+  it('asks the transcript of the session it was typed into while that session runs', () => {
+    expect(ask({ running: [claude('p1')], transcriptRead: () => true })).toBe(true);
+    expect(ask({ running: [claude('p1')], transcriptRead: () => null })).toBeNull();
+  });
+
+  it('cannot tell for a running session of another framework', () => {
+    expect(ask({ running: [{ id: 'p1', tmuxSession: 'target', framework: 'codex' }] })).toBeNull();
+  });
+
+  it('answers not read when the pinned session was replaced and its old transcript lacks the message', () => {
+    expect(ask({ running: [claude('p2')], pinnedRecord: () => claude('p1') })).toBe(false);
+  });
+
+  it('answers read when the replaced session had already taken the message in', () => {
+    expect(ask({ running: [claude('p2')], pinnedRecord: () => claude('p1'), transcriptRead: () => true })).toBe(true);
+  });
+
+  it('answers not read when the pinned session ended and its record is missing or unreadable', () => {
+    expect(ask({})).toBe(false);
+    expect(ask({ pinnedRecord: () => { throw new Error('bad key'); } })).toBe(false);
+  });
+
+  it('cannot tell with no pin and no running session (unchanged)', () => {
+    expect(ask({ pin: undefined })).toBeNull();
   });
 });
 
