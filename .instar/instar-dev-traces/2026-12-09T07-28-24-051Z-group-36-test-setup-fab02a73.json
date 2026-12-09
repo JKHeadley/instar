@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "group-36-test-setup",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T07:28:24.051Z",
+  "artifactPath": "upgrades/side-effects/group-36-test-setup.md",
+  "artifactSha256": "3046cba5863d4938b5449c97df8872a0bf513b5bb44a4650e3b029cec3bcacd3",
+  "coveredFiles": [
+    "tests/setup/build-dist.globalSetup.ts",
+    "tests/setup/distBuildLock.ts",
+    "tests/vitest-setup.ts",
+    "upgrades/side-effects/group-36-test-setup.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Group trace for two test-harness setup changes read together; no product code",
+  "eli16Path": "upgrades/test-dist-build-once.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/group-36-test-setup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
