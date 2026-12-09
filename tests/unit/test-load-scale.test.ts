@@ -38,7 +38,8 @@ describe('test load scale', () => {
 
   it('the default 5 s wait becomes scaled(5000) when the test timeout allows it', () => {
     expect(waitDeadlineMs(5000, 120_000, {})).toBe(scaled(5000, {}));
-    expect(waitDeadlineMs(5000, undefined, {})).toBe(15_000);
+    // null, not undefined: undefined takes the running worker's timeout (smoke runner: 10 s)
+    expect(waitDeadlineMs(5000, null, {})).toBe(15_000);
   });
 
   it('caps the stretched wait below the test timeout so the wait reports its own error', () => {

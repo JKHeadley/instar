@@ -43,11 +43,13 @@ export function currentTestTimeoutMs(): number | undefined {
  */
 export function waitDeadlineMs(
   requestedMs: number,
-  testTimeoutMs: number | undefined = currentTestTimeoutMs(),
+  testTimeoutMs: number | null | undefined = currentTestTimeoutMs(),
   env: NodeJS.ProcessEnv = process.env,
 ): number {
   const stretched = scaled(requestedMs, env);
-  if (testTimeoutMs === undefined) return stretched;
+  // null = no test timeout (outside vitest). An omitted argument reads the
+  // running worker's timeout, so a test that wants "no cap" must say null.
+  if (testTimeoutMs === undefined || testTimeoutMs === null) return stretched;
   const cap = Math.floor(testTimeoutMs * WAIT_SHARE_OF_TEST_TIMEOUT);
   return Math.max(requestedMs, Math.min(stretched, cap));
 }
