@@ -1,0 +1,79 @@
+{
+  "ts": "2026-12-09T09:20:28.591Z",
+  "slug": "design-feedback-manual-preview",
+  "headCommit": "9254ab199f28757b1120582cf1cbc8d7cfd47342",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 40,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/cli.ts",
+      "src/commands/designInspect.ts",
+      "src/data/awareness/manual-design-policy-inspection.md",
+      "src/designGate/feedbackHistory.ts",
+      "src/designGate/gitInspection.ts"
+    ],
+    "addedLines": 36,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Replay of PR 3691's own delta (66f83c00e..7fe506f7b) onto the replayed 3690 (20bd2965c); applied cleanly. Reviewer fixes in this head: --full-tree literal listing for the feedback folder in gitInspection.ts and corrected notes on what --feedback reports today. Non-author harm pass: fresh Claude Opus 5.5 reviewer (2026-12-09 00:46 PT), CONCERN on text and the listing, all fixed except the both-trees duplicate findings, left as a documented follow-up. Screen id: mds3688 (Studio Turns screen on the Mini, covering the whole stack).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-50-05-485Z-design-feedback-manual-preview-replay1209.json",
+      "hash": "ca368e1ac875fa6e2e697ebf6dbc5b2f7276f47f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/cli.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "94df25e7279b023dd6cd9d29de6da8cc8cc0558c",
+        "stagedBlob": "7c9f1862af03e500b3767e932509a5d7e3118049"
+      },
+      {
+        "path": "src/commands/designInspect.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "66fb861e1a2acb9d565167ca91a9ef6117628a76",
+        "stagedBlob": "1f873a2facb8460c68734f9147aa37bc0c42b966"
+      },
+      {
+        "path": "src/data/awareness/manual-design-policy-inspection.md",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "993643c3bd6c325c4aaaad948775cab87affa3f0",
+        "stagedBlob": "0590acdbd814dbe287f84d86a9e133e8c387f15c"
+      },
+      {
+        "path": "src/designGate/feedbackHistory.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "d3f06ec68f8533b782ff467a4a638bcb3703bf8f",
+        "stagedBlob": "52af8f3cbd8a85f909f3e0b5162e45517b1dd868"
+      },
+      {
+        "path": "src/designGate/gitInspection.ts",
+        "added": 31,
+        "deleted": 2,
+        "baseBlob": "bbfb3213db36e5816eaf1f94e2910dd256993dc1",
+        "stagedBlob": "5fca2d2db85dd5de48bf5653dc669f30ffcdf49c"
+      }
+    ]
+  }
+}
