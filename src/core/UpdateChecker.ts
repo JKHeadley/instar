@@ -73,7 +73,11 @@ export interface RollbackResult {
 }
 
 /** An install result that may carry a typed refusal (see InstallRefusal). */
-export type CheckedUpdateResult = UpdateResult & { refusal?: InstallRefusal };
+export type CheckedUpdateResult = UpdateResult & {
+  refusal?: InstallRefusal;
+  /** On a pairing-policy refusal: the release that was refused (the registry may have moved past the caller's pending one). */
+  refusedVersion?: string;
+};
 
 /** The typed refusal on an install or rollback result, if any. */
 export function installRefusalOf(result: unknown): InstallRefusal | null {
@@ -584,7 +588,7 @@ export class UpdateChecker {
       // Nothing was promoted: the active install and its rollback point are untouched.
       return {
         success: false, previousVersion, newVersion: previousVersion, message: policyRefusal,
-        restartNeeded: false, healthCheck: 'skipped', refusal: { ...POLICY_REFUSAL },
+        restartNeeded: false, healthCheck: 'skipped', refusal: { ...POLICY_REFUSAL }, refusedVersion: targetVersion,
       };
     }
 
