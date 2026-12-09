@@ -2448,6 +2448,16 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
   contextBudget: {
     compactionRecovery: { enabled: true },
   },
+  // Ask-links escalation trial (docs/specs/ask-links-escalation.eli16.md): repeated
+  // missing-link findings escalate to a draft check. A trial: off for every
+  // agent until its ladder (feature-ladders.json `toneGate.askLinksEscalation`)
+  // says otherwise; classified in DARK_GATE_EXCLUSIONS. Separate from
+  // `toneGate.waitingAskLinks`, which keeps its own switch and ladder.
+  toneGate: {
+    askLinksEscalation: {
+      enabled: false,
+    },
+  },
 };
 
 /**

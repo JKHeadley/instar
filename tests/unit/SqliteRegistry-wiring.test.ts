@@ -31,6 +31,7 @@ import { witnessFixture } from './graph-witness-fixtures.js';
 import { JobSupervisionStore } from '../../src/scheduler/JobSupervisionStore.js';
 import { EmergencyStopOutcomeStore } from '../../src/messaging/EmergencyStopOutcomeStore.js';
 import { RecoveryAdmission } from '../../src/recovery/RecoveryAdmission.js';
+import { RuleResponseLedger } from '../../src/messaging/RuleResponseLedger.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SRC = path.join(REPO_ROOT, 'src');
@@ -115,6 +116,9 @@ const REGISTERED_STORES = [
   // The independent sidecar owns its admission handle for its process lifetime;
   // short-lived SSH/install callers unregister in their explicit close().
   'src/recovery/RecoveryAdmission.ts',
+  // Ask-links escalation ledger: opened per request and closed in finally; it
+  // registers so teardown closes an in-flight handle, and closes on setup failure.
+  'src/messaging/RuleResponseLedger.ts',
 ];
 
 /**
@@ -269,6 +273,26 @@ describe('SqliteRegistry wiring — registration fires (functional)', () => {
     db.close();
     fs.writeFileSync(path.join(ledger, 'job-supervision-baseline.json'), JSON.stringify({ at: new Date().toISOString() }));
     expect(() => new JobSupervisionStore(tmp)).toThrow();
+    expect(sqliteRegistrySize()).toBe(0);
+  });
+
+  it('RuleResponseLedger registers its per-request handle and unregisters on close', () => {
+    const ledger = new RuleResponseLedger(path.join(tmp, 'rule-responses.db'));
+    expect(sqliteRegistrySize()).toBe(1);
+    expect(ledger.response('ask-links').total).toBe(0);
+    ledger.close();
+    expect(sqliteRegistrySize()).toBe(0);
+    expect(() => ledger.close()).not.toThrow();
+    const live = new RuleResponseLedger(path.join(tmp, 'rule-responses.db'));
+    expect(closeAllSqlite()).toBe(1);
+    expect(() => live.response('ask-links')).toThrow();
+    expect(() => live.close()).not.toThrow();
+  });
+
+  it('RuleResponseLedger closes and unregisters when schema setup fails', () => {
+    const file = path.join(tmp, 'rule-responses.db');
+    fs.writeFileSync(file, 'this is not a sqlite database, just bytes that fill the header page'.repeat(20));
+    expect(() => new RuleResponseLedger(file)).toThrow();
     expect(sqliteRegistrySize()).toBe(0);
   });
 });

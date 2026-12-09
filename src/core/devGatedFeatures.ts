@@ -1165,6 +1165,7 @@ export interface DarkGateExclusion {
 }
 
 export const DARK_GATE_EXCLUSIONS: DarkGateExclusion[] = [
+  { configPath: 'toneGate.askLinksEscalation.enabled', category: 'optional-integration', reason: 'An advisory trial an owner opts one development agent into; its routes keep a per-machine findings ledger and are off for every agent until then (ladder toneGate.askLinksEscalation).' },
   { configPath: 'notifications.selectivity.digest.enabled', category: 'optional-integration', reason: 'A daily digest is an explicit operator notification preference, never an automatic development-agent opt-in.' },
   // ── destructive — kills/deletes on a heuristic; off + dry-run for EVERYONE ──
   {

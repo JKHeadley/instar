@@ -1,0 +1,61 @@
+{
+  "ts": "2026-12-06T08:42:08.645Z",
+  "slug": "ask-links-escalation",
+  "headCommit": "4050312f9794ee7e2597e854e866e0a9fbc8d67d",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 17,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/RuleResponseLedger.ts"
+    ],
+    "addedLines": 16,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow repair to an off-by-default advisory ledger: register its per-request SQLite handle for shutdown cleanup, close it when setup fails, and document the trial. Fully reversible by revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T08-37-52-099Z-ask-links-escalation-83397581.json",
+      "hash": "116eb71e0494884a56aea88bd7d1533ef342245f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/ask-links-escalation.md",
+      "hash": "4392a4972b80f7dd1955c7fc13c8eb716a3ba7c8",
+      "stagedHash": "4392a4972b80f7dd1955c7fc13c8eb716a3ba7c8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/messaging/RuleResponseLedger.ts",
+        "added": 16,
+        "deleted": 1,
+        "baseBlob": "8abdde2930173da24f9a27ba55e6d4226c6aedf9",
+        "stagedBlob": "b14802c8825f3554213e0e15a150a42eddc4e3cb"
+      }
+    ]
+  }
+}

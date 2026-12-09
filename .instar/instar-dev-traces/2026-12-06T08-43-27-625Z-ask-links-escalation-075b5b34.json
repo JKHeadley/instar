@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "ask-links-escalation",
+  "sessionId": "086b0180-0ae4-4817-a408-6e7f0440ad5e",
+  "timestamp": "2026-12-06T08:43:27.625Z",
+  "artifactPath": "upgrades/side-effects/ask-links-escalation.md",
+  "artifactSha256": "39ba3ae5118df0e02aee5d2fd5cb04f619e3a1e0bd732e1cded45b385a77ea20",
+  "coveredFiles": [
+    "docs/specs/ask-links-escalation.eli16.md",
+    "site/src/content/docs/features/ask-links-escalation.md",
+    "site/src/content/docs/reference/configuration.md",
+    "src/core/types.ts",
+    "src/data/awareness/ask-links-escalation.md",
+    "src/messaging/RuleResponseLedger.ts",
+    "src/server/routes.ts",
+    "src/server/ruleResponseRoutes.ts",
+    "tests/e2e/rule-response-routes-alive.test.ts",
+    "tests/integration/rule-response-routes.test.ts",
+    "tests/unit/SqliteRegistry-wiring.test.ts",
+    "tests/unit/rule-response-ledger.test.ts",
+    "upgrades/next/ask-links-escalation.md",
+    "upgrades/side-effects/ask-links-escalation.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow repair to an off-by-default advisory ledger: register its per-request SQLite handle for shutdown cleanup, close it when setup fails, and document the trial. Fully reversible by revert.",
+  "eli16Path": "docs/specs/ask-links-escalation.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/ask-links-escalation.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
