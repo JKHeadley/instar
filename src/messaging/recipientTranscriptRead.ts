@@ -98,3 +98,42 @@ export function findLiveClaudeTranscript(sessionId: string, projectDir: string, 
   }
   return best;
 }
+
+/** The few fields of a session record the read check uses. */
+export interface ReadCheckSession {
+  id: string;
+  tmuxSession: string;
+  framework?: string;
+  claudeSessionId?: string;
+  cwd?: string;
+}
+
+/**
+ * Was a delivered message read? `true` read, `false` not read, `null` cannot tell.
+ *
+ * - The session it was typed into is still running: its transcript answers
+ *   (Claude Code sessions only; any other framework cannot tell).
+ * - It was typed into a pinned session that has since ended or been replaced
+ *   (a restart or an account move gives a new session id): the ended session's
+ *   own transcript can still show it was read. Otherwise it was not read, so the
+ *   retry path fails it as "session ended" and the sender is told. Before this,
+ *   such a message stayed "delivered" with nobody told.
+ * - No pin and no running session: cannot tell (unchanged).
+ */
+export function recipientReadVerdict(opts: {
+  name: string | undefined;
+  pin: string | undefined;
+  running: ReadonlyArray<ReadCheckSession>;
+  pinnedRecord: () => ReadCheckSession | null;
+  transcriptRead: (s: ReadCheckSession & { claudeSessionId: string }) => boolean | null;
+}): boolean | null {
+  const isClaude = (s: ReadCheckSession): s is ReadCheckSession & { claudeSessionId: string } =>
+    (s.framework ?? CLAUDE_CODE_FRAMEWORK) === CLAUDE_CODE_FRAMEWORK && !!s.claudeSessionId;
+  const live = opts.running.find((x) => x.tmuxSession === opts.name && (!opts.pin || x.id === opts.pin));
+  if (live) return isClaude(live) ? opts.transcriptRead(live) : null;
+  if (!opts.pin) return null;
+  let ended: ReadCheckSession | null = null;
+  try { ended = opts.pinnedRecord(); } catch { /* @silent-fallback-ok: an unreadable record means the old transcript cannot vouch */ }
+  if (ended && isClaude(ended) && opts.transcriptRead(ended) === true) return true;
+  return false;
+}
