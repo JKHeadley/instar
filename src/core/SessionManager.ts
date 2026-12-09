@@ -7962,7 +7962,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     try {
       table = withSyncOp(() => execFileSync(
         this.config.tmuxPath,
-        ['list-panes', '-a', '-F', '#{pane_pid}\t#{window_active}\t#{session_name}'],
+        ['list-panes', '-a', '-F', '#{pane_pid} #{window_active} #{session_name}'],
         { encoding: 'utf-8', timeout: 5000 },
       ));
     } catch {
@@ -7973,7 +7973,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // session's active window, and only when that window has exactly one pane.
     const pidsBySession = new Map<string, string[]>();
     for (const line of table.split('\n')) {
-      const m = line.match(/^(\d+)\t1\t(.*)$/);
+      // Space-separated: tmux prints a tab as `_` without a UTF-8 locale. The name is last, so a space in it is kept.
+      const m = line.match(/^(\d+) 1 (.*)$/);
       if (!m) continue;
       const list = pidsBySession.get(m[2]) ?? [];
       list.push(m[1]);

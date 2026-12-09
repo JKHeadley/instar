@@ -254,12 +254,12 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
     syncHandlers = {
       'list-panes': () => ({
         ok: [
-          '111\t1\tone',
-          '221\t1\ttwo-panes', // active window with two panes: omitted, as before
-          '222\t1\ttwo-panes',
-          '331\t0\ttwo-windows', // background window: ignored, as before
-          '332\t1\ttwo-windows',
-          '999\t1\tnot-ours',
+          '111 1 one',
+          '221 1 two-panes', // active window with two panes: omitted, as before
+          '222 1 two-panes',
+          '331 0 two-windows', // background window: ignored, as before
+          '332 1 two-windows',
+          '999 1 not-ours',
           '',
         ].join('\n'),
       }),
