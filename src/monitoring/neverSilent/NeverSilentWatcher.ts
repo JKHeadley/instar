@@ -17,6 +17,20 @@ import type { NeverSilentStore, Incident, Obligation, ConversationPlatform, Sile
 import type { ConversationSilenceJudge, SilenceVerdict } from './ConversationSilenceJudge.js';
 import { decideNeverSilentAction, renderNotice, ASK_BUTTON_TEXT, engineName, STALE_LOGIN_HOLD_MS, STALE_LOGIN_WAIT_REASON, type NeverSilentAction } from './NeverSilentPolicy.js';
 
+/** Shown when the waiting messages were signed by more than one agent (one label frames the whole re-drive). */
+export const MIXED_AGENTS_LABEL = 'unknown-agent';
+
+/**
+ * SEC-183: a re-drive that carries an agent-signed message. Instar's own instruction (`preamble`)
+ * stays OUTSIDE the label and only the waiting messages (`body`) are framed as agent-written,
+ * the same split the live respawn path uses (SEC-106 decision 7).
+ */
+export interface LabelledRedrive {
+  preamble: string;
+  body: string;
+  label: { signedByAgent: string; senderName?: string };
+}
+
 /** Why a never-silent notice did not go out. Bounded labels only, never message text. */
 export type NoticeUndeliveredReason = 'no-adapter' | 'held-quiet' | 'no-message-id' | 'target-gone' | 'topic-closed' | 'chat-not-found';
 const NOTICE_UNDELIVERED_REASONS: ReadonlySet<string> = new Set<NoticeUndeliveredReason>(['no-adapter', 'held-quiet', 'no-message-id', 'target-gone', 'topic-closed', 'chat-not-found']);
@@ -100,7 +114,7 @@ export interface NeverSilentDeps {
    * Move the conversation to `target` and restart its session there carrying the waiting
    * messages (`redriveText`), the same path as the /route switch. Returns the engine it left.
    */
-  applyFallback: (platform: ConversationPlatform, key: string, target: string, by: 'automatic' | 'tap', redriveText: string) => Promise<{ ok: boolean; from: string | null; fromUpdatedBy: string | null; reason?: string }>;
+  applyFallback: (platform: ConversationPlatform, key: string, target: string, by: 'automatic' | 'tap', redriveText: string, labelled?: LabelledRedrive) => Promise<{ ok: boolean; from: string | null; fromUpdatedBy: string | null; reason?: string }>;
   /** Undo this feature's move once the original login works (only if nobody changed it since), restoring who set it. */
   restoreFallback: (platform: ConversationPlatform, key: string, from: string | null, fromUpdatedBy: string | null) => Promise<boolean>;
   /**
@@ -163,6 +177,16 @@ export class NeverSilentWatcher {
     if (!cfg.enabled) return;
     try { this.d.store.accept({ platform, conversationKey: key, inboundMessageId, text, senderName, deadlineMs: cfg.noticeAfterMs }); }
     catch (err) { this.log({ event: 'accept-failed', platform, key, error: String(err) }); }
+  }
+
+  /**
+   * SEC-183: the ingress point that owns the signed label (SEC-106) says this inbound message was
+   * written by an agent through a person's account. Never derived from message text.
+   */
+  onSignedInbound(platform: ConversationPlatform, key: string, inboundMessageId: string, signedByAgent: string): void {
+    if (!this.d.config().enabled) return;
+    try { this.d.store.labelSigned(platform, key, inboundMessageId, signedByAgent); }
+    catch (err) { this.log({ event: 'label-failed', platform, key, error: String(err) }); }
   }
 
   /** A substantive, delivered agent reply (not a standby, not Instar's own notice). */
@@ -372,6 +396,32 @@ export class NeverSilentWatcher {
 
   /** The waiting messages, re-delivered into the moved conversation with the "why it is late" instruction. */
   buildRedriveText(incident: Incident, target: string, open: Obligation[]): string {
+    const { header, bodies } = this.redriveParts(incident, target, open);
+    return [header, '', ...bodies].join('\n');
+  }
+
+  /**
+   * SEC-183: the labelled form of the re-drive, or null when no waiting message was agent-signed
+   * (then the re-drive is byte-identical to before). If ANY waiting message was signed, the whole
+   * body is framed as agent-written: a person's message read as an agent's loses authority, which
+   * is safe; an agent's message read as the person's gains it, which is the SEC-106 class. With
+   * more than one signing agent the label cannot name one, so it says `unknown-agent`.
+   */
+  buildLabelledRedrive(incident: Incident, target: string, open: Obligation[]): LabelledRedrive | null {
+    const withText = open.filter((o) => o.text);
+    const agents = [...new Set(withText.map((o) => o.signedByAgent).filter((a): a is string => typeof a === 'string' && a.length > 0))];
+    if (agents.length === 0) return null;
+    const { header, bodies } = this.redriveParts(incident, target, open);
+    const signer = agents.length === 1 ? agents[0] : MIXED_AGENTS_LABEL;
+    const senders = [...new Set(withText.map((o) => o.senderName).filter((n): n is string => typeof n === 'string' && n.length > 0))];
+    return {
+      preamble: header,
+      body: bodies.join('\n'),
+      label: { signedByAgent: signer, ...(senders.length === 1 ? { senderName: senders[0] } : {}) },
+    };
+  }
+
+  private redriveParts(incident: Incident, target: string, open: Obligation[]): { header: string; bodies: string[] } {
     const why = incident.silenceClass === 'engine-login'
       ? `the ${engineName(incident.framework)} sign-in ran out`
       : incident.silenceClass === 'usage-or-subscription-wall'
@@ -381,13 +431,16 @@ export class NeverSilentWatcher {
       + `This conversation now runs on ${engineName(target)}. Begin your reply with one short line saying why it is late, then answer. `
       + 'If something here was already answered in this conversation, say so in one line instead of answering it again.]';
     const bodies = open.filter((o) => o.text).map((o) => (open.length > 1 && o.senderName ? `${o.senderName}: ${o.text}` : o.text!));
-    return [header, '', ...bodies].join('\n');
+    return { header, bodies };
   }
 
   private async moveConversation(platform: ConversationPlatform, key: string, incident: Incident, target: string, by: 'automatic' | 'tap'): Promise<'succeeded' | 'refused'> {
     const open = this.d.store.openFor(platform, key);
     const text = this.buildRedriveText(incident, target, open);
-    const r = await this.safeAsync(() => this.d.applyFallback(platform, key, target, by, text), { ok: false, from: null, fromUpdatedBy: null, reason: 'move threw' });
+    const labelled = this.buildLabelledRedrive(incident, target, open);
+    const r = await this.safeAsync(() => (labelled
+      ? this.d.applyFallback(platform, key, target, by, text, labelled)
+      : this.d.applyFallback(platform, key, target, by, text)), { ok: false, from: null, fromUpdatedBy: null, reason: 'move threw' });
     if (!r.ok) {
       this.log({ event: 'fallback-refused', incident: incident.id, target, reason: r.reason });
       return 'refused';

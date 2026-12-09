@@ -23,6 +23,12 @@ export interface Obligation {
   /** The waiting message, kept only so a recovery can re-drive it. Cleared when the obligation closes. */
   text: string | null;
   senderName?: string;
+  /**
+   * SEC-183: the agent that SIGNED this message when it came through a person's account (the
+   * ingress label, SEC-106). Set only from in-process ingress state, never from message text, so
+   * an engine-move re-drive frames the message as agent-written exactly as the live path did.
+   */
+  signedByAgent?: string;
   acceptedAt: number;
   deadlineAt: number;
   state: ObligationState;
@@ -344,12 +350,50 @@ export class NeverSilentStore {
     return `${platform}:${conversationKey}:${inboundMessageId}`;
   }
 
+  /** SEC-183: labels that arrived before their message was logged (ingress and the log hook race). */
+  private readonly pendingLabels = new Map<string, { label: string; at: number }>();
+  private static readonly PENDING_LABEL_MAX = 256;
+  private static readonly PENDING_LABEL_TTL_MS = 10 * 60_000;
+
+  private takePendingLabel(id: string): string | null {
+    const p = this.pendingLabels.get(id);
+    this.pendingLabels.delete(id);
+    if (!p || this.now() - p.at > NeverSilentStore.PENDING_LABEL_TTL_MS) return null;
+    return p.label;
+  }
+
+  /**
+   * SEC-183: record that an inbound message was agent-signed. The caller is the ingress point that
+   * owns the label (SEC-106 decision 2a); the label reaches the obligation whichever of the two
+   * (this call or the log hook's accept) comes first. A label is only ever added, never removed.
+   */
+  labelSigned(platform: ConversationPlatform, conversationKey: string, inboundMessageId: string, signedByAgent: string): void {
+    if (typeof signedByAgent !== 'string' || !signedByAgent) return;
+    const id = NeverSilentStore.obligationId(platform, conversationKey, inboundMessageId);
+    const existing = this.data.obligations.find((o) => o.id === id);
+    if (existing) {
+      if (existing.signedByAgent === signedByAgent) return;
+      existing.signedByAgent = signedByAgent;
+      this.flush();
+      return;
+    }
+    const now = this.now();
+    for (const [k, v] of this.pendingLabels) if (now - v.at > NeverSilentStore.PENDING_LABEL_TTL_MS) this.pendingLabels.delete(k);
+    while (this.pendingLabels.size >= NeverSilentStore.PENDING_LABEL_MAX) {
+      const oldest = this.pendingLabels.keys().next().value;
+      if (oldest === undefined) break;
+      this.pendingLabels.delete(oldest);
+    }
+    this.pendingLabels.set(id, { label: signedByAgent, at: now });
+  }
+
   /** Accept an inbound message (idempotent on its id). */
   accept(input: { platform: ConversationPlatform; conversationKey: string; inboundMessageId: string; text: string; senderName?: string; deadlineMs: number; at?: number }): Obligation {
     const id = NeverSilentStore.obligationId(input.platform, input.conversationKey, input.inboundMessageId);
     const existing = this.data.obligations.find((o) => o.id === id);
     if (existing) return existing;
     const at = input.at ?? this.now();
+    const earlyLabel = this.takePendingLabel(id);
     const ob: Obligation = {
       id,
       platform: input.platform,
@@ -357,6 +401,7 @@ export class NeverSilentStore {
       inboundMessageId: input.inboundMessageId,
       text: input.text,
       ...(input.senderName ? { senderName: input.senderName } : {}),
+      ...(earlyLabel ? { signedByAgent: earlyLabel } : {}),
       acceptedAt: at,
       deadlineAt: at + input.deadlineMs,
       state: 'pending',

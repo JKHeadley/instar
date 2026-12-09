@@ -119,8 +119,8 @@ export function labelFromEnvelope(envelope: { signedByAgent?: unknown } | null |
   return sanitizeSignedAgentId(raw) ?? UNKNOWN_AGENT_LABEL;
 }
 
-/** Delivery paths a carried label is framed on (decision 9). E counts under the path it re-enters. */
-export type SignedLabelPath = 'live' | 'A' | 'B' | 'C' | 'D' | 'F';
+/** Delivery paths a carried label is framed on (decision 9). E counts under the path it re-enters. G is the never-silent engine-move re-drive (SEC-183). */
+export type SignedLabelPath = 'live' | 'A' | 'B' | 'C' | 'D' | 'F' | 'G';
 
 export interface SignedInboundCounters {
   delivered: Record<SignedLabelPath, number>;
@@ -132,7 +132,7 @@ export interface SignedInboundCounters {
 
 /** In-process, since boot, per machine. Counts only — never ids or text. */
 export const signedInboundCounters: SignedInboundCounters = {
-  delivered: { live: 0, A: 0, B: 0, C: 0, D: 0, F: 0 },
+  delivered: { live: 0, A: 0, B: 0, C: 0, D: 0, F: 0, G: 0 },
   invalid: 0,
   disagree: 0,
   hashMismatch: 0,
