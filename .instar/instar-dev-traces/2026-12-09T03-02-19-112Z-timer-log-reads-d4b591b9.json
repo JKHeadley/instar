@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "timer-log-reads",
+  "sessionId": "fafe34f4-3694-4933-bc3d-285bcba4ff61",
+  "timestamp": "2026-12-09T03:02:19.112Z",
+  "artifactPath": "upgrades/side-effects/timer-log-reads.md",
+  "artifactSha256": "b3ec657a42e7fbc9944123bb755e357c223755050345799d20c43c6bf45a65cd",
+  "specPath": "docs/specs/timer-log-reads.md",
+  "coveredFiles": [
+    "docs/specs/timer-log-reads.eli16.md",
+    "docs/specs/timer-log-reads.md",
+    "src/messaging/TelegramAdapter.ts",
+    "src/server/AgentServer.ts",
+    "tests/unit/TelegramAdapter-searchLogTail.test.ts",
+    "upgrades/next/timer-log-reads.md",
+    "upgrades/side-effects/timer-log-reads.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Re-declared at the commit's risk floor (TelegramAdapter safety-invariant proximity). Two read-path reductions (path getter; backwards 1 MB chunked searchLog); no gate, data or format change; rung-2 build order from the Chief (9c0c5751); Throughput CONCUR.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

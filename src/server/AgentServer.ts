@@ -10385,7 +10385,7 @@ export class AgentServer {
       rt.startUserIntentAlignment({
         config: cfg as never, liveConfig: live, machineId: selfId,
         telegram: telegram as never,
-        telegramLogPath: () => telegram?.getLogStats().logPath ?? null,
+        telegramLogPath: () => telegram?.getLogPath() ?? null,
         slack: (options.slack ?? null) as never,
         appStore: appStore as never,
         identity: {

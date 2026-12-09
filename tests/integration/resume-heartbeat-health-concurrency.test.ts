@@ -25,10 +25,9 @@ import type { InstarConfig } from '../../src/core/types.js';
 import { TopicResumeMap } from '../../src/core/TopicResumeMap.js';
 import { runResumeHeartbeatTick } from '../../src/core/ResumeHeartbeat.js';
 import {
-  SYNC_SCAN_NAME_BUDGET,
-  pendingRolloutLookup,
   resetRolloutLookupState,
   rolloutLookupStats,
+  SYNC_SCAN_NAME_BUDGET,
 } from '../../src/providers/adapters/openai-codex/observability/sessionPaths.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createMockSessionManager, createTempProject, type TempProject } from '../helpers/setup.js';
@@ -88,8 +87,8 @@ describe('resume heartbeat vs /health (integration)', () => {
     return performance.now() - t0;
   }
 
-  function tick(topicSessions: Array<[number, string]>): void {
-    runResumeHeartbeatTick({
+  function tick(topicSessions: Array<[number, string]>): Promise<void> {
+    return runResumeHeartbeatTick({
       topicResumeMap: resumeMap,
       listRunningSessions: () => sessions.listRunningSessions(),
       telegramTopicSessions: () => topicSessions,
@@ -104,8 +103,9 @@ describe('resume heartbeat vs /health (integration)', () => {
 
     const latencies: number[] = [];
     for (let i = 0; i < 3; i++) {
-      tick([[61449, 'echo-instar-agent-management']]);
+      const pass = tick([[61449, 'echo-instar-agent-management']]);
       latencies.push(await healthLatencyMs());
+      await pass;
     }
     expect(archiveReads()).toBe(0);
     expect(rolloutLookupStats().statCalls).toBe(0);
@@ -114,46 +114,29 @@ describe('resume heartbeat vs /health (integration)', () => {
     expect(fs.existsSync(path.join(project.stateDir, 'topic-resume-map.json'))).toBe(true);
   });
 
-  it('a session with NO framework tag and a stale id: bounded sync work, no per-file stat, async remainder keeps /health responsive', async () => {
+  it('a session with NO framework tag and a stale id: async archive lookup keeps /health responsive', async () => {
     resetRolloutLookupState();
     sessions._sessions.length = 0;
     sessions._sessions.push({ id: 's2', name: 'echo-legacy', status: 'running', tmuxSession: 'echo-legacy', startedAt: new Date().toISOString(), claudeSessionId: STALE_UNTAGGED_ID } as never);
 
     const probe = startEventLoopLagProbe(5);
-    const t0 = performance.now();
-    tick([[9210, 'echo-legacy']]);
-    const tickMs = performance.now() - t0;
-    const firstHealth = await healthLatencyMs();
-
-    const s = rolloutLookupStats();
-    expect(s.syncBudgetExhausted).toBe(1);
-    expect(s.syncNamesScanned).toBeLessThanOrEqual(SYNC_SCAN_NAME_BUDGET + PER_PARTITION);
-    expect(s.statCalls).toBeLessThanOrEqual(3);
-    expect(tickMs).toBeLessThan(1000);
-
-    // The async remainder runs while /health keeps answering.
-    const pending = pendingRolloutLookup(STALE_UNTAGGED_ID);
-    expect(pending).not.toBeNull();
+    const pass = tick([[9210, 'echo-legacy']]);
     const concurrent: number[] = [];
-    const poller = (async () => {
-      for (let i = 0; i < 5; i++) concurrent.push(await healthLatencyMs());
-    })();
-    expect(await pending).toBeNull();
-    await poller;
+    for (let i = 0; i < 5; i++) concurrent.push(await healthLatencyMs());
+    await pass;
     const worstLag = probe.stop();
-    // The timer measures host scheduling delay as well as this test's event-loop work.
-    // Studio recorded a 294 ms slip under shared verification. Keep the lag bound
-    // aligned with the existing health-response budget and retain the exact work limits above.
     expect(worstLag).toBeLessThan(500);
-    expect(Math.max(firstHealth, ...concurrent)).toBeLessThan(500);
-    expect(rolloutLookupStats().asyncDirectoryReads).toBe(PARTITIONS);
-
-    // The next ticks answer from the remembered miss: no further archive reads.
+    expect(Math.max(...concurrent)).toBeLessThan(500);
     const settled = rolloutLookupStats();
-    tick([[9210, 'echo-legacy']]);
-    tick([[9210, 'echo-legacy']]);
+    expect(settled.syncDirectoryReads).toBe(0);
+    expect(settled.syncNamesScanned).toBe(0);
+    expect(settled.asyncEnumerations).toBe(1);
+    expect(settled.asyncDirectoryReads).toBe(PARTITIONS);
+
+    await tick([[9210, 'echo-legacy']]);
+    await tick([[9210, 'echo-legacy']]);
     const after = rolloutLookupStats();
-    expect(after.syncDirectoryReads).toBe(settled.syncDirectoryReads);
+    expect(after.syncDirectoryReads).toBe(0);
     expect(after.asyncEnumerations).toBe(settled.asyncEnumerations);
     expect(after.negativeHits).toBeGreaterThanOrEqual(settled.negativeHits + 2);
     expect(resumeMap.getEntryRaw(9210)).toBeNull(); // nothing substituted for a missing transcript

@@ -1,0 +1,108 @@
+{
+  "ts": "2026-12-07T22:11:01.555Z",
+  "slug": "trust-notices-reach-app",
+  "headCommit": "d68d1ae15a7114e456869747b1a021e04768bb74",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 135,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/trustJourney/ownerNotices.ts"
+    ],
+    "addedLines": 134,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small delivery correction: trust-journey owner notices also reach the paired app; two src files, the Telegram path is unchanged, no new switch or route",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T22-10-10-747Z-trust-notices-reach-app-0f51fa72.json",
+      "hash": "d07a64701d700fce1353df387aa6cd2a7757d75e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/trust-notices-reach-app.md",
+      "hash": "301c1db848575aa24db4a8d02e6962143b05eaf0",
+      "stagedHash": "301c1db848575aa24db4a8d02e6962143b05eaf0"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 162
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 735
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 609
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 937
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 242
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2183
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 1122
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1103
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 338
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 321
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 399
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 35
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 17,
+        "deleted": 1,
+        "baseBlob": "29138bbcf60bca7dba72bf41c2da05e6a5eeb7aa",
+        "stagedBlob": "f152ff874a49ac7fcff9ba5786cccb43d463ac90"
+      },
+      {
+        "path": "src/core/trustJourney/ownerNotices.ts",
+        "added": 117,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a87a6888c3c36e8267881df39822af25c703b1cd"
+      }
+    ]
+  }
+}

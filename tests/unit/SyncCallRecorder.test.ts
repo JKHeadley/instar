@@ -70,6 +70,21 @@ describe('SyncCallRecorder', () => {
     expect(JSON.parse(out[2]).dropped).toBe(3);
   });
 
+  it('records named filesystem checks only above 250ms and redacts untrusted path segments', () => {
+    const out: string[] = [];
+    const error = new Error('unavailable');
+    rec = new SyncCallRecorder({ projectDir: '/tmp/x', thresholdMs: 1000, clock: clockSteps([250, 251, 400]), write: l => out.push(l) });
+    const name = '/private/account-token/archive/message-identifier.json';
+    expect(rec.measureFs('message-store-housekeeping', 'message-retention', 'statSync', name, () => 0)).toBe(0);
+    expect(rec.measureFs('message-store-housekeeping', 'message-retention', 'statSync', name, () => undefined)).toBeUndefined();
+    expect(() => rec!.measureFs('agent-registry-heartbeat', 'host-registry', 'existsSync', '/account/.instar/registry.json', () => { throw error; })).toThrow(error);
+    expect(out.map(line => JSON.parse(line))).toMatchObject([
+      { fn: 'statSync', cmd: 'fs', callback: 'message-store-housekeeping', pathCategory: 'message-retention', pathTail: ['archive', '[redacted]'], ms: 251 },
+      { fn: 'existsSync', cmd: 'fs', callback: 'agent-registry-heartbeat', pathCategory: 'host-registry', pathTail: ['.instar', 'registry.json'], ms: 400 },
+    ]);
+    expect(out.join('')).not.toMatch(/account-token|message-identifier/);
+  });
+
   it('install is idempotent and uninstall restores the originals', () => {
     const { cp } = fakeCp();
     const orig = cp.execFileSync;

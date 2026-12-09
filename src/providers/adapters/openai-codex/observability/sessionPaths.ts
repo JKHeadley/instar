@@ -187,6 +187,47 @@ function partitionGeneration(root: string): string {
   }
 }
 
+async function partitionGenerationAsync(root: string, signal?: AbortSignal): Promise<string> {
+  const newest = async (dir: string, re: RegExp): Promise<string | null> => {
+    signal?.throwIfAborted();
+    try {
+      const names = (await fs.readdir(dir)).filter(e => re.test(e)).sort();
+      return names.at(-1) ?? null;
+    } catch { return null; } // @silent-fallback-ok: an unavailable partition can only invalidate a miss
+  };
+  const y = await newest(root, /^\d{4}$/);
+  const m = y ? await newest(path.join(root, y), /^\d{2}$/) : null;
+  const d = y && m ? await newest(path.join(root, y, m), /^\d{2}$/) : null;
+  const dir = y && m && d ? path.join(root, y, m, d) : root;
+  signal?.throwIfAborted();
+  try {
+    stats.statCalls++;
+    return `${dir}:${(await fs.stat(dir)).mtimeMs}`;
+  } catch { return `${dir}:unreadable`; } // @silent-fallback-ok: fallback mirrors the synchronous cache stamp
+}
+
+async function missIsFreshAsync(key: string, root: string, signal?: AbortSignal): Promise<boolean> {
+  const entry = negativeCache.get(key);
+  if (!entry) return false;
+  const valid = Date.now() < entry.expiresAt && entry.generation === await partitionGenerationAsync(root, signal);
+  signal?.throwIfAborted();
+  if (negativeCache.get(key) !== entry) return false;
+  if (!valid) {
+    negativeCache.delete(key);
+    return false;
+  }
+  stats.negativeHits++;
+  return true;
+}
+
+async function recordEnumeratedMiss(key: string, root: string, signal?: AbortSignal): Promise<null> {
+  const generation = await partitionGenerationAsync(root, signal);
+  signal?.throwIfAborted();
+  // Another caller may have located the file while this stamp was being read.
+  if (!positiveCache.has(key)) negativeCache.set(key, { expiresAt: Date.now() + ROLLOUT_ENUMERATED_MISS_TTL_MS, generation });
+  return null;
+}
+
 function positiveLookupSync(key: string): string | null {
   const known = positiveCache.get(key);
   if (!known) return null;
@@ -357,21 +398,25 @@ function boundedSyncScan(root: string, uuid: string): { found: string | null; ex
  * between directories and within a large one; bounded by ASYNC_SCAN_NAME_BUDGET.
  * Settles the caches so a later sync lookup answers from them.
  */
-function enumerateAsync(root: string, uuid: string, key: string): Promise<string | null> {
-  const running = inflight.get(key);
+function enumerateAsync(root: string, uuid: string, key: string, signal?: AbortSignal): Promise<string | null> {
+  // A short-lived heartbeat must never abort a shared lookup for another caller.
+  const inflightKey = signal ? `${key}\0heartbeat` : key;
+  const running = inflight.get(inflightKey);
   if (running) return running;
   const task = (async (): Promise<string | null> => {
+    signal?.throwIfAborted();
     stats.asyncEnumerations++;
     let budget = ASYNC_SCAN_NAME_BUDGET;
-    const partitions = await listDayPartitionsDescending(root);
+    const partitions = await listDayPartitionsDescending(root, signal);
     const dirs = partitions ?? [root];
     const flat = partitions === null;
     const queue = [...dirs];
     while (queue.length > 0) {
+      signal?.throwIfAborted();
       const dir = queue.shift() as string;
       if (budget <= 0) {
         stats.asyncBudgetExhausted++;
-        return recordMiss(key, root, ROLLOUT_ENUMERATED_MISS_TTL_MS);
+        return recordEnumeratedMiss(key, root, signal);
       }
       let entries: Dirent[];
       try {
@@ -379,6 +424,7 @@ function enumerateAsync(root: string, uuid: string, key: string): Promise<string
       } catch {
         continue;
       }
+      signal?.throwIfAborted();
       stats.asyncDirectoryReads++;
       stats.asyncNamesScanned += entries.length;
       budget -= entries.length;
@@ -387,6 +433,7 @@ function enumerateAsync(root: string, uuid: string, key: string): Promise<string
         if (++sinceYield >= ASYNC_YIELD_EVERY_NAMES) {
           sinceYield = 0;
           await yieldToEventLoop();
+          signal?.throwIfAborted();
         }
         if (flat && entry.isDirectory()) {
           queue.push(path.join(dir, entry.name));
@@ -396,11 +443,11 @@ function enumerateAsync(root: string, uuid: string, key: string): Promise<string
       }
       await yieldToEventLoop();
     }
-    return recordMiss(key, root, ROLLOUT_ENUMERATED_MISS_TTL_MS);
+    return recordEnumeratedMiss(key, root, signal);
   })().finally(() => {
-    inflight.delete(key);
+    inflight.delete(inflightKey);
   });
-  inflight.set(key, task);
+  inflight.set(inflightKey, task);
   return task;
 }
 
@@ -408,21 +455,25 @@ function enumerateAsync(root: string, uuid: string, key: string): Promise<string
 export async function findRolloutFile(
   threadId: string,
   codexHome?: string,
+  signal?: AbortSignal,
 ): Promise<string | null> {
+  signal?.throwIfAborted();
   if (!threadId) return null;
   const root = sessionsRootFor(codexHome);
   const key = cacheKey(root, threadId);
   const known = await positiveLookupAsync(key);
+  signal?.throwIfAborted();
   if (known) return known;
   // A sync caller may have recorded a cheap-path miss AND started the full
   // enumeration; an async caller joins that enumeration instead of repeating
   // the miss for the rest of its TTL (second-pass review).
   const running = inflight.get(key);
   if (running) return running;
-  if (missIsFresh(key, root)) return null;
+  if (await missIsFreshAsync(key, root, signal)) return null;
   const hint = rolloutPartitionHint(threadId);
   if (hint) {
     for (const rel of hint) {
+      signal?.throwIfAborted();
       const dir = path.join(root, rel);
       let names: string[];
       try {
@@ -430,6 +481,7 @@ export async function findRolloutFile(
       } catch {
         continue;
       }
+      signal?.throwIfAborted();
       stats.hintedPartitionReads++;
       stats.asyncNamesScanned += names.length;
       for (const name of names) {
@@ -444,7 +496,7 @@ export async function findRolloutFile(
       }
     }
   }
-  return enumerateAsync(root, threadId, key);
+  return enumerateAsync(root, threadId, key, signal);
 }
 
 /**
@@ -644,15 +696,15 @@ export async function listAllRollouts(
  * date-partitioned structure is present (so the caller can fall back to a full
  * walk). Numeric-name sort (zero-padded YYYY/MM/DD) is lexicographic-correct.
  */
-async function listDayPartitionsDescending(root: string): Promise<string[] | null> {
+async function listDayPartitionsDescending(root: string, signal?: AbortSignal): Promise<string[] | null> {
   const dirs: string[] = [];
-  const years = await readNamesDesc(root, /^\d{4}$/);
+  const years = await readNamesDesc(root, /^\d{4}$/, signal);
   for (const y of years) {
     const yPath = path.join(root, y);
-    const months = await readNamesDesc(yPath, /^\d{2}$/);
+    const months = await readNamesDesc(yPath, /^\d{2}$/, signal);
     for (const m of months) {
       const mPath = path.join(yPath, m);
-      const days = await readNamesDesc(mPath, /^\d{2}$/);
+      const days = await readNamesDesc(mPath, /^\d{2}$/, signal);
       for (const d of days) dirs.push(path.join(mPath, d));
     }
   }
@@ -660,7 +712,8 @@ async function listDayPartitionsDescending(root: string): Promise<string[] | nul
 }
 
 /** readdir + filter by name pattern + descending sort. [] on any read error. */
-async function readNamesDesc(dir: string, pattern: RegExp): Promise<string[]> {
+async function readNamesDesc(dir: string, pattern: RegExp, signal?: AbortSignal): Promise<string[]> {
+  signal?.throwIfAborted();
   let entries: string[];
   try {
     entries = await fs.readdir(dir);

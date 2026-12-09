@@ -77,6 +77,7 @@ describe('B26_WAITING_ASK_UNLINKED through POST /telegram/reply', () => {
           return refs.map((r) => (o.logged ?? []).find((l) => l.messageId === r.messageId && (r.topicId === null || l.topicId === r.topicId)) ?? { ...r, found: false });
         },
         searchLog: () => [{ messageId: 7, topicId: 42, text: 'Which screen lock: 5 or 15 minutes?', fromUser: false, timestamp: '2026-11-18T22:46:00.000Z', sessionName: 's' }],
+        searchLogWithCoverage: () => ({ entries: [{ messageId: 7, topicId: 42, text: 'Which screen lock: 5 or 15 minutes?', fromUser: false, timestamp: '2026-11-18T22:46:00.000Z', sessionName: 's' }], complete: true, searchedBytes: 100, totalBytes: 100 }),
       },
       sessionManager: { clearInjectionTracker: () => {} },
       pendingRelayLookup: (id: string) => id === REDRIVE_ID,
@@ -274,6 +275,8 @@ describe('B26_WAITING_ASK_UNLINKED through POST /telegram/reply', () => {
       const r = await h.get('/telegram/search?q=screen&topicId=42');
       expect(r.status).toBe(200);
       expect(r.body.results[0].messageLink).toBe(ASK_LINK);
+      expect(r.body.complete).toBe(true);
+      expect(r.body.note).toBeUndefined();
     });
   });
 

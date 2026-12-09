@@ -4,7 +4,7 @@
  * a lifeline-verified private-chat reply `approve <code>` to that card raises the setting. The
  * agent's token, the server's own re-forward, a group chat and a replayed update approve nothing.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -162,6 +162,22 @@ describe('trust account path over HTTP', () => {
     expect(list.status).toBe(200);
     expect(list.body.requests).toHaveLength(1);
     expect(list.body.requests[0].status).toBe('open');
+  });
+
+  it('Bug B: GET lists a request past its expiry as expired, not open, without recording anything', async () => {
+    await request(app).post('/trust/requests').set('Authorization', `Bearer ${AUTH}`).send({ change });
+    const before = await request(app).get('/trust/requests').set('Authorization', `Bearer ${AUTH}`);
+    expect(before.body.requests[0].status).toBe('open');
+    const expiresAt = Date.parse(before.body.requests[0].expiresAt);
+    const realNow = Date.now;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => expiresAt + 1000);
+    try {
+      const after = await request(app).get('/trust/requests').set('Authorization', `Bearer ${AUTH}`);
+      expect(after.body.requests[0].status).toBe('expired');
+    } finally { spy.mockRestore(); }
+    expect(Date.now).toBe(realNow);
+    // Reading changed nothing: the stored request is still the same open record.
+    expect(runtime.store.allRequests()[0].status).toBe('open');
   });
 
   it('a malformed change is a 400', async () => {
