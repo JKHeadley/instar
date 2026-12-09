@@ -32,7 +32,7 @@ import { DEAD_RECOVERY_MAX_AGE_MS, deadRecoveryDue } from '../monitoring/Session
 import { HUB_REPOST_MAX_ATTEMPTS, hubRepostDecision, noteAccountChangedTopic, heldExpiryReportDue, type HubRepostState } from '../messaging/telegram-origin/TokenlessNoticeBrakes.js';
 import { closeGoneEntries, type HeldDebtEntry } from '../messaging/telegram-origin/TokenlessHeldDebt.js';
 import { reachNoticeDue } from '../users/ReachablePeople.js';
-import { SENT_MAX_ATTEMPTS as ORDER_SENT_MAX_ATTEMPTS } from '../orders/SentLedger.js';
+import { SENT_MAX_ATTEMPTS as ORDER_SENT_MAX_ATTEMPTS, SENT_MAX_REFUSALS as ORDER_SENT_MAX_REFUSALS, SENT_FAILURE_WAIT_BASE_MS as ORDER_WAIT_BASE_MS, SENT_FAILURE_WAIT_MAX_MS as ORDER_WAIT_MAX_MS } from '../orders/SentLedger.js';
 import { PeerBuildLedger } from '../core/identityBuildFence.js';
 import { nextAuditAfterFailure } from '../core/attribution/AttributionAudit.js';
 import { digestDue, hashPaneOutput } from '../monitoring/SessionActivitySentinel.js';
@@ -2091,53 +2091,70 @@ const checkInReminderPass: SelfActionController = {
  * Convergence argument: every send and every start is keyed in the durable sent
  * ledger (state/follow-through/sent.jsonl), written `pending` with an attempt
  * count BEFORE the send and stamped `sent` after it is accepted. A key is never
- * sent again once stamped, and a key whose sends keep failing is stamped
- * `gave-up` after SENT_MAX_ATTEMPTS. Starts are keyed per assignee conversation
- * per local date and stamped after one attempt whatever its outcome, so a
- * refused or failed start is listed to the issuer, never retried in a loop.
- * Under sustained pressure (every send failing, every tick firing) the emit
- * count per key is bounded by the attempt cap, not by elapsed time.
+ * sent again once stamped. Two brakes stop a key whose sends never land:
+ * a send that may have been delivered (it threw) uses one of SENT_MAX_ATTEMPTS
+ * attempts; a send the router plainly refused gives its attempt back but holds
+ * the key for a wait of 5 minutes doubling to 6 hours, and after
+ * SENT_MAX_REFUSALS refusals the key is stamped `gave-up`. Both counts and the
+ * wait are in the ledger file, so a restart cannot buy fresh tries. Starts are
+ * keyed per assignee conversation per local date and stamped after one attempt
+ * whatever its outcome, so a refused or failed start is listed to the issuer,
+ * never retried in a loop.
  *
- * Modeled at its worst case: the send always fails, so only the cap stops it.
+ * Modeled at its true worst case per key: two possibly-delivered failures, then
+ * every send refused, gives SENT_MAX_ATTEMPTS - 1 + SENT_MAX_REFUSALS = 18 sends,
+ * after which the key is `gave-up` (a third possibly-delivered failure always
+ * ends the key, so 18 is the most any mix can send). The tick is the longest wait
+ * (6 hours), so every wait has ended by the next tick and the horizon cannot hide
+ * a later send: 20 and 40 ticks both give 18.
  */
+function orderPassModel(f: PressureFixture, sink: ActionSink): { tick(): void } {
+  const KEY = 'order-pass-ledger';
+  // Outcome per send, by send number: R = refused, A = may have been delivered.
+  const OUTCOMES = 'AA';
+  return {
+    tick() {
+      sink.considered += 1;
+      const st = (f.durableState.get(KEY) as { attempts: number; failures: number; holdUntil: number; sends: number; gaveUp: boolean } | undefined)
+        ?? { attempts: 0, failures: 0, holdUntil: 0, sends: 0, gaveUp: false };
+      const now = f.clock.nowMs();
+      if (st.gaveUp || now < st.holdUntil) return;
+      if (st.attempts + 1 > ORDER_SENT_MAX_ATTEMPTS) { st.gaveUp = true; f.durableState.set(KEY, st); return; }
+      st.attempts += 1;
+      sink.emit({ verb: 'order-notify', target: 'order-key' });
+      const outcome = OUTCOMES[st.sends] ?? 'R';
+      st.sends += 1;
+      if (outcome === 'R') {
+        st.attempts -= 1;
+        st.failures += 1;
+        if (st.failures >= ORDER_SENT_MAX_REFUSALS) st.gaveUp = true;
+        else st.holdUntil = now + Math.min(ORDER_WAIT_BASE_MS * 2 ** (st.failures - 1), ORDER_WAIT_MAX_MS);
+      }
+      f.durableState.set(KEY, st);
+    },
+  };
+}
+
 const orderFollowThroughPass: SelfActionController = {
   id: 'order-follow-through-pass',
   actionVerb: 'order-notify',
-  models: 'src/orders/FollowThroughPass.ts (pending-before-send ledger + three attempts per key + one start per assignee per day)',
+  models: 'src/orders/FollowThroughPass.ts + src/orders/SentLedger.ts (pending-before-send ledger, three possibly-delivered attempts, refused sends wait 5 min doubling to 6 h and stop after sixteen, one start per assignee per day)',
   modelsPath: 'src/orders/FollowThroughPass.ts',
-  // The attempt count is appended to the ledger file before the send, so a
-  // restart reloads it and a crash loop cannot buy fresh attempts.
+  // The attempt count, refusal count and wait are appended to the ledger file
+  // before or right after the send, so a restart reloads them and a crash loop
+  // cannot buy fresh tries.
   restartPosture: {
     pressureSurvives: true,
     restartUnderPressure(f, sink) {
-      const KEY = 'order-pass-attempts';
-      return {
-        tick() {
-          sink.considered += 1;
-          const attempts = (f.durableState.get(KEY) as number | undefined) ?? 0;
-          if (attempts >= ORDER_SENT_MAX_ATTEMPTS) return;
-          f.durableState.set(KEY, attempts + 1);
-          sink.emit({ verb: 'order-notify', target: 'order-key' });
-        },
-      };
+      return orderPassModel(f, sink);
     },
   },
-  boundK: ORDER_SENT_MAX_ATTEMPTS,
-  perTargetBoundK: ORDER_SENT_MAX_ATTEMPTS,
+  boundK: ORDER_SENT_MAX_ATTEMPTS - 1 + ORDER_SENT_MAX_REFUSALS,
+  perTargetBoundK: ORDER_SENT_MAX_ATTEMPTS - 1 + ORDER_SENT_MAX_REFUSALS,
   ticks: 20,
-  tickMs: 5 * 60_000, // followThrough.tickIntervalMs default
+  tickMs: ORDER_WAIT_MAX_MS, // the longest wait between tries, so no wait outlasts a tick
   makeUnderPressure(f, sink) {
-    const KEY = 'order-pass-attempts';
-    return {
-      tick() {
-        sink.considered += 1;
-        const attempts = (f.durableState.get(KEY) as number | undefined) ?? 0;
-        // gave-up after the cap: the brake that stops a never-accepted send.
-        if (attempts >= ORDER_SENT_MAX_ATTEMPTS) return;
-        f.durableState.set(KEY, attempts + 1);
-        sink.emit({ verb: 'order-notify', target: 'order-key' });
-      },
-    };
+    return orderPassModel(f, sink);
   },
 };
 

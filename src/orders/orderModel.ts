@@ -182,7 +182,10 @@ export function normalizeRefs(raw: unknown): string[] {
 // ── validating a block or events from another machine (SEC-203) ────────────
 
 /** A conversation key an order may name (the same rule the routes apply). */
-export const ORDER_CONV_KEY_RE = /^(telegram:[1-9][0-9]{0,15}|slack:[^\s]{1,120}|app:[A-Za-z0-9_-]{1,120}|[A-Za-z0-9_-]{8,120})$/;
+// Slack keys are a channel id, optionally a thread time stamp or a machine id, joined by ':'
+// (letters, digits, '_', '.', ':' and '-'). Keys are printed outside the untrusted fence in
+// the issuer's list, so no other character is accepted.
+export const ORDER_CONV_KEY_RE = /^(telegram:[1-9][0-9]{0,15}|slack:[A-Za-z0-9_.:-]{1,120}|app:[A-Za-z0-9_-]{1,120}|[A-Za-z0-9_-]{8,120})$/;
 export const ORDER_DONE_CHECK_RE = /^(PR [\w.-]+\/[\w.-]+#\d+ merged|page https?:\/\/\S+ contains ".{1,200}")$/;
 export const ORDER_EVENT_KINDS: readonly OrderEventKind[] = ['create', 'confirm', 'dismiss', 'deliver', 'withdraw', 'reschedule', 'reassign', 'adopt', 'expire-unconfirmed'];
 /** The event kinds another machine may forward through the `events` op (the order actions); create,
