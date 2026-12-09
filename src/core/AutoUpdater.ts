@@ -22,7 +22,10 @@ import { sendDeterministicTelegramNotice } from '../messaging/telegram-origin/Or
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { UpdateChecker } from './UpdateChecker.js';
+import type { UpdateChecker, InstallRefusal } from './UpdateChecker.js';
+import { installRefusalOf, MACHINE_PAIRING_POLICY_REFUSAL } from './UpdateChecker.js';
+import { isHostRestricted } from '../threadline/MachineLocalPairingPolicy.js';
+import { policyRefusalSkip, policyRefusalAnnounceDue } from './policyRefusalBrake.js';
 import type { TelegramAdapter } from '../messaging/TelegramAdapter.js';
 import type { StateManager } from './StateManager.js';
 import type { LiveConfig } from '../config/LiveConfig.js';
@@ -181,6 +184,18 @@ export class AutoUpdater {
   private lastError: string | null = null;
   /** The custody hold already announced to the user (its refusal message); one message per hold, not per cycle. */
   private announcedCustodyHold: string | null = null;
+  /**
+   * The typed refusal of the last explicit apply, if any (threadline-machine-local-pairing-policy
+   * item 6), so POST /updates/apply can answer 403 `machine-pairing-policy-refuses`. In memory only.
+   */
+  private lastInstallRefusal: InstallRefusal | null = null;
+  /**
+   * The release this machine's pairing policy last refused (it lacks the policy capability).
+   * Persisted, so the refusal is announced once and that release is not downloaded and rebuilt
+   * again every cycle while the host stays restricted; a newer release, or an unrestricted host,
+   * tries again.
+   */
+  private policyRefusedVersion: string | null = null;
   private pendingUpdate: string | null = null;
   private isApplying = false;
   private stateDir: string;
@@ -365,6 +380,21 @@ export class AutoUpdater {
     ];
   }
 
+
+  /** The single "restricted" reading, fail-closed (an unreadable policy state restricts). */
+  private hostRestrictedNow(): boolean {
+    try {
+      return isHostRestricted(this.stateDir);
+    } catch {
+      // @silent-fallback-ok (fail-closed): unreadable policy state counts as restricted, so the refused release is not retried.
+      return true;
+    }
+  }
+
+  /** The typed refusal of the last apply attempt (null when it was not refused that way). */
+  getLastInstallRefusal(): InstallRefusal | null {
+    return this.lastInstallRefusal;
+  }
 
   /**
    * Get current auto-updater status.
@@ -739,11 +769,14 @@ export class AutoUpdater {
    * Extracted from tick() so it can be called by the coalescing timer
    * and by manual trigger (POST /updates/apply).
    */
-  async applyPendingUpdate(options?: { bypassWindow?: boolean; bypassHolds?: boolean }): Promise<void> {
+  async applyPendingUpdate(options?: { bypassWindow?: boolean; bypassHolds?: boolean }): Promise<InstallRefusal | null | undefined> {
     if (this.isApplying) {
       console.log('[AutoUpdater] Skipping apply — already in progress');
       return;
     }
+    // Cleared only by an apply that actually runs: an overlapping call must not wipe the result
+    // of the one in progress.
+    this.lastInstallRefusal = null;
 
     if (!this.pendingUpdate) {
       // A manual apply may have installed the update but left its restart waiting
@@ -758,6 +791,13 @@ export class AutoUpdater {
 
     const targetVersion = this.pendingUpdate;
 
+    if (policyRefusalSkip(this.policyRefusedVersion, targetVersion, this.hostRestrictedNow())) {
+      // Refused already, and nothing that decided it has changed: no second download, no second notice.
+      this.lastInstallRefusal = { code: MACHINE_PAIRING_POLICY_REFUSAL, httpStatus: 403 };
+      console.warn(`[AutoUpdater] v${targetVersion} stays refused by this machine's pairing policy (it does not carry the policy); waiting for a release that does`);
+      return this.lastInstallRefusal;
+    }
+
     try {
       this.isApplying = true;
       this.updateActivationPendingSince = new Date().toISOString();
@@ -765,6 +805,7 @@ export class AutoUpdater {
 
       const result = await this.updateChecker.applyUpdate();
       this.isApplying = false;
+      this.lastInstallRefusal = installRefusalOf(result);
 
       if (!result.success && result.refused === 'custody') {
         // A deliberate hold, not a failure: the custody owner lifts it. Say so once per hold, not every cycle.
@@ -784,6 +825,22 @@ export class AutoUpdater {
       }
 
       this.announcedCustodyHold = null;
+      if (!result.success && this.lastInstallRefusal?.code === MACHINE_PAIRING_POLICY_REFUSAL) {
+        // Deliberate and final for this release: say so once, and do not reinstall it next cycle.
+        this.updateActivationPendingSince = null;
+        const announce = policyRefusalAnnounceDue(this.policyRefusedVersion, targetVersion);
+        this.policyRefusedVersion = targetVersion;
+        this.lastError = result.message;
+        this.saveState();
+        console.warn(`[AutoUpdater] Update refused: ${result.message}`);
+        if (announce) {
+          await this.notify(
+            `Heads up — v${targetVersion} is available, but this machine's agent-network policy only accepts versions that carry that policy, ` +
+            `and this one doesn't. I'm staying on v${result.previousVersion}, which is running fine, and I'll update when a release that carries it comes out.`
+          );
+        }
+        return this.lastInstallRefusal;
+      }
       if (!result.success) {
         this.updateActivationPendingSince = null;
         this.lastError = result.message;
@@ -812,6 +869,7 @@ export class AutoUpdater {
         ? result.newVersion
         : targetVersion;
       this.lastAppliedVersion = appliedVersion;
+      this.policyRefusedVersion = null;
       this.pendingUpdate = null;
       this.pendingUpdateDetectedAt = null;
       this.coalescingUntil = null;
@@ -1628,6 +1686,7 @@ export class AutoUpdater {
         this.notifiedVersionMismatch = data.notifiedVersionMismatch ?? null;
         this.lastNotifiedRestartVersion = data.lastNotifiedRestartVersion ?? null;
         this.announcedCustodyHold = typeof data.announcedCustodyHold === 'string' ? data.announcedCustodyHold : null;
+        this.policyRefusedVersion = typeof data.policyRefusedVersion === 'string' ? data.policyRefusedVersion : null;
         // Restart cooldown — prevents rapid restart cycling
         this.lastRestartRequestedAt = data.lastRestartRequestedAt ?? null;
         this.lastRestartRequestedVersion = data.lastRestartRequestedVersion ?? null;
@@ -1657,6 +1716,7 @@ export class AutoUpdater {
       notifiedVersionMismatch: this.notifiedVersionMismatch,
       lastNotifiedRestartVersion: this.lastNotifiedRestartVersion,
       announcedCustodyHold: this.announcedCustodyHold,
+      policyRefusedVersion: this.policyRefusedVersion,
       // Restart cooldown — prevents rapid restart cycling
       lastRestartRequestedAt: this.lastRestartRequestedAt,
       lastRestartRequestedVersion: this.lastRestartRequestedVersion,

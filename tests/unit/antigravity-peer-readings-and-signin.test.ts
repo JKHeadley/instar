@@ -332,7 +332,10 @@ describe('server wiring (static)', () => {
     expect(server).toMatch(/handOffSignIn: _antigravitySignInHandOff/);
     expect(server).toMatch(/profileMutex: new FileBrowserProfileMutex\(config\.stateDir\)/);
     expect(server).toMatch(/fallbackReady: agyFallbackReady/);
-    expect(server).toMatch(/updateChecker\.setBeforeDowngrade\(/);
+    expect(server).toMatch(/updateChecker\.addBeforeDowngrade\(/);
+    expect(server).toMatch(/updateChecker\.addDowngradeGuard\(makeAgyDowngradeGuard\(/);
+    // The chain (threadline-machine-local-pairing-policy item 6): no set* call may replace other guards.
+    expect(agyMod).not.toMatch(/updateChecker\.set(BeforeDowngrade|DowngradeGuard)\(/);
   });
   it('F4: the reader starts only when enabledFrameworks includes antigravity-cli (pool rows alone never start it)', () => {
     const block = agyMod.slice(agyMod.indexOf('Antigravity quota gate + reader'), agyMod.indexOf('Rollback move-aside (antigravity-ai-pro-lane'));

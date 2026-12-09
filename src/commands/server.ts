@@ -370,6 +370,7 @@ import { AutonomousEvolution } from '../core/AutonomousEvolution.js';
 import { DispatchScopeEnforcer } from '../core/DispatchScopeEnforcer.js';
 import { TrustRecovery } from '../core/TrustRecovery.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { pairingPolicyFenceState as pairingPolicyFenceStateForConfig } from '../threadline/pairingPolicyServer.js';
 import { classifyLoginExpired } from '../core/LoginExpiredSignature.js';
 import * as ownerRecordWiring from '../core/ownerRecordWiring.js';
 import { unreportedRegistryDegradations } from '../awareness/registry.js';
@@ -463,6 +464,8 @@ import { createMessagingProbes } from '../monitoring/probes/MessagingProbe.js';
 import { createLifelineProbes } from '../monitoring/probes/LifelineProbe.js';
 import { createPlatformProbes } from '../monitoring/probes/PlatformProbe.js';
 import { bootstrapThreadline } from '../threadline/ThreadlineBootstrap.js';
+import { createPolicyRelayPredicate } from '../threadline/client/relayPolicyGate.js';
+import { peekPairingPolicy } from '../threadline/MachineLocalPairingPolicy.js';
 import { DEFAULT_RELAY_HOST } from '../threadline/constants.js';
 import { createUnifiedTrustSystem, type UnifiedTrustSystem } from '../threadline/UnifiedTrustWiring.js';
 import type { PipelineMessage } from '../types/pipeline.js';
@@ -1116,6 +1119,8 @@ let _recordRopeResult:
 // different blocks; every consumer reads these lazily).
 let _identityLeaseEligible: () => boolean = () => true;
 let _threadlineBoot: import('../threadline/ThreadlineBootstrap.js').ThreadlineBootstrapResult | null = null;
+/** threadline-machine-local-pairing-policy: the 5 s policy tick (stopped before the HTTP server closes). */
+let _pairingPolicyTick: import('../threadline/pairingPolicyServer.js').PairingPolicyTick | null = null;
 let _agentIdentityServer: import('../core/AgentIdentityAdoption.js').AgentIdentityServer | null = null;
 /** interrupted-move-resume receiver: built on the first request, keeps its once-per-epoch memory. */
 let _interruptedMoveResumeReceiver: InterruptedMoveResumeReceiver | null = null;
@@ -16352,6 +16357,17 @@ export async function startServer(options: StartOptions): Promise<void> {
       claudeCodePath: config.sessions?.frameworkBinaryPaths?.['claude-code'] ?? config.sessions?.claudePath ?? null,
       host: config.host,
     });
+    // threadline-machine-local-pairing-policy, enforcement item 6: on a restricted host, refuse any
+    // install target older than the first build that carries the policy (typed refusal → 403
+    // machine-pairing-policy-refuses). add* only, so no other guard is replaced.
+    {
+      const { createPairingPolicyDowngradeGuard, createPairingPolicyBeforeDowngrade, setPairingPolicyServerReporter, policyReporterFor } = await import('../threadline/pairingPolicyServer.js');
+      // Report policy conditions from the first server read on (replication, routes and the trust
+      // guard read before the tick starts; an unreported first sighting would latch silently).
+      setPairingPolicyServerReporter(policyReporterFor(DegradationReporter.getInstance()));
+      updateChecker.addDowngradeGuard(createPairingPolicyDowngradeGuard(config.stateDir));
+      updateChecker.addBeforeDowngrade(createPairingPolicyBeforeDowngrade(config.stateDir));
+    }
 
     // Check for updates on startup (non-blocking)
     updateChecker.check().then(info => {
@@ -22340,6 +22356,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         profile: autonomyManager.getProfile(),
         patchableKeys: PATCHABLE_CONFIG_KEYS,
         operatorOnlySessionKeys: OPERATOR_ONLY_SESSION_KEYS,
+        // threadline-machine-local-pairing-policy: single-path writes cannot widen pairing either.
+        pairingPolicy: () => pairingPolicyFenceStateForConfig(config.stateDir),
       });
     });
 
@@ -23922,8 +23940,15 @@ export async function startServer(options: StartOptions): Promise<void> {
     }
     /** Shared reply waiters for threadline waitForReply support */
     const threadlineReplyWaiters = new Map<string, { resolve: (reply: string) => void; threadId: string; senderAgent: string; timer: ReturnType<typeof setTimeout>; recipientFp?: string | null; routedFp?: string | null }>();
+    // threadline-machine-local-pairing-policy, enforcement item 2: the server's trust guard reads
+    // through enforcePairingPolicy (this process is the only writer) with the reporter attached.
+    const { assertPairingAllowedForServer } = await import('../threadline/pairingPolicyServer.js');
+    const serverPairingPolicyGuard = (action: string): void => assertPairingAllowedForServer(config.stateDir, action);
     try {
       const threadline = await bootstrapThreadline({
+        pairingPolicyGuard: serverPairingPolicyGuard,
+        // Relay acquisition follows the policy tick's last result, re-read fresh on acquire.
+        relayAcquireGate: createPolicyRelayPredicate(() => _pairingPolicyTick?.last() ?? null, () => peekPairingPolicy(config.stateDir)),
         agentName: config.projectName,
         // Self-described, shown to the other side as "claimed" (invite pairing §7).
         ownerName: () => {
@@ -24028,7 +24053,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           agentToken: () => config.authToken ?? '',
           enabled: () => liveConfig.get<boolean>('threadline.mcpHttp.enabled', false) === true,
           discovery: threadline.discovery,
-          trustManager: threadline.trustManager ?? new McpTrustManager({ stateDir: config.stateDir }),
+          trustManager: threadline.trustManager ?? new McpTrustManager({ stateDir: config.stateDir, pairingPolicyGuard: serverPairingPolicyGuard }),
           threadResumeMap,
           ownerApproval: ownerApprovalGate,
           listSessions: () => state.listSessions(),
@@ -24179,8 +24204,16 @@ export async function startServer(options: StartOptions): Promise<void> {
       // peer-apply commit observer above whenever threadline-pairing-record entries land.
       // All of it is inside the module; this block only attaches it.
       if (threadline.trustManager && replicatedRecordEmitter && cjOwnMachineId && replicatedPeerStreamReader) {
-        const { attachThreadlinePairingReplication } = await import('../threadline/pairingReplicationWiring.js');
+        const { attachThreadlinePairingReplication, machinePolicyReplicationGate } = await import('../threadline/pairingReplicationWiring.js');
+        const { enforceForServer: enforcePolicyForReplication } = await import('../threadline/pairingPolicyServer.js');
+        const { setReplicationCatchUpRequired } = await import('../threadline/MachineLocalPairingPolicy.js');
         _threadlinePairingWiring = attachThreadlinePairingReplication({
+          // threadline-machine-local-pairing-policy (Replication): replicated grants refused on a
+          // refusing host, catch-up flag committed before the skip is reported, revocations apply.
+          policy: machinePolicyReplicationGate(config.stateDir, {
+            enforce: enforcePolicyForReplication,
+            setCatchUpRequired: (dir) => setReplicationCatchUpRequired(dir),
+          }),
           config,
           trust: threadline.trustManager,
           emitter: replicatedRecordEmitter,
@@ -24683,6 +24716,56 @@ export async function startServer(options: StartOptions): Promise<void> {
     } catch (err) {
       // Non-fatal — agent works without Threadline
       console.warn(pc.yellow(`  Threadline: failed to bootstrap — ${err instanceof Error ? err.message : String(err)}`));
+    }
+
+    // threadline-machine-local-pairing-policy: the 5 s policy tick. Outside the Threadline try so it
+    // runs with the relay off too (it then only commits pending transitions and keeps the readback
+    // current). Degradations go to the shared DegradationReporter.
+    try {
+      const { PairingPolicyTick } = await import('../threadline/pairingPolicyServer.js');
+      const preferredId = (): string | null => config.multiMachine?.leaseSelfHeal?.preferredAwakeMachineId ?? null;
+      _pairingPolicyTick = new PairingPolicyTick({
+        stateDir: config.stateDir,
+        machineId: () => cjOwnMachineId ?? 'this-machine',
+        agentName: () => config.projectName,
+        preferredMachineName: () => {
+          const id = preferredId();
+          if (!id) return null;
+          try { return _listPoolMachines?.().find((m) => m.machineId === id)?.nickname ?? id; } catch { return id; } // @silent-fallback-ok — the id stands in for the name
+        },
+        holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : true),
+        relayWanted: () => config.threadline?.relayEnabled === true || process.env.THREADLINE_RELAY_ENABLED === 'true',
+        sink: DegradationReporter.getInstance(),
+        relayHeld: () => threadlineRelayClient?.relayHeld ?? false,
+        onFirstRefusal: () => {
+          const n = _threadlineBoot?.pairingInvites?.handshake.cancelSessionsForPolicy() ?? 0;
+          if (n > 0) console.log(pc.dim(`  [threadline] pairing policy refuses here: ${n} pairing handshake(s) in progress were cancelled`));
+        },
+        // never-acquire: bump the dial epoch and close the socket now. allow: hand back to the
+        // owner logic (daemon decision re-run once, then the relay-owner check, then connect).
+        onRelayDecisionChange: (relay) => {
+          console.log(pc.dim(`  [threadline] pairing policy: relay decision is now ${relay}`));
+          if (relay === 'never-acquire') {
+            try { threadlineRelayClient?.withholdRelayForPolicy(); } catch (err) { console.warn(pc.yellow(`  [threadline] relay withhold failed: ${err instanceof Error ? err.message : String(err)}`)); }
+          } else {
+            void _threadlineBoot?.resumeRelayAfterPolicy?.().then(
+              (r) => console.log(pc.dim(`  [threadline] pairing policy allows the relay again: ${r}`)),
+              (err) => console.warn(pc.yellow(`  [threadline] relay resume failed: ${err instanceof Error ? err.message : String(err)}`)),
+            );
+          }
+        },
+        // Socket-mismatch: the policy says never-acquire but a socket is open. Close it.
+        closeRelay: () => { threadlineRelayClient?.withholdRelayForPolicy('socket-mismatch'); },
+        // refuse → allow for pairing. The relay side is handled by onRelayDecisionChange above,
+        // which re-runs the daemon decision once.
+        onRelax: () => {
+          console.log(pc.dim('  [threadline] pairing policy relaxed on this machine: pairing is allowed again'));
+        },
+        log: (line) => console.warn(pc.yellow(`  [threadline] ${line}`)),
+      });
+      _pairingPolicyTick.start();
+    } catch (err) {
+      console.warn(pc.yellow(`  Threadline pairing policy tick did not start: ${err instanceof Error ? err.message : String(err)}`));
     }
 
     // Messaging Tone Gate — always-on tone check on outbound messaging routes.
@@ -25359,6 +25442,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               const rc = threadlineRelayClient;
               if (!rc) return 'not-configured';
               if (rc.connectionState === 'connected') return 'connected';
+              // Withheld by this machine's pairing policy: off by design, so no heal and no aggregate.
+              if (rc.relayWithheldByPolicy) return 'not-configured';
               return threadlineGetLastRelayEvent?.()?.terminal === true ? 'displaced' : 'disconnected';
             },
             // §3.3: a standby's relay is disconnected BY DESIGN; only the awake
@@ -29300,7 +29385,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (!r || r.status !== 200 || typeof st !== 'string') return { state: 'unknown', reason: 'relay-unread', connected: null };
                 if (st === 'connected') return { state: 'pass', reason: 'relay-connected', connected: true };
                 // A standby, a disabled relay or one displaced by this agent's other machine is not this restart's failure.
-                if (['disabled', 'standby', 'not-applicable', 'displaced'].includes(st)) return { state: 'not-applicable', reason: `relay-${st}`, connected: null };
+                if (['disabled', 'standby', 'not-applicable', 'displaced', 'withheld-by-policy'].includes(st)) return { state: 'not-applicable', reason: `relay-${st}`, connected: null };
                 return { state: 'fail', reason: `relay-${st}`, connected: false };
               },
               tunnel: async () => {
@@ -39928,6 +40013,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       await graphDelegationManager.close();
       if(conversationGraphDefault)await conversationGraphDefault.close();else await conversationGraphReplicationRuntime?.close();
       shutdownStep = 'http-server';
+      // threadline-machine-local-pairing-policy: the tick stops (synchronously) before the server closes.
+      try { _pairingPolicyTick?.stop(); } catch { /* best effort */ }
       await server.stop();
       shutdownStep = 'sqlite';
       // Close EVERY registered SQLite handle LAST — after all writers (server,

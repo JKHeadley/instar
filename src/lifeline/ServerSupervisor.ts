@@ -40,6 +40,28 @@ import { SafeGitExecutor } from '../core/SafeGitExecutor.js';
 // mirrors on every depth transition.
 import { defaultInflightMarkerReader } from '../core/InFlightSyncOpMarker.js';
 import { markPlannedRestartDeferred, plannedRestartVerifyState, recentlyRequestedPlannedRestart } from '../core/PlannedRestartVerifyGuard.js';
+// threadline-machine-local-pairing-policy item 6: the single synchronous, fail-closed
+// "restricted" predicate, usable from the lifeline without the server.
+import { isHostRestricted, POLICY_CAPABILITY } from '../threadline/MachineLocalPairingPolicy.js';
+
+/**
+ * A security-class incident: the supervisor is holding the server stopped because this host is
+ * restricted by its machine-local pairing policy and the build that would run (or be restored)
+ * does not declare the `machine-local-pairing-policy` capability. Emitted as `policyHold`.
+ */
+export interface PairingPolicyHoldIncident {
+  severity: 'security';
+  kind: 'machine-pairing-policy-hold';
+  /** `restore`: shadow-install.previous was not promoted. `spawn`: the build to run was not started. */
+  stage: 'restore' | 'spawn';
+  /** The package.json the decision was read from. */
+  buildPackageJson: string;
+  /** Its declared version, or null when unreadable. */
+  buildVersion: string | null;
+  at: string;
+  /** Plain words for the operator. */
+  message: string;
+}
 
 /** Size cap for the appended server stderr crash log (see start()). */
 const SERVER_STDERR_MAX_BYTES = 4 * 1024 * 1024;
@@ -390,6 +412,8 @@ export class ServerSupervisor extends EventEmitter {
     /** Default off. The trusted provider checks the live preferred holder and exact confirmed window. */
     plannedLeaseAdmission?: (request: { requestedBy: string; requestedAt: string }) =>
       'ready' | 'wait' | 'not-applicable' | Promise<'ready' | 'wait' | 'not-applicable'>;
+    /** How often a pairing-policy hold re-checks whether a capable build is now in place. Default 60s. */
+    policyHoldRecheckMs?: number;
   }) {
     super();
     const missLimit = options.liveServerMissLimit;
@@ -419,6 +443,9 @@ export class ServerSupervisor extends EventEmitter {
     this.sentinelEscalation = new SlowRetrySentinelEscalation({
       escalateAfterMs: options.slowRetryEscalateAfterMs,
     });
+    if (options.policyHoldRecheckMs !== undefined && options.policyHoldRecheckMs > 0) {
+      this.policyHoldRecheckMs = options.policyHoldRecheckMs;
+    }
 
     if (options.maintenanceWaitMinutes !== undefined) {
       this.maintenanceWaitMs = options.maintenanceWaitMinutes * 60_000;
@@ -529,6 +556,7 @@ export class ServerSupervisor extends EventEmitter {
   detach(): void {
     this.detached = true;
     this.stopHealthChecks();
+    this.stopPolicyHoldTimer();
     this.isRunning = false;
   }
 
@@ -545,6 +573,7 @@ export class ServerSupervisor extends EventEmitter {
   async stop(opts: { evenIfDetached?: boolean } = {}): Promise<void> {
     if (this.detached && !opts.evenIfDetached) { console.log('[Supervisor] stop() after detach — the server was left to the next lifeline; not stopping it'); return; }
     this.stopHealthChecks();
+    this.stopPolicyHoldTimer();
 
     if (this.tmuxPath && this.isServerSessionAlive()) {
       try {
@@ -1171,16 +1200,175 @@ export class ServerSupervisor extends EventEmitter {
     return null;
   }
 
+  // ── Machine-local pairing policy hold (threadline-machine-local-pairing-policy item 6) ──
+
+  /** The open hold, or null. While set, the server is deliberately not started. */
+  private policyHold: PairingPolicyHoldIncident | null = null;
+  /** The decision key the last incident was raised for, so a re-check does not re-raise it. */
+  private policyHoldKey: string | null = null;
+  private policyHoldTimer: ReturnType<typeof setInterval> | null = null;
+  private policyHoldRecheckMs = 60_000;
+
+  /** The open pairing-policy hold, or null when the supervisor is not holding the server. */
+  getPolicyHold(): PairingPolicyHoldIncident | null {
+    return this.policyHold;
+  }
+
+  /**
+   * The single "restricted" reading, from the policy module. A predicate that throws counts as
+   * restricted (fail-closed). Without a state directory there is no host policy to read and no
+   * managed install either, so the supervisor behaves as today.
+   */
+  private hostRestrictedByPairingPolicy(): boolean {
+    if (!this.stateDir) return false;
+    try {
+      return isHostRestricted(this.stateDir);
+    } catch (err) {
+      console.error(`[Supervisor] pairing-policy state unreadable, treating this host as restricted: ${err instanceof Error ? err.message : String(err)}`);
+      return true;
+    }
+  }
+
+  /** Read a build's package.json: whether it declares the policy capability, and its version. Unreadable = lacking. */
+  private static readBuildPolicyMarker(packageJsonPath: string): { capable: boolean; version: string | null } {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8')) as { version?: unknown; instar?: { capabilities?: unknown } };
+      const caps = pkg?.instar?.capabilities;
+      return {
+        capable: Array.isArray(caps) && caps.includes(POLICY_CAPABILITY),
+        version: typeof pkg?.version === 'string' ? pkg.version : null,
+      };
+    } catch {
+      // @silent-fallback-ok — an unmeasurable build counts as lacking the capability (fail-closed).
+      return { capable: false, version: null };
+    }
+  }
+
+  /** The package.json of the build whose `dist/cli.js` is `cliPath`. */
+  private static packageJsonForCli(cliPath: string): string {
+    return path.join(path.dirname(path.dirname(cliPath)), 'package.json');
+  }
+
+  /**
+   * The instar CLI the next spawn would run — resolution order:
+   *   1. Shadow install (agent's own managed version from AutoUpdater)
+   *   2. Current binary location (how the lifeline was started)
+   *
+   * Shadow install is the agent's private copy at {stateDir}/shadow-install/.
+   * The AutoUpdater installs updates there instead of globally, so each agent
+   * manages its own version independently.
+   */
+  private resolveServerCliPath(log: boolean): string {
+    let cliPath = path.resolve(__dirname, '../cli.js');
+    if (this.stateDir) {
+      const shadowCli = path.join(this.stateDir, 'shadow-install', 'node_modules', 'instar', 'dist', 'cli.js');
+      if (fs.existsSync(shadowCli)) {
+        if (log) console.log(`[Supervisor] Using shadow install: ${shadowCli}`);
+        cliPath = shadowCli;
+      }
+    }
+    return cliPath;
+  }
+
+  /**
+   * Hold the server: do not promote, do not spawn, raise the security-class incident once per
+   * distinct decision, and re-check on a timer so a capable install made from the host shell
+   * brings the server back without anyone restarting the lifeline. The lifeline stays up.
+   */
+  private enterPolicyHold(stage: 'restore' | 'spawn', buildPackageJson: string, buildVersion: string | null): false {
+    const key = `${stage}|${buildPackageJson}|${buildVersion ?? 'unreadable'}`;
+    const built = buildVersion ? `v${buildVersion}` : 'a build whose version could not be read';
+    const message = stage === 'restore'
+      ? `This machine's server is being held stopped. Its active install is missing, and the earlier build that would normally be put back (${built}) does not carry this machine's Threadline pairing policy, so starting it would release that policy. Jobs on this machine wait, and messages still reach the operator through the lifeline, until a build that carries the policy is installed from the machine itself.`
+      : `This machine's server is being held stopped. The build that would start (${built}) does not carry this machine's Threadline pairing policy, so starting it would release that policy. Jobs on this machine wait, and messages still reach the operator through the lifeline, until a build that carries the policy is installed from the machine itself.`;
+    const incident: PairingPolicyHoldIncident = {
+      severity: 'security', kind: 'machine-pairing-policy-hold', stage, buildPackageJson, buildVersion,
+      at: new Date().toISOString(), message,
+    };
+    this.policyHold = incident;
+    this.isRunning = false;
+    if (this.policyHoldKey !== key) {
+      this.policyHoldKey = key;
+      console.error(`[Supervisor] SECURITY: pairing-policy hold (${stage}) — ${message}`);
+      this.recordPolicyHoldIncident(incident);
+      try {
+        this.emit('policyHold', incident);
+      } catch (err) {
+        console.error(`[Supervisor] policyHold listener failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    this.armPolicyHoldTimer();
+    return false;
+  }
+
+  /** A durable line in logs/, so the incident survives even if no listener delivered it. */
+  private recordPolicyHoldIncident(incident: PairingPolicyHoldIncident): void {
+    if (!this.stateDir) return;
+    try {
+      const logDir = path.join(this.stateDir, 'logs');
+      fs.mkdirSync(logDir, { recursive: true });
+      fs.appendFileSync(path.join(logDir, 'pairing-policy-hold.jsonl'), JSON.stringify(incident) + '\n');
+    } catch (err) {
+      console.error(`[Supervisor] could not record the pairing-policy hold incident: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private clearPolicyHold(): void {
+    if (!this.policyHold) return;
+    console.log('[Supervisor] pairing-policy hold lifted: the build to run now carries the policy, or this host is no longer restricted');
+    this.policyHold = null;
+    this.policyHoldKey = null;
+    this.stopPolicyHoldTimer();
+    try { this.emit('policyHoldCleared'); } catch { /* @silent-fallback-ok — observability only */ }
+  }
+
+  private armPolicyHoldTimer(): void {
+    if (this.policyHoldTimer) return;
+    this.policyHoldTimer = setInterval(() => {
+      if (this.detached || !this.policyHold) { this.stopPolicyHoldTimer(); return; }
+      // Cheap pre-check; spawnServer re-decides authoritatively (after its own restore/preflight).
+      if (this.policyHoldStillApplies()) return;
+      this.spawnServer();
+    }, this.policyHoldRecheckMs);
+    this.policyHoldTimer.unref?.();
+  }
+
+  private stopPolicyHoldTimer(): void {
+    if (this.policyHoldTimer) {
+      clearInterval(this.policyHoldTimer);
+      this.policyHoldTimer = null;
+    }
+  }
+
+  /** Whether the disk still calls for a hold (no side effects: no rename, no heal, no event). */
+  private policyHoldStillApplies(): boolean {
+    if (!this.stateDir || !this.hostRestrictedByPairingPolicy()) return false;
+    const active = path.join(this.stateDir, 'shadow-install');
+    const previous = path.join(this.stateDir, 'shadow-install.previous');
+    if (!fs.existsSync(active) && fs.existsSync(previous)) {
+      return !ServerSupervisor.readBuildPolicyMarker(path.join(previous, 'node_modules', 'instar', 'package.json')).capable;
+    }
+    return !ServerSupervisor.readBuildPolicyMarker(ServerSupervisor.packageJsonForCli(this.resolveServerCliPath(false))).capable;
+  }
+
   private spawnServer(): boolean {
     if (this.detached) { console.log('[Supervisor] spawnServer() after detach — refusing to touch the server session'); return false; }
     if (!this.tmuxPath) return false;
 
     // An interrupted two-rename update can leave the validated candidate
     // unpromoted. Restore the previous runnable install before any heal/spawn.
+    // On a host restricted by its machine-local pairing policy, a predecessor that does not
+    // declare the policy capability is NOT restored and nothing is spawned (item 6): the
+    // preflight heal is skipped too, so no automatic reinstall fills the slot behind the hold.
     if (this.stateDir) {
       const active = path.join(this.stateDir, 'shadow-install');
       const previous = path.join(this.stateDir, 'shadow-install.previous');
       if (!fs.existsSync(active) && fs.existsSync(previous)) {
+        const prevPkg = path.join(previous, 'node_modules', 'instar', 'package.json');
+        const marker = ServerSupervisor.readBuildPolicyMarker(prevPkg);
+        if (!marker.capable && this.hostRestrictedByPairingPolicy()) {
+          return this.enterPolicyHold('restore', prevPkg, marker.version);
+        }
         try { fs.renameSync(previous, active); }
         catch (err) { console.error(`[Supervisor] Could not restore previous shadow install: ${err instanceof Error ? err.message : String(err)}`); }
       }
@@ -1190,23 +1378,19 @@ export class ServerSupervisor extends EventEmitter {
     this.preflightSelfHeal();
 
     try {
-      // Get the instar CLI path — resolution order:
-      //   1. Shadow install (agent's own managed version from AutoUpdater)
-      //   2. Current binary location (how the lifeline was started)
-      //
-      // Shadow install is the agent's private copy at {stateDir}/shadow-install/.
-      // The AutoUpdater installs updates there instead of globally, so each agent
-      // manages its own version independently.
-      let cliPath = path.resolve(__dirname, '../cli.js');
+      const cliPath = this.resolveServerCliPath(true);
 
-      // Check for shadow install first — this is the agent's own managed version
+      // Before EVERY spawn, not only a restoring one: on a restricted host the build to run must
+      // declare the policy capability, so a crash after an earlier promotion of an older build
+      // cannot let a later respawn start it. An unrestricted host spawns exactly as today.
       if (this.stateDir) {
-        const shadowCli = path.join(this.stateDir, 'shadow-install', 'node_modules', 'instar', 'dist', 'cli.js');
-        if (fs.existsSync(shadowCli)) {
-          console.log(`[Supervisor] Using shadow install: ${shadowCli}`);
-          cliPath = shadowCli;
+        const buildPkg = ServerSupervisor.packageJsonForCli(cliPath);
+        const marker = ServerSupervisor.readBuildPolicyMarker(buildPkg);
+        if (!marker.capable && this.hostRestrictedByPairingPolicy()) {
+          return this.enterPolicyHold('spawn', buildPkg, marker.version);
         }
       }
+      this.clearPolicyHold();
 
       // Stderr capture: tee to crash log file for fast-exit diagnostics.
       //
@@ -2313,6 +2497,9 @@ export class ServerSupervisor extends EventEmitter {
 
   private handleUnhealthy(): void {
     if (this.detached) return; // a probe that was in flight when the lifeline let go of the server
+    // A pairing-policy hold is deliberate, not a crash: its own re-check timer brings the server
+    // back once a capable build is in place, so the restart/circuit-breaker ladder stays out of it.
+    if (this.policyHold) return;
     // Circuit breaker — periodic retry instead of permanent death
     if (this.circuitBroken) {
       // Phase 1: Fast retries (every 30 min, 3x)

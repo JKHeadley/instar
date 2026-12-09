@@ -64,6 +64,7 @@ describe('honest delivery — production path is alive', () => {
   const peerClient = (name: string) => new RelayClient(
     { relayUrl, name, framework: 'test', capabilities: ['conversation'], version: '1.0.0', visibility: 'public' },
     { fingerprint: peerFp, publicKey: peerIdentity.publicKey, privateKey: peerIdentity.privateKey, x25519PublicKey: deriveX25519PublicKey(peerIdentity.privateKey), createdAt: new Date().toISOString() },
+    { acquireAllowed: () => true },
   );
 
   beforeAll(async () => {

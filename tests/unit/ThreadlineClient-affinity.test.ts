@@ -22,7 +22,7 @@ describe('ThreadlineClient — client-side session affinity (§4.1)', () => {
 
   beforeEach(() => {
     fakeNow = 1_000_000;
-    client = new ThreadlineClient({ name: 'TestAgent', stateDir: '/tmp/affinity-test' }, () => fakeNow);
+    client = new ThreadlineClient({ acquireAllowed: () => true, name: 'TestAgent', stateDir: '/tmp/affinity-test' }, () => fakeNow);
     helpers = client as unknown as PrivateHelpers;
   });
 

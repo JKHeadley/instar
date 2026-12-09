@@ -80,6 +80,7 @@ describe('A2A Bridge E2E', () => {
         x25519PublicKey: deriveX25519PublicKey(identity.privateKey),
         createdAt: new Date().toISOString(),
       },
+      { acquireAllowed: () => true },
     );
   };
 

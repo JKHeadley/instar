@@ -488,7 +488,7 @@ export class FileClassifier {
   private isSecret(relPath: string, basename: string): boolean {
     const normalized = relPath.replace(/\\/g, '/');
     for (const pattern of this.secretPatterns) {
-      if (this.matchesPattern(normalized, basename, pattern)) return true;
+      if (this.matchesPattern(normalized, basename, pattern, true)) return true;
     }
     return false;
   }
@@ -501,14 +501,26 @@ export class FileClassifier {
     return false;
   }
 
-  private matchesPattern(normalizedRelPath: string, basename: string, pattern: string): boolean {
+  private matchesPattern(normalizedRelPath: string, basename: string, pattern: string, matchFolderItself = false): boolean {
     const normalizedPattern = pattern.replace(/\\/g, '/');
     const lowerBase = basename.toLowerCase();
     const lowerRel = normalizedRelPath.toLowerCase();
     const lowerPattern = normalizedPattern.toLowerCase();
 
     if (lowerPattern.endsWith('/')) {
-      return lowerRel.startsWith(lowerPattern) || lowerRel.includes('/' + lowerPattern);
+      if (lowerRel.startsWith(lowerPattern) || lowerRel.includes('/' + lowerPattern)) return true;
+      // Secret folders: the folder itself matches too, not only paths under it.
+      // git status reports an untracked folder as `dir/`, and GitSync classifies
+      // path.relative(projectDir, path.join(projectDir, 'dir/')), which drops
+      // the trailing slash: a fenced folder (`.instar/state/machine-local/`)
+      // reached the staging filter as `.instar/state/machine-local`, matched
+      // nothing, and would be staged whole (threadline-machine-local-pairing-
+      // policy, Files → Fences: the check runs on the resolved target). Only for
+      // secret patterns: a generated pattern like `build/` must keep syncing a
+      // FILE named `build`.
+      if (!matchFolderItself) return false;
+      const lowerDir = lowerPattern.slice(0, -1);
+      return lowerRel === lowerDir || lowerRel.endsWith('/' + lowerDir);
     }
 
     if (lowerPattern.startsWith('*.')) {
