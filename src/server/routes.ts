@@ -7083,6 +7083,17 @@ export function createRoutes(ctx: RouteContext): Router {
   let unreadableHealthJobs: number | null = null;
   let resumeHealthJobAt: string | null = null;
 
+  // /health is asked about every 3 s (prompt hooks, lifeline, monitors) and the 24-hour
+  // reliability query is a synchronous SQLite scan (20-30 ms on a 30,000-row day), so it
+  // blocked the very thread the liveness probe measures. The answer covers 24 hours, so a
+  // 15 s old copy reads the same. Failures are not kept: the next call asks again.
+  const HEALTH_RELIABILITY_REFRESH_MS = 15_000;
+  let healthReliability: {
+    ledger: NonNullable<RouteContext['featureMetricsLedger']>;
+    at: number;
+    value: import('../monitoring/FeatureMetricsLedger.js').FeatureReliabilitySummary;
+  } | undefined;
+
   // Retain the slot of a slow native read until it settles. The sampler can
   // still make progress on other jobs without spawning duplicate reads.
   const pendingJobReads = new Map<string, ReturnType<StateManager['getJobStateAsync']>>();
@@ -7190,7 +7201,13 @@ export function createRoutes(ctx: RouteContext): Router {
       | null = null;
     if (ctx.featureMetricsLedger) {
       try {
-        llmReliability = withoutComponents(ctx.featureMetricsLedger.reliability({ sinceHours: 24 }), (f) => DegradationReporter.getInstance().isIgnored(`${LLM_COMPONENT_PREFIX}${f}`));
+        const ledger = ctx.featureMetricsLedger;
+        const now = performance.now();
+        if (!healthReliability || healthReliability.ledger !== ledger || now - healthReliability.at >= HEALTH_RELIABILITY_REFRESH_MS) {
+          healthReliability = { ledger, at: now, value: ledger.reliability({ sinceHours: 24 }) };
+        }
+        // The owner's "ignore" choices are applied to the kept copy on every call, so one takes effect at once.
+        llmReliability = withoutComponents(healthReliability.value, (f) => DegradationReporter.getInstance().isIgnored(`${LLM_COMPONENT_PREFIX}${f}`));
       } catch {
         // Three-outcome health contract: unavailable telemetry is not rendered
         // as healthy and not rendered as an empty component list.
