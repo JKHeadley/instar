@@ -2034,9 +2034,9 @@ export function readKeptList(seams: OrchestratorSeams, p: VerifyPaths): { ok: tr
 
 /**
  * Remove run checkouts under `runs/` that no run owns: not the current run, not a
- * kept failed run. Only a non-forced `git worktree remove` is used, so git keeps
- * anything it considers dirty, locked or unregistered; those are listed, never
- * forced. Never throws: a sweep problem must not fail a verify.
+ * kept failed run. Removal uses the same guarded fallback as normal run cleanup
+ * when untracked test reports make `git worktree remove` refuse. Never throws:
+ * a sweep problem must not fail a verify.
  */
 export async function sweepOrphanVerifyRuns(seams: OrchestratorSeams, p: VerifyPaths): Promise<{ removed: string[]; kept: string[]; skipped?: string }> {
   const removed: string[] = [];
@@ -2081,10 +2081,8 @@ export async function sweepOrphanVerifyRuns(seams: OrchestratorSeams, p: VerifyP
       if (protectedPaths.has(path.resolve(dir)) || (r && protectedPaths.has(r))) continue;
       if (!/^[0-9a-f]{12}$/.test(name) || !(registered.has(path.resolve(dir)) || (r && registered.has(r)))) { kept.push(dir); continue; }
       if (seams.fs.inUse(dir) !== false) { kept.push(dir); continue; }
-      const res = await seams.git(['worktree', 'remove', dir], {
-        cwd: p.verifyRoot, gitDir: p.bare, operation: 'local-verify:orphan-sweep', timeoutMs: LOCAL_VERIFY_DEADLINES.gitStepMs,
-      });
-      if (res.status === 0 && !seams.fs.exists(dir)) removed.push(dir);
+      try { await removeWorktree(seams, p, dir); } catch { /* still present: listed as kept below */ }
+      if (!seams.fs.exists(dir)) removed.push(dir);
       else kept.push(dir);
     }
     if (removed.length > 0) {

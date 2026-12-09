@@ -1,8 +1,7 @@
 /**
  * Local Verify orphan sweep (spec docs/specs/disk-steward.md §5): run checkouts
- * left by runs cut short are removed at the start of the next run, with a
- * non-forced `git worktree remove` only; kept failed runs and anything git
- * refuses are kept.
+ * left by runs cut short are removed at the start of the next run; kept failed
+ * runs and any checkout that may still be in use are kept.
  */
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
@@ -18,6 +17,7 @@ function fake(o: { entries: string[]; kept?: string | null; refuse?: string[]; r
   const logs: Array<Record<string, unknown>> = [];
   const degrades: Array<Record<string, unknown>> = [];
   const writes: Array<[string, string]> = [];
+  const removeTreeCalls: string[] = [];
   const files = new Map<string, string>();
   if (o.kept !== undefined && o.kept !== null) files.set(p.keptListFile, o.kept);
   const seams = {
@@ -39,7 +39,7 @@ function fake(o: { entries: string[]; kept?: string | null; refuse?: string[]; r
       exists: (x: string) => present.has(x) || files.has(x),
       mkdirp: () => {}, writeFile: (x: string, data: string) => { writes.push([x, data]); },
       readFile: (x: string) => files.get(x) ?? null,
-      mkdtemp: () => '/tmp/x', removeTree: async () => { throw new Error('the sweep must never use the recursive delete'); },
+      mkdtemp: () => '/tmp/x', removeTree: async (dir: string) => { removeTreeCalls.push(dir); present.delete(dir); },
       ...(o.noList ? {} : { list: (x: string) => (x === p.runsDir ? [...present].map((d) => path.basename(d)) : null) }),
       realpath: o.realpath ?? ((x: string) => x),
       inUse: (d: string) => (o.inUseUnknown ? null : !!o.busy?.includes(path.basename(d))),
@@ -48,7 +48,7 @@ function fake(o: { entries: string[]; kept?: string | null; refuse?: string[]; r
     log: (e: Record<string, unknown>) => { logs.push(e); },
     degrade: (e: Record<string, unknown>) => { degrades.push(e); },
   } as unknown as OrchestratorSeams;
-  return { seams, calls, logs, degrades, writes, present };
+  return { seams, calls, logs, degrades, writes, present, removeTreeCalls };
 }
 
 describe('sweepOrphanVerifyRuns', () => {
@@ -59,18 +59,23 @@ describe('sweepOrphanVerifyRuns', () => {
     expect(r.removed.map((d) => path.basename(d)).sort()).toEqual(['cccccccccccc', 'dddddddddddd']);
     expect(f.present.has(p.runDir)).toBe(true);
     expect(f.present.has(keptDir)).toBe(true);
-    // non-forced remove only, then one prune
+    // Non-forced worktree removals are followed by one batch prune.
     for (const c of f.calls.filter((c) => c[1] === 'remove')) expect(c).not.toContain('--force');
     expect(f.calls.filter((c) => c[1] === 'remove')).toHaveLength(2);
     expect(f.calls.filter((c) => c[1] === 'prune')).toHaveLength(1);
   });
 
-  it('keeps an entry git refuses and lists it, never forcing', async () => {
+  it('uses the existing cleanup fallback when git refuses untracked run reports', async () => {
     const f = fake({ entries: ['cccccccccccc'], kept: '[]', refuse: ['cccccccccccc'] });
     const r = await sweepOrphanVerifyRuns(f.seams, p);
-    expect(r.removed).toEqual([]);
-    expect(r.kept.map((d) => path.basename(d))).toEqual(['cccccccccccc']);
-    expect(f.present.size).toBe(1);
+    expect(r.removed.map((d) => path.basename(d))).toEqual(['cccccccccccc']);
+    expect(r.kept).toEqual([]);
+    expect(f.present.size).toBe(0);
+    expect(f.removeTreeCalls).toEqual([path.join(p.runsDir, 'cccccccccccc')]);
+    expect(f.calls.some((c) => c.includes('--force'))).toBe(false);
+    // The shared fallback prunes after its recursive removal; the sweep then
+    // prunes once after the complete batch.
+    expect(f.calls.filter((c) => c[1] === 'prune')).toHaveLength(2);
   });
 
   it('matches a kept run by realpath when the stored path is spelled differently', async () => {
@@ -143,12 +148,12 @@ describe('sweepOrphanVerifyRuns', () => {
   });
 
   it('lists every kept entry with its size', async () => {
-    const f = fake({ entries: ['cccccccccccc', 'hand-made-copy'], kept: '[]', refuse: ['cccccccccccc'], sizes: { cccccccccccc: 4096, 'hand-made-copy': null } });
+    const f = fake({ entries: ['cccccccccccc', 'hand-made-copy', 'eeeeeeeeeeee'], kept: '[]', unregistered: ['eeeeeeeeeeee'], sizes: { eeeeeeeeeeee: 4096, 'hand-made-copy': null } });
     await sweepOrphanVerifyRuns(f.seams, p);
     const done = f.logs.find((l) => l.event === 'orphan-sweep') as { kept: number; keptEntries: Array<{ dir: string; bytes: number | null }> };
     expect(done.kept).toBe(2);
     const byName = Object.fromEntries(done.keptEntries.map((e) => [path.basename(e.dir), e.bytes]));
-    expect(byName).toEqual({ cccccccccccc: 4096, 'hand-made-copy': null });
+    expect(byName).toEqual({ eeeeeeeeeeee: 4096, 'hand-made-copy': null });
   });
 });
 
