@@ -4,7 +4,10 @@
  * (cartographer-eventloop-worker.test.ts) has a real compiled
  * `dist/core/cartographerDetect.worker.js` to resolve — proving the PROD worker
  * path, not a transpile-on-the-fly stand-in. Idempotent: it skips the build when
- * the worker dist is newer than every `src/**.ts` (so local re-runs are fast).
+ * a stamp written after the last finished build matches the sources, or when the
+ * worker dist is newer than every `src/**.ts` (so local re-runs are fast). Lanes
+ * running side by side in one checkout build at most one at a time and never
+ * import a half-built dist/: see tests/setup/distBuildLock.ts.
  *
  * The current pipeline runs vitest on TS source with NO preceding build; without
  * this, the dist-backed test would find no dist. It fails LOUD (throws) if the
@@ -16,22 +19,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registryAssetIsStale } from './registryAssetFreshness.js';
 import { analyzeVitestArgv } from '../../src/core/testRunnerRunClassifier.js';
+import { distStateDir, ensureDistBuiltOnce } from './distBuildLock.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-
-function newestSrcMtime(dir: string): number {
-  let newest = 0;
-  let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return newest; }
-  for (const e of entries) {
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) newest = Math.max(newest, newestSrcMtime(p));
-    else if (e.name.endsWith('.ts')) {
-      try { newest = Math.max(newest, fs.statSync(p).mtimeMs); } catch { /* ignore */ }
-    }
-  }
-  return newest;
-}
 
 /**
  * TWO steps, in this order, and the ORDER IS LOAD-BEARING IN BOTH DIRECTIONS — which is
@@ -68,17 +58,20 @@ export default function setup(): void {
 }
 
 function ensureDistBuilt(): void {
-  const distWorker = path.join(ROOT, 'dist', 'core', 'cartographerDetect.worker.js');
-  const fresh = fs.existsSync(distWorker) &&
-    fs.statSync(distWorker).mtimeMs >= newestSrcMtime(path.join(ROOT, 'src'));
-  if (fresh) return;
-  // tsc only (skip manifest-gen/sign-lockfile from the full `build` — we just need dist).
-  // The same TypeScript 7 compiler `npm run build` uses, by path: `npx tsc` resolves
-  // whichever of the two installed TypeScript packages npm linked last.
-  execSync('node node_modules/typescript-native/bin/tsc', { cwd: ROOT, stdio: 'inherit' });
-  // Restore the bin exec bit the full build script applies (tsc emits 0644) — the
-  // package-completeness guard asserts every package.json bin ships executable.
-  try { fs.chmodSync(path.join(ROOT, 'dist', 'cli.js'), 0o755); } catch { /* dist/cli.js absent in partial builds */ }
+  ensureDistBuiltOnce({
+    srcDir: path.join(ROOT, 'src'),
+    distMarker: path.join(ROOT, 'dist', 'core', 'cartographerDetect.worker.js'),
+    stateDir: distStateDir(ROOT),
+    build: () => {
+      // tsc only (skip manifest-gen/sign-lockfile from the full `build` — we just need dist).
+      // The same TypeScript 7 compiler `npm run build` uses, by path: `npx tsc` resolves
+      // whichever of the two installed TypeScript packages npm linked last.
+      execSync('node node_modules/typescript-native/bin/tsc', { cwd: ROOT, stdio: 'inherit' });
+      // Restore the bin exec bit the full build script applies (tsc emits 0644) — the
+      // package-completeness guard asserts every package.json bin ships executable.
+      try { fs.chmodSync(path.join(ROOT, 'dist', 'cli.js'), 0o755); } catch { /* dist/cli.js absent in partial builds */ }
+    },
+  });
 }
 
 /**
