@@ -550,7 +550,7 @@ async function advertiseSelfMeshEndpointsNow(
  * Dependencies for the fix command handler — populated incrementally as
  * subsystems initialize (some start after wireTelegramRouting).
  */
-interface FixCommandDeps {
+export interface FixCommandDeps {
   state: StateManager;
   liveConfig: LiveConfig;
   sessionManager: SessionManager;
@@ -632,12 +632,16 @@ export function shouldInterceptFixCommand(
   );
 }
 
+/** Where the owner finds the dashboard PIN; the value itself never goes into a chat message. */
+export const DASHBOARD_PIN_WHERE =
+  'For safety the PIN is not shown in chat. It is saved in this agent\'s settings on the machine that runs it, and the Dashboard PIN page in the Instar app shows it after Face ID where that page is turned on.';
+
 /**
  * Handle "fix X" and "clean X" commands from Agent Attention notifications.
  * These are mechanical server-side operations — no Claude session needed.
  * Returns true if the command was recognized and handled.
  */
-async function handleFixCommand(topicId: number, text: string, deps: FixCommandDeps): Promise<boolean> {
+export async function handleFixCommand(topicId: number, text: string, deps: FixCommandDeps): Promise<boolean> {
   const cmd = text.trim().toLowerCase();
 
   // Only handle commands in the Agent Attention topic
@@ -662,16 +666,14 @@ async function handleFixCommand(topicId: number, text: string, deps: FixCommandD
   }
 
   if (cmd === 'fix dashboard') {
-    // A vault-backed config holds {secret:true}; resolve it rather than print an object.
-    const stored = deps.liveConfig.get<unknown>('dashboardPin', '');
-    if (stored) {
-      const existing = pickDashboardPin(stored, deps.config.stateDir);
-      await send(existing ? `Your dashboard already has a PIN: ${existing}` : 'Your dashboard already has a PIN, kept in its secret store.');
+    // The PIN guards owner approvals, and chat text is stored, synced and read by
+    // the agent, so the value is never put in this message (D-064).
+    if (deps.liveConfig.get<unknown>('dashboardPin', '')) {
+      await send(`Your dashboard already has a PIN. ${DASHBOARD_PIN_WHERE}`);
       return true;
     }
-    const pin = String(randomInt(100000, 1000000));
-    deps.liveConfig.set('dashboardPin', pin);
-    await send(`Done! Generated dashboard PIN: ${pin}`);
+    deps.liveConfig.set('dashboardPin', String(randomInt(100000, 1000000)));
+    await send(`Done! Your dashboard now has a PIN. ${DASHBOARD_PIN_WHERE}`);
     return true;
   }
 

@@ -35727,6 +35727,18 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(400).json({ error: 'enabled (boolean) required' });
       return;
     }
+    // D-149: switching the watchdog off is turning a guard off, the same change as PATCH /config
+    // with monitoring.watchdog.enabled=false, so the token alone cannot do it. The refusal carries
+    // the exact request that asks the owner (POST /trust/requests { change }); on their yes the
+    // setting is written and holds from the next restart. Switching it on applies at once.
+    if (!enabled && ctx.watchdog.isEnabled()) {
+      const section = (ctx.config.monitoring as { watchdog?: Record<string, unknown> } | undefined)?.watchdog ?? {};
+      res.status(403).json({
+        ...raiseRefusal(['turning off the session watchdog guard']),
+        change: { kind: 'config-patch', patch: { monitoring: { watchdog: { ...section, enabled: false } } } },
+      });
+      return;
+    }
     ctx.watchdog.setEnabled(enabled);
     res.json({ enabled: ctx.watchdog.isEnabled() });
   });
