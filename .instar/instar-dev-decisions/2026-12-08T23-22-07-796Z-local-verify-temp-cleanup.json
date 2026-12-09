@@ -1,0 +1,100 @@
+{
+  "ts": "2026-12-08T23:22:07.796Z",
+  "slug": "local-verify-temp-cleanup",
+  "headCommit": "fd22ba178da66bf7316694a4b6a077cac7a65337",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 7,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Small cleanup observability correction: it leaves the existing verdict, deletion scope, and authority unchanged; a failed removal now emits a diagnostic log event.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-08T23-16-57-582Z-local-verify-temp-cleanup-fa53f01a.json",
+      "hash": "90edab9cb591eedcf3ad138ef2cd9672d394d1c5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-temp-cleanup.md",
+      "hash": "3c3a59294f9164feb1f17832f83759cc6ca55a61",
+      "stagedHash": "3c3a59294f9164feb1f17832f83759cc6ca55a61"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 98
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 186
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 206
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 263
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 131
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 291
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 263
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 281
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 175
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 127
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 102
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 352
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 7,
+        "deleted": 1,
+        "baseBlob": "a098c153b173a75a5eeefa516139ca97e9d65744",
+        "stagedBlob": "992e9cc2a0b40429bc5a80b26f4d369906bf9dc8"
+      }
+    ]
+  }
+}
