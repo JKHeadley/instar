@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "desktop-test-cleanup-via-temp-dir",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T06:20:45.927Z",
+  "artifactPath": "upgrades/side-effects/desktop-test-cleanup-via-temp-dir.md",
+  "artifactSha256": "657cb97cb0ab8c67a8162178988a9a930fda949134feccb218c5eda5501f108e",
+  "coveredFiles": [
+    "docs/specs/desktop-test-cleanup-via-temp-dir.eli16.md",
+    "tests/unit/MacDesktopHostIdentity.test.ts",
+    "tests/unit/desktop-displays.test.ts",
+    "upgrades/next/desktop-test-cleanup-via-temp-dir.md",
+    "upgrades/side-effects/desktop-test-cleanup-via-temp-dir.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only: desktop tests clean up through a fresh temp folder; floor 1; Scaling CONCUR 6346c3be; Mini screen 382 green.",
+  "eli16Path": "docs/specs/desktop-test-cleanup-via-temp-dir.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/desktop-test-cleanup-via-temp-dir.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
