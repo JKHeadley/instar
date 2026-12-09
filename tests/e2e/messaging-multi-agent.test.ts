@@ -40,7 +40,7 @@ import { SessionSummarySentinel } from '../../src/messaging/SessionSummarySentin
 import { SpawnRequestManager } from '../../src/messaging/SpawnRequestManager.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import type { MessageEnvelope } from '../../src/messaging/types.js';
-import { registerAgent, unregisterAgent, loadRegistry } from '../../src/core/AgentRegistry.js';
+import { registerAgent, unregisterAgent, loadRegistry, updateStatus } from '../../src/core/AgentRegistry.js';
 import { agentRegistryDir } from '../../src/core/AgentRegistryPaths.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { assertPlainEnglish, assertHonestFailure, assertNoZombie, assertTimely } from '../../src/messaging/detectors/assertUserVisible.js';
@@ -438,12 +438,28 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
   // ── Offline Drop + Pickup ────────────────────────────────────
 
   describe('offline drop and pickup', () => {
+    // An installed agent that is not running: registered, then stopped. A name no agent
+    // was ever registered under is refused at send time instead (nothing would read its drop).
+    const registerStoppedAgent = (name: string): string => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-offline-agent-'));
+      registerAgent(dir, name, 0, 'project-bound', process.pid);
+      updateStatus(dir, 'stopped');
+      return dir;
+    };
+    const forgetStoppedAgent = (dir: string): void => {
+      unregisterAgent(dir);
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/e2e/messaging-multi-agent.test.ts:offline-dir' });
+    };
+
     it('drops message when target agent is offline, picks up on startup', async () => {
       const offlineAgent = `e2e-offline-${Date.now()}`;
       const offlineToken = generateAgentToken(offlineAgent);
+      // Installed but not running: registered, then stopped. (A name no agent was ever
+      // registered under is refused at send time instead: nothing would read its drop.)
+      const offlineDir = registerStoppedAgent(offlineAgent);
 
       try {
-        // Agent A sends to an offline (unregistered) agent → should drop to filesystem
+        // Agent A sends to an offline (registered, stopped) agent → should drop to filesystem
         const sendRes = await request(agentA.app)
           .post('/messages/send')
           .set('Authorization', `Bearer ${agentA.authToken}`)
@@ -489,6 +505,7 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
         SafeFsExecutor.safeRmSync(pickupStoreDir, { recursive: true, force: true, operation: 'tests/e2e/messaging-multi-agent.test.ts:452' });
       } finally {
         deleteAgentToken(offlineAgent);
+        forgetStoppedAgent(offlineDir);
         // Clean up drop directory
         const dropDir = path.join(os.homedir(), '.instar', 'messages', 'drop', offlineAgent);
         try { SafeFsExecutor.safeRmSync(dropDir, { recursive: true, force: true, operation: 'tests/e2e/messaging-multi-agent.test.ts:458' }); } catch { /* ignore */ }
@@ -498,6 +515,7 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
     it('rejects tampered drop files (HMAC verification)', async () => {
       const offlineAgent = `e2e-tamper-${Date.now()}`;
       generateAgentToken(offlineAgent);
+      const offlineDir = registerStoppedAgent(offlineAgent);
 
       try {
         // Agent A sends to offline agent
@@ -538,6 +556,7 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
         SafeFsExecutor.safeRmSync(pickupStoreDir, { recursive: true, force: true, operation: 'tests/e2e/messaging-multi-agent.test.ts:503' });
       } finally {
         deleteAgentToken(offlineAgent);
+        forgetStoppedAgent(offlineDir);
         const dropDir = path.join(os.homedir(), '.instar', 'messages', 'drop', offlineAgent);
         try { SafeFsExecutor.safeRmSync(dropDir, { recursive: true, force: true, operation: 'tests/e2e/messaging-multi-agent.test.ts:508' }); } catch { /* ignore */ }
       }
@@ -546,6 +565,7 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
     it('handles multiple dropped messages for same agent', async () => {
       const offlineAgent = `e2e-multi-drop-${Date.now()}`;
       generateAgentToken(offlineAgent);
+      const offlineDir = registerStoppedAgent(offlineAgent);
 
       try {
         // Send 3 messages to offline agent
@@ -584,6 +604,7 @@ describe('E2E: Multi-Agent Messaging (same machine)', () => {
         SafeFsExecutor.safeRmSync(pickupStoreDir, { recursive: true, force: true, operation: 'tests/e2e/messaging-multi-agent.test.ts:551' });
       } finally {
         deleteAgentToken(offlineAgent);
+        forgetStoppedAgent(offlineDir);
         const dropDir = path.join(os.homedir(), '.instar', 'messages', 'drop', offlineAgent);
         try { SafeFsExecutor.safeRmSync(dropDir, { recursive: true, force: true, operation: 'tests/e2e/messaging-multi-agent.test.ts:556' }); } catch { /* ignore */ }
       }

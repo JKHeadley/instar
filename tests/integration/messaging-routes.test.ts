@@ -242,9 +242,10 @@ describe('Inter-Agent Messaging API routes', () => {
       expect(stored!.delivery.failureReason).toBe('Session not alive');
     });
 
-    it('routes cross-agent message and queues when target offline (201, phase=queued)', async () => {
-      // Send to a DIFFERENT agent on the same machine → triggers cross-agent routing
-      // Since 'other-agent' is not in the registry, message gets dropped (queued)
+    it('refuses a cross-agent message to a name no agent is registered under (502, not a silent queue)', async () => {
+      // Send to a DIFFERENT agent on the same machine → cross-agent routing. 'other-agent'
+      // is not in the registry, so a drop would never be read: the sender hears it now
+      // (rung 6, 8 Dec 2026: answers addressed to a session name as to.agent vanished).
       const res = await request(app)
         .post('/messages/send')
         .set('Authorization', `Bearer ${AUTH_TOKEN}`)
@@ -254,12 +255,13 @@ describe('Inter-Agent Messaging API routes', () => {
           type: 'info',
           priority: 'medium',
           subject: 'Cross-agent message',
-          body: 'Should be queued in drop directory',
+          body: 'Nobody would ever read this',
         })
-        .expect(201);
+        .expect(502);
 
       expect(res.body.messageId).toBeDefined();
-      expect(res.body.phase).toBe('queued');
+      expect(res.body).toMatchObject({ phase: 'failed', delivered: false, failureReason: 'unknown-agent' });
+      expect(res.body.notice).toContain('no agent named "other-agent"');
     });
 
     it('returns 400 for missing required fields', async () => {
@@ -303,7 +305,7 @@ describe('Inter-Agent Messaging API routes', () => {
         .set('Authorization', `Bearer ${AUTH_TOKEN}`)
         .send({
           from: { agent: 'test-agent', session: 's1', machine: 'test-machine' },
-          to: { agent: 'target', session: 'best', machine: 'local' },
+          to: { agent: 'test-agent', session: 'best', machine: 'local' },
           type: 'query',
           priority: 'medium',
           subject: 'Ack test',

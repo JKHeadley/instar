@@ -124,7 +124,7 @@ describe('E2E: Messaging lifecycle', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`)
       .send({
         from: { agent: 'e2e-agent', session: 'test', machine: 'e2e-machine' },
-        to: { agent: 'other', session: 'best', machine: 'local' },
+        to: { agent: 'e2e-agent', session: 'best', machine: 'local' },
         type: 'info',
         priority: 'low',
         subject: 'E2E alive test',
@@ -152,7 +152,7 @@ describe('E2E: Messaging lifecycle', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`)
       .send({
         from: { agent: 'e2e-agent', session: 'test', machine: 'e2e-machine' },
-        to: { agent: 'other', session: 'best', machine: 'local' },
+        to: { agent: 'e2e-agent', session: 'best', machine: 'local' },
         type: 'query',
         priority: 'medium',
         subject: 'E2E ack test',
@@ -262,7 +262,7 @@ describe('E2E: Messaging lifecycle', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`)
       .send({
         from: { agent: 'e2e-agent', session: 'wiring', machine: 'e2e-machine' },
-        to: { agent: 'other', session: 'best', machine: 'local' },
+        to: { agent: 'e2e-agent', session: 'best', machine: 'local' },
         type: 'wellness',
         priority: 'low',
         subject: 'Wiring check',
@@ -279,7 +279,7 @@ describe('E2E: Messaging lifecycle', () => {
       .set('Authorization', `Bearer ${AUTH_TOKEN}`)
       .send({
         from: { agent: 'e2e-agent', session: 'disk', machine: 'e2e-machine' },
-        to: { agent: 'other', session: 'best', machine: 'local' },
+        to: { agent: 'e2e-agent', session: 'best', machine: 'local' },
         type: 'info',
         priority: 'low',
         subject: 'Disk persistence test',
