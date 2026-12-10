@@ -38402,7 +38402,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       s12bWiring: {
         port: config.port, authToken: config.authToken ?? '', projectName: config.projectName, selfMachineId: _meshSelfId ?? 'local',
         poolMachines: () => (_listPoolMachines?.() ?? []).map((m) => ({ machineId: m.machineId, lastKnownUrl: m.lastKnownUrl ?? null })),
-        peerUrls: () => (_resolvePeerUrls?.() ?? []).map((p) => ({ machineId: p.machineId, url: p.url })),
+        peerUrls: () => _resolvePeerUrls?.() ?? [],
+        peerUrlAllowlist: (config.multiMachine as { peerUrlAllowlist?: string[] } | undefined)?.peerUrlAllowlist,
         chiefOfStaffConversation: () => { const t = _cosOwnerOnlyTopicId?.() ?? null; return t ? `telegram:${t}` : null; },
         operatorConversation: () => { const t = telegram?.getLifelineTopicId() ?? null; return t ? `telegram:${t}` : null; },
         localSessionForTopic: (t) => { const name = telegram?.getSessionForTopic(t) ?? null; return name && sessionManager.isSessionAlive(name) ? name : null; },
