@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "sec185-basic-kept-approver-revoke",
+  "sessionId": "641ec483-03be-474b-a797-5a71eab29644",
+  "timestamp": "2026-12-10T16:30:32.808Z",
+  "artifactPath": "upgrades/side-effects/sec185-basic-kept-approver-revoke.md",
+  "artifactSha256": "801f8cfc4b341e28e974f4835262c72871bf5f63652daa514fc2173dba07ef76",
+  "specPath": "docs/specs/identity-security-piece3a-approver-in-owner-record.md",
+  "coveredFiles": [
+    "src/server/AgentServer.ts",
+    "src/server/mobileApproverRevoke.ts",
+    "src/server/mobilePairingRoutes.ts",
+    "tests/unit/identity-piece3a-approver-claim.test.ts",
+    "upgrades/next/sec185-basic-kept-approver-revoke.md",
+    "upgrades/side-effects/sec185-basic-kept-approver-revoke.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "This changes identity approval removal and durable local authorization state. The owner-confirmed local fallback is constrained to valid never-enrolled Basic state, and the last local approver remains protected.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
