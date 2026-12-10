@@ -1,0 +1,163 @@
+// safe-fs-allow: test file — SafeFsExecutor used for tmpdir cleanup.
+/**
+ * A green PR whose merge hand-off was refused because its posted status was not yet `success`
+ * (`status-pending`, e.g. while main was suspect) is offered again once main is green, one at a
+ * time, and only while it is still that PR's latest record. Before (#4526, 10 Dec 2026) a hand-off
+ * never retried and the watcher's tick, which reads only the oldest open PRs, never saw it.
+ * Real fs in a temp state dir; the child process, gh and the clock are fakes.
+ */
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
+import { LocalVerifyService, type LocalVerifyServiceSeams, type PrView } from '../../../src/localVerify/LocalVerifyService.js';
+import { LOCAL_VERIFY_LIMITS, computePolicyHash } from '../../../src/localVerify/policy.js';
+import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
+import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
+
+const REPO = 'JKHeadley/instar';
+const sha = (c: string) => c.repeat(40);
+const MIN = 60_000;
+const FILE = 'tests/unit/no-silent-fallbacks.test.ts';
+const HOLD_KEY = 'local-verify:main-red-hold';
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'strandedGreenReoffer.test.ts' }); });
+
+function record(over: Partial<LocalVerifyRecord> = {}): LocalVerifyRecord {
+  return {
+    repo: REPO, pr: 1, headSha: sha('a'), baseSha: sha('b'), baseRefName: 'main', mergeTree: sha('d'),
+    lanes: [{ name: 'unit', gating: true, files: 1, tests: 3, passed: 3, failed: 0, skipped: 0, todo: 0, seconds: 1 }],
+    nodeVersion: 'v24', machineId: 'm1', startedAt: '2026-10-21T10:00:00.000Z', finishedAt: '2026-10-21T10:40:00.000Z',
+    outcome: 'success', harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false,
+    verifierVersion: '1.0.0', policyHash: computePolicyHash(), ...over,
+  };
+}
+const mainRecord = (head: string, outcome: 'success' | 'failure'): LocalVerifyRecord => record({ kind: 'main', pr: 0, headSha: head, baseSha: head, outcome });
+const ok = (r: LocalVerifyRecord): VerifyRunResult => ({ kind: 'record', record: r, reasons: [], overlaps: [], keptWorktree: null });
+/** A failed `main` run naming the one failing file (the 2026-10-26 shape). */
+const redMain = (head: string): VerifyRunResult => ({
+  kind: 'record', record: mainRecord(head, 'failure'), overlaps: [], keptWorktree: null,
+  reasons: ['lane-failed:unit:1', `file-failed:${FILE}:1`],
+  failures: [{ file: FILE, lane: 'unit', failed: 1, message: 'no new silent fallbacks beyond tracked baseline: AssertionError: expected 495 to be less than or equal to 494' }],
+});
+const view = (head: string, over: Partial<PrView> = {}): PrView => ({
+  author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: 'echo/x', headRefOid: head, baseRefName: 'main', baseRefOid: sha('b'),
+  title: 'chore: unrelated', body: 'nothing about the check', files: [{ path: 'src/core/Foo.ts' }], ...over,
+});
+
+function setup(opts: { views: Record<number, PrView>; stateDir?: string; holdEnabled?: () => boolean }) {
+  const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvstranded-')));
+  if (!opts.stateDir) {
+    dirs.push(stateDir);
+    fs.mkdirSync(path.join(stateDir, 'state', 'local-verify'), { recursive: true });
+    fs.writeFileSync(path.join(stateDir, 'state', 'local-verify', 'main-health.json'), JSON.stringify({
+      v: 1, machineId: 'm1', state: 'healthy', redHead: null, lastGreenHead: null, reason: 'green', updatedAt: '2026-10-21T00:00:00.000Z',
+    }));
+  }
+  const spawned: Array<{ inputPath: string; resultPath: string; resolve: (x: { status: number | null; signal: string | null }) => void }> = [];
+  const signals: Array<{ key: string; detail: Record<string, unknown> }> = [];
+  const cleared: Array<{ key: string; resolution: string }> = [];
+  let t = Date.parse('2026-10-26T13:00:00.000Z');
+  const seams: LocalVerifyServiceSeams = {
+    prView: async (pr) => opts.views[pr] ?? null,
+    isPrOpen: async () => true,
+    spawnRun: (a) => {
+      let resolve!: (x: { status: number | null; signal: string | null }) => void;
+      const exited = new Promise<{ status: number | null; signal: string | null }>((r) => { resolve = r; });
+      spawned.push({ inputPath: a.args[a.args.indexOf('--input') + 1], resultPath: a.args[a.args.indexOf('--result') + 1], resolve });
+      return { pid: 7000 + spawned.length, exited };
+    },
+    isGroupAlive: () => false,
+    killGroup: () => {},
+    readProcessArgs: async () => null,
+    foreignSuiteHolders: () => [],
+    isAncestor: async () => false,
+    signal: (key, detail) => { signals.push({ key, detail }); },
+    clearSignal: (key, resolution) => { cleared.push({ key, resolution }); },
+    now: () => t,
+    setTimer: () => {},
+  };
+  const svc = new LocalVerifyService({
+    repo: REPO, stateDir, agentHome: '/agents/echo', expectedGhLogin: 'EchoOfDawn', operatorGhLogin: 'JKHeadley',
+    verifierVersion: '1.0.0', nodePath: '/usr/bin/node', mainEntry: '/opt/x/runVerifyMain.js',
+    remoteUrl: 'https://github.com/JKHeadley/instar.git', machineId: 'm1', nodeVersion: 'v24',
+    protectedList: ['.github/'], baseEnv: { PATH: '/usr/bin' }, nice: false,
+  }, seams);
+  if (opts.holdEnabled) svc.setMainRedHoldEnabled(opts.holdEnabled);
+  const finish = async (i: number, result: VerifyRunResult) => {
+    fs.writeFileSync(spawned[i].resultPath, JSON.stringify(result));
+    spawned[i].resolve({ status: 0, signal: null });
+    await new Promise((r) => setImmediate(r));
+    await svc.settle();
+    await new Promise((r) => setImmediate(r));
+  };
+  const inputOf = (i: number) => JSON.parse(fs.readFileSync(spawned[i].inputPath, 'utf-8')) as { pr: number; headSha: string; kind?: string };
+  const auditLines = () => fs.readFileSync(path.join(stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+  /** Drive `main` to a failed head: first failure (main-suspect) and, when asked, the failed re-run (main-red). */
+  const goRed = async (head: string, red: boolean) => {
+    svc.noteMainHead(head);
+    const first = spawned.length - 1;
+    expect(inputOf(first)).toMatchObject({ kind: 'main', headSha: head });
+    await finish(first, redMain(head));
+    if (!red) return;
+    const rerun = spawned.length - 1;
+    expect(inputOf(rerun)).toMatchObject({ kind: 'main', headSha: head });
+    await finish(rerun, redMain(head));
+    expect(svc.mainHealth().state).toBe('main-red');
+  };
+  return { svc, stateDir, spawned, signals, cleared, finish, inputOf, auditLines, goRed, advance: (ms: number) => { t += ms; } };
+}
+
+/** Drive main from healthy to green on a new head (a full local main verify). */
+async function mainGoesGreen(s: ReturnType<typeof setup>, head: string): Promise<void> {
+  const before = s.spawned.length; // earlier runs have finished and their input files are gone
+  s.svc.noteMainHead(head); s.advance(10 * MIN); s.svc.noteMainHead(head);
+  let i = -1;
+  for (let k = before; k < s.spawned.length && i < 0; k++) if (s.inputOf(k).kind === 'main' && s.inputOf(k).headSha === head) i = k;
+  expect(i).toBeGreaterThanOrEqual(0);
+  await s.finish(i, ok(mainRecord(head, 'success')));
+  expect(s.svc.mainHealth().state).toBe('healthy');
+}
+
+describe('a green whose hand-off was refused for its status is offered again when main is green', () => {
+  it('refused with status-pending: remembered, then re-offered once main is green, and merged', async () => {
+    const s = setup({ views: { 1: view(sha('a')) } });
+    const answers = [{ acted: false, reason: 'status-pending' }, { acted: true, reason: 'merged' }];
+    const calls: number[] = [];
+    s.svc.setMergeHandoff(async (rec) => { calls.push(rec.pr); return answers.shift()!; });
+    expect((await s.svc.request(1)).ok).toBe(true);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+    expect(calls).toEqual([1]);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-stranded').map((l) => [l.pr, l.outcome])).toEqual([[1, 'status-pending']]);
+    await mainGoesGreen(s, sha('f'));
+    expect(calls).toEqual([1, 1]); // offered again, once
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-reoffer').map((l) => l.pr)).toEqual([1]);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-result').map((l) => l.outcome)).toEqual(['status-pending', 'merged']);
+    // Merged: nothing left to re-offer on the next green.
+    await mainGoesGreen(s, sha('9'));
+    expect(calls).toEqual([1, 1]);
+  });
+
+  it('a hand-off refused for any other reason is not re-offered; a stranded green with a newer record for its PR is skipped', async () => {
+    const views: Record<number, PrView> = { 1: view(sha('a')), 2: view(sha('c')) };
+    const s = setup({ views });
+    const calls: number[] = [];
+    s.svc.setMergeHandoff(async (rec) => {
+      calls.push(rec.pr);
+      return rec.pr === 2 ? { acted: false, reason: 'handoff-not-eligible:held' } : { acted: false, reason: 'status-pending' };
+    });
+    await s.svc.request(1);
+    await s.svc.request(2);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));   // stranded (status-pending)
+    await s.finish(1, ok(record({ pr: 2, headSha: sha('c') })));   // refused for another reason: not stranded
+    expect(calls).toEqual([1, 2]);
+    // PR 1 gets a newer record (its head moved and was verified again), placed straight in the index.
+    (s.svc as unknown as { index: Map<string, LocalVerifyRecord> }).index.set('pr1-newer',
+      record({ pr: 1, headSha: sha('d'), outcome: 'failure', finishedAt: '2026-10-21T11:40:00.000Z' }));
+    await mainGoesGreen(s, sha('f'));
+    expect(calls).toEqual([1, 2]); // neither re-offered
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-reoffer-skipped').map((l) => [l.pr, l.reason])).toEqual([[1, 'superseded']]);
+  });
+});

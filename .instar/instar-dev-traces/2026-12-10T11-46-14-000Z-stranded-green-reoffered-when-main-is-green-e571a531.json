@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "stranded-green-reoffered-when-main-is-green",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-10T11:46:14.000Z",
+  "artifactPath": "upgrades/side-effects/stranded-green-reoffered-when-main-is-green.md",
+  "artifactSha256": "161bccc6524673b5e7de5cc7b9506367e34d86657b4cd58e253cf07a634f7c47",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/strandedGreenReoffer.test.ts",
+    "upgrades/next/stranded-green-reoffered-when-main-is-green.md",
+    "upgrades/side-effects/stranded-green-reoffered-when-main-is-green.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR 3f147938",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
