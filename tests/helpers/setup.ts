@@ -145,6 +145,10 @@ export function createMockClaude(dir: string): string {
   const argvLogPath = path.join(dir, 'mock-claude-argv.log');
   fs.writeFileSync(scriptPath, `#!/bin/bash
 printf '%s\\n' "$@" >> ${JSON.stringify(argvLogPath)}
+# CMT-169: headless prompts arrive on stdin from a private file, not in argv. Log a prompt
+# delivered that way too, but only when stdin is a regular file, so the mock never blocks
+# on a terminal (interactive panes) or on a pipe that stays open.
+if [ -f /dev/fd/0 ]; then cat >> ${JSON.stringify(argvLogPath)}; printf '\\n' >> ${JSON.stringify(argvLogPath)}; fi
 echo "Mock Claude session started"
 echo "Prompt: $@"
 # Sleep briefly to simulate work, then exit
