@@ -277,7 +277,7 @@ describe('Local Verify waiting list (fb-7fde7f49-8ee)', () => {
     await s.svc.request(50, { explicit: false }); // a live waiter
     await s.finish(0, ok(record({ pr: 1, headSha: head(1), outcome: 'failure' }))); // PR 1 fails; one slot frees
     expect(s.prQueue()).toHaveLength(CAP - 1);
-    await (s.svc as unknown as { rerunFailures: () => Promise<void> }).rerunFailures();
+    await (s.svc as unknown as { rerunFailures: (red: string) => Promise<void> }).rerunFailures(sha('b')); // PR 1 failed on the red base
     expect(s.audit().filter((l) => l.event === 'rerun-after-green').at(-1)).toMatchObject({ pr: 1, result: 'queued' });
     expect(s.prQueue()).toContain(1);
     expect(s.svc.snapshot().waiting.map((w) => w.pr)).toEqual([50]);

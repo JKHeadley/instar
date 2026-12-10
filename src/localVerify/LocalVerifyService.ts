@@ -92,6 +92,7 @@ import { SAMPLE_DEADLINE_MS, readSmallPeerMemory, smallPeerMemoryAllows, smallPe
 import { FIRST_PART_LIMITS, boundLikelyFailingWire, parseFirstPartSetting, type FirstPartGroup, type FirstPartInput, type FirstPartSetting, type FirstPartSummary, type LikelyFailingWire } from './firstPart.js';
 import { LikelyFailingStore, type LikelyFailingInfo } from './likelyFailingList.js';
 import { SharedFailureWatch, type SharedFailure } from './sharedFailureWatch.js';
+import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
 
@@ -1180,6 +1181,14 @@ export class LocalVerifyService {
   private holdSignalled: string | null = null;
   /** Repair candidates seen this episode (kept after they leave the queue, until green). */
   private readonly repairSeen = new Map<number, RepairCandidate>();
+  /**
+   * Red-main recovery (2026-12-09: main stayed held ~50 minutes after its repair merged, waiting
+   * for a full main verify). Set when main's head has exactly the tree a passing PR verify built
+   * on the red head: `redHead` is the red head it lifts, `head` the merged main head.
+   */
+  private recoveryLift: { redHead: string; head: string; pr: number } | null = null;
+  /** The red head whose overlapping failures were already re-run (once per red episode). */
+  private rerunDoneFor: string | null = null;
   private holdIdleAudited: string | null = null;
   private suitePriorityClaimed = false;
   /** PRs refused for a full queue, oldest first refusal first (fb-7fde7f49-8ee). Lease holder only. */
@@ -1425,6 +1434,18 @@ export class LocalVerifyService {
     try { return this.mainRedHoldEnabled ? this.mainRedHoldEnabled() !== false : true; } catch { return true; } // @silent-fallback-ok: an unreadable switch reads as on (the hold is the safe default: it only delays doomed runs)
   }
 
+  /** The line may admit PR verifies: main is healthy, or its repair landed on the exact verified tree (main health itself is unchanged). */
+  private lineHealthy(): boolean {
+    if (this.health.isHealthy()) return true;
+    return this.liftApplies();
+  }
+
+  /** The lift holds only while main is still exactly the head whose tree was verified (Scaling: a later head was never shown to match). */
+  private liftApplies(): boolean {
+    const lift = this.recoveryLift;
+    return lift !== null && lift.redHead === this.health.snapshot().redHead && lift.head === this.mainObs.head;
+  }
+
   /** The main-red hold over the current queue (pure decision over health, the kept failure detail and the queue). */
   private holdDecision(): MainRedHoldDecision {
     const h = this.health.snapshot();
@@ -1437,6 +1458,7 @@ export class LocalVerifyService {
       queue: this.queue.map(asInput),
       inFlight: f && !f.cancelled ? asInput(f.entry) : null,
       remembered: [...this.repairSeen.values()],
+      liftedRedHead: this.liftApplies() ? this.recoveryLift!.redHead : null,
     });
   }
 
@@ -1814,6 +1836,7 @@ export class LocalVerifyService {
       && (this.lastMainBaselineRequestAt === null || now - this.lastMainBaselineRequestAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)) {
       this.enqueueMain(sha, 'head-changed');
     }
+    if (!this.health.isHealthy() && !this.cfg.peerOnly) this.onRedMainHead(sha);
     const generation = this.mainCreditGeneration;
     const observedLease = this.leaseState();
     const currentObservation = () => {
@@ -1944,6 +1967,53 @@ export class LocalVerifyService {
     this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree, attemptId: signed.verdict.proof.attemptId,
       creditsSinceLocalBaseline: this.equalTreeMainCredits });
     return true;
+  }
+
+  /* @self-action-controller: local-verify-red-main-recovery */
+  /**
+   * A new main head while main is red (red-main recovery, Chief 2026-12-09):
+   * (a) the hold lifts when this head has exactly the tree a passing PR verify built on the red
+   *     head, so every gating lane, the failing files included, passed on it; the full main
+   *     verify still runs and re-arms the hold if it fails;
+   * (c) a repair candidate verified against an older base is verified again against this head,
+   *     instead of waiting at `repair-only` (#4505 sat there an hour after main moved).
+   */
+  private onRedMainHead(sha: string): void {
+    const red = this.health.snapshot().redHead;
+    if (!red || !this.leaseState().holds) return;
+    const work = Promise.resolve().then(async () => {
+      if (this.seams.commitInfo && this.recoveryLift?.redHead !== red) {
+        const info = await this.seams.commitInfo(sha).catch(() => null);
+        const landing = info && info.parents[0] === red ? await this.landingOf(sha, info) : null;
+        const record = landing ? this.getRecord(landing.pr, landing.headSha, 'main') : null;
+        if (landing && info && record && record.outcome === 'success' && record.baseSha === red && record.mergeTree === info.tree
+          && !record.flakyRetried?.length && hasCompleteGreenGatingLanes(record)
+          && this.mainObs.head === sha && this.health.snapshot().redHead === red) {
+          this.recoveryLift = { redHead: red, head: sha, pr: landing.pr };
+          this.audit({ event: 'main-red-hold-lifted', redHead: red, headSha: sha, pr: landing.pr, tree: info.tree });
+          await this.rerunFailures(red);
+        }
+      }
+      for (const c of [...this.repairSeen.values()]) {
+        if (this.queue.some((e) => e.pr === c.pr) || (this.inFlight && this.inFlight.entry.pr === c.pr)) continue;
+        const res = await this.request(c.pr, { explicit: true, staleRepair: true });
+        this.audit({ event: 'repair-reverify-on-new-main', pr: c.pr, headSha: sha, result: res.ok ? res.status : res.code });
+      }
+      this.pump();
+    }).catch((e) => this.audit({ event: 'red-main-recovery-error', detail: e instanceof Error ? e.message : String(e) }));
+    this.pendingMainWork.push(work);
+    void work.finally(() => { const i = this.pendingMainWork.indexOf(work); if (i >= 0) this.pendingMainWork.splice(i, 1); });
+  }
+
+  /** The PR whose merge made `sha` (squash or merge commit), or null when it cannot be told. */
+  private async landingOf(sha: string, info: CommitInfo): Promise<{ pr: number; headSha: string } | null> {
+    if (info.parents.length === 1 && this.seams.squashLanding) return this.seams.squashLanding(sha).catch(() => null);
+    const mergeParentHead = info.parents[1];
+    if (info.parents.length === 2 && this.seams.mergedPr && isValidSha(mergeParentHead)) {
+      const pr = Number(/^Merge pull request #(\d+) from /.exec(info.subject)?.[1]);
+      return isValidPr(pr) && await this.seams.mergedPr(pr, sha, mergeParentHead).catch(() => false) ? { pr, headSha: mergeParentHead } : null;
+    }
+    return null;
   }
 
   private noteMainHeadVerified(sha: string): void {
@@ -2216,6 +2286,8 @@ export class LocalVerifyService {
 
   async request(pr: number, opts: {
     explicit?: boolean; force?: boolean; replay?: boolean; rerunAfterGreen?: boolean;
+    /** Red-main recovery: a repair whose green record was built on an older base is verified again on the current one. */
+    staleRepair?: boolean;
     /** Queue controls: an admission made by an operator front or release (its own bounded overflow; ignored while the switch is off). */
     operator?: 'front' | 'release';
     /** Queue controls: what a released change carries back (its first refusal, and the time it was held). */
@@ -2238,7 +2310,7 @@ export class LocalVerifyService {
     }
     // While `main` is unhealthy the watcher requests no PR verifies (they fail by
     // construction); POSTed ones still run, which is how a repair gets its record.
-    if (!explicit && !this.health.isHealthy()) return { ok: false, code: 'main-unhealthy' };
+    if (!explicit && !this.lineHealthy()) return { ok: false, code: 'main-unhealthy' };
     const view = await this.seams.prView(pr).catch(() => null);
     if (!view) return { ok: false, code: 'pr-unreadable' };
     // A merged or closed PR has nothing to verify (an unknown answer queues it: the pre-start check asks again).
@@ -2332,7 +2404,7 @@ export class LocalVerifyService {
         // The mark is read after the asynchronous PR/base lookup: an intervening unfront
         // withdraws the request, and a front placed during a hold survives until release.
         const frontOnNewBase = opts.operator && this.queueControlsOn() && this.operator.get(pr)?.front && existing.baseSha !== baseSha;
-        if (!frontOnNewBase) return this.recordedAnswer(pr, existing);
+        if (!frontOnNewBase && !(opts.staleRepair && existing.baseSha !== baseSha)) return this.recordedAnswer(pr, existing);
       }
       if (existing.outcome === 'failure') {
         const tried = this.failureReruns.get(key) ?? new Set<string>();
@@ -2463,14 +2535,14 @@ export class LocalVerifyService {
    * never sit idle for a reservation), or when there are more free slots than waiters ahead.
    */
   private waitingAhead(pr: number, queueCap: number): Waiter[] {
-    if (!this.health.isHealthy() || this.prQueueLength() === 0) return [];
+    if (!this.lineHealthy() || this.prQueueLength() === 0) return [];
     const ahead = this.waiting.liveAhead(pr);
     return ahead.length >= queueCap - this.prQueueLength() ? ahead : [];
   }
 
   /** Service tick: the waiting clock follows `main` health; idle waiters drop; closed or merged PRs leave (bounded batch). */
   private async tickWaitingList(): Promise<void> {
-    this.waiting.setHealthy(this.health.isHealthy());
+    this.waiting.setHealthy(this.lineHealthy());
     this.waiting.tick();
     for (const pr of this.waiting.sweepBatch()) {
       if (this.stopped) return;
@@ -5734,8 +5806,19 @@ export class LocalVerifyService {
     }
     this.mainRunOnCurrentHead = null;
     // A green verify hands the age over, so it is written in the same watermark write as the green head (and ends an unknown age).
+    const redBefore = this.health.snapshot().redHead;
     const work = this.health.onVerify(head, record.outcome, detail, record.outcome === 'success' ? { oldestUnverifiedAt: this.mainObs.oldestUnverifiedAt } : undefined).then(async (action) => {
       if (this.health.isHealthy()) this.clearMainFailure();
+      if (action === 'cleared') {
+        // Close the main-red row so the next red opens a visibly new item (it stayed open from 20 Nov to 9 Dec).
+        try { this.seams.clearSignal?.('local-verify:main-red', `main is green on ${head.slice(0, 12)}`); } catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
+        this.tellOperator(this.mainRedNotice.onGreen(head));
+      }
+      const redNow = this.health.snapshot();
+      if (redNow.state === 'main-red' && redNow.redHead) {
+        const f = this.mainFailure ? this.holdLists(this.mainFailure) : { failingFiles: [], heldPrs: [] };
+        this.tellOperator(this.mainRedNotice.onRed(redNow.redHead, f.failingFiles, f.heldPrs.length));
+      }
       try {
         if (this.health.isHealthy()) this.firstPartReport.green();
         const snapshot = this.health.snapshot();
@@ -5756,21 +5839,35 @@ export class LocalVerifyService {
         if (snap.state === 'main-red' && snap.redHead === head) this.judgePeerDisagreement(head);
       }
       if (action === 'rerun') this.enqueueMain(head, 'rerun');
-      else if (action === 'cleared') await this.rerunFailures();
+      else if (action === 'cleared') { this.recoveryLift = null; if (redBefore) await this.rerunFailures(redBefore); }
       this.pump(); // a hold that just lifted (or just engaged) changes what may start
     }).catch((e) => this.audit({ event: 'main-health-error', detail: e instanceof Error ? e.message : String(e) }));
     this.pendingMainWork.push(work);
   }
 
-  /** Red → green: re-run failed PR verifies, oldest first, up to the queue cap; overflow stays failed and is logged. */
-  private async rerunFailures(): Promise<void> {
-    const failed = [...this.index.values()]
-      .filter((r) => r.outcome === 'failure' && r.kind === undefined)
+  /**
+   * Red → green (or the repair landed): re-run the PR verifies that failed AGAINST the red main,
+   * once per red episode, oldest first, up to the queue cap; overflow stays failed and is logged.
+   * Only a PR's latest record counts, and only when its base was the red head or built on it: a
+   * failure on a green base is the PR's own (2026-12-09: #4478, #4480 and #4488 were all re-queued
+   * whether the red main had touched them or not).
+   */
+  private async rerunFailures(redHead: string): Promise<void> {
+    if (this.rerunDoneFor === redHead) return;
+    this.rerunDoneFor = redHead;
+    const all = [...this.index.values()].filter((r) => r.kind === undefined);
+    const latest = new Map<number, LocalVerifyRecord>();
+    for (const r of all) { const l = latest.get(r.pr); if (!l || r.finishedAt > l.finishedAt) latest.set(r.pr, r); }
+    const failed = [...latest.values()]
+      .filter((r) => r.outcome === 'failure')
       .sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
     const seen = new Set<number>();
     for (const r of failed) {
       if (seen.has(r.pr)) continue;
       seen.add(r.pr);
+      // Unknown ancestry re-runs (Scaling: skipping it would leave a red-caused failure un-retried for the episode).
+      const onRed = r.baseSha === redHead || await (this.seams.isAncestor?.(redHead, r.baseSha) ?? Promise.resolve(null)).catch(() => null) !== false;
+      if (!onRed) { this.audit({ event: 'rerun-after-green-skipped', pr: r.pr, headSha: r.headSha, baseSha: r.baseSha, redHead }); continue; }
       // Skipped at the ordinary cap BEFORE asking (an overflow is audited and left failed, as
       // before). Below the cap the re-run is not held back by the waiting list (fb-7fde7f49-8ee).
       if (this.prQueueLength() >= this.queueCap()) {
@@ -7122,6 +7219,16 @@ export class LocalVerifyService {
    * when the red head or the sorted fixing list changes, so a second session does not write
    * the same fix.
    */
+  private readonly mainRedNotice = new MainRedNotice();
+
+  /** Tell the operating session (monitoring.localVerify.operatorSession) once; the attention row stays the record. */
+  private tellOperator(m: LineNotice | null): void {
+    const send = this.operatorNotifier;
+    if (!m || !send) return;
+    void send(m).then((r) => this.audit({ event: 'main-red-notice', subject: m.subject, sent: r.sent, phase: r.phase ?? null }),
+      (e) => this.audit({ event: 'main-red-notice', subject: m.subject, sent: false, why: (e instanceof Error ? e.message : String(e)).slice(0, 120) }));
+  }
+
   private noteHold(d: Extract<MainRedHoldDecision, { active: true }>): void {
     for (const r of d.repairPrs) if (!this.repairSeen.has(r.pr)) this.repairSeen.set(r.pr, r);
     for (const h of d.heldPrs) {
@@ -7130,6 +7237,7 @@ export class LocalVerifyService {
       this.audit({ event: 'main-red-held', pr: h.pr, redHead: d.redHead, reason: h.reason, failingFiles: d.failingFiles, state: d.state });
     }
     if (d.state !== 'main-red') return;
+    this.tellOperator(this.mainRedNotice.onRed(d.redHead, d.failingFiles, d.heldPrs.length));
     // Sorted: the same PRs in another order (one started, one was remembered, a label re-sorted
     // the queue) is the same news and must not repost the item or reopen an acknowledged row.
     const prs = d.repairPrs.map((r) => r.pr).sort((a, b) => a - b);
