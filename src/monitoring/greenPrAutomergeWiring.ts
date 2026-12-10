@@ -522,9 +522,9 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     applyHoldMarker: async (pr: number, reason: string) => {
       // Read the current title, prefix [HOLD: …] (idempotent if already held).
       const view = await exec(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'title']);
-      if (view.code !== 0) return false;
+      if (view.code !== 0) return holdMarkerFailure('read-title', view);
       let title = '';
-      try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ return false; }
+      try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ return { applied: false as const, step: 'parse-title' as const, detail: `unreadable gh output (${view.stdout.length} bytes)` }; }
       if (title.trim().toLowerCase().startsWith('[hold')) return true; // already held
       const safeReason = reason.replace(/[\]\n\r]/g, ' ').slice(0, 80);
       const newTitle = `[HOLD: ${safeReason || 'held'}] ${title}`.slice(0, 256);
@@ -533,7 +533,7 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       // so every hold failed with 502 (5 Dec 2026, #4288). The REST pull-request
       // update needs only the repo scope. `-f` sends the title as a literal string.
       const edit = await exec(['api', '-X', 'PATCH', `repos/${opts.repo}/pulls/${pr}`, '-f', `title=${newTitle}`]);
-      return edit.code === 0;
+      return edit.code === 0 ? true : holdMarkerFailure('edit-title', edit);
     },
     runner,
     latches,
@@ -543,6 +543,49 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     saveState,
     now,
   };
+}
+
+/**
+ * gh's error for a failed hold step, safe to return to the caller. No text from gh's output is ever
+ * returned: the detail is written here, from the exit code, a recognized HTTP status number and a
+ * fixed GraphQL category. gh's output is only read to pick among those labels. Two independent reviews
+ * of #4405 (7 Dec 2026) showed that filtering gh's text never fully converges, so none is kept.
+ */
+export function sanitizeGhFailure(r: { stdout?: string; stderr?: string; code: number }): string {
+  const raw = (r.stderr && r.stderr.trim()) ? r.stderr : (r.stdout ?? '');
+  if (!raw.trim()) return `exit ${r.code}, no output`;
+  for (const line of raw.split(/\r?\n/)) {
+    const http = /^\s*HTTP ([1-5]\d\d): /.exec(line) ?? /^\s*gh: .* \(HTTP ([1-5]\d\d)\)\s*$/.exec(line);
+    if (http) {
+      const code = Number(http[1]);
+      const label = HTTP_LABELS[code] ?? (code >= 500 ? 'GitHub server error' : undefined);
+      return `exit ${r.code}: HTTP ${code}${label ? ` (${label})` : ''}`;
+    }
+    if (/^\s*GraphQL: /.test(line)) {
+      const cat = GRAPHQL_CATEGORIES.find(([re]) => re.test(line));
+      return `exit ${r.code}: GraphQL error (${cat ? cat[1] : 'other'})`;
+    }
+  }
+  return `exit ${r.code} (gh output not shown)`;
+}
+
+/** Locally written labels for the HTTP statuses gh reports on a pull-request edit. */
+const HTTP_LABELS: Record<number, string> = {
+  400: 'bad request', 401: 'bad credentials', 403: 'forbidden', 404: 'not found',
+  409: 'conflict', 410: 'gone', 422: 'validation failed', 429: 'rate limited',
+};
+
+/** Locally written categories for GraphQL errors, chosen by a fixed phrase in gh's message. */
+const GRAPHQL_CATEGORIES: Array<[RegExp, string]> = [
+  [/not mergeable/i, 'not mergeable'],
+  [/could not resolve/i, 'not found'],
+  [/resource not accessible|must have .*permission|not authorized/i, 'not permitted'],
+  [/rate limit/i, 'rate limited'],
+  [/was submitted too quickly|abuse/i, 'secondary rate limit'],
+];
+
+function holdMarkerFailure(step: 'read-title' | 'edit-title', r: { stdout?: string; stderr?: string; code: number }) {
+  return { applied: false as const, step, detail: sanitizeGhFailure(r) };
 }
 
 export function mapPr(row: Record<string, unknown>): PrSummary {

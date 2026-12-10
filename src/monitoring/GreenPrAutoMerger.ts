@@ -48,6 +48,13 @@ export const VERIFY_HEAD_STABLE_MS = 5 * 60_000;
 /** The one attention line while an unresolved merge-attempt orphan blocks new merges. */
 export const ORPHAN_UNRESOLVED_LINE = 'Auto-merge is paused: an earlier merge attempt\'s process is still running and I could not confirm it is mine, so I will not start another or kill it. It resumes by itself once that process exits.';
 
+/** Why a hold marker did not land: the gh step that failed, its exit code and a locally written status label (never gh output). */
+export interface HoldMarkerFailure {
+  applied: false;
+  step: 'read-title' | 'parse-title' | 'edit-title';
+  detail: string;
+}
+
 /**
  * The local-verify view the watcher reads (local-verify-merge-authority §2/§3),
  * late-bound because the service is built after the watcher. Every read that
@@ -224,9 +231,11 @@ export interface GreenPrAutoMergerDeps {
   resolveGhLogin(): Promise<string | null>;
   /**
    * Apply a `[HOLD: …]` title prefix to a PR via gh (the conversational-hold
-   * assist, R3). Returns whether it landed; the caller validated namespace + open.
+   * assist, R3). Resolves `true` when it landed; otherwise `false`, or a
+   * HoldMarkerFailure naming the step, the exit code and a locally written status label. The caller
+   * validated namespace + open.
    */
-  applyHoldMarker(pr: number, reason: string): Promise<boolean>;
+  applyHoldMarker(pr: number, reason: string): Promise<boolean | HoldMarkerFailure>;
   /** Re-fetch a PR's head namespace + open state for the /hold route's guard. */
   holdEligible(pr: number): Promise<{ ok: boolean; status?: number; detail?: string }>;
   /**
@@ -605,7 +614,12 @@ export class GreenPrAutoMerger extends EventEmitter {
     if (!elig.ok) return { ok: false, status: elig.status ?? 404, detail: elig.detail ?? 'PR not eligible for hold', pr };
     try {
       const applied = await this.deps.applyHoldMarker(pr, reason);
-      if (!applied) return { ok: false, status: 502, detail: 'gh failed to apply the hold marker', pr };
+      if (applied !== true) {
+        // Fail closed as before, but say why: a bare "gh failed" hid the cause of every Studio
+        // failure on 7 Dec 2026 (#3956 reproduced it).
+        const why = applied && typeof applied === 'object' ? ` (${applied.step}: ${applied.detail})` : '';
+        return { ok: false, status: 502, detail: `gh failed to apply the hold marker${why}`, pr };
+      }
       this.deps.audit({ kind: 'green-pr-automerge', event: 'hold-applied', pr });
 
       // The HOLD-label/title path does NOT stop GitHub native auto-merge (GitHub
@@ -630,7 +644,8 @@ export class GreenPrAutoMerger extends EventEmitter {
       }
       return { ok: true, pr };
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
-      return { ok: false, status: 502, detail: String((e as Error)?.message).slice(0, 200), pr };
+      // A fixed label: an exception message can carry gh's raw output (#4405 carrier review).
+      return { ok: false, status: 502, detail: 'unexpected error while applying the hold (see the server log)', pr };
     }
   }
 
