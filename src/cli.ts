@@ -727,10 +727,15 @@ worktreeCmd
       'refuses a node_modules link. The instar repo is resolved as for `worktree create`.',
   )
   .option('--no-share-node-modules', 'Do not reuse the shared install when node_modules is missing')
-  .action(async (target: string, opts: { shareNodeModules?: boolean }) => {
+  .option('--node <path>', "Node to check dependencies with and pin for hooks (default: the repo's pinned hook Node, else the Node running this command)")
+  .action(async (target: string, opts: { shareNodeModules?: boolean; node?: string }) => {
     const { provisionWorktree } = await import('./commands/worktree.js');
     try {
-      provisionWorktree({ worktreePath: path.resolve(target), shareNodeModules: opts.shareNodeModules });
+      provisionWorktree({
+        worktreePath: path.resolve(target),
+        shareNodeModules: opts.shareNodeModules,
+        nodePath: opts.node ? path.resolve(opts.node) : undefined,
+      });
     } catch (err) {
       console.error(pc.red(`worktree provision failed: ${(err as Error).message}`));
       process.exit(1);
