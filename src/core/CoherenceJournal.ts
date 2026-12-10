@@ -31,6 +31,7 @@
  */
 
 import crypto from 'node:crypto';
+import { timedSync } from '../monitoring/timedSync.js';
 import { featureEvidence } from '../monitoring/FeatureEvidenceLog.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -2079,6 +2080,17 @@ export function readTailTolerant(
    * true that entry is kept and the read ends, so a caller that wants "everything newer than X"
    * from an append-ordered stream pays for the new entries only, not the whole file.
    */
+  stopAfter?: (entry: JournalEntry) => boolean,
+): TolerantReadResult {
+  return timedSync('CoherenceJournal.readTailTolerant', () => readTailTolerantUntimed(io, filePath, limit, byteCeiling, checkIo, stopAfter));
+}
+
+function readTailTolerantUntimed(
+  io: JournalFs,
+  filePath: string,
+  limit: number,
+  byteCeiling: number,
+  checkIo?: { allowMissing: boolean },
   stopAfter?: (entry: JournalEntry) => boolean,
 ): TolerantReadResult {
   // Reads the same window as before (the last min(size, byteCeiling) bytes) and returns exactly

@@ -92,6 +92,7 @@
     "tests/unit/template-agent-id-header.test.ts",
     "tests/unit/threadline/HeartbeatWriter.test.ts",
     "tests/unit/threadline/identity-single-writer.test.ts",
+    "tests/unit/timed-sync.test.ts",
     "tests/unit/tmux-format-no-control-chars.test.ts",
     "tests/unit/topic-ref-ratchet.test.ts",
     "tests/unit/upgrade-guide-check.test.ts",
