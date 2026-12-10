@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "fleet-usage-screen-registry",
+  "timestamp": "2026-12-10T13:21:21.975Z",
+  "artifactPath": "upgrades/side-effects/fleet-usage-screen-registry.md",
+  "artifactSha256": "1387b47b83f300633f6de5ce1a0da23f17fbbbcaf12183f78c43e16a368a0a25",
+  "coveredFiles": [
+    "dashboard/console/costs.js",
+    "dashboard/console/fleet-usage.js",
+    "docs/design/screens.json",
+    "src/data/awareness/fleet-token-usage.md",
+    "src/server/CapabilityIndex.ts",
+    "src/server/fleetUsageRoutes.ts",
+    "src/server/routes.ts",
+    "tests/e2e/unified-usage-ledger-alive.test.ts",
+    "tests/integration/fleet-usage-routes.test.ts",
+    "tests/unit/console-fleet-usage.test.ts",
+    "upgrades/next/fleet-token-usage.md",
+    "upgrades/side-effects/fleet-token-usage.eli16.md",
+    "upgrades/side-effects/fleet-token-usage.md",
+    "upgrades/side-effects/fleet-usage-screen-registry.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Carrier trace over base 916681753ecb2b1b31a792df6a994cabfd981fe6, written after every edit: #3826 merged unchanged plus one design-screen registry line. #3826 re-read by a non-author (Throughput): CONCUR; the registry line by an independent reviewer: CONCUR.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
