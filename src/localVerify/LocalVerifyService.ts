@@ -92,6 +92,7 @@ import { SAMPLE_DEADLINE_MS, readSmallPeerMemory, smallPeerMemoryAllows, smallPe
 import { FIRST_PART_LIMITS, boundLikelyFailingWire, parseFirstPartSetting, type FirstPartGroup, type FirstPartInput, type FirstPartSetting, type FirstPartSummary, type LikelyFailingWire } from './firstPart.js';
 import { LikelyFailingStore, type LikelyFailingInfo } from './likelyFailingList.js';
 import { SharedFailureWatch, type SharedFailure } from './sharedFailureWatch.js';
+import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
 
@@ -5736,6 +5737,16 @@ export class LocalVerifyService {
     // A green verify hands the age over, so it is written in the same watermark write as the green head (and ends an unknown age).
     const work = this.health.onVerify(head, record.outcome, detail, record.outcome === 'success' ? { oldestUnverifiedAt: this.mainObs.oldestUnverifiedAt } : undefined).then(async (action) => {
       if (this.health.isHealthy()) this.clearMainFailure();
+      if (action === 'cleared') {
+        // Close the main-red row so the next red opens a visibly new item (it stayed open from 20 Nov to 9 Dec).
+        try { this.seams.clearSignal?.('local-verify:main-red', `main is green on ${head.slice(0, 12)}`); } catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
+        this.tellOperator(this.mainRedNotice.onGreen(head));
+      }
+      const redNow = this.health.snapshot();
+      if (redNow.state === 'main-red' && redNow.redHead) {
+        const f = this.mainFailure ? this.holdLists(this.mainFailure) : { failingFiles: [], heldPrs: [] };
+        this.tellOperator(this.mainRedNotice.onRed(redNow.redHead, f.failingFiles, f.heldPrs.length));
+      }
       try {
         if (this.health.isHealthy()) this.firstPartReport.green();
         const snapshot = this.health.snapshot();
@@ -7122,6 +7133,16 @@ export class LocalVerifyService {
    * when the red head or the sorted fixing list changes, so a second session does not write
    * the same fix.
    */
+  private readonly mainRedNotice = new MainRedNotice();
+
+  /** Tell the operating session (monitoring.localVerify.operatorSession) once; the attention row stays the record. */
+  private tellOperator(m: LineNotice | null): void {
+    const send = this.operatorNotifier;
+    if (!m || !send) return;
+    void send(m).then((r) => this.audit({ event: 'main-red-notice', subject: m.subject, sent: r.sent, phase: r.phase ?? null }),
+      (e) => this.audit({ event: 'main-red-notice', subject: m.subject, sent: false, why: (e instanceof Error ? e.message : String(e)).slice(0, 120) }));
+  }
+
   private noteHold(d: Extract<MainRedHoldDecision, { active: true }>): void {
     for (const r of d.repairPrs) if (!this.repairSeen.has(r.pr)) this.repairSeen.set(r.pr, r);
     for (const h of d.heldPrs) {
@@ -7130,6 +7151,7 @@ export class LocalVerifyService {
       this.audit({ event: 'main-red-held', pr: h.pr, redHead: d.redHead, reason: h.reason, failingFiles: d.failingFiles, state: d.state });
     }
     if (d.state !== 'main-red') return;
+    this.tellOperator(this.mainRedNotice.onRed(d.redHead, d.failingFiles, d.heldPrs.length));
     // Sorted: the same PRs in another order (one started, one was remembered, a label re-sorted
     // the queue) is the same news and must not repost the item or reopen an acknowledged row.
     const prs = d.repairPrs.map((r) => r.pr).sort((a, b) => a - b);
