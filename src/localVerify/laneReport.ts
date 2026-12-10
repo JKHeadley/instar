@@ -72,6 +72,61 @@ export interface ParsedLaneReport {
   completeAndClean?: boolean;
 }
 
+export interface FileTimingSummary {
+  file: string;
+  ms: number;
+}
+
+export interface SuccessfulLaneFileTimings {
+  fileCount: number;
+  measuredFileCount: number;
+  top: FileTimingSummary[];
+}
+
+function isSafeTimingEntry(file: string, counts: FileCounts): counts is FileCounts & { ms: number } {
+  return file.startsWith('tests/') && file.length <= 200 && !/[\u0000-\u001f\u007f]/.test(file)
+    && !file.split('/').some((part) => part === '..')
+    && typeof counts.ms === 'number' && Number.isFinite(counts.ms) && counts.ms >= 0;
+}
+
+/**
+ * The slowest reported test files, bounded for a single run-log event.
+ * Absolute, parent-traversal and malformed paths are omitted so host paths
+ * cannot escape into the shared run journal.
+ */
+export function topFileTimings(report: ParsedLaneReport, limit = 20): FileTimingSummary[] {
+  const boundedLimit = Number.isFinite(limit) ? Math.max(0, Math.min(20, Math.floor(limit))) : 20;
+  if (boundedLimit === 0) return [];
+  const timed: FileTimingSummary[] = [];
+  for (const [file, counts] of report.files) {
+    if (!isSafeTimingEntry(file, counts)) continue;
+    timed.push({ file, ms: counts.ms });
+  }
+  timed.sort((a, b) => b.ms - a.ms || a.file.localeCompare(b.file));
+  return timed.slice(0, boundedLimit);
+}
+
+/** A bounded duration sample only when a lane's complete expected report passed. */
+export function successfulLaneFileTimings(
+  report: ParsedLaneReport | null,
+  expectedFiles: readonly string[],
+  exitCode: number | null | undefined,
+  limit = 20,
+): SuccessfulLaneFileTimings | null {
+  if (exitCode !== 0 || !report || expectedFiles.length === 0 || new Set(expectedFiles).size !== expectedFiles.length
+      || report.files.size !== expectedFiles.length) return null;
+  let passed = 0;
+  for (const file of expectedFiles) {
+    const counts = report.files.get(file);
+    if (!counts || counts.failed !== 0 || counts.message || counts.passed + counts.skipped + counts.todo === 0) return null;
+    passed += counts.passed;
+  }
+  if (passed === 0) return null;
+  const top = topFileTimings(report, limit);
+  const measuredFileCount = [...report.files].filter(([file, counts]) => isSafeTimingEntry(file, counts)).length;
+  return { fileCount: report.files.size, measuredFileCount, top };
+}
+
 /** Bound on a stored failure message (record and audit stay small). */
 export const FAILURE_MESSAGE_MAX = 400;
 

@@ -3001,6 +3001,22 @@ describe('lane shard setting (monitoring.localVerify.laneShards)', () => {
     await s.svc.request(1);
     expect(inputOf(s).laneShards).toEqual({ integration: 5 });
   });
+  it('unitParts defaults to one when absent and passes through only values from 1 to 4', async () => {
+    const absent = setup({ views: { 1: view() } });
+    absent.svc.setLaneShards(() => ({ integration: 1 }));
+    await absent.svc.request(1);
+    expect(inputOf(absent).laneShards).toEqual({ integration: 1 });
+    const valid = setup({ views: { 1: view() } });
+    valid.svc.setLaneShards(() => ({ unitParts: 3 }));
+    await valid.svc.request(1);
+    expect(inputOf(valid).laneShards).toEqual({ unitParts: 3 });
+    for (const bad of [0, 5, 2.5, '3']) {
+      const invalid = setup({ views: { 1: view() } });
+      invalid.svc.setLaneShards(() => ({ unitParts: bad }));
+      await invalid.svc.request(1);
+      expect(inputOf(invalid).laneShards).toBeUndefined();
+    }
+  });
   it('a per-machine unit worker count passes through when 1..12; anything else is dropped', async () => {
     const s = setup({ views: { 1: view() } });
     s.svc.setLaneShards(() => ({ unitWorkers: 8 }));

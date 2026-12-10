@@ -6,7 +6,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseVitestJson, evaluateRun, outcomeDigest, testOutcome, OUTCOME_DIGEST_DOMAIN, LaneReportParseError, FAILURE_MESSAGE_MAX, type LaneRunInput } from '../../../src/localVerify/laneReport.js';
+import {
+  parseVitestJson, evaluateRun, outcomeDigest, testOutcome, OUTCOME_DIGEST_DOMAIN,
+  LaneReportParseError, FAILURE_MESSAGE_MAX, successfulLaneFileTimings, topFileTimings,
+  type LaneRunInput,
+} from '../../../src/localVerify/laneReport.js';
 import { computeInventory, LANES, type LaneDefinition } from '../../../src/localVerify/inventory.js';
 
 const ROOT = '/Users/x/.instar/agents/echo/.worktrees/.verify/runs/abcdef012345';
@@ -97,6 +101,38 @@ describe('parseVitestJson', () => {
     expect(() => parseVitestJson('not json', ROOT)).toThrow(LaneReportParseError);
     expect(() => parseVitestJson('{"foo":1}', ROOT)).toThrow(LaneReportParseError);
     expect(() => parseVitestJson('{"testResults":[{"name":1}]}', ROOT)).toThrow(LaneReportParseError);
+  });
+});
+
+describe('successfulLaneFileTimings', () => {
+  it('records only the 20 slowest files from a complete successful lane', () => {
+    const entries = Array.from({ length: 25 }, (_, i) => ({
+      ...file(`tests/unit/timing-${i}.test.ts`, ['passed']), startTime: 0, endTime: (i + 1) * 1000,
+    }));
+    const parsed = parseVitestJson(report(entries), ROOT);
+    const paths = entries.map((entry) => entry.name.slice(ROOT.length + 1));
+
+    const summary = successfulLaneFileTimings(parsed, paths, 0)!;
+    expect(summary.fileCount).toBe(25);
+    expect(summary.measuredFileCount).toBe(25);
+    expect(summary.top).toHaveLength(20);
+    expect(summary.top[0]).toEqual({ file: 'tests/unit/timing-24.test.ts', ms: 25000 });
+    expect(summary.top[19]).toEqual({ file: 'tests/unit/timing-5.test.ts', ms: 6000 });
+  });
+
+  it('omits failed, incomplete, and unsafe-path timing data', () => {
+    const good = parseVitestJson(report([file('tests/unit/a.test.ts', ['passed'])]), ROOT);
+    expect(successfulLaneFileTimings(good, ['tests/unit/a.test.ts'], 1)).toBeNull();
+    expect(successfulLaneFileTimings(good, ['tests/unit/a.test.ts', 'tests/unit/missing.test.ts'], 0)).toBeNull();
+
+    const bad = parseVitestJson(report([file('tests/unit/a.test.ts', ['failed'])]), ROOT);
+    expect(successfulLaneFileTimings(bad, ['tests/unit/a.test.ts'], 0)).toBeNull();
+
+    const unsafe = { files: new Map([
+      ['/Users/private/tests/unit/a.test.ts', { passed: 1, failed: 0, skipped: 0, todo: 0, ms: 9999 }],
+      ['tests/unit/b.test.ts', { passed: 1, failed: 0, skipped: 0, todo: 0, ms: 1000 }],
+    ]) };
+    expect(topFileTimings(unsafe)).toEqual([{ file: 'tests/unit/b.test.ts', ms: 1000 }]);
   });
 });
 
