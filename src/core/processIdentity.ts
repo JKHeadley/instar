@@ -117,3 +117,37 @@ function pidExists(pid: number): boolean {
     return (err as NodeJS.ErrnoException)?.code !== 'ESRCH';
   }
 }
+
+/**
+ * Is a recorded lock holder still the process that recorded it? The one-sided
+ * start-time comparison `SingleInstanceLock.holderIsLive()` uses (the
+ * 2026-10-12 pid-reuse wedge), with the probes injected so a caller can keep it
+ * off its runtime path (spec reaper-open-work-revival-cmt2813 D2):
+ *
+ * - a pid the alive-probe says is gone is not live;
+ * - no usable recorded start, or an unreadable live start, keeps the pid-only
+ *   verdict (live), because wrongly declaring a live holder dead admits a
+ *   second holder;
+ * - the pid counts as REUSED (not live) only when the live process started
+ *   more than `skewMs` AFTER the recorded start. A reused pid always starts
+ *   after the holder it replaced, so the backward direction could only ever
+ *   evict a live holder and is never used.
+ */
+export function recordedHolderIsLive(
+  pid: number,
+  recordedStart: unknown,
+  probes: { pidAlive: (pid: number) => boolean; startOf: (pid: number) => number | null },
+  skewMs: number,
+): boolean {
+  if (!probes.pidAlive(pid)) return false;
+  if (typeof recordedStart !== 'number' || !Number.isFinite(recordedStart)) return true;
+  let observed: number | null = null;
+  try {
+    observed = probes.startOf(pid);
+  } catch {
+    // @silent-fallback-ok — an unreadable start time is unproven, which keeps the holder live
+    observed = null;
+  }
+  if (observed === null || !Number.isFinite(observed)) return true;
+  return observed - recordedStart <= skewMs;
+}

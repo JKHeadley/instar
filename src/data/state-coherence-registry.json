@@ -2016,7 +2016,7 @@
     },
     {
       "category": "resume-queue",
-      "description": "Durable mid-work resume queue + single-writer lockfile + decision audit (reap-notify spec R2.3): entries for autonomously-reaped mid-work sessions awaiting ordered revival, plus the resurrection tombstone ledger. Machine-local BY DESIGN \u2014 entries reference local tmux sessions/worktrees; deliberately EXCLUDED from backup/restore and never replicated (a foreign-host lock disables the queue loudly).",
+      "description": "Durable mid-work resume queue + single-writer lockfile + decision audit (reap-notify spec R2.3): entries for autonomously-reaped mid-work sessions awaiting ordered revival, plus the resurrection tombstone ledger. Machine-local BY DESIGN \u2014 entries reference local tmux sessions/worktrees; deliberately EXCLUDED from backup/restore and never replicated. The lock carries a hardware machine key on macOS (reaper-open-work-revival-cmt2813 D2), so a renamed Mac is still the same machine and a copied lock is never mistaken for this one. A queue that cannot take its lock is disabled for now and retries by itself where it can (a free lock, a dead same-machine holder, a stale lock under the fleet gate on local storage); its disabled reason says plainly when it needs a restart or cannot recover by itself (a live holder, storage that does not read as local, or a lock from another machine with the gate off). It never writes the state file without the lock.",
       "scope": "machine-local",
       "freshness": "live",
       "conflictShape": "single-writer",

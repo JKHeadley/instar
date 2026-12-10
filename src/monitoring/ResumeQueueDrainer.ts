@@ -176,6 +176,14 @@ export interface ResumeQueueDrainerDeps {
    *  the drainer imposes the 5s deadline and NEVER defers on it. */
   tier1Check?: (entry: ResumeQueueEntry) => Promise<{ sensible: boolean; reasoning?: string }>;
   now?: () => number;
+  /**
+   * D3 (reaper-open-work-revival-cmt2813): the late-built part of the queue
+   * block (shared closures, liveness reconciler, enforced-termination
+   * watchdog) that a queue initialized after boot builds once. `run()` starts
+   * any due step (single-flight, never awaited here); `pending()` names the
+   * steps that still block draining. Absent ⇒ nothing is late-built.
+   */
+  lateInit?: { run: () => void; pending: () => string[] };
 }
 
 export interface ResumeQueueDrainerConfig {
@@ -287,8 +295,15 @@ export class ResumeQueueDrainer {
     breakerOpenUntil: string | null;
     consecutiveFailures: number;
     lastTickAt: string | null;
+    /** D3: what keeps a lock-holding queue from draining (built-once steps not yet done). */
+    drainBlockedBy: string[];
   } {
+    let drainBlockedBy: string[] = [];
+    if (this.deps.queue.isInitialized() && this.deps.lateInit) {
+      try { drainBlockedBy = this.deps.lateInit.pending(); } catch { /* @silent-fallback-ok: not silent, the status reports it as drainBlockedBy 'late-init-unreadable' */ drainBlockedBy = ['late-init-unreadable']; }
+    }
     return {
+      drainBlockedBy,
       calmTicks: this.calmTicks,
       breakerOpen: this.now() < this.breakerOpenUntil,
       breakerOpenUntil: this.breakerOpenUntil > this.now() ? new Date(this.breakerOpenUntil).toISOString() : null,
@@ -315,8 +330,30 @@ export class ResumeQueueDrainer {
       const queue = this.deps.queue;
       queue.heartbeat();
 
+      // D3 (reaper-open-work-revival-cmt2813): a disabled queue is retried on
+      // every tick — one cheap lock check, a full attempt only on a new
+      // takeable lock signature or an expired backoff. The tick that completes
+      // initialization never drains: the late-built steps run first.
+      if (!queue.isInitialized()) {
+        if (!queue.retryInitialize()) return { resumed: false, blocked: 'queue-disabled' };
+        this.deps.lateInit?.run();
+        return { resumed: false, blocked: 'initializing' };
+      }
       if (queue.isDisabled()) return { resumed: false, blocked: 'queue-disabled' };
+      if (this.deps.lateInit) {
+        this.deps.lateInit.run();
+        if (this.deps.lateInit.pending().length > 0) return { resumed: false, blocked: 'initializing' };
+      }
       if (!queue.config().enabled) return { resumed: false, blocked: 'queue-off' };
+      // D2/D3: retry writes that failed (pending lift, spawn follow-ups,
+      // unsettled `starting` entries, memory-ahead-of-disk), on the backoff.
+      queue.retryPendingWrites();
+      // D1.7: a loaded legacy emergency pause whose lift did not write yet is an
+      // initialization prerequisite — neither Layer 2's automatic unpause nor
+      // normal draining runs until the lift is durably written.
+      if (queue.legacyLiftPending()) {
+        return { resumed: false, blocked: 'initializing' };
+      }
       if (queue.isPaused()) {
         // Stale-emergency-pause robustness (spec:
         // resume-queue-stale-emergency-pause.md). A paused queue used to early-
@@ -443,7 +480,13 @@ export class ResumeQueueDrainer {
       }
 
       // ── The one resume of this tick ──
-      queue.transition(candidate.id, 'starting', { lastAttemptAt: nowIso });
+      // D2: spawn only when the `starting` mark was durably written.
+      const startResult = queue.transition(candidate.id, 'starting', { lastAttemptAt: nowIso });
+      if (startResult !== 'written') {
+        this.deps.audit({ event: 'spawn-skipped-unwritten', id: candidate.id, result: startResult });
+        return { resumed: false, blocked: 'persist-failed' };
+      }
+      const attemptId = queue.attemptIdFor(candidate.id);
       let spawnedTmux: string | null = null;
       let failureDetail = '';
       try {
@@ -460,7 +503,7 @@ export class ResumeQueueDrainer {
           }
         } else {
           // Should be unreachable (enqueue excludes no-path entries) — backstop.
-          queue.transition(candidate.id, 'invalidated:no-resume-path');
+          queue.settleAttempt(candidate.id, attemptId, 'invalidated:no-resume-path');
           return { resumed: false, invalidated: 1 };
         }
       } catch (err) {
@@ -475,7 +518,8 @@ export class ResumeQueueDrainer {
       }
 
       if (verified) {
-        queue.transition(candidate.id, 'respawned');
+        // A follow-up whose write fails is kept and retried on the write backoff.
+        queue.settleAttempt(candidate.id, attemptId, 'respawned');
         queue.recordResumeSuccess(candidate.stableKey);
         this.consecutiveFailures = 0;
         try {
@@ -501,12 +545,12 @@ export class ResumeQueueDrainer {
       const attempts = candidate.attempts + 1;
       this.consecutiveFailures++;
       if (attempts >= this.cfg.maxAttempts) {
-        queue.transition(candidate.id, 'gave-up:max-attempts', { attempts });
+        queue.settleAttempt(candidate.id, attemptId, 'gave-up:max-attempts', { attempts });
         this.deps.audit({ event: 'gave-up', id: candidate.id, why: 'max-attempts', attempts, detail: failureDetail });
         this.foldGaveUp(candidate, 'max-attempts', failureDetail);
       } else {
         const backoff = this.cfg.attemptBackoffMs * 2 ** Math.max(0, attempts - 1);
-        queue.transition(candidate.id, 'queued', {
+        queue.settleAttempt(candidate.id, attemptId, 'queued', {
           attempts,
           nextAttemptAt: new Date(this.now() + backoff).toISOString(),
         });
@@ -550,7 +594,8 @@ export class ResumeQueueDrainer {
 
     // ── Layer 2: stale emergency-stop pause auto-recovery ──
     if (this.cfg.autoResumeStalePause && this.isStaleEmergencyPause(info, waiting)) {
-      queue.unpause();
+      // Only a written unpause counts as resumed (D2 "Writes").
+      if (queue.unpause() !== 'written') return false;
       this.deps.audit({
         event: 'auto-resumed-stale-pause',
         pausedAt: info.pausedAt,
