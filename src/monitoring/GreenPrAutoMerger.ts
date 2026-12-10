@@ -225,8 +225,16 @@ export interface GreenPrAutoMergerDeps {
   /**
    * Apply a `[HOLD: …]` title prefix to a PR via gh (the conversational-hold
    * assist, R3). Returns whether it landed; the caller validated namespace + open.
+   * A string is the exact prefix this call added; `true` means the title was already held
+   * (nothing added).
    */
-  applyHoldMarker(pr: number, reason: string): Promise<boolean>;
+  applyHoldMarker(pr: number, reason: string): Promise<boolean | string>;
+  /**
+   * Remove exactly `marker` (a prefix `applyHoldMarker` returned) from the front of a PR's
+   * title. `absent`: the title no longer starts with it, so nothing is changed. Optional:
+   * absent ⇒ the removal is unavailable.
+   */
+  removeHoldMarker?(pr: number, marker: string): Promise<'removed' | 'absent' | 'failed'>;
   /** Re-fetch a PR's head namespace + open state for the /hold route's guard. */
   holdEligible(pr: number): Promise<{ ok: boolean; status?: number; detail?: string }>;
   /**
@@ -600,12 +608,14 @@ export class GreenPrAutoMerger extends EventEmitter {
    * originates wherever the session lives. Honest non-2xx on failure (a hold
    * that silently failed to apply would be merged ~10 minutes later).
    */
-  async applyHold(pr: number, reason: string): Promise<{ ok: boolean; status?: number; detail?: string; pr: number }> {
+  async applyHold(pr: number, reason: string): Promise<{ ok: boolean; status?: number; detail?: string; pr: number; marker?: string }> {
     const elig = await this.deps.holdEligible(pr);
     if (!elig.ok) return { ok: false, status: elig.status ?? 404, detail: elig.detail ?? 'PR not eligible for hold', pr };
     try {
       const applied = await this.deps.applyHoldMarker(pr, reason);
       if (!applied) return { ok: false, status: 502, detail: 'gh failed to apply the hold marker', pr };
+      // The prefix this call added (absent when the title was already held), for a caller that must remove exactly it later.
+      const added = typeof applied === 'string' ? { marker: applied } : {};
       this.deps.audit({ kind: 'green-pr-automerge', event: 'hold-applied', pr });
 
       // The HOLD-label/title path does NOT stop GitHub native auto-merge (GitHub
@@ -625,12 +635,27 @@ export class GreenPrAutoMerger extends EventEmitter {
         } else {
           this.deps.audit({ kind: 'green-pr-automerge', event: 'disarm-failed', pr, reason: 'hold' });
           this.deps.saveState(state);
-          return { ok: false, status: 502, detail: 'hold marker applied but could not disable the in-flight auto-merge — PR may still merge; disable it on GitHub directly', pr };
+          return { ok: false, status: 502, detail: 'hold marker applied but could not disable the in-flight auto-merge — PR may still merge; disable it on GitHub directly', pr, ...added };
         }
       }
-      return { ok: true, pr };
+      return { ok: true, pr, ...added };
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */
       return { ok: false, status: 502, detail: String((e as Error)?.message).slice(0, 200), pr };
+    }
+  }
+
+  /**
+   * Remove exactly the `[HOLD: …] ` prefix a hold added (the `marker` `applyHold` returned), and
+   * nothing else: a title that no longer starts with it is left alone (`absent`).
+   */
+  async removeHold(pr: number, marker: string): Promise<{ ok: boolean; result: 'removed' | 'absent' | 'failed' | 'unavailable'; detail?: string }> {
+    if (!this.deps.removeHoldMarker) return { ok: false, result: 'unavailable', detail: 'the merge watcher cannot remove a marker on this machine' };
+    try {
+      const r = await this.deps.removeHoldMarker(pr, marker);
+      if (r === 'removed') this.deps.audit({ kind: 'green-pr-automerge', event: 'hold-removed', pr });
+      return r === 'failed' ? { ok: false, result: 'failed', detail: 'gh failed to remove the hold marker' } : { ok: true, result: r };
+    } catch (e) { /* @silent-fallback-ok: a failed removal is reported in the answer, never claimed done */
+      return { ok: false, result: 'failed', detail: String((e as Error)?.message).slice(0, 200) };
     }
   }
 

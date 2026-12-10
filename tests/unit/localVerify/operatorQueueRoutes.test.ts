@@ -8,7 +8,7 @@
 
 import express from 'express';
 import request from 'supertest';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseQueueControlBody, registerLocalVerifyRoutes, statusForQueueControlRefusal, statusForResult } from '../../../src/localVerify/localVerifyRoutes.js';
 import { cleanupHarnessDirs, fillQueue, harness, T0 } from '../../helpers/operatorQueueHarness.js';
 
@@ -17,9 +17,15 @@ afterEach(() => cleanupHarnessDirs());
 const BY = 'echo-increasing-throughput';
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
-function app(o: Parameters<typeof harness>[0] & { holdsLease?: boolean; mergeHold?: ((pr: number, reason: string) => Promise<{ ok: boolean; detail?: string }>) | null } = {}) {
+type RemoveAnswer = { ok: boolean; result: 'removed' | 'absent' | 'failed' | 'unavailable'; detail?: string };
+function app(o: Parameters<typeof harness>[0] & {
+  holdsLease?: boolean;
+  mergeHold?: ((pr: number, reason: string) => Promise<{ ok: boolean; detail?: string; marker?: string }>) | null;
+  removeMergeHold?: ((pr: number, marker: string) => Promise<RemoveAnswer>) | null;
+} = {}) {
   const h = harness(o);
   const mergeCalls: Array<{ pr: number; reason: string }> = [];
+  const removeCalls: Array<{ pr: number; marker: string }> = [];
   const a = express();
   a.use(express.json());
   const router = express.Router();
@@ -29,10 +35,13 @@ function app(o: Parameters<typeof harness>[0] & { holdsLease?: boolean; mergeHol
     ...(o.mergeHold === null ? {} : {
       applyMergeHold: async (pr: number, reason: string) => { mergeCalls.push({ pr, reason }); return (o.mergeHold ?? (async () => ({ ok: true })))(pr, reason); },
     }),
+    ...(o.removeMergeHold === null ? {} : {
+      removeMergeHold: async (pr: number, marker: string) => { removeCalls.push({ pr, marker }); return (o.removeMergeHold ?? (async (): Promise<RemoveAnswer> => ({ ok: true, result: 'removed' })))(pr, marker); },
+    }),
   });
   a.use(router);
   const post = (route: string, body: unknown) => request(a).post(`/local-verify/queue/${route}`).send(body as object);
-  return { a, h, post, mergeCalls };
+  return { a, h, post, mergeCalls, removeCalls };
 }
 
 describe('parseQueueControlBody', () => {
@@ -116,7 +125,7 @@ describe('the four routes', () => {
     expect(un.body).toEqual({ ok: true, pr: 3, unfronted: true });
     const rel = await post('release', { pr: 1, by: BY });
     expect(rel.status).toBe(200);
-    expect(rel.body).toMatchObject({ ok: true, pr: 1, released: true, placed: 'queue', mergeHold: 'not-removed' }); // a release never removes the merge-side marker
+    expect(rel.body).toMatchObject({ ok: true, pr: 1, released: true, placed: 'queue', mergeHold: 'none-added' }); // this hold set no merge-side marker
     expect((await request(a).get('/local-verify')).body.operator).toMatchObject({ held: [], fronted: [] });
     // Every hold and every front has an audit row saying who and why.
     expect(h.auditsOf('operator-hold')).toEqual([expect.objectContaining({ pr: 1, by: BY, reason: 'waiting on PR 120' })]);
@@ -240,5 +249,79 @@ describe('hold with blockMerge: do not test and do not merge', () => {
   it('no merge watcher on this machine: the answer says the merge-side hold is unavailable', async () => {
     const { post } = app({ prs: [1], mergeHold: null });
     expect((await post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true })).body).toMatchObject({ ok: true, queueHold: true, mergeHold: 'unavailable' });
+  });
+});
+
+describe('release removes exactly the merge-side marker its own hold added (PR #4514, 9 Dec 2026)', () => {
+  it('a hold that added a marker: the release removes exactly that marker', async () => {
+    const { h, post, removeCalls } = app({ prs: [1], mergeHold: async () => ({ ok: true, marker: '[HOLD: known wrong] ' }) });
+    expect((await post('hold', { pr: 1, by: BY, reason: 'known wrong', blockMerge: true })).body).toMatchObject({ queueHold: true, mergeHold: 'applied' });
+    expect(h.operatorFile().records[0].hold).toMatchObject({ mergeMarker: '[HOLD: known wrong] ' });
+    const rel = await post('release', { pr: 1, by: BY });
+    expect(rel.status).toBe(200);
+    expect(rel.body).toMatchObject({ ok: true, released: true, mergeHold: 'removed' });
+    expect(removeCalls).toEqual([{ pr: 1, marker: '[HOLD: known wrong] ' }]);
+    // A person already took it off: nothing is changed and the answer says so.
+    const again = app({ prs: [1], mergeHold: async () => ({ ok: true, marker: '[HOLD: r] ' }), removeMergeHold: async () => ({ ok: true, result: 'absent' }) });
+    await again.post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
+    expect((await again.post('release', { pr: 1, by: BY })).body).toMatchObject({ released: true, mergeHold: 'already-gone' });
+  });
+
+  it('a marker this hold did not add stays: the title was already held, or the hold had no blockMerge', async () => {
+    // The merge watcher found the title already held (a person's marker): it added nothing, so nothing is recorded.
+    const { h, post, removeCalls } = app({ prs: [1, 2], mergeHold: async () => ({ ok: true }) });
+    await post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
+    expect(h.operatorFile().records[0].hold).not.toHaveProperty('mergeMarker');
+    expect((await post('release', { pr: 1, by: BY })).body).toMatchObject({ released: true, mergeHold: 'none-added' });
+    await post('hold', { pr: 2, by: BY, reason: 'r' });
+    expect((await post('release', { pr: 2, by: BY })).body).toMatchObject({ released: true, mergeHold: 'none-added' });
+    expect(removeCalls).toEqual([]);
+  });
+
+  it('a removal that fails is reported, and the queue release still stands', async () => {
+    const { h, post } = app({ prs: [1], mergeHold: async () => ({ ok: true, marker: '[HOLD: r] ' }), removeMergeHold: async () => ({ ok: false, result: 'failed', detail: 'gh failed to remove the hold marker' }) });
+    await post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
+    expect((await post('release', { pr: 1, by: BY })).body).toMatchObject({ ok: true, released: true, mergeHold: 'failed', mergeHoldDetail: 'gh failed to remove the hold marker' });
+    expect(h.svc.snapshot().operator?.held).toEqual([]);
+  });
+
+  it('a marker that is set but cannot be recorded is reported, so its removal is not lost silently', async () => {
+    const { h, post } = app({ prs: [1], mergeHold: async () => ({ ok: true, marker: '[HOLD: r] ' }) });
+    vi.spyOn(h.svc, 'operatorNoteMergeMarker').mockReturnValue(false);
+    const r = await post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
+    expect(r.body).toMatchObject({ queueHold: true, mergeHold: 'applied', markerRecorded: false });
+    expect(r.body.markerNote).toMatch(/will not remove it/);
+    const ok = app({ prs: [1], mergeHold: async () => ({ ok: true, marker: '[HOLD: r] ' }) });
+    expect((await ok.post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true })).body).not.toHaveProperty('markerRecorded');
+  });
+
+  it('a stored marker that is not a [HOLD: …] prefix is never kept', async () => {
+    const { h, post } = app({ prs: [1], mergeHold: async () => ({ ok: true, marker: 'Fix the thing' }) });
+    await post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
+    expect(h.operatorFile().records[0].hold).not.toHaveProperty('mergeMarker');
+  });
+});
+
+describe('blockMerge reads what the other machine has reserved before setting a merge-side marker', () => {
+  it('no peer reservation: the merge-side hold is applied', async () => {
+    const { h, post, mergeCalls } = app({ prs: [1], peer: true });
+    const r = await post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
+    expect(r.body).toMatchObject({ ok: true, running: false, queueHold: true, mergeHold: 'applied' });
+    expect(mergeCalls).toEqual([{ pr: 1, reason: 'r' }]);
+    expect(h.svc.snapshot().peers.reserved).toEqual([]);
+  });
+
+  it('the peer has it reserved and running: the marker is still set (the change must not merge), the run is left alone, and the answer says so', async () => {
+    const { h, post, mergeCalls } = app({ prs: [1], peer: true });
+    h.setHolders([9001]); // the local slot is busy: the peer takes it
+    await h.svc.request(1);
+    await h.runTimers();
+    expect(h.svc.snapshot().peers.reserved).toEqual([expect.objectContaining({ pr: 1 })]);
+    const r = await post('hold', { pr: 1, by: BY, reason: 'r', blockMerge: true });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, running: true, where: 'peer', queueHold: true, mergeHold: 'applied', peerRunning: true });
+    expect(r.body.peerRunningNote).toMatch(/another machine is already running this change/);
+    expect(mergeCalls).toEqual([{ pr: 1, reason: 'r' }]);
+    expect(h.peer.cancels()).toEqual([]);
   });
 });

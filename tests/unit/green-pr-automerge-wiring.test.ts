@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 import { artifactSha256 } from '../../scripts/lib/instar-dev-trace.mjs';
-import { buildGreenPrDeps, buildGuardLatchStore, isAnalyzableGreenPrRepo, resolveGreenPrAgentNamespace, resolveGreenPrPaths, GH_PR_JSON_FIELDS, LIST_PR_JSON_FIELDS, REFETCH_PR_JSON_FIELDS, reportUnknownGhJsonField, type GreenPrWiringOpts } from '../../src/monitoring/greenPrAutomergeWiring.js';
+import { buildGreenPrDeps, buildGuardLatchStore, isAnalyzableGreenPrRepo, stripHoldMarker, resolveGreenPrAgentNamespace, resolveGreenPrPaths, GH_PR_JSON_FIELDS, LIST_PR_JSON_FIELDS, REFETCH_PR_JSON_FIELDS, reportUnknownGhJsonField, type GreenPrWiringOpts } from '../../src/monitoring/greenPrAutomergeWiring.js';
 import { ghRowFromGraphqlPr } from '../../src/monitoring/greenPrOpenPrList.js';
 import { installedSafeMergePath } from '../../src/core/installedSafeMerge.js';
 import { DefaultMergeRunner } from '../../src/monitoring/MergeRunner.js';
@@ -160,7 +160,7 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
     const { ghExec, calls } = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: 'Fix the thing' }) } });
     const latches = buildGuardLatchStore(baseOpts({ ghExec }));
     const deps = buildGreenPrDeps(baseOpts({ ghExec }), latches);
-    expect(await deps.applyHoldMarker(42, 'waiting on review')).toBe(true);
+    expect(await deps.applyHoldMarker(42, 'waiting on review')).toBe('[HOLD: waiting on review] '); // the exact prefix it added
     expect(calls.some((c) => c[0] === 'pr' && c[1] === 'edit')).toBe(false);
     const patch = calls.find((c) => c[0] === 'api' && c.includes('PATCH'))!;
     expect(patch).toBeDefined();
@@ -176,6 +176,29 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
     const deps2 = buildGreenPrDeps(baseOpts({ ghExec: held.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: held.ghExec })));
     expect(await deps2.applyHoldMarker(7, 'r')).toBe(true);
     expect(held.calls.some((c) => c[0] === 'api')).toBe(false);
+  });
+
+  it('stripHoldMarker takes off exactly the given prefix and nothing a person added', () => {
+    expect(stripHoldMarker('[HOLD: r] Fix the thing', '[HOLD: r] ')).toBe('Fix the thing');
+    expect(stripHoldMarker('Fix the thing', '[HOLD: r] ')).toBeNull(); // already gone
+    expect(stripHoldMarker('[HOLD: person] Fix', '[HOLD: r] ')).toBeNull(); // a marker it did not add
+    expect(stripHoldMarker('[HOLD: person] [HOLD: r] Fix', '[HOLD: r] ')).toBeNull(); // a person's marker in front stays whole
+    expect(stripHoldMarker('[HOLD: r] ', '[HOLD: r] ')).toBeNull(); // never an empty title
+  });
+
+  it('removeHoldMarker writes the title without the marker, and leaves a title that does not start with it untouched', async () => {
+    const ours = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: '[HOLD: r] Fix' }) } });
+    const deps1 = buildGreenPrDeps(baseOpts({ ghExec: ours.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: ours.ghExec })));
+    expect(await deps1.removeHoldMarker!(7, '[HOLD: r] ')).toBe('removed');
+    const patch = ours.calls.find((c) => c[0] === 'api' && c.includes('PATCH'))!;
+    expect(patch[patch.indexOf('-f') + 1]).toBe('title=Fix');
+    const theirs = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: '[HOLD: person] Fix' }) } });
+    const deps2 = buildGreenPrDeps(baseOpts({ ghExec: theirs.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: theirs.ghExec })));
+    expect(await deps2.removeHoldMarker!(7, '[HOLD: r] ')).toBe('absent');
+    expect(theirs.calls.some((c) => c[0] === 'api')).toBe(false);
+    const failing = fakeGh({ 'pr view': { stdout: JSON.stringify({ title: '[HOLD: r] Fix' }) }, 'api -X': { stdout: '', code: 1 } });
+    const deps3 = buildGreenPrDeps(baseOpts({ ghExec: failing.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: failing.ghExec })));
+    expect(await deps3.removeHoldMarker!(7, '[HOLD: r] ')).toBe('failed');
   });
 
   it('refetchPr returns the widened shape (state + mergeCommitOid + autoMergeRequest), mapping gh\'s mergeCommit.oid', async () => {

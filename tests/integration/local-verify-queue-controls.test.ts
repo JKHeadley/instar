@@ -127,7 +127,7 @@ describe('local-verify queue controls (integration, the real router)', () => {
     expect(s.children.map((c) => c.pr)).toEqual([1]);
     const rel = await post(a, 'release', { pr: 2, by: BY });
     expect(rel.status).toBe(200);
-    expect(rel.body).toMatchObject({ ok: true, pr: 2, released: true, placed: 'queue', mergeHold: 'not-removed' });
+    expect(rel.body).toMatchObject({ ok: true, pr: 2, released: true, placed: 'queue', mergeHold: 'none-added' });
     expect((await request(a).get('/local-verify')).body.queue.map((e: { pr: number }) => e.pr)).toEqual([3, 2]);
     expect((await post(a, 'release', { pr: 2, by: BY })).status).toBe(409); // not-held: an entry is restored once
     s.svc.shutdown();

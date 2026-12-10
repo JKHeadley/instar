@@ -64,7 +64,7 @@ import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_LIMITS, comp
 import { readPeerDrain, type PeerDrainView } from './peerDrain.js';
 import { boundedHead } from '../core/boundedInput.js';
 import { WaitingList, type Waiter } from './waitingList.js';
-import { OPERATOR_QUEUE_LIMITS, OperatorQueueStore, bootReason, holdReminderDue, isValidTime, safeIso, type OperatorRecord, type SavedQueueEntry } from './operatorQueue.js';
+import { OPERATOR_QUEUE_LIMITS, OperatorQueueStore, bootReason, holdReminderDue, isMergeMarker, isValidTime, safeIso, type OperatorRecord, type SavedQueueEntry } from './operatorQueue.js';
 import { readLastRestartRequest } from '../core/restartRequestAttribution.js';
 import { decideMainRedHold, holdReasonText, mainFailureFromRunDetail, prMatchText, repairVerdict, type MainFailureDetail, type MainRedHoldDecision, type RepairCandidate } from './mainRedHold.js';
 import type { RestartHold } from '../core/UpdateGate.js';
@@ -6615,6 +6615,25 @@ export class LocalVerifyService {
     this.audit({ event: 'operator-unfront', pr: a.pr, by: a.by });
     this.pump();
     return { ok: true, pr: a.pr, unfronted: true };
+  }
+
+  /**
+   * Remember on a hold the exact `[HOLD: …] ` prefix its `blockMerge` added on GitHub, so the
+   * release removes exactly that. Kept only while the change is held (not being released).
+   */
+  operatorNoteMergeMarker(pr: number, marker: string): boolean {
+    const h = this.operator.get(pr)?.hold;
+    if (!h || h.releasing || !isMergeMarker(marker)) return false;
+    const before = this.operator.copyOf(pr);
+    h.mergeMarker = marker;
+    if (!this.operator.persist()) { this.operator.restore(pr, before); return false; }
+    this.audit({ event: 'operator-merge-marker-noted', pr });
+    return true;
+  }
+
+  /** The `[HOLD: …] ` prefix this change's hold added on GitHub, or null when it added none. */
+  operatorMergeMarker(pr: number): string | null {
+    return this.operator.get(pr)?.hold?.mergeMarker ?? null;
   }
 
   /** The operator's holds and front marks for `GET /local-verify`; null while the switch is off. */

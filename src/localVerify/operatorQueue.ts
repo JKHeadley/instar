@@ -88,6 +88,11 @@ export interface OperatorHold {
   reminded?: true;
   /** A release is in progress: written before the change is placed, cleared once it is durably placed. */
   releasing?: { by: string; at: number; tries?: number };
+  /**
+   * The exact `[HOLD: …] ` title prefix this hold's `blockMerge` added on GitHub. A release
+   * removes exactly this and nothing else; absent ⇒ this hold added no marker.
+   */
+  mergeMarker?: string;
 }
 
 export interface OperatorFront {
@@ -163,6 +168,11 @@ export function parseUntil(v: unknown): number | undefined | null {
  */
 export function cleanMergeHoldReason(v: unknown): string {
   return typeof v === 'string' ? v.replace(/[\]\n\r]/g, ' ').slice(0, 200) : '';
+}
+
+/** A stored merge marker: one `[HOLD: …] ` title prefix, as the merge watcher writes it. Pure. */
+export function isMergeMarker(v: unknown): v is string {
+  return typeof v === 'string' && v.length <= 300 && /^\[HOLD: [^\]\n\r]*\] $/.test(v);
 }
 
 /** When a hold's one reminder is due: at `until`, or 24 hours after it was set when there is none. */
@@ -293,6 +303,8 @@ export function inspectOperatorRecord(v: unknown): { record: OperatorRecord | nu
         ...(waiter ? { waiter } : {}),
         ...(h.wanted === 'explicit' || h.wanted === 'watcher' ? { wanted: h.wanted } : {}),
         ...(h.reminded === true ? { reminded: true as const } : {}),
+        // A malformed marker is left out (never repaired); the hold itself stays in force.
+        ...(isMergeMarker(h.mergeMarker) ? { mergeMarker: h.mergeMarker } : {}),
         ...(rel ? { releasing: { by: cleanLabel(rel.by, OPERATOR_QUEUE_LIMITS.byChars) ?? 'unknown', at: rel.at as number, ...(rel.tries !== undefined ? { tries: rel.tries as number } : {}) } } : {}),
       };
     } else issues.push({ pr, what: 'hold-dropped' });
