@@ -103,7 +103,13 @@ function specsInScope() {
   }
   // CI: nothing staged. Compare against the merge base so the PR's own added
   // markers are still checked.
-  for (const base of ['origin/main', 'main']) {
+  //
+  // INSTAR_DEFERRAL_LINT_BASE is a last resort for a checkout that has neither
+  // origin/main nor main (a test sandbox). It is tried only after both, so it
+  // can never narrow the scope on a checkout that has a main ref, and an
+  // unresolvable value still ends in `no-merge-base`.
+  const explicitBase = process.env.INSTAR_DEFERRAL_LINT_BASE;
+  for (const base of ['origin/main', 'main', ...(explicitBase ? [explicitBase] : [])]) {
     try {
       const mb = execFileSync('git', ['merge-base', base, 'HEAD'], { encoding: 'utf8' }).trim();
       if (!mb) continue;
