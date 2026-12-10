@@ -51,7 +51,7 @@ import { runRuleTestsFirst } from './runRuleTestsFirst.js';
 import { measureSwitchedOff, parseUniverseOutput, universeScript, withOneRetry, type EvalResult, type SwitchedOff } from './switchedOffSet.js';
 import { IMPORT_RELATED_RERUN, LOCAL_VERIFY_DEADLINES, LOCAL_VERIFY_IDENTITY, LOCAL_VERIFY_LIMITS, type LocalVerifyDeadlines } from './policy.js';
 export type { FlakyOnMainFile, FlakyOnMainTest, ImportRelatedRefusal } from './laneReport.js';
-import { DURATIONS_MAX_BYTES, mergeDurations, planShards, type FileDurations } from './shardPlan.js';
+import { DURATIONS_MAX_BYTES, filterOverlapGroups, mergeDurations, partitionFiles, planShards, type FileDurations } from './shardPlan.js';
 import type { LeftoverPrefix, ReapOptions, ReapResult } from './leftoverReaper.js';
 import { firstPartActive, selectFirstPart, type FirstPartInput, type FirstPartLaneSummary, type FirstPartSelection, type FirstPartSummary } from './firstPart.js';
 import { validFirstPartEvidence, type FirstPartEvidence, type ObservationDetail, type FileFailure } from './firstPartReport.js';
@@ -64,6 +64,8 @@ import {
 export const MAX_LANE_SHARDS = { integration: 5, e2e: 4 } as const;
 /** Upper bound for the per-machine unit-lane worker setting (`laneShards.unitWorkers`). */
 export const MAX_UNIT_WORKERS = 12;
+/** Upper bound for per-machine unit-lane processes (`laneShards.unitParts`). */
+export const MAX_UNIT_PARTS = 4;
 
 // ── Seams ──────────────────────────────────────────────────────────────
 
@@ -260,10 +262,13 @@ export interface VerifyRunInput {
   fileCounts?: true;
   /**
    * Processes per slow lane (`monitoring.localVerify.laneShards`, 1..5 for integration and 1..4 for e2e),
-   * and the per-machine unit-lane worker count `unitWorkers` (1..MAX_UNIT_WORKERS).
+   * and the per-machine unit-lane worker count `unitWorkers` (1..MAX_UNIT_WORKERS) and part count
+   * `unitParts` (1..MAX_UNIT_PARTS; absent ⇒ 1, preserving the single-process lane). With a
+   * likely-failing-first part, this bounds the parallel rest processes; the serial first part is
+   * the existing prelude and is unchanged.
    * Absent ⇒ `LOCAL_VERIFY_LIMITS.integrationShards` / `e2eShards` / `unitWorkersParallel`.
    */
-  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number };
+  laneShards?: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number };
   extraHarnessGlobs?: readonly string[];
   /**
    * PR verifies only (spec local-verify-likely-failing-first.md): this machine's setting is `on`
@@ -830,13 +835,16 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       try {
         const lanesIn = LANES.map((lane) => {
           const shards = lane.name === 'e2e' ? shardCount('e2e', input.laneShards?.e2e, LOCAL_VERIFY_LIMITS.e2eShards)
-            : lane.name === 'integration' ? shardCount('integration', input.laneShards?.integration, LOCAL_VERIFY_LIMITS.integrationShards) : 1;
+            : lane.name === 'integration' ? shardCount('integration', input.laneShards?.integration, LOCAL_VERIFY_LIMITS.integrationShards)
+              : unitPartCount(input.laneShards?.unitParts);
           const uw = input.laneShards?.unitWorkers;
           const workers = typeof uw === 'number' && Number.isInteger(uw) && uw >= 1 && uw <= MAX_UNIT_WORKERS ? uw : LOCAL_VERIFY_LIMITS.unitWorkersParallel;
           const files = inventory.byLane[lane.name] ?? [];
           return {
-            lane: lane.name as FlowLane, files, procs: shards, balanced: shards === 1 || planShards(files, shards, durations) !== null,
-            firstPart: firstParts.has(lane.name), wallPerMs: lane.name === 'unit' ? LANE_FLOW.unitWallFactor / workers : 1 / shards,
+            lane: lane.name as FlowLane, files, procs: shards, balanced: shards === 1 || (lane.name === 'unit' && files.length > 0
+              ? partitionFiles(files, shards, durations).length === Math.min(shards, filterOverlapGroups(files).length)
+              : planShards(files, shards, durations) !== null),
+            firstPart: firstParts.has(lane.name), wallPerMs: lane.name === 'unit' ? LANE_FLOW.unitWallFactor / (workers * shards) : 1 / shards,
           };
         });
         flow.planLanes(lanesIn, durations);
@@ -846,8 +854,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           if (!lp || lp.mode !== 'count') continue;
           const held = new Set(lp.sent);
           const own = l.files.filter((f) => !held.has(f));
-          const shardPlan = l.procs > 1 ? planShards(own, l.procs, durations) : null;
-          if (l.procs > 1 && shardPlan === null) { flow.demote(l.lane); continue; }
+          const shardPlan = l.procs > 1 ? (l.lane === 'unit' ? partitionFiles(own, l.procs, durations) : planShards(own, l.procs, durations)) : null;
+          if (l.procs > 1 && (!shardPlan || shardPlan.length === 0)) { flow.demote(l.lane); continue; }
           const w = (f: string) => (Number.isFinite(durations[f]) ? durations[f] : LANE_FLOW.unknownFileMs);
           const ownMs = shardPlan ? shardPlan.map((xs) => xs.reduce((n, f) => n + w(f), 0)) : [own.reduce((n, f) => n + w(f), 0)];
           flow.setPortions(l.lane, ownMs, durations);
@@ -887,7 +895,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
 
     async function runLane(lane: (typeof LANES)[number]): Promise<LaneRunInput> {
       const shards = lane.name === 'e2e' ? shardCount('e2e', input.laneShards?.e2e, LOCAL_VERIFY_LIMITS.e2eShards)
-        : lane.name === 'integration' ? shardCount('integration', input.laneShards?.integration, LOCAL_VERIFY_LIMITS.integrationShards) : 1;
+        : lane.name === 'integration' ? shardCount('integration', input.laneShards?.integration, LOCAL_VERIFY_LIMITS.integrationShards)
+          : unitPartCount(input.laneShards?.unitParts);
       const laneFiles = inventory.byLane[lane.name] ?? [];
       // The rest of the lane (spec local-verify-likely-failing-first.md D): every file that is not
       // in the first part. Without a first part it is the whole lane, planned exactly as before.
@@ -902,7 +911,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const helperPlan = flow && !first ? flow.lanePlan(lane.name as FlowLane) : null;
       const counting = helperPlan?.mode === 'count' && borrowedShards.has(lane.name);
       const heldOut = counting ? new Set(helperPlan!.sent) : null;
-      let plan = counting ? borrowedShards.get(lane.name) ?? null : shards > 1 ? planShards(restFiles, shards, durations) : null;
+      let plan = counting ? borrowedShards.get(lane.name) ?? null : shards > 1
+        ? (lane.name === 'unit' ? partitionFiles(restFiles, shards, durations) : planShards(restFiles, shards, durations)) : null;
       // Fewer files left than processes: one process runs them by name (a first part is closed
       // under path overlap, so a named rest file can never match a first-part file).
       if (first && shards > 1 && plan === null && restFiles.length > 0 && restFiles.length < shards) plan = [[...restFiles].sort()];
@@ -910,12 +920,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       // The unit lane (one process, no file list) and a sharded lane without a plan: the first
       // part's files are excluded by name.
       const excludes = first ? first.files.map((f) => `--exclude=${f}`) : heldOut && !plan ? [...heldOut].sort().map((f) => `--exclude=${f}`) : [];
-      if (shards > 1) seams.log({ event: 'shard-plan', lane: lane.name, shards, balanced: plan !== null });
+      if (shards > 1) seams.log({ event: lane.name === 'unit' ? 'unit-parts-plan' : 'shard-plan', lane: lane.name, shards, actualParts: plan?.length ?? shards, balanced: plan !== null });
       const laneEnv: NodeJS.ProcessEnv = { ...runEnv };
       let unitWorkers: number | null = null;
       if (lane.name === 'unit') {
-        // 4 workers whatever the bound's posture: the nested clamp only applies while it
-        // enforces, and the parallel lanes' worker total (4 + 1 + 1 + 1) is the claim.
+        // Keep the per-process worker setting separate from the opt-in unit process count.
+        // The nested clamp only applies while it enforces; this verify already owns the suite slot.
         const uw = input.laneShards?.unitWorkers;
         const workers = typeof uw === 'number' && Number.isInteger(uw) && uw >= 1 && uw <= MAX_UNIT_WORKERS ? uw : LOCAL_VERIFY_LIMITS.unitWorkersParallel;
         laneEnv.INSTAR_TEST_WORKERS = String(workers);
@@ -999,7 +1009,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           const wantDigest = wantFileCounts || flow !== null;
           try { report = parseVitestJson(text, p.runDir, {
             outcomeDigest: wantDigest, namedRetry: !!input.namedFlakeRetry,
-            checkCompletion: taskUpdateTimeouts !== null || key === 'unit-task-update-retry',
+            checkCompletion: taskUpdateTimeouts !== null || key === 'unit-task-update-retry' || (lane.name === 'unit' && procs > 1),
           }); } catch { report = null; }
           if (report && wantDigest) {
             // The digest is taken aside and removed again, so the lane report every later step
@@ -1138,9 +1148,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           if (!part.report || !report) { report = null; continue; }
           for (const [f, c] of part.report.files) {
             // Every lane's files are recorded, unit included (docs/specs/local-verify-borrowed-unit-slices.md, A):
-            // planShards only ever reads a lane's own files, and a unit first part is sized by file count
-            // alone (firstPart.ts: unit is not a timed lane), so unit entries change no plan and no first part
-            // while the history stays under its caps (20,000 files, 2 MB: about 5,600 files and 0.3 MB with
+            // shard planners only read a lane's own files. Unit timings can balance opted-in unit parts,
+            // but the unit first part is still sized by file count alone (firstPart.ts: unit is not a timed lane),
+            // so unit entries do not change integration/e2e plans or first-part selection. The history stays
+            // under its caps (20,000 files, 2 MB: about 5,600 files and 0.3 MB with
             // the unit lane in, 2026-11-19). Past 20,000 files the oldest-inserted entries go first, whatever
             // their lane; a history file over 2 MB is not read at all for that run (`durations-ignored`).
             if (typeof c.ms === 'number') observed[f] = c.ms;
@@ -1219,8 +1230,8 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       };
       const seconds = () => Math.round((seams.now() - t) / 1000);
       /**
-       * Same spec, A: how far the unit lane's wall time is from its file time spread over the workers
-       * (1.22 on the Studio, 11-18). Later slice and lane projections scale by it. Written once, for a
+       * Same spec, A: how far the unit lane's wall time is from its file time spread over its parallel
+       * workers (1.22 on the Studio, 11-18). Later slice and lane projections scale by it. Written once, for a
        * unit lane that ran to its end with a readable report. Two marks say when a row is not a clean
        * sample, so a reader can leave it out: `firstPart` (the lane used a first part, whose own run is
        * inside the wall time) and `reran` (files were re-run alone: the wall time holds those re-runs,
@@ -1231,8 +1242,9 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const laneMs = seams.now() - t;
         let fileMs = 0;
         for (const c of report.files.values()) if (typeof c.ms === 'number') fileMs += c.ms;
-        const ideal = fileMs / unitWorkers;
-        if (ideal > 0) seams.log({ event: 'unit-wall-factor', workers: unitWorkers, fileSeconds: Math.round(fileMs / 1000), laneSeconds: Math.round(laneMs / 1000), factor: Math.round((laneMs / ideal) * 100) / 100, ...(firstPartUsed ? { firstPart: true } : {}), ...(reran ? { reran: true } : {}) });
+        const parallelWorkers = unitWorkers * procs;
+        const ideal = fileMs / parallelWorkers;
+        if (ideal > 0) seams.log({ event: 'unit-wall-factor', workers: unitWorkers, ...(procs > 1 ? { parts: procs } : {}), fileSeconds: Math.round(fileMs / 1000), laneSeconds: Math.round(laneMs / 1000), factor: Math.round((laneMs / ideal) * 100) / 100, ...(firstPartUsed ? { firstPart: true } : {}), ...(reran ? { reran: true } : {}) });
       };
       /** Keep only a bounded, path-safe sample from a complete successful lane report. */
       const noteSuccessfulFileTimings = (report: ParsedLaneReport | null, exitCode: number | null): void => {
@@ -1247,21 +1259,22 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
 
       if (!first) {
         let parts = counting ? await runProcsWithTakeBack() : await runProcs(false);
-        const original = parts[0];
-        if (lane.name === 'unit' && !counting && parts.length === 1
-            && original.taskUpdateTimeouts !== undefined && original.report?.completeAndClean
-            && original.report.files.size === laneFiles.length
-            && laneFiles.every(file => {
-              const counts = original.report?.files.get(file);
-              return counts?.failed === 0 && !counts.message;
-            })
+        const hasTaskUpdateTimeouts = parts.some((part) => part.taskUpdateTimeouts !== undefined);
+        const originalReport = lane.name === 'unit' && !counting && hasTaskUpdateTimeouts ? mergeParts(parts) : null;
+        const taskUpdateTimeouts = parts.reduce((sum, part) => sum + (part.taskUpdateTimeouts ?? 0), 0);
+        const originalUnhandled = combineUnhandled(parts.map((part) => part.unhandled));
+        if (lane.name === 'unit' && !counting && taskUpdateTimeouts > 0
+            && parts.every(part => part.report?.completeAndClean
+              && [...part.report.files.values()].every(counts => counts.failed === 0 && !counts.message))
+            && originalReport !== null && originalReport.files.size === laneFiles.length
+            && laneFiles.every(file => originalReport.files.has(file))
             && !stopLanes.signal.aborted && seams.now() < laneDeadlineAt) {
-          seams.log({ event: 'unit-task-update-retry', step: 'unit', timeouts: original.taskUpdateTimeouts,
-            files: original.report.files.size, remainingMs: laneDeadlineAt - seams.now() });
+          seams.log({ event: 'unit-task-update-retry', step: 'unit', timeouts: taskUpdateTimeouts,
+            files: originalReport.files.size, remainingMs: laneDeadlineAt - seams.now() });
           reran = true;
           const retry = await runPart('unit-task-update-retry', [], true);
-          const comparable = retry.report?.completeAndClean && retry.report.files.size === original.report.files.size
-            && [...original.report.files].every(([file, counts]) => {
+          const comparable = retry.report?.completeAndClean && retry.report.files.size === originalReport.files.size
+            && [...originalReport.files].every(([file, counts]) => {
               const observed = retry.report?.files.get(file);
               return observed?.passed === counts.passed && observed.failed === 0
                 && observed.skipped === counts.skipped && observed.todo === counts.todo && !observed.message;
@@ -1274,7 +1287,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           else if (retryFailedTests) {
             // Preserve the assertion failure and the original worker error. A
             // file isolation pass cannot substitute for a clean full retry.
-            parts = [{ ...retry, unhandled: combineUnhandled([original.unhandled, retry.unhandled]) }];
+            parts = [{ ...retry, unhandled: combineUnhandled([originalUnhandled, retry.unhandled]) }];
           }
         }
         if (parts.some((x) => x.aborted)) {
@@ -1372,6 +1385,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     /** Invalid settings fall back to the lane default. */
     function shardCount(lane: keyof typeof MAX_LANE_SHARDS, v: number | undefined, fallback: number): number {
       return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_LANE_SHARDS[lane] ? v : fallback;
+    }
+    /** Absent is deliberately one: fleet behavior changes only after a machine opts in. */
+    function unitPartCount(v: number | undefined): number {
+      return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_UNIT_PARTS ? v : 1;
     }
 
     /**

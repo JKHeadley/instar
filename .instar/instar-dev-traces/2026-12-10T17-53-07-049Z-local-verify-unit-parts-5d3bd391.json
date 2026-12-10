@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "local-verify-unit-parts",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-10T17:53:07.049Z",
+  "artifactPath": "upgrades/side-effects/local-verify-unit-parts.md",
+  "artifactSha256": "27944d13d5bbe33d25b1f00e4184c5acd1f340662d6e786c60a3e4470ef23f54",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/laneReport.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/shardPlan.ts",
+    "src/scaffold/templates.ts",
+    "tests/unit/PostUpdateMigrator-localVerifyMainRedHold.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/laneReport.test.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "tests/unit/localVerify/shardPlan.test.ts",
+    "upgrades/local-verify-unit-parts.eli16.md",
+    "upgrades/next/local-verify-unit-parts.md",
+    "upgrades/side-effects/local-verify-unit-parts.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Opt-in, reversible unit-lane parallelism. It defaults to one part; at higher settings, every inventory file must be accounted for, and any failed part fails the lane.",
+  "eli16Path": "upgrades/local-verify-unit-parts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-unit-parts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

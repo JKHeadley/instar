@@ -247,7 +247,8 @@ function fake(o: FakeOpts = {}) {
       if (key === 'lint') return r(o.lintStatus ?? 0);
       if (key === 'build') return r(0);
       const out = args.find((a) => a.startsWith('--outputFile='))!.slice('--outputFile='.length);
-      const lane = key as 'unit' | 'integration' | 'e2e';
+      const cfg = args[args.indexOf('--config') + 1];
+      const lane = cfg === 'vitest.config.ts' ? 'unit' : cfg.includes('integration') ? 'integration' : 'e2e';
       if (o.hang?.includes(lane) && opts.signal) {
         const sig = opts.signal;
         await new Promise<void>((res) => { if (sig.aborted) res(); else sig.addEventListener('abort', () => res(), { once: true }); });
@@ -1188,19 +1189,39 @@ describe('runVerify — task-update RPC timeout in the complete unit lane', () =
       numTotalTests: statuses.length,
     });
   };
+  const completedReportMany = (byFile: Record<string, string[]>): string => {
+    const statuses = Object.values(byFile).flat();
+    const failed = statuses.filter(status => status === 'failed').length;
+    return JSON.stringify({
+      ...JSON.parse(vitestReportMany(byFile)),
+      success: failed === 0, numFailedTests: failed, numFailedTestSuites: failed ? 1 : 0, numPendingTestSuites: 0,
+      numPassedTests: statuses.filter(status => status === 'passed').length, numPendingTests: 0, numTodoTests: 0,
+      numTotalTests: statuses.length,
+    });
+  };
 
   const scenario = (options: {
     repeat?: boolean; initialMessages?: string[]; initialErrorCount?: number;
     initialStatuses?: string[]; initialFile?: string; incompleteSummary?: boolean;
-    retryStatuses?: string[]; omitRetryErrors?: boolean;
+    retryStatuses?: string[]; omitRetryErrors?: boolean; unitParts?: number;
   } = {}) => {
-    const f = fake();
+    const unitFiles = options.unitParts ? { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/z.test.ts': ['passed'] } : null;
+    const f = fake(unitFiles ? { laneFiles: { unit: unitFiles } } : {});
     const exec = f.seams.exec;
     f.seams.exec = async (command, args, env) => {
       const result = await exec(command, args, env);
       const reportPath = args.find(a => a.startsWith('--outputFile='))?.slice('--outputFile='.length);
       if (!reportPath) return result;
       const errorPath = env.env.LOCAL_VERIFY_UNHANDLED_ERRORS_FILE!;
+      if (unitFiles && (/\/unit-\d+\.json$/.test(reportPath) || reportPath.endsWith('/' + retryFile))) {
+        const selected = reportPath.endsWith('/' + retryFile)
+          ? unitFiles
+          : Object.fromEntries(args.filter((arg) => arg in unitFiles).map((file) => [file, unitFiles[file]]));
+        const messages = reportPath.endsWith('/unit-1.json') ? Array(5).fill(timeout) : [];
+        f.files.set(reportPath, completedReportMany(selected));
+        f.files.set(errorPath, JSON.stringify({ v: 1, unhandledErrors: messages.length, messages }));
+        return { ...result, status: messages.length > 0 ? 1 : 0 };
+      }
       if (reportPath.endsWith('/unit.json')) {
         const messages = options.initialMessages ?? Array(5).fill(timeout);
         const report = completedReport(options.initialFile ?? TEST_FILES[0], options.initialStatuses ?? ['passed']);
@@ -1230,6 +1251,16 @@ describe('runVerify — task-update RPC timeout in the complete unit lane', () =
     expect(retries).toHaveLength(1);
     expect(retries[0].deadlineMs).toBeLessThan(init.deadlineMs);
     expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry', timeouts: 5 }));
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry-result', accepted: true }));
+  });
+
+  it('confirms a clean timeout report from one of several unit parts with a whole-lane retry', async () => {
+    const f = scenario({ unitParts: 2 });
+    const r = await runVerify(input({ laneShards: { unitParts: 2 } }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    const retry = f.execCalls.filter(call => call.args.some(a => a.endsWith('/' + retryFile)));
+    expect(retry).toHaveLength(1);
+    expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry', timeouts: 5, files: 2 }));
     expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry-result', accepted: true }));
   });
 
@@ -2027,6 +2058,35 @@ describe('runVerify — lane shard counts from the run input (monitoring.localVe
   });
 });
 
+describe('runVerify — configurable unit parts', () => {
+  it('defaults to one process and assigns every inventoried unit file to exactly one part when configured', async () => {
+    const unit = { 'tests/unit/a.test.ts': ['passed'], ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`tests/unit/part-${i}.test.ts`, ['passed']])) };
+    const f = fake({ laneFiles: { unit } });
+    const r = await runVerify(input({ laneShards: { unitParts: 3 } }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    const calls = f.execCalls.filter((c) => c.command.endsWith('vitest') && c.args.includes('vitest.config.ts'));
+    expect(calls).toHaveLength(3);
+    const assigned = calls.flatMap((call) => call.args.filter((arg) => arg.startsWith('tests/unit/')));
+    expect(assigned.sort()).toEqual(Object.keys(unit).sort());
+    expect(new Set(assigned).size).toBe(Object.keys(unit).length);
+    const defaultRun = fake({ laneFiles: { unit } });
+    await runVerify(input(), defaultRun.seams);
+    expect(defaultRun.execCalls.filter((c) => c.command.endsWith('vitest') && c.args.includes('vitest.config.ts'))).toHaveLength(1);
+    const explicitOne = fake({ laneFiles: { unit } });
+    await runVerify(input({ laneShards: { unitParts: 1 } }), explicitOne.seams);
+    expect(explicitOne.execCalls.filter((c) => c.command.endsWith('vitest') && c.args.includes('vitest.config.ts'))).toHaveLength(1);
+  });
+  it('fails the unit lane when any part exits with a failure', async () => {
+    const unit = { 'tests/unit/a.test.ts': ['passed'], ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`tests/unit/part-${i}.test.ts`, [i === 4 ? 'failed' : 'passed']])) };
+    const failedFile = 'tests/unit/part-4.test.ts';
+    const f = fake({ laneFiles: { unit }, rerun: { [failedFile]: ['failed'] } });
+    const r = await runVerify(input({ laneShards: { unitParts: 2 } }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    const calls = f.execCalls.filter((c) => c.command.endsWith('vitest') && c.args.includes('vitest.config.ts'));
+    expect(calls).toHaveLength(3); // two lane parts and the existing isolated retry of the red file
+  });
+});
+
 describe('runVerify — balanced shards: overlapping paths and a hostile history', () => {
   it('a file whose path contains another file\'s path shares its shard, so nothing runs twice', async () => {
     const INT = ['tests/integration/a.test.ts', 'tests/integration/nested/tests/integration/a.test.ts', 'tests/integration/b.test.ts', 'tests/integration/c.test.ts'];
@@ -2128,6 +2188,20 @@ describe('runVerify — first parts on the shared fake (spec local-verify-likely
     expect(r.record.lanes.find((l) => l.name === 'unit')).toMatchObject({ files: 3, failed: 0 });
     const steps = f.logs.filter((l) => l.event === 'step').map((l) => l.step);
     expect(steps).toEqual(expect.arrayContaining(['unit-first', 'unit']));
+  });
+  it('keeps the serial first part and splits only the rest into the configured number of unit processes', async () => {
+    const f = fake({ laneFiles: { unit: UNIT }, diff: 'M\tsrc/index.ts\n' });
+    const r = await runVerify(input({
+      laneShards: { unitParts: 2 },
+      likelyFailingFirst: { setting: 'on', previous: [], list: ['tests/unit/b.test.ts'] },
+    }), f.seams);
+    expect(r.kind === 'record' && r.record.outcome).toBe('success');
+    const unitCalls = vitestArgs(f).filter((args) => args.includes('vitest.config.ts'));
+    expect(unitCalls).toHaveLength(3);
+    expect(unitCalls[0]).toContain('tests/unit/b.test.ts');
+    const rest = unitCalls.slice(1).flatMap((args) => args.filter((arg) => arg.startsWith('tests/unit/')));
+    expect(rest.sort()).toEqual(['tests/unit/a.test.ts', 'tests/unit/c.test.ts']);
+    expect(new Set([...unitCalls[0].filter((arg) => arg.startsWith('tests/unit/')), ...rest]).size).toBe(3);
   });
 });
 

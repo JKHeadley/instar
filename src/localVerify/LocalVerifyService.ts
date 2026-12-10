@@ -68,7 +68,7 @@ import { OPERATOR_QUEUE_LIMITS, OperatorQueueStore, bootReason, holdReminderDue,
 import { readLastRestartRequest } from '../core/restartRequestAttribution.js';
 import { decideMainRedHold, holdReasonText, mainFailureFromRunDetail, prMatchText, repairVerdict, type MainFailureDetail, type MainRedHoldDecision, type RepairCandidate } from './mainRedHold.js';
 import type { RestartHold } from '../core/UpdateGate.js';
-import { MAX_LANE_SHARDS, MAX_UNIT_WORKERS, PROGRESS_MAX_BYTES, verifyPaths, type FailureDetail, type FlakyOnMainFile, type FlakyOnMainTest, type IsolationInput, type IsolationRefusals, type VerifyRunInput, type VerifyRunResult, type RunDegradation } from './orchestrator.js';
+import { MAX_LANE_SHARDS, MAX_UNIT_PARTS, MAX_UNIT_WORKERS, PROGRESS_MAX_BYTES, verifyPaths, type FailureDetail, type FlakyOnMainFile, type FlakyOnMainTest, type IsolationInput, type IsolationRefusals, type VerifyRunInput, type VerifyRunResult, type RunDegradation } from './orchestrator.js';
 import { PREFLIGHT_LIMITS } from './preflight.js';
 import { RULE_TESTS_LIMITS } from './ruleTestsFirst.js';
 import { readProgress } from './unhandledErrorsReporter.js';
@@ -1344,11 +1344,11 @@ export class LocalVerifyService {
     try { return this.peerWorksThroughRestartSetting ? this.peerWorksThroughRestartSetting() === true : false; } catch { return false; } // @silent-fallback-ok: an unreadable setting reads as off (today's behaviour)
   }
 
-  private laneShards(): { integration?: number; e2e?: number; unitWorkers?: number } | null {
+  private laneShards(): { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number } | null {
     let v: unknown;
     try { v = this.laneShardsSetting ? this.laneShardsSetting() : null; } catch { return null; } // @silent-fallback-ok: an unreadable setting means the policy defaults
     if (!v || typeof v !== 'object') return null;
-    const out: { integration?: number; e2e?: number; unitWorkers?: number } = {};
+    const out: { integration?: number; e2e?: number; unitWorkers?: number; unitParts?: number } = {};
     for (const k of ['integration', 'e2e'] as const) {
       const n = (v as Record<string, unknown>)[k];
       if (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_LANE_SHARDS[k]) out[k] = n;
@@ -1357,6 +1357,9 @@ export class LocalVerifyService {
     // while its 4-worker unit lane hit the 20-min deadline). Which files run never changes.
     const u = (v as Record<string, unknown>).unitWorkers;
     if (typeof u === 'number' && Number.isInteger(u) && u >= 1 && u <= MAX_UNIT_WORKERS) out.unitWorkers = u;
+    // Parallel unit rest processes remain at one unless this machine explicitly opts into more parts.
+    const p = (v as Record<string, unknown>).unitParts;
+    if (typeof p === 'number' && Number.isInteger(p) && p >= 1 && p <= MAX_UNIT_PARTS) out.unitParts = p;
     return Object.keys(out).length ? out : null;
   }
 
