@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "gate-hook-stale-token",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-10T04:38:33.261Z",
+  "artifactPath": "upgrades/side-effects/gate-hook-stale-token.md",
+  "artifactSha256": "3937a999ffab7193a4a4b84578b0b737609b32a2f1321967da181932e594e2c9",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "tests/unit/external-gate-stale-token.test.ts",
+    "upgrades/next/gate-hook-stale-token.md",
+    "upgrades/side-effects/gate-hook-stale-token.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the generated external-operation-gate hook, on a 401/403 with no decision, reads the current token once via secret-get.mjs and asks again; a remaining refusal is named as a credentials refusal instead of 'unknown action' (Chief a3f01112/00cd5113; named harm: a long-running session's sends refused and its report unseen). Token never written out: checked by reading the patch (no token in argv, stdout captured into a cleared local, stderr ignored, block names only the HTTP status), by two non-author reviews (4ca996b2, caa17ac1), and by the unit test that scans all hook output for every 8-character run of both test tokens. No route, config, migration or message to a person.",
+  "eli16Path": "upgrades/next/gate-hook-stale-token.md",
+  "sideEffectsPath": "upgrades/side-effects/gate-hook-stale-token.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
