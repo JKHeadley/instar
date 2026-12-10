@@ -176,7 +176,11 @@ describe('bounded shared historical proof custody',()=>{
  // Default multi-page proof: the same ceremony and assertions as the 300-row case below, with 112 real rows whose
  // ids are the longest production accepts, so the shared context still exceeds the real 128KiB page size
  // (asserted: file bytes, >=2 pages served, every index served). Fewer rows keep it inside the lane budget.
- it('repairs a real >128KiB two-page historical context across restart through the signed-peer ceremony',()=>exerciseHistoricalContext(112,false,2,{wideIdentifiers:true}),180000);
+ // 112 rows is about the fewest that still cross one 128KiB page (manifest alone measured 130352 bytes), so the limit,
+ // not the row count, carries the headroom: 87-110 s measured unloaded on the Studio (history 39 s, boot/import/verify
+ // 39 s, restart repair 18 s), but over 180 s on a busy verifier (four timeouts on 2026-12-10; passes alone). 360 s is
+ // about 3.3x the slowest unloaded run and about 1.9x the slowest loaded timeout seen (188.9 s).
+ it('repairs a real >128KiB two-page historical context across restart through the signed-peer ceremony',()=>exerciseHistoricalContext(112,false,2,{wideIdentifiers:true}),360000);
  // Multi-page proof at 300 rows: about 6 minutes on the Studio (347 s on 2026-11-11). The integration lane runs files
  // one at a time (fileParallelism: false), so this one test pushed the Studio's whole lane past its
  // 30-minute Local Verify deadline and every main check there failed. Opt-in like the scale proof below;
