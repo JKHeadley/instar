@@ -74,6 +74,24 @@ export function makeOrphanedWorkSentinelDeps(opts: {
   return {
     listWorktrees: (): WorktreeEnumeration<OrphanedWorktreeInfo> => base.listWorktrees(),
 
+    // The timed scan's listing: git runs off the main thread (the blocking read
+    // held it for 0.5 to 7.7 s every 10 minutes with hundreds of worktrees). The
+    // awaited output, or its error, is handed to the reaper's own listWorktrees,
+    // so the filtering and the failure result are that code's, not a copy.
+    listWorktreesAsync: async (): Promise<WorktreeEnumeration<OrphanedWorktreeInfo>> => {
+      const args = ['-C', opts.instarRepo, 'worktree', 'list', '--porcelain'];
+      let listing: ReadGit;
+      try {
+        // An injected readGit (tests) is honoured, so a fake git is never bypassed.
+        const out = opts.readGit ? opts.readGit(args, opts.instarRepo) : await SafeGitExecutor.read(args, readGitOpts(opts.instarRepo));
+        listing = () => out;
+      } catch (err) {
+        // @silent-fallback-ok: not swallowed, listWorktrees below turns the rethrown error into its { ok: false } result
+        listing = () => { throw err; };
+      }
+      return makeAgentWorktreeReaperDeps({ instarRepo: opts.instarRepo, worktreesDir: opts.worktreesDir, readGit: listing }).listWorktrees();
+    },
+
     hasUncommittedWork: (p: string): boolean => !base.isClean(p),
 
     isInUse: (p: string): boolean => base.isInUse(p),

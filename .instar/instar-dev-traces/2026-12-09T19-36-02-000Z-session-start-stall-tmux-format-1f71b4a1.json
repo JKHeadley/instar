@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "session-start-stall-tmux-format",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T19:36:02.000Z",
+  "artifactPath": "upgrades/side-effects/session-start-stall-tmux-format.md",
+  "artifactSha256": "faa9abfc15cafe54a9ec6f70ce703d2320b2a40ae019d79f0a7144c74f3d9702",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "tests/unit/session-manager-hotpath-helpers-async.test.ts",
+    "upgrades/side-effects/session-start-stall-tmux-format.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "2 source lines + 6 test lines; parsing only. Reviewer Increasing Throughput CONCUR 8b42017e",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -1,0 +1,92 @@
+{
+  "ts": "2026-12-09T11:06:01.324Z",
+  "slug": "worktree-shared-install-lockfile-match",
+  "headCommit": "c013db354368cfda5bdb5b06fdf7ec2d35ccd4b7",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 21,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/InstarWorktreeManager.ts"
+    ],
+    "addedLines": 21,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: a revert fully undoes it. A new worktree reuses the shared node_modules only when its package-lock.json matches the source checkout's; otherwise the existing npm ci path installs its own. One non-author harm-only pass, CONCUR. Test cleanup uses SafeFsExecutor.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T10-58-00-793Z-worktree-shared-install-lockfile-match-5b58a46b.json",
+      "hash": "f9f6c4e19e57057ea5a41ef57af7bcfd90b33ddb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/worktree-shared-install-lockfile-match.md",
+      "hash": "ef4ddbbd32ee10388041333b266460e8107bfbe8",
+      "stagedHash": "ef4ddbbd32ee10388041333b266460e8107bfbe8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 505
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 130
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 57
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 29
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 36
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 284
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 12
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 543
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/InstarWorktreeManager.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "35c254560eee53e0c9c9b0d91ac0a7b084878b3e",
+        "stagedBlob": "0d90090e466d506427039608909bf95a6945fe3a"
+      }
+    ]
+  }
+}

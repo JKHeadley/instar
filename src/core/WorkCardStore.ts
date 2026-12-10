@@ -202,6 +202,18 @@ export type BriefCheckStatus = typeof BRIEF_CHECK_STATUSES[number];
 export interface CardBrief { ask: string; goal?: string; checks?: Array<{ text: string; status: BriefCheckStatus }>; chiefSaid?: string; waitingSince?: string }
 export const BRIEF_MAX = { ask: 2000, goal: 8000, checks: 256, chiefSaid: 8000 } as const;
 
+/**
+ * A decision card's bound act (One Decision Card, shared card contract §1.1), carried on a `waiting-on` record beside
+ * its question: the ask kind, the exact act that runs, its proof level and when the ask expires. Server-written only.
+ * This release READS it and nothing writes it: a machine without this reader drops the field, so it would hash the
+ * card without it and would let the console PIN settle the card. Readers ship first, writers after every pool machine
+ * reads it. The shape is exact: an unknown key inside it rejects the record rather than being dropped, because a
+ * dropped key would change the hash on one machine and not another.
+ */
+export interface CardDecision { kind: string; action: { target: string; params: Record<string, unknown>; version: number }; level: 1 | 2 | 3; expiresAt: string }
+export const DECISION_MAX = { target: 500, params: 16_000 } as const;
+const DECISION_KIND_RE = /^[a-z][a-z0-9-]{0,63}$/;
+
 const isStr = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 const isIso = (v: unknown): v is string => typeof v === 'string' && ISO_RE.test(v);
 const isHlc = (v: unknown): v is HlcTimestamp => {
@@ -325,6 +337,24 @@ function vBrief(v: unknown): CardBrief | null {
   if (b.chiefSaid !== undefined) { if (!isStr(b.chiefSaid, BRIEF_MAX.chiefSaid)) return null; out.chiefSaid = b.chiefSaid; }
   if (b.waitingSince !== undefined) { if (!isIso(b.waitingSince)) return null; out.waitingSince = b.waitingSince; }
   return out;
+}
+
+function vDecision(v: unknown): CardDecision | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const d = v as Record<string, unknown>;
+  if (Object.keys(d).sort().join(',') !== 'action,expiresAt,kind,level') return null;
+  if (typeof d.kind !== 'string' || !DECISION_KIND_RE.test(d.kind)) return null;
+  if (d.level !== 1 && d.level !== 2 && d.level !== 3) return null;
+  if (!isIso(d.expiresAt)) return null;
+  const a = d.action as Record<string, unknown> | null;
+  if (!a || typeof a !== 'object' || Array.isArray(a) || Object.keys(a).sort().join(',') !== 'params,target,version') return null;
+  if (!isStr(a.target, DECISION_MAX.target)) return null;
+  if (!Number.isSafeInteger(a.version) || (a.version as number) < 1) return null;
+  if (!a.params || typeof a.params !== 'object' || Array.isArray(a.params)) return null;
+  let params: string;
+  try { params = canonicalJson(a.params); } catch { return null; /* @silent-fallback-ok: params that cannot be serialized make the record invalid */ }
+  if (params.length > DECISION_MAX.params) return null;
+  return { kind: d.kind, action: { target: a.target as string, params: JSON.parse(params) as Record<string, unknown>, version: a.version as number }, level: d.level as 1 | 2 | 3, expiresAt: d.expiresAt as string };
 }
 
 /** Validates the editable-field subset present on a `created` / `edited` record. */
@@ -587,7 +617,10 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
         if (r.waitRef !== undefined && (writer?.via !== 'project-session' || !isStr(r.waitRef, MIRROR_REF_MAX))) return null;
         // The Chief of Staff lease epoch a project-session question was written under (the fold's lease fence, §6).
         if (r.leaseEpoch !== undefined && (writer?.via !== 'project-session' || !Number.isSafeInteger(r.leaseEpoch) || (r.leaseEpoch as number) < 0)) return null;
-        return { ...base, principal: p, ...(question ? { question } : {}), ...(r.supersedes !== undefined ? { supersedes: r.supersedes, reason: r.reason } : {}), ...(writer ? { writer } : {}), ...(r.waitRef !== undefined ? { waitRef: r.waitRef } : {}), ...(r.leaseEpoch !== undefined ? { leaseEpoch: r.leaseEpoch } : {}) };
+        // A decision card's bound act (shared card contract §1.1): only beside a question; an invalid one rejects the record.
+        let decision: CardDecision | undefined;
+        if (r.decision !== undefined) { const d = vDecision(r.decision); if (!d || !question) return null; decision = d; }
+        return { ...base, principal: p, ...(question ? { question } : {}), ...(r.supersedes !== undefined ? { supersedes: r.supersedes, reason: r.reason } : {}), ...(writer ? { writer } : {}), ...(r.waitRef !== undefined ? { waitRef: r.waitRef } : {}), ...(r.leaseEpoch !== undefined ? { leaseEpoch: r.leaseEpoch } : {}), ...(decision ? { decision } : {}) };
       }
       case 'tap': {
         if (by.kind !== 'person') return null;
@@ -713,8 +746,9 @@ export function sha256Hex(s: string): string { return createHash('sha256').updat
 
 export interface MaterialFields { title: string; need: string; doneWhen: DoneWhenItem[]; carrier: Carrier; outward: boolean; links: CardLink[] }
 
-export function materialHashOf(m: MaterialFields): string {
-  return sha256Hex(canonicalJson({ title: m.title, need: m.need, doneWhen: m.doneWhen, carrier: m.carrier, outward: m.outward, links: m.links }));
+export function materialHashOf(m: MaterialFields & { decision?: CardDecision }): string {
+  // `decision` enters the hash only when present (shared card contract §1.3), so every card without one keeps its hash.
+  return sha256Hex(canonicalJson({ title: m.title, need: m.need, doneWhen: m.doneWhen, carrier: m.carrier, outward: m.outward, links: m.links, ...(m.decision ? { decision: m.decision } : {}) }));
 }
 
 export function sameValue(a: unknown, b: unknown): boolean { return canonicalJson(a) === canonicalJson(b); }
@@ -742,7 +776,7 @@ export interface FoldRecord { id: string; hlc: HlcTimestamp; origin: string; d: 
 export type CardStatus = 'removed' | 'unknown' | 'archived' | 'held' | 'needs-approval' | 'not-started' | 'claims-done' | 'done' | 'parked'
   | 'waiting-on-person' | 'with-person' | 'quiet' | 'with-agent';
 
-export interface QuestionState { id: string; text: string; options?: string[]; principal: Principal; state: 'open' | 'answered' | 'replaced'; replacedBy?: string; reason?: string; answer?: string; answeredBy?: string; at: string; /** Stamped writer (§6); absent on records written before it existed (legacy). */ writer?: QuestionWriter; /** The Chief of Staff wait episode a project-session question is bound to. */ waitRef?: string; /** The Chief of Staff lease epoch it was written under. */ leaseEpoch?: number }
+export interface QuestionState { id: string; text: string; options?: string[]; principal: Principal; state: 'open' | 'answered' | 'replaced'; replacedBy?: string; reason?: string; answer?: string; answeredBy?: string; at: string; /** Stamped writer (§6); absent on records written before it existed (legacy). */ writer?: QuestionWriter; /** The Chief of Staff wait episode a project-session question is bound to. */ waitRef?: string; /** The Chief of Staff lease epoch it was written under. */ leaseEpoch?: number; /** A decision card's bound act (shared card contract §1.1). */ decision?: CardDecision }
 export interface EvidenceState { id: string; itemId: string; text: string; attachmentIds?: string[]; materialHash: string; reopens: string[]; at: string; by: By; counts: boolean }
 export interface ClaimState { id: string; materialHash: string; reopens: string[]; evidenceIds: string[]; at: string; counts: boolean; confirmedBy?: string }
 export interface TapState { id: string; action: TapAction; by: By; at: string; hlc: HlcTimestamp; materialHash?: string; questionId?: string; answer?: string; claimId?: string; retryOf?: string; names?: string; closeAs?: CloseAs; note?: string; titleHash?: string }
@@ -773,6 +807,8 @@ export interface CardFold {
   mirror: CardMirror | null;
   /** A server-owned card's structured summary (display only, not material); null on every other card. */
   brief: CardBrief | null;
+  /** The decision the material hash covers: the newest standing (open or answered) question's `decision`; absent on every other card. */
+  decision?: CardDecision;
   waitingOn: Principal;
   materialHash: string;
   lastWriter: Record<MaterialField, 'person' | 'agent'>;
@@ -880,6 +916,12 @@ export function policyAt(policies: FoldRecord[], upTo?: HlcTimestamp): ApprovalP
 }
 
 const byIsPerson = (b: By | null | undefined): b is Extract<By, { kind: 'person' }> => !!b && b.kind === 'person';
+
+/** The newest question still standing (open or answered) that carries a `decision`: the one the material hash covers. */
+function standingDecision(questions: QuestionState[]): CardDecision | undefined {
+  for (let i = questions.length - 1; i >= 0; i--) { const q = questions[i]; if (q.state !== 'replaced' && q.decision) return q.decision; }
+  return undefined;
+}
 
 /**
  * Fold one card from its records (fold order) and the board's policy records.
@@ -1029,7 +1071,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
           : undefined;
         if (q && newer) {
           f.questions.push({ id: rec.id, text: q.text, ...(q.options ? { options: q.options } : {}), principal: v.principal as Principal, state: 'replaced', replacedBy: newer.id,
-            reason: 'written under an older Chief of Staff lease', at, writer: w, ...(typeof v.waitRef === 'string' ? { waitRef: v.waitRef } : {}), leaseEpoch: v.leaseEpoch as number });
+            reason: 'written under an older Chief of Staff lease', at, writer: w, ...(typeof v.waitRef === 'string' ? { waitRef: v.waitRef } : {}), leaseEpoch: v.leaseEpoch as number, ...(v.decision ? { decision: v.decision as CardDecision } : {}) });
           break;
         }
         if (open) {
@@ -1040,7 +1082,10 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
           open.reason = v.supersedes === open.id ? (v.reason as string) : 'another question was asked at the same time on another machine';
         }
         f.waitingOn = v.principal as Principal;
-        if (q) f.questions.push({ id: rec.id, text: q.text, ...(q.options ? { options: q.options } : {}), principal: v.principal as Principal, state: 'open', at, ...(v.writer ? { writer: v.writer as QuestionWriter } : {}), ...(typeof v.waitRef === 'string' ? { waitRef: v.waitRef } : {}), ...(typeof v.leaseEpoch === 'number' ? { leaseEpoch: v.leaseEpoch } : {}) });
+        if (q) f.questions.push({ id: rec.id, text: q.text, ...(q.options ? { options: q.options } : {}), principal: v.principal as Principal, state: 'open', at, ...(v.writer ? { writer: v.writer as QuestionWriter } : {}), ...(typeof v.waitRef === 'string' ? { waitRef: v.waitRef } : {}), ...(typeof v.leaseEpoch === 'number' ? { leaseEpoch: v.leaseEpoch } : {}), ...(v.decision ? { decision: v.decision as CardDecision } : {}) });
+        // The hash covers the newest standing decision (open or answered), so answering it does not move the hash.
+        const standingNow = standingDecision(f.questions);
+        if (standingNow) f.decision = standingNow; else delete f.decision;
         break;
       }
       case 'tap': {

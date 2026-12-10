@@ -24,7 +24,7 @@ import { resolveOwnerNeedsWaitIdentity, waitKindOf, currentWaitRef, waitEpisodeI
 import crypto from 'node:crypto';
 import { readPriorities, type PriorityRecord } from './MomentumPriorityRegister.js';
 import {
-  foldBindingState, foldProjectCheckState, deriveLeaseExpiry, foldIntentState, latestPerKey,
+  foldBindingState, foldProjectCheckState, projectCheckFolds, deriveLeaseExpiry, foldIntentState, latestPerKey,
   buildOwnerNeedsCompletion, buildOwnerNeedsWithdrawal, findOwnerNeedsCompletion, findOwnerNeedsWithdrawal, ownerNeedsCompletionRecordKey, type OwnerNeedsCompletionReceipt, type CheckEventInput, buildCheckEvent, buildLastTick, buildLifecycleEvent, buildOwnerPauseEvent, buildOwnerItemCheckEvent, buildCheckRequestedEvent, doneItemCheckRef, hlcKey, compareHlc, ownerPauseEventForAsk, unknownLifecycleEvents, buildRenewal,
   type BindingState, COS_RECORD_TYPES, type OwnerPauseRecord, OWNER_PAUSE_FIELD_MAX, OWNER_PAUSE_QUOTE_MAX, type ProjectCheckState, type CosVerdict, type UnionEntry, type IntentState, foldLastTicks, foldTreeState, foldTreeRecords, type TreeNode, type TreeRecord, buildTreePut, foldNoteState, buildNoteSent, trailingUnknownChecks, noteRecordKey, buildBindingPut,
   type CheckStateConfig, type CosWaitFacet, boundProgressEvidenceIds, buildLinkedProgressEvent, linkedProgressRecordKey, linkedProgressScope, type LinkedProgressScope, type LinkedProgressRecord } from './ChiefOfStaffStore.js';
@@ -1050,27 +1050,31 @@ export class ChiefOfStaffLoop {
   }
   private rosterCache: { version: string; rows: Array<{ conversationKey: string; initiativeId: string | null; bindingHlc: unknown; goal: string; title: string }> } | null = null;
 
+  // Keyed by the union OBJECT, not the read promise: the journal makes a new promise per poll but hands back the
+  // same union while nothing changed, and a promise key re-folded every project on the main thread on every poll.
   private readonly dashboardProjections = new WeakMap<
-    Promise<ChiefOfStaffDashboardUnion>,
-    Promise<Omit<LoopHealth, 'projects'> & { unknownLifecycleEvents: Record<string, number>; projects: ProjectSummaryRow[]; coverageComplete: boolean }>
+    ChiefOfStaffDashboardUnion,
+    { at: number; value: Omit<LoopHealth, 'projects'> & { unknownLifecycleEvents: Record<string, number>; projects: ProjectSummaryRow[]; coverageComplete: boolean } }
   >();
 
   async dashboardSnapshot() {
     if (!this.d.journal.readDashboard) throw new Error('Chief of Staff dashboard reader is unavailable');
-    const read = this.d.journal.readDashboard();
-    const existing = this.dashboardProjections.get(read);
-    if (existing) return existing;
-    const projection = read.then(({ complete, recent, momentumProjects }) => {
-      const enrolled = new Set(momentumProjects);
-      const pacing = this.d.dashboardMomentumPacing?.() ?? null;
-      return {
-        ...this.statusFrom(() => recent),
-        projects: this.summarizeProjects(complete ?? recent, (key) => enrolled.has(key) ? pacing : null),
-        coverageComplete: complete !== null,
-      };
-    });
-    this.dashboardProjections.set(read, projection);
-    return projection;
+    const union = await this.d.journal.readDashboard();
+    const at = this.d.now();
+    const existing = this.dashboardProjections.get(union);
+    // 10 s limit: the projection also reads the clock, loop health, config and the progress sample, which
+    // would otherwise stay frozen for as long as the journal is unchanged. abs(): a clock set back must not extend it.
+    if (existing && Math.abs(at - existing.at) < 10_000) return existing.value;
+    const { complete, recent, momentumProjects } = union;
+    const enrolled = new Set(momentumProjects);
+    const pacing = this.d.dashboardMomentumPacing?.() ?? null;
+    const value = {
+      ...this.statusFrom(() => recent),
+      projects: this.summarizeProjects(complete ?? recent, (key) => enrolled.has(key) ? pacing : null),
+      coverageComplete: complete !== null,
+    };
+    this.dashboardProjections.set(union, { at, value });
+    return value;
   }
 
   /** §5: one row per bound project (no evidence text; titles are the owner's). */
@@ -1089,8 +1093,10 @@ export class ChiefOfStaffLoop {
 
   private summarizeProjects(union: UnionEntry[], pacing = (key: string) => this.momentumEnrollment(key)): ProjectSummaryRow[] {
     const cfg = this.d.config(); const now = new Date(this.d.now());
+    // Folded once for all projects: per project it cost two whole-union passes on the server's main thread.
+    const shared = projectCheckFolds(union);
     return boundProjects(union).map((p) => {
-      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), now, p.binding);
+      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey, pacing(p.conversationKey)), now, p.binding, shared);
       return { conversationKey: p.conversationKey, goal: p.goal, title: this.label(p), lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, nextCheckAt: st.nextCheckAt, restartsWithoutProgress: st.restartsWithoutProgress, parked: st.parked, breakerTripped: st.breakerTripped, nextActionAllowedAt: st.nextActionAllowedAt, pausedBy: p.binding.pausedBy ?? null, ...this.verifiedProgress(p, union, now.getTime()),
         // The current wait's kind, from this record (needs-you-owner-source-adapters §6): what Needs-you may hide is read here, never from a card that may lag.
         ...(st.lastVerdict === 'waiting-on-user' ? { waitKind: waitKindOf(p.doneDefinition ?? [], st.lastDoneItems) } : {}),
@@ -1124,11 +1130,12 @@ export class ChiefOfStaffLoop {
       const at = String(d.at ?? ''); const prev = notes.get(d.conversationKey);
       if (!prev || at > prev.at) notes.set(d.conversationKey, { at, note: d.note, verdict: String((d as { verdict?: unknown }).verdict ?? '') });
     }
+    const shared = projectCheckFolds(union); // once for all projects, as in summarizeProjects
     return boundProjects(union).map((p) => {
       const cadenceHours = Math.max(cfg.minCadenceHours, p.checkCadenceHours || cfg.defaultCadenceHours);
       const ev = evidenceChange(checksBy.get(p.conversationKey) ?? []);
       // The same per-project jitter tick() uses, so the shown next check is the real one (work-door-project-rows §3.1.4).
-      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), now, p.binding);
+      const st = foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), now, p.binding, shared);
       const done = (Array.isArray(p.doneDefinition) ? p.doneDefinition : []).map((d: { id?: unknown; text?: unknown; kind?: unknown; certify?: unknown }) => ({ id: String(d.id ?? ''), text: String(d.text ?? ''), kind: d.kind === 'judgment' ? 'judgment' as const : 'deterministic' as const, ...(d.kind === 'judgment' ? { certify: d.certify === 'agent-may-certify' ? 'agent-may-certify' as const : 'owner-confirms' as const } : {}) })).filter((d) => d.id && d.text);
       return {
         conversationKey: p.conversationKey, title: this.label(p), goal: p.goal, lastVerdict: st.lastVerdict, lastCheckAt: st.lastCheckAt, parked: st.parked, doneDefinition: done, doneItems: st.lastDoneItems,

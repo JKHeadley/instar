@@ -6,9 +6,12 @@
  * every cycle. The refused version is persisted by the caller, so the brake survives a restart.
  */
 
-/** Skip the install: this exact release was refused already and the host is still restricted. */
-export function policyRefusalSkip(refusedVersion: string | null, targetVersion: string, hostRestricted: boolean): boolean {
-  return refusedVersion === targetVersion && hostRestricted;
+/**
+ * Skip the install: this exact release was refused already and the host is still restricted.
+ * The restriction is read only when the release matches, so an ordinary update never reads it.
+ */
+export function policyRefusalSkip(refusedVersion: string | null, targetVersion: string, hostRestricted: () => boolean): boolean {
+  return refusedVersion === targetVersion && hostRestricted();
 }
 
 /** Announce a refusal only the first time this release is refused. */

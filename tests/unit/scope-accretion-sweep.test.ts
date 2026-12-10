@@ -140,7 +140,7 @@ function sweepDeps(gitByCall: Record<string, string>, overrides: Partial<SweepDe
 }
 
 describe('runAccretionSweep (R31/R41/R48)', () => {
-  it('run-owned root uses the all-branches arm; shared root is HEAD-only (R48)', () => {
+  it('run-owned root uses the all-branches arm; shared root is HEAD-only (R48)', async () => {
     const calls: string[][] = [];
     const rec = record({
       baseRoots: [
@@ -148,7 +148,7 @@ describe('runAccretionSweep (R31/R41/R48)', () => {
         { root: '/repo/home', startSha: 'bbbb222', shared: true },
       ],
     });
-    runAccretionSweep(rec, {
+    await runAccretionSweep(rec, {
       readGit: (args: string[], cwd: string) => {
         calls.push([cwd, ...args]);
         return '';
@@ -167,9 +167,9 @@ describe('runAccretionSweep (R31/R41/R48)', () => {
     expect(calls.every((c) => !c.some((a) => a.startsWith('--since')))).toBe(true);
   });
 
-  it('classifies committed + porcelain artifacts; committed-then-missing gets deleted:true (R17)', () => {
+  it('classifies committed + porcelain artifacts; committed-then-missing gets deleted:true (R17)', async () => {
     const rec = record();
-    const res = runAccretionSweep(rec, sweepDeps({
+    const res = await runAccretionSweep(rec, sweepDeps({
       log: 'docs/specs/created-then-deleted.md\nsrc/core/Ignored.ts\n',
       status: '?? docs/specs/still-here.md\n',
       worktree: '',
@@ -181,8 +181,8 @@ describe('runAccretionSweep (R31/R41/R48)', () => {
     expect(byPath.has('src/core/Ignored.ts')).toBe(false);
   });
 
-  it('out-of-allowlist docs set the advisory suspected flag without entering the set', () => {
-    const res = runAccretionSweep(record(), sweepDeps({
+  it('out-of-allowlist docs set the advisory suspected flag without entering the set', async () => {
+    const res = await runAccretionSweep(record(), sweepDeps({
       log: 'docs/notes/random.md\n',
       status: '',
       worktree: '',
@@ -191,8 +191,8 @@ describe('runAccretionSweep (R31/R41/R48)', () => {
     expect(res.artifacts).toHaveLength(0);
   });
 
-  it('an orphan companion (.eli16 with no swept parent) sets suspected; companions never block', () => {
-    const res = runAccretionSweep(record(), sweepDeps({
+  it('an orphan companion (.eli16 with no swept parent) sets suspected; companions never block', async () => {
+    const res = await runAccretionSweep(record(), sweepDeps({
       log: 'docs/specs/lonely.eli16.md\n',
       status: '',
       worktree: '',
@@ -202,15 +202,15 @@ describe('runAccretionSweep (R31/R41/R48)', () => {
     expect(unbuilt).toHaveLength(0); // companion alone never blocks (§2.4)
   });
 
-  it('clamps the artifact set to maxPaths and flags truncation', () => {
+  it('clamps the artifact set to maxPaths and flags truncation', async () => {
     const many = Array.from({ length: 300 }, (_, i) => `docs/specs/spec-${i}.md`).join('\n');
-    const res = runAccretionSweep(record(), { ...sweepDeps({ log: many, status: '', worktree: '' }), maxPaths: 200 });
+    const res = await runAccretionSweep(record(), { ...sweepDeps({ log: many, status: '', worktree: '' }), maxPaths: 200 });
     expect(res.artifacts.length).toBeLessThanOrEqual(200);
     expect(res.truncated).toBe(true);
   });
 
-  it('a git failure degrades (flag) instead of throwing — fail toward judge-only', () => {
-    const res = runAccretionSweep(record(), {
+  it('a git failure degrades (flag) instead of throwing — fail toward judge-only', async () => {
+    const res = await runAccretionSweep(record(), {
       readGit: () => {
         throw new Error('git exploded');
       },
@@ -219,8 +219,74 @@ describe('runAccretionSweep (R31/R41/R48)', () => {
     expect(res.artifacts).toHaveLength(0);
   });
 
-  it('scratch paths are ledgered but never block', () => {
-    const res = runAccretionSweep(record(), sweepDeps({
+  it('anchors worktrees inside the budget: the base root is swept first and merge-base stops with the budget', async () => {
+    const listing = ['worktree /repo/work', ...Array.from({ length: 50 }, (_, i) => `worktree /repo/wt-${i}`)].join('\n');
+    const calls: string[][] = [];
+    let clock = 0;
+    const res = await runAccretionSweep(record(), {
+      now: () => clock,
+      totalBudgetMs: 10_000,
+      readGit: (args: string[], cwd: string) => {
+        clock += 1000; // every git call costs one second of the ten-second budget
+        calls.push([cwd, ...args]);
+        if (args[0] === 'worktree') return listing;
+        if (args[0] === 'merge-base') return 'cccc333\n';
+        return '';
+      },
+    });
+    const mergeBases = calls.filter((c) => c[1] === 'merge-base');
+    expect(calls.some((c) => c[0] === '/repo/work' && c[1] === 'log')).toBe(true);
+    expect(mergeBases.length).toBeGreaterThan(0);
+    expect(mergeBases.length).toBeLessThan(10);
+    expect(Object.keys(res.newWorktrees)).toHaveLength(mergeBases.length);
+    expect(res.degraded).toBe(true);
+  });
+
+  it('a worktree the run has already seen is swept from its recorded anchor, with no merge-base', async () => {
+    const calls: string[][] = [];
+    await runAccretionSweep(record({ worktreeFirstSeen: { '/repo/wt-seen': 'dddd444' } }), {
+      readGit: (args: string[], cwd: string) => {
+        calls.push([cwd, ...args]);
+        return args[0] === 'worktree' ? 'worktree /repo/work\nworktree /repo/wt-seen\nworktree /repo/wt-seen\n' : '';
+      },
+    });
+    expect(calls.some((c) => c[1] === 'merge-base')).toBe(false);
+    const seenLogs = calls.filter((c) => c[0] === '/repo/wt-seen' && c[1] === 'log');
+    expect(seenLogs).toHaveLength(1); // listed twice, swept once
+    expect(seenLogs[0]).toContain('dddd444');
+  });
+
+  it('the server keeps running while the sweep waits on git, and git calls never overlap', async () => {
+    let loopTurnedAt = -1;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let gitCalls = 0;
+    setImmediate(() => { loopTurnedAt = gitCalls; });
+    const res = await runAccretionSweep(record(), {
+      readGit: async (args: string[]) => {
+        gitCalls++;
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        inFlight--;
+        if (args[0] === 'worktree') return 'worktree /repo/work\nworktree /repo/wt-a\nworktree /repo/wt-b\n';
+        if (args[0] === 'log') return 'docs/specs/created-then-deleted.md\nsrc/core/Ignored.ts\n';
+        return '';
+      },
+    });
+    // The callback queued before the sweep ran while the sweep was still on its first git calls.
+    expect(loopTurnedAt).toBeGreaterThan(0);
+    expect(loopTurnedAt).toBeLessThan(gitCalls);
+    expect(maxInFlight).toBe(1); // one git at a time, even with several worktrees
+    // Same fixture, same answer as the classification test above.
+    expect(res.artifacts.find((a) => a.root === '/repo/work' && a.path === 'docs/specs/created-then-deleted.md'))
+      .toMatchObject({ cls: 'deliverable', deleted: true, committed: true });
+    expect(res.artifacts.some((a) => a.path === 'src/core/Ignored.ts')).toBe(false);
+    expect(res.degraded).toBe(false);
+  });
+
+  it('scratch paths are ledgered but never block', async () => {
+    const res = await runAccretionSweep(record(), sweepDeps({
       log: 'tmp/spike.md\n',
       status: '',
       worktree: '',
@@ -231,8 +297,8 @@ describe('runAccretionSweep (R31/R41/R48)', () => {
 });
 
 describe('computeUnbuiltSet (§2.8 step 1-2 subtraction)', () => {
-  it('subtracts declared, ratified, and corroborated deliverables', () => {
-    const res = runAccretionSweep(record(), sweepDeps({
+  it('subtracts declared, ratified, and corroborated deliverables', async () => {
+    const res = await runAccretionSweep(record(), sweepDeps({
       log: 'docs/specs/a.md\ndocs/specs/b.md\ndocs/specs/c.md\ndocs/specs/d.md\n',
       status: '',
       worktree: '',
@@ -246,8 +312,8 @@ describe('computeUnbuiltSet (§2.8 step 1-2 subtraction)', () => {
     expect(unbuilt.map((a) => a.path)).toEqual(['docs/specs/d.md']);
   });
 
-  it('a DELETED accreted deliverable stays in the unbuilt set (deletion is not an exit, R17)', () => {
-    const res = runAccretionSweep(record(), sweepDeps({
+  it('a DELETED accreted deliverable stays in the unbuilt set (deletion is not an exit, R17)', async () => {
+    const res = await runAccretionSweep(record(), sweepDeps({
       log: 'docs/specs/vanished.md\n',
       status: '',
       worktree: '',

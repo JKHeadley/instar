@@ -58,6 +58,18 @@ describe('makeOrphanedWorkSentinelDeps — real git', () => {
     expect(list.some((w) => path.basename(w.path) === 'repo')).toBe(false);
   });
 
+  it('the awaited listing (the timed scan uses it) returns what the blocking one returns', async () => {
+    const d = deps();
+    expect(await d.listWorktreesAsync!()).toEqual(d.listWorktrees());
+  });
+
+  it('the awaited listing reports a git failure as a failure, never as an empty list', async () => {
+    const d = makeOrphanedWorkSentinelDeps({ instarRepo: root, worktreesDir, stateDir, raiseAttention: () => {} });
+    const enumeration = await d.listWorktreesAsync!();
+    expect(enumeration.ok).toBe(false);
+    expect(d.listWorktrees().ok).toBe(false);
+  });
+
   it('detects uncommitted work and produces a stable, change-sensitive signature', () => {
     const d = deps();
     expect(d.hasUncommittedWork(wt)).toBe(true);

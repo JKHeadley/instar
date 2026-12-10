@@ -1,0 +1,71 @@
+{
+  "ts": "2026-12-09T22:21:53.692Z",
+  "slug": "sweep-store-history-stall",
+  "headCommit": "019364f1bff1906e74574af51683fc707919260b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 214,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ScopeAccretionSweep.ts",
+      "src/messaging/MessageStore.ts",
+      "src/scheduler/JobRunHistory.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 127,
+    "deletedLines": 87
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 855caeef",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T21-52-07-000Z-sweep-store-history-stall-2e840475.json",
+      "hash": "77780196886381dcecbad8efeb973f10f35048f3",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ScopeAccretionSweep.ts",
+        "added": 34,
+        "deleted": 16,
+        "baseBlob": "8225c1d1b8d6ad02d23519fe5c8da24de7e1a67b",
+        "stagedBlob": "12d8a21a0069eae4d6bb5d6ce16e59d73ce86870"
+      },
+      {
+        "path": "src/messaging/MessageStore.ts",
+        "added": 44,
+        "deleted": 54,
+        "baseBlob": "a84dfa67b89c1b5b379b482e2fca552b31510db5",
+        "stagedBlob": "a3debb600709536d58eeb795568887ba4193c32d"
+      },
+      {
+        "path": "src/scheduler/JobRunHistory.ts",
+        "added": 15,
+        "deleted": 10,
+        "baseBlob": "c127e4d51eca40df5855c74e8cf49d247e4173d1",
+        "stagedBlob": "8539319dd294e5c3e8f842c0598e4de41742ba8d"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 34,
+        "deleted": 7,
+        "baseBlob": "45360606bac92cc8f38c3fe9237c03c69fad1a0b",
+        "stagedBlob": "c40b54a037c4882a2e47dd255baa3cad98129486"
+      }
+    ]
+  }
+}

@@ -96,6 +96,15 @@ type Helpers = {
 };
 const helpers = (m: SessionManager): Helpers => m as unknown as Helpers;
 
+type SyncProbes = {
+  hasActiveProcesses(s: string): boolean;
+  hasLiveToolShell(s: string): boolean;
+  descendantCpuSeconds(s: string): number;
+  getRunningSessionPanePids(): Array<{ id: string; pid: number }>;
+  psTableSyncCache: Map<string, unknown>;
+};
+const probes = (m: SessionManager): SyncProbes => m as unknown as SyncProbes;
+
 describe('SessionManager async hot-path helper twins (§A)', () => {
   let tmpDir: string;
   let state: StateManager;
@@ -174,8 +183,90 @@ describe('SessionManager async hot-path helper twins (§A)', () => {
     const idleTree = 'PID PPID COMMAND\n1000 1 -bash\n';
     asyncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: idleTree }) };
     syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: idleTree }) };
+    // The sync probe remembers its ps read for 2 s; drop it so the new tree is read.
+    probes(manager).psTableSyncCache.clear();
     expect(await helpers(manager).hasActiveProcessesAsync('s')).toBe(false);
     expect(helpers(manager).hasActiveProcesses('s')).toBe(false);
+  });
+
+  // ── The sync probes share one `ps` read per 2 s (a reaper pass over N
+  // sessions used to read the whole process table 2N times on the main thread).
+  const ACTIVE_TREE = 'PID PPID COMMAND\n1000 1 -bash\n2000 1000 vim file.txt\n';
+  const IDLE_TREE = 'PID PPID COMMAND\n1000 1 -bash\n';
+  const psCalls = () => syncCalls.filter((c) => c.cmd === 'ps');
+
+  it('both sync probes across 5 sessions start exactly ONE ps', () => {
+    syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: ACTIVE_TREE }) };
+    for (const name of ['a', 'b', 'c', 'd', 'e']) {
+      expect(probes(manager).hasActiveProcesses(name)).toBe(true);
+      expect(probes(manager).hasLiveToolShell(name)).toBe(false);
+    }
+    expect(psCalls()).toHaveLength(1);
+  });
+
+  it('a new ps is started once the 2 s TTL has passed, and its result is used', () => {
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: ACTIVE_TREE }) };
+      expect(probes(manager).hasActiveProcesses('s')).toBe(true);
+      syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: IDLE_TREE }) };
+      now += 1_999;
+      expect(probes(manager).hasActiveProcesses('s')).toBe(true); // still the remembered table
+      expect(psCalls()).toHaveLength(1);
+      now += 1;
+      expect(probes(manager).hasActiveProcesses('s')).toBe(false); // fresh table
+      expect(psCalls()).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('a failing ps is not remembered: each probe keeps its failure answer and the next call retries', () => {
+    syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ reject: new Error('ps failed') }) };
+    expect(probes(manager).hasActiveProcesses('s')).toBe(true); // fail-safe: assume active
+    expect(() => probes(manager).hasLiveToolShell('s')).toThrow('ps failed'); // unknown, not "no shell"
+    expect(probes(manager).descendantCpuSeconds('s')).toBe(0);
+    expect(psCalls()).toHaveLength(3);
+
+    syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: IDLE_TREE }) };
+    expect(probes(manager).hasActiveProcesses('s')).toBe(false); // a real read, not a remembered failure
+  });
+
+  it('descendantCpuSeconds reads its own column list, never the 3-column table', () => {
+    syncHandlers = { 'list-panes': () => ({ ok: '1000\n' }), ps: () => ({ ok: ACTIVE_TREE }) };
+    probes(manager).hasActiveProcesses('s');
+    probes(manager).descendantCpuSeconds('s');
+    probes(manager).descendantCpuSeconds('s');
+    expect(psCalls().map((c) => c.args)).toEqual([
+      ['-eo', 'pid,ppid,command'],
+      ['-eo', 'pid,ppid,time,command'],
+    ]);
+  });
+
+  it('getRunningSessionPanePids reads every session from ONE tmux list-panes', () => {
+    for (const name of ['one', 'two-panes', 'two-windows', 'gone']) {
+      state.saveSession({
+        id: name, name, tmuxSession: name,
+        status: 'running', startedAt: new Date().toISOString(),
+      } as Session);
+    }
+    syncHandlers = {
+      'list-panes': () => ({
+        ok: [
+          '111 1 one',
+          '221 1 two-panes', // active window with two panes: omitted, as before
+          '222 1 two-panes',
+          '331 0 two-windows', // background window: ignored, as before
+          '332 1 two-windows',
+          '999 1 not-ours',
+          '',
+        ].join('\n'),
+      }),
+    };
+    const got = probes(manager).getRunningSessionPanePids().sort((x, y) => x.id.localeCompare(y.id));
+    expect(got).toEqual([{ id: 'one', pid: 111 }, { id: 'two-windows', pid: 332 }]);
+    expect(syncCalls.filter((c) => c.args[0] === 'list-panes')).toHaveLength(1);
   });
 
   it('detectCompletionAsync matches the same completion pattern the sync scan would', async () => {

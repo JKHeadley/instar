@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "worktree-provision-hand-made-folders",
+  "sessionId": "a1beec77-7b11-4781-a5ba-e7a64ede9536",
+  "timestamp": "2026-12-09T11:07:45.269Z",
+  "artifactPath": "upgrades/side-effects/worktree-provision-hand-made-folders.md",
+  "artifactSha256": "c61334cba85a2e075281d8986879e824a93f756733b623e7a1e6b6e159dc5f9e",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/cli.ts",
+    "src/commands/worktree.ts",
+    "src/core/InstarWorktreeManager.ts",
+    "src/core/SafeGitExecutor.ts",
+    "src/data/awareness/worktree-provision.md",
+    "src/templates/scripts/instar-worktree-create.sh",
+    "tests/unit/SafeGitExecutor-sourceTreeReadOk.test.ts",
+    "tests/unit/provisionExistingWorktree.test.ts",
+    "upgrades/eli16/worktree-provision-hand-made-folders.md",
+    "upgrades/next/worktree-provision-hand-made-folders.md",
+    "upgrades/side-effects/worktree-provision-hand-made-folders.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: a revert fully undoes it. Adds instar worktree provision for hand-made folders, repairs a hooksPath that does not resolve to the folder's own .husky/_, stops the helper's hookless fallback (declared non-blocking: a precondition exit), and admits exactly the two hooksPath repair shapes in the worktree-manager source-tree carve-out. Two non-author harm-only passes, both CONCUR.",
+  "eli16Path": "upgrades/eli16/worktree-provision-hand-made-folders.md",
+  "sideEffectsPath": "upgrades/side-effects/worktree-provision-hand-made-folders.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-09T21:57:06.946Z",
+  "slug": "phone-poll-journal-stall",
+  "headCommit": "5eb9c75a26efe9fb2f3c609328aaee5385c3212f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 89,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ConversationUnreadService.ts",
+      "src/core/OverloadShedPlanner.ts",
+      "src/server/AgentServer.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 69,
+    "deletedLines": 20
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No new trigger: pinFoldView.refresh() runs at most once per overload-shed tick (memoised in shedTick) inside the existing interval, and the quietScanner.refresh() line is the existing call moved inside a try/finally. Neither re-arms or reacts to its own output."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 33d4d49f",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T21-50-51-000Z-phone-poll-journal-stall-b1865b5c.json",
+      "hash": "c74b18ed3098d78c17ede67057eee406483ffc1c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 32,
+        "deleted": 9,
+        "baseBlob": "e3426caab93251297c3ebc96244a73d273abab1e",
+        "stagedBlob": "4a912feb8ad244b7d395b0aaea0bab235efd104a"
+      },
+      {
+        "path": "src/core/ConversationUnreadService.ts",
+        "added": 11,
+        "deleted": 5,
+        "baseBlob": "9b82568a163d627280ba81ad027970b7d5eca9d4",
+        "stagedBlob": "9ff9d49549a1f0417aff3accb046beb6c7a1fc33"
+      },
+      {
+        "path": "src/core/OverloadShedPlanner.ts",
+        "added": 5,
+        "deleted": 1,
+        "baseBlob": "dd3a15b4c6980ea3aa54917ac3fb64a69c35f86d",
+        "stagedBlob": "6fdbdfb498db8cc3e6849c1cd470d23ec1a43d2d"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 19,
+        "deleted": 4,
+        "baseBlob": "e091e7e39d07dbbb823e2a930910106eaead5313",
+        "stagedBlob": "90e6ccf34ee0403cf6380147476425eee4810d48"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "76c988f6c1854d46e0062c039cc09a95983b4d24",
+        "stagedBlob": "4a0e64199073c88068089eadabc2731e2fe7049a"
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+# Two more checks stop blaming the wrong change (ELI16)
+
+Some of our tests check one big number for the whole program, like "how many rules are in our standards list" or "how big is the instruction file every agent reads at startup". Because the number covers everyone's work, when one person's change lands in the main copy and moves the number, the next unrelated change to be checked fails, even though it did nothing wrong. We fixed this last time for the check that counts quietly ignored errors. This change does the same for two more checks.
+
+The standards check compares the number of rules with a number written by hand in the test. Now, on a change that is not yet in main, that comparison only runs if the change edited the standards list itself. Lowering the real count means editing that list, so a change that removes a rule is still caught. The size check for the startup instruction file only runs on a change that touched the program's source code, because that file is built only from the source code. A change to documents, tests or scripts can no longer be failed by someone else's growth of that file. On the main copy both checks run exactly as before.
+
+A third check, for places the program writes data, was left out on purpose. A reviewer found a way a change could quietly sneak in a new unguarded write if that check were relaxed, so it stays strict until that gap is closed first. Nothing in the product changes; only these tests.

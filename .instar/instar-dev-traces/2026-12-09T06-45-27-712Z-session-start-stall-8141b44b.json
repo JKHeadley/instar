@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "session-start-stall",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-09T06:45:27.712Z",
+  "artifactPath": "upgrades/side-effects/session-start-stall.md",
+  "artifactSha256": "0ff095c222f5db170190a3044aa140d8d7bd9fa27db725f8ca9445b6190fa7f7",
+  "coveredFiles": [
+    "src/core/PeerEndpointResolver.ts",
+    "src/core/SessionManager.ts",
+    "src/documents/service.ts",
+    "src/memory/EpisodicMemory.ts",
+    "src/monitoring/agentWorktreeGit.ts",
+    "tests/unit/PeerEndpointResolver-drop-log-once.test.ts",
+    "tests/unit/agent-worktree-inuse-no-lsof-without-index.test.ts",
+    "tests/unit/documents-waiting-audience-reads.test.ts",
+    "tests/unit/episodic-memory-scan-bounds.test.ts",
+    "tests/unit/session-manager-hotpath-helpers-async.test.ts",
+    "upgrades/next/session-start-stall.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four small, revertible performance fixes to session-start reads, process snapshots, the worktree keep check and document audience lookups; no new authority, no record deleted. Committed at Tier 1 on the Chief of Staff decision 9722d585, which lifts the under-floor no-push rule for this car only.",
+  "eli16Path": "docs/specs/session-start-stall.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/session-start-stall.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

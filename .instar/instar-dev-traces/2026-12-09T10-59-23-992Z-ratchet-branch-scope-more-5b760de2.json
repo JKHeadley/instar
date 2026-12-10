@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "ratchet-branch-scope-more",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T10:59:23.992Z",
+  "artifactPath": "upgrades/side-effects/ratchet-branch-scope-more.md",
+  "artifactSha256": "06b3856accf4fcf6a6f6b2d5dc7a32b3b11ed73388c21ed6c4a4e8eaab57b09c",
+  "coveredFiles": [
+    "tests/unit/claude-md-core-headroom.test.ts",
+    "tests/unit/standards-coverage-ratchet.test.ts",
+    "upgrades/next/ratchet-branch-scope-more.md",
+    "upgrades/ratchet-branch-scope-more.eli16.md",
+    "upgrades/side-effects/ratchet-branch-scope-more.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only. Screen mratchet2 GREEN 682/682; reviewer Echo session 'echo' CONCUR 40ab3739",
+  "eli16Path": "upgrades/ratchet-branch-scope-more.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/ratchet-branch-scope-more.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -176,8 +176,8 @@
     },
     {
       "path": "src/templates/scripts/instar-worktree-create.sh",
-      "sha256": "c258707dafb41518f376ffbab4ea3c5a824d6ab7dc9b1df5f8b8a2f7f99fbaee",
-      "reason": "boundary case: constrains its own fallback path; accepts no alternate destination to refuse"
+      "sha256": "e813d7d9fb09adc49fae15cb11aab16c8c964e74ff03a7c2b6ef045954a7b708",
+      "reason": "boundary case: exits only on usage/preconditions, including the CLI being unreachable (2026-12-09: the hookless inline fallback was removed, so it now stops instead of making a folder with no hooks); it refuses no actor's attempted action and accepts no alternate destination"
     },
     {
       "path": "src/templates/scripts/load-assess.sh",

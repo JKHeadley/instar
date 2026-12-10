@@ -1,0 +1,119 @@
+{
+  "ts": "2026-12-09T12:01:15.729Z",
+  "slug": "policy-refusal-followups",
+  "headCommit": "63c2a4f87af8b48de95b38643bfe49f782533a8d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 40,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AutoUpdater.ts",
+      "src/core/UpdateChecker.ts",
+      "src/core/policyRefusalBrake.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "citation": "tests/unit/self-action-convergence.test.ts",
+    "enforcement": "ratchet",
+    "howCaught": "steady-state bound: the refused release is skipped while the host stays restricted and announced once per release (policyRefusalAnnounceDue); the record is persisted in state/auto-updater.json, so a restart keeps the brake"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Four small corrections inside the merged pairing-policy refusal path (record source, status text, read order, a removed unused getter) plus tests; no new gate, one revert.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T11-53-58-481Z-policy-refusal-followups-48848e9d.json",
+      "hash": "ad3a24251512506484d766027b814a9e0ad3d2a5",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/policy-refusal-followups.md",
+      "hash": "16eec6cafd65a227cb02aab236412e679e1a8c94",
+      "stagedHash": "16eec6cafd65a227cb02aab236412e679e1a8c94"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 82
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 145
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 98
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 17
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 152
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 124
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 84
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 11
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 653
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AutoUpdater.ts",
+        "added": 9,
+        "deleted": 9,
+        "baseBlob": "f39961b4c6a31944bf3e5cb2bf0fe4755d1360ec",
+        "stagedBlob": "1e8d71ee3ff70a18e578038b479f464e28cbad49"
+      },
+      {
+        "path": "src/core/UpdateChecker.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "2630469edddb1d82fbea181881804b4dd15bc635",
+        "stagedBlob": "627feee17d2552051dd4855c6632436a4900a902"
+      },
+      {
+        "path": "src/core/policyRefusalBrake.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "5d70c83a6070c2a1c7b9ba6ea422c71c7fd4233f",
+        "stagedBlob": "b47a2b221525ccca3c75edc0ceea60d3d963d8f1"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "3ea42836524d25d31dab7c136d74b3187ce8583c",
+        "stagedBlob": "25126c2027adb9d13a1a587db8c092c084d0b0ac"
+      }
+    ]
+  }
+}

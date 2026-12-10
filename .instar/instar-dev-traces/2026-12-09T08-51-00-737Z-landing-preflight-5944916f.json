@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "landing-preflight",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-09T08:51:00.737Z",
+  "artifactPath": "upgrades/side-effects/landing-preflight.md",
+  "artifactSha256": "fcc2828dd35c253a04975a26048c89f4f063ca09a0fbd5998092cd8c18c3f431",
+  "coveredFiles": [
+    ".husky/pre-push",
+    "scripts/landing-preflight.mjs",
+    "scripts/lib/paperwork-mode.mjs",
+    "scripts/pre-push-gate.js",
+    "scripts/stage-b-certified-fingerprint.mjs",
+    "tests/integration/duplicate-build-guard-gates.test.ts",
+    "tests/unit/landing-preflight.test.ts",
+    "tests/unit/pre-push-gate.test.ts",
+    "tests/unit/release-cut-diff.test.ts",
+    "tests/unit/stage-b-evidence-code-binding.test.ts",
+    "upgrades/next/landing-preflight.md",
+    "upgrades/next/release-note-checked-at-push.md",
+    "upgrades/side-effects/landing-preflight.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Developer tooling only: the preflight and push check read repository state and can refuse a push, but do not mutate installed services or owner data. Green screen: mcar6 GREEN-FOCUSED on the Mini at 758361d8 (paperwork-only delta since). Non-author harm pass: ODC CONCUR ca2e4695 at exact 758361d8 (Chief 46a4316e, 9b04f45a).",
+  "eli16Path": "upgrades/next/landing-preflight.md",
+  "sideEffectsPath": "upgrades/side-effects/landing-preflight.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This car changes a push check and a read-only preflight; it adds no self-triggered action in src."
+  }
+}

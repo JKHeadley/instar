@@ -176,6 +176,14 @@ describe('fingerprint tool (live repo, read-only)', () => {
     });
     expect(out).toContain('OK');
   });
+  // The half pre-push runs where dist is absent: it must work with no build at all.
+  it('--check-code passes on the bound tree without a build', () => {
+    const out = execFileSync(process.execPath, ['scripts/stage-b-certified-fingerprint.mjs', '--check-code'], {
+      cwd: path.resolve(__dirname, '../..'), encoding: 'utf8',
+    });
+    expect(out).toContain('OK');
+    expect(out).toContain('evidence digest NOT checked');
+  });
   it('the publish verifier runs the drift check (wiring)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../scripts/verify-codex-stage-b-release-evidence.mjs'), 'utf8');
     expect(src).toContain('stage-b-certified-fingerprint.mjs');

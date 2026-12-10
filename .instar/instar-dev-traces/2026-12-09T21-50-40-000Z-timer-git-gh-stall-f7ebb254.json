@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "timer-git-gh-stall",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T21:50:40.000Z",
+  "artifactPath": "upgrades/side-effects/timer-git-gh-stall.md",
+  "artifactSha256": "f0ee7b6d1c2e317ce9e3fa459dedef55100ab773576cfba0cc5a366c6eb9bcd2",
+  "coveredFiles": [
+    "docs/specs/timer-git-gh-stall.eli16.md",
+    "src/core/SafeGitExecutor.ts",
+    "src/monitoring/CiFailurePoller.ts",
+    "src/monitoring/OrphanedWorkSentinel.ts",
+    "src/monitoring/orphanedWorkGit.ts",
+    "src/scheduler/JobSupervisionStore.ts",
+    "tests/unit/CiFailurePoller.test.ts",
+    "tests/unit/SafeGitExecutor.test.ts",
+    "tests/unit/github-runtime-wiring.test.ts",
+    "tests/unit/job-supervision-store.test.ts",
+    "tests/unit/orphanedWorkGit.test.ts",
+    "upgrades/next/timer-git-gh-stall.md",
+    "upgrades/side-effects/timer-git-gh-stall.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR 51f7ccb4",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The flagged call is child.kill(SIGKILL) on a git read whose output passed maxBuffer: a one-shot bound on one child process this call started, the same bound the synchronous read had; it does not re-trigger. The poller interval is unchanged (now awaits the async tick)."
+  }
+}

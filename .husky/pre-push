@@ -16,7 +16,14 @@ if [ -f dist/core/StageBActivationGate.js ]; then
     exit 1
   fi
 else
-  echo "⚠️  Stage-B drift check SKIPPED (dist not built here) — the publish gate still enforces it."
+  # No build here. The certified-source half (partition, fingerprint, per-file drift)
+  # reads source files only, so it still runs: an edited certified file is refused
+  # now, in seconds, instead of failing the full run (#4430, 53 minutes).
+  if ! node scripts/stage-b-certified-fingerprint.mjs --check-code; then
+    echo "❌ Stage-B certified sources drifted from the bound canary evidence (see above)."
+    exit 1
+  fi
+  echo "⚠️  COULD NOT RUN: Stage-B evidence-digest half (dist not built here). The certified-source half ran and passed; the publish gate checks the digest."
 fi
 echo "🔒 Running pre-push fixture-pollution guard..."
 if ! node scripts/pre-push-fixture-guard.mjs; then

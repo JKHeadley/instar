@@ -2,8 +2,9 @@
  * E2E test — External Operation Gate action vocabulary lifecycle.
  *
  * Verifies the HTTP evaluator route exposes the same action vocabulary the
- * generated PreToolUse hook handles: proceed, show-plan,
- * suggest-alternative, and block. `allow` is a legacy compatibility input for
+ * generated PreToolUse hook handles: proceed, suggest-alternative, and block.
+ * There is no show-plan (One Decision Card D-031): an action that needs the
+ * person's approval is refused with a plain reason. `allow` is a legacy compatibility input for
  * the hook only, not an endpoint output.
  */
 
@@ -105,7 +106,7 @@ describe('E2E: External Operation Gate action vocabulary lifecycle', () => {
     expect(write.body.action).toBe('proceed');
   });
 
-  it('emits show-plan for high-risk deletes and block for configured denials', async () => {
+  it('refuses high-risk deletes as needing the person, and blocks configured denials', async () => {
     const highRiskDelete = await request(baseUrl)
       .post('/operations/evaluate')
       .set(auth())
@@ -117,7 +118,8 @@ describe('E2E: External Operation Gate action vocabulary lifecycle', () => {
       });
 
     expect(highRiskDelete.status).toBe(200);
-    expect(highRiskDelete.body.action).toBe('show-plan');
+    expect(highRiskDelete.body.action).toBe('block');
+    expect(highRiskDelete.body.needsPerson).toBe(true);
     expect(highRiskDelete.body.action).not.toBe('allow');
 
     const blocked = await request(baseUrl)

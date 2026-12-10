@@ -1,0 +1,138 @@
+{
+  "ts": "2026-12-09T08:51:36.000Z",
+  "slug": "landing-preflight",
+  "headCommit": "9652a7e03afd44716d6e6f0ab88685282ff4a543",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 792,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      ".husky/pre-push",
+      "scripts/landing-preflight.mjs",
+      "scripts/lib/paperwork-mode.mjs",
+      "scripts/pre-push-gate.js",
+      "scripts/stage-b-certified-fingerprint.mjs"
+    ],
+    "addedLines": 762,
+    "deletedLines": 30
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "This car changes a push check and a read-only preflight; it adds no self-triggered action in src."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Developer tooling only: the preflight and push check read repository state and can refuse a push, but do not mutate installed services or owner data. Green screen: mcar6 GREEN-FOCUSED on the Mini at 758361d8 (paperwork-only delta since). Non-author harm pass: ODC CONCUR ca2e4695 at exact 758361d8 (Chief 46a4316e, 9b04f45a).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-51-00-737Z-landing-preflight-5944916f.json",
+      "hash": "c1968bce0a2b128d48b71db95b9ddef8b00fd141",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/landing-preflight.md",
+      "hash": "2a1a76242fa92ad8f672d9449302b93b54224afd",
+      "stagedHash": "2a1a76242fa92ad8f672d9449302b93b54224afd"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 576
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1209
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 212
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 276
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 62
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1032
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 200
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 316
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 120
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 37
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 61
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 521
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": ".husky/pre-push",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "a96a7b6b4fe5209e1192a5d37826018953d1e467",
+        "stagedBlob": "444fab56e2479f87d84babf9226902bf7eefdc31"
+      },
+      {
+        "path": "scripts/landing-preflight.mjs",
+        "added": 711,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "817984ed773a2d4862cc396ccff9d999a473a569"
+      },
+      {
+        "path": "scripts/lib/paperwork-mode.mjs",
+        "added": 5,
+        "deleted": 3,
+        "baseBlob": "9fa5c2598e0b6d058a4bc449989bc5a5e6facd0d",
+        "stagedBlob": "b1bfe8d172af27b7f8966897762e493b95804023"
+      },
+      {
+        "path": "scripts/pre-push-gate.js",
+        "added": 23,
+        "deleted": 16,
+        "baseBlob": "b9253463ba41834d06b84e5d22eab2f06768ec72",
+        "stagedBlob": "e40966c91df1eda24f27552e52d95d0f6a774e49"
+      },
+      {
+        "path": "scripts/stage-b-certified-fingerprint.mjs",
+        "added": 15,
+        "deleted": 10,
+        "baseBlob": "a8bb5e242cf7966ca679881c58b5318058e0613e",
+        "stagedBlob": "ebf0760db375f9311bc14139ce8cdab5032d32e7"
+      }
+    ]
+  }
+}

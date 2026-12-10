@@ -154,6 +154,39 @@ export class ProjectMapper {
   }
 
   /**
+   * The same map and files as generateAndSave(), built without holding the event loop.
+   *
+   * The server calls this at boot. The synchronous version walked the project tree twice and
+   * read about 14 files per related worktree in one turn, which held a starting server for
+   * 2-17s on an agent with about 480 worktrees and a busy disk. Here the tree walks use
+   * async reads and the worktree loop yields between small batches.
+   */
+  async generateAndSaveAsync(): Promise<ProjectMap> {
+    const projectDir = this.config.projectDir;
+    const totalFiles = await this.countFilesAsync(projectDir, 0);
+    const directories = await this.scanTopLevelDirsAsync();
+    const relatedWorktrees = await this.findRelatedWorktreesAsync();
+    const map: ProjectMap = {
+      projectName: this.detectProjectName(),
+      projectDir,
+      gitRemote: this.detectGitRemote(),
+      gitBranch: this.detectGitBranch(),
+      totalFiles,
+      directories,
+      keyFiles: this.findKeyFiles(),
+      projectType: this.detectProjectType(),
+      deploymentTargets: this.detectDeploymentTargets(),
+      relatedWorktrees,
+      generatedAt: new Date().toISOString(),
+    };
+    const jsonPath = path.join(this.config.stateDir, 'project-map.json');
+    await fs.promises.writeFile(jsonPath, JSON.stringify(map, null, 2));
+    const mdPath = path.join(this.config.stateDir, 'project-map.md');
+    await fs.promises.writeFile(mdPath, this.toMarkdown(map));
+    return map;
+  }
+
+  /**
    * Convert a project map to human-readable markdown for session injection.
    */
   toMarkdown(map: ProjectMap): string {
@@ -421,6 +454,31 @@ export class ProjectMapper {
     return dirs.sort((a, b) => b.fileCount - a.fileCount);
   }
 
+  /** scanTopLevelDirs() with async reads: same rows, same order. */
+  private async scanTopLevelDirsAsync(): Promise<ProjectMap['directories']> {
+    const dirs: ProjectMap['directories'] = [];
+
+    try {
+      const entries = await fs.promises.readdir(this.config.projectDir, { withFileTypes: true });
+
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        if (this.skipDirs.has(entry.name)) continue;
+        if (entry.name.startsWith('.')) continue;
+
+        dirs.push({
+          name: entry.name,
+          description: this.describeDirectory(entry.name),
+          fileCount: await this.countFilesAsync(path.join(this.config.projectDir, entry.name), 0),
+        });
+      }
+    } catch {
+      // @silent-fallback-ok: an unreadable project root lists no directories, as scanTopLevelDirs() does
+    }
+
+    return dirs.sort((a, b) => b.fileCount - a.fileCount);
+  }
+
   private describeDirectory(name: string): string {
     const descriptions: Record<string, string> = {
       src: 'Source code',
@@ -478,24 +536,55 @@ export class ProjectMapper {
         continue;
       }
 
-      for (const entry of entries) {
-        if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-        const worktreePath = path.join(root, entry.name);
-        if (!this.isGitWorktree(worktreePath)) continue;
-        const realPath = this.realpathOrNull(worktreePath);
-        if (!realPath || byPath.has(realPath)) continue;
+      for (const entry of entries) this.addRelatedWorktree(root, entry, byPath, remotesByRepo);
+    }
 
-        byPath.set(realPath, {
-          name: entry.name,
-          path: realPath,
-          gitBranch: this.detectGitBranchFor(realPath),
-          gitRemote: this.detectGitRemoteFor(realPath, remotesByRepo),
-          keyDirectories: this.findKeyDirectories(realPath),
-        });
+    return [...byPath.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** findRelatedWorktrees() that hands the event loop back every few worktrees: same rows, same order. */
+  private async findRelatedWorktreesAsync(): Promise<RelatedWorktreeSummary[]> {
+    const remotesByRepo = new Map<string, Map<string, string>>();
+    const roots = this.findRelatedWorktreeRoots();
+    const byPath = new Map<string, RelatedWorktreeSummary>();
+
+    for (const root of roots) {
+      let entries: fs.Dirent[];
+      try {
+        entries = await fs.promises.readdir(root, { withFileTypes: true });
+      } catch {
+        continue; // @silent-fallback-ok: an unreadable root lists no worktrees, as findRelatedWorktrees() does
+      }
+
+      for (let i = 0; i < entries.length; i++) {
+        this.addRelatedWorktree(root, entries[i], byPath, remotesByRepo);
+        // About 14 small file reads per worktree: yield so hundreds of them never run as one turn.
+        if (i % 10 === 9) await new Promise<void>((resolve) => setImmediate(resolve));
       }
     }
 
     return [...byPath.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  private addRelatedWorktree(
+    root: string,
+    entry: fs.Dirent,
+    byPath: Map<string, RelatedWorktreeSummary>,
+    remotesByRepo: Map<string, Map<string, string>>,
+  ): void {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) return;
+    const worktreePath = path.join(root, entry.name);
+    if (!this.isGitWorktree(worktreePath)) return;
+    const realPath = this.realpathOrNull(worktreePath);
+    if (!realPath || byPath.has(realPath)) return;
+
+    byPath.set(realPath, {
+      name: entry.name,
+      path: realPath,
+      gitBranch: this.detectGitBranchFor(realPath),
+      gitRemote: this.detectGitRemoteFor(realPath, remotesByRepo),
+      keyDirectories: this.findKeyDirectories(realPath),
+    });
   }
 
   private findRelatedWorktreeRoots(): string[] {
@@ -628,7 +717,32 @@ export class ProjectMapper {
           count += this.countFiles(path.join(dir, entry.name), depth + 1);
         }
       }
-    } catch { /* permission error, broken symlink, etc. */ }
+    } catch { /* permission error, broken symlink, etc. */ } // @silent-fallback-ok: an unreadable directory counts as empty (the async twin below put a `return 0` inside this catch's 20-line scan window)
+
+    return count;
+  }
+
+  /** countFiles() with async directory reads: same rules, same count. */
+  private async countFilesAsync(dir: string, depth: number): Promise<number> {
+    const maxDepth = this.config.maxDepth ?? 4;
+    if (depth > maxDepth) return 0;
+
+    let count = 0;
+    try {
+      const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (this.skipDirs.has(entry.name)) continue;
+        if (entry.isDirectory() && entry.name.startsWith('.')) continue;
+
+        if (entry.isFile()) {
+          count++;
+        } else if (entry.isDirectory()) {
+          count += await this.countFilesAsync(path.join(dir, entry.name), depth + 1);
+        }
+      }
+    } catch {
+      // @silent-fallback-ok: permission error or a vanished directory counts as empty, as countFiles() does
+    }
 
     return count;
   }

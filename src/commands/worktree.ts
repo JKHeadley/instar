@@ -23,8 +23,11 @@ import { WorktreeKeyVault } from '../core/WorktreeKeyVault.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import {
   createWorktree as createAgentWorktree,
+  provisionExistingWorktree,
   type CreateWorktreeOptions,
   type CreateWorktreeResult,
+  type ProvisionWorktreeOptions,
+  type ProvisionWorktreeResult,
 } from '../core/InstarWorktreeManager.js';
 
 export interface RegisterKeypairOptions {
@@ -130,5 +133,15 @@ export async function createWorktree(opts: CreateWorktreeOptions): Promise<Creat
       `  shared node_modules — concurrent 'npm install' in the main checkout may mutate this worktree's dependency tree mid-test.`,
     ));
   }
+  return result;
+}
+
+/** Thin shim around `InstarWorktreeManager.provisionExistingWorktree`. */
+export function provisionWorktree(opts: ProvisionWorktreeOptions): ProvisionWorktreeResult {
+  const result = provisionExistingWorktree(opts);
+  console.log(pc.green('✓ worktree provisioned'));
+  console.log(pc.dim(`  worktree:     ${result.worktreePath}`));
+  console.log(pc.dim(`  instar repo:  ${result.instarRepo}`));
+  console.log(pc.dim(`  hook node:    ${result.hookNode ?? 'none (this checkout has no worktree SQLite check)'}`));
   return result;
 }

@@ -9,7 +9,10 @@
  *             and fingerprint; fail (exit 1) naming per-file drift, any closure
  *             member that is neither certified nor excluded-with-reason, and
  *             any stale manifest entry. Run by the publish gate and pre-push.
- *   --write   Rebind the manifest. STRUCTURALLY refuses the dishonest rebind:
+ *   --check-code  The same check without the evidence-digest comparison, which
+ *             is the only part that needs a built dist. Run by pre-push where
+ *             dist is absent, so an edited certified file is never unchecked.
+ *   --write  Rebind the manifest. STRUCTURALLY refuses the dishonest rebind:
  *             if the fingerprint changed, the bundled artifact's canonical
  *             digest must ALSO have changed (fresh evidence) — old evidence can
  *             never be re-stamped onto changed code.
@@ -117,15 +120,17 @@ function partitionProblems(man, closure) {
 }
 
 const mode = process.argv[2];
-if (!['--check', '--write', '--init'].includes(mode ?? '')) {
-  console.error('usage: stage-b-certified-fingerprint.mjs --check | --write | --init');
+if (!['--check', '--check-code', '--write', '--init'].includes(mode ?? '')) {
+  console.error('usage: stage-b-certified-fingerprint.mjs --check | --check-code | --write | --init');
   process.exit(2);
 }
 
-const gateMod = await loadGateFromDist();
-const shipped = gateMod.bundledStageBReleaseEvidence();
-if (!shipped) { console.error('[stage-b-fingerprint] no bundled evidence'); process.exit(1); }
-const evidenceDigest = gateMod.canonicalShippedArtifactDigest(shipped.artifact);
+// --check-code never loads dist: everything it compares is read from source files.
+const codeOnly = mode === '--check-code';
+const gateMod = codeOnly ? null : await loadGateFromDist();
+const shipped = codeOnly ? null : gateMod.bundledStageBReleaseEvidence();
+if (!codeOnly && !shipped) { console.error('[stage-b-fingerprint] no bundled evidence'); process.exit(1); }
+const evidenceDigest = codeOnly ? null : gateMod.canonicalShippedArtifactDigest(shipped.artifact);
 
 if (mode === '--init') {
   if (fs.existsSync(MANIFEST)) { console.error('[stage-b-fingerprint] manifest exists; use --write'); process.exit(1); }
@@ -138,7 +143,7 @@ const closure = relativeImportClosure(root, man.roots);
 const problems = partitionProblems(man, closure);
 const fingerprint = certifiedFingerprint(root, man.certified.filter((f) => fs.existsSync(path.join(root, f))));
 
-if (mode === '--check') {
+if (mode === '--check' || codeOnly) {
   if (fingerprint !== man.fingerprint) {
     for (const f of man.certified) {
       const abs = path.join(root, f);
@@ -148,7 +153,7 @@ if (mode === '--check') {
     }
     problems.push(`fingerprint mismatch: manifest ${man.fingerprint.slice(0, 12)}… vs computed ${fingerprint.slice(0, 12)}… — the certified Stage-B code changed since the approved canary. Run and approve a fresh canary, embed its evidence, then rebind with --write.`);
   }
-  if (evidenceDigest !== man.artifactDigest) {
+  if (!codeOnly && evidenceDigest !== man.artifactDigest) {
     problems.push(`bundled evidence is not the artifact this manifest vouches for (digest ${evidenceDigest.slice(0, 12)}… vs manifest ${man.artifactDigest.slice(0, 12)}…) — rebind with --write.`);
   }
   if (problems.length) {
@@ -156,7 +161,7 @@ if (mode === '--check') {
     for (const p of problems) console.error('  - ' + p);
     process.exit(1);
   }
-  console.log(`[stage-b-fingerprint] OK — ${man.certified.length} certified, ${man.excluded.length} excluded (each with a reason), closure ${closure.length}, evidence ${evidenceDigest.slice(0, 12)}…`);
+  console.log(`[stage-b-fingerprint] OK — ${man.certified.length} certified, ${man.excluded.length} excluded (each with a reason), closure ${closure.length}, ${codeOnly ? 'evidence digest NOT checked (--check-code)' : `evidence ${evidenceDigest.slice(0, 12)}…`}`);
   process.exit(0);
 }
 

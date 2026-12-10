@@ -270,7 +270,7 @@ describe('governed effects over HTTP', () => {
     const r = await evaluate('mcp__legacysvc__send_note', { to: 'a' });
     expect(r.status).toBe(200);
     expect(r.body.trust).toBeUndefined(); // the gate answered, not the trust path
-    expect(['proceed', 'show-plan']).toContain(r.body.action);
+    expect(['proceed', 'block']).toContain(r.body.action); // no show-plan any more (D-031)
   });
 
   it('nested fetch_pr is a read despite old caller mutability, while a look-alike mutation stays governed', async () => {
