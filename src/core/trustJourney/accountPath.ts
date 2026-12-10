@@ -108,6 +108,11 @@ export interface Receipt {
   receivedAt: string;
   /** The machine that wrote the receipt (from the journal envelope origin, never a header). */
   receivedBy: string;
+  /**
+   * Set only on a receipt no person typed (decision 16, Truthful Provenance): the test agent's canary records
+   * its scripted fixture approval with this origin, so it is never attributed to the owner or the demo owner.
+   */
+  scriptedBy?: 'pr-description-canary-fixture';
 }
 
 export interface RequestRecord {

@@ -20,7 +20,10 @@ export function approvalPresentation(ask?: ProposeResult): { action: 'ask' | 'bl
   if (ask?.status === 'sent') {
     const app = ask.via === 'device';
     return { action: 'ask', approval: { version: 1, status: app ? 'available-in-app' : 'sent', surface: app ? 'accepted-device' : 'direct-chat' },
-      reason: app ? 'This request is available to approve on a currently accepted owner device. Chat delivery is not required or claimed.' : 'The approval request is saved and its card was delivered to the current owner. Nothing runs until they approve it.' };
+      reason: (app ? 'This request is available to approve on a currently accepted owner device. Chat delivery is not required or claimed.' : 'The approval request is saved and its card was delivered to the current owner. Nothing runs until they approve it.')
+        // Round 12: a description card's own words (why a fresh card was sent: the baseline changed, an earlier edit was
+        // not seen to land) follow. They carry no code and no request id; only the description route sets them.
+        + (ask.message ? ` ${ask.message}` : '') };
   }
   if (ask?.status === 'awaiting-acceptance') return { action: 'ask', approval: { version: 1, status: 'awaiting-acceptance', surface: 'direct-chat' }, reason: 'The request is saved and the current owner received the acceptance message. Their authenticated acceptance is needed before the approval card can follow.' };
   return { action: 'block', approval: { version: 1, status: ask?.status === 'delivery-unconfirmed' || ask?.status === 'undelivered' ? 'unconfirmed' : 'not-opened', surface: 'none' },

@@ -1,0 +1,30 @@
+{
+  "generatedAt": "2026-12-09T15:30:02.002Z",
+  "slug": "pr-description-route",
+  "carriers": {
+    "CMT-2831": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Write and converge a new spec for the standing own-PR description grant built on a dispatch-bound identity (option C: the server EchoOfDawn credential as a governed trust-journey effect, if Justin says yes), within 3 days of his answer."
+    },
+    "CMT-2832": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "After the #3826 live proof of the pr-description-diff card, switch the PR description shell guard on for Echo and ship the release that makes it on by default for the fleet, within 2 days of the proof."
+    },
+    "CMT-3082": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "One Decision Card owns this. Next step: a short design for a paged pr-description-diff card (the app shows more than 40 entries; one approval binds every page). Otherwise a recorded decision with its reason. Until then the refusal tells the agent how to split the edit."
+    },
+    "CMT-3091": {
+      "status": "pending",
+      "owner": "agent",
+      "blockedOn": "none",
+      "excerpt": "Build a multi-page PR description diff card (page through an oversized edit, approve once), or record a reasoned decision not to build it. Until then the refusal tells the caller how to split the edit. The #4364 spec cites this commitment instead of CMT-2831."
+    }
+  }
+}

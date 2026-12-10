@@ -12,7 +12,7 @@ const OWNER_TRUST_CHANGES = new Set<TrustChange['kind']>([
   'autonomy-profile', 'board-policy', 'board-policy-bound', 'config-patch', 'slack-role', 'trust-grant', 'trust-recovery',
 ]);
 /** One-off operations are agent coordination, not an owner ask (needs-you-owner-source-adapters §2). */
-const AGENT_TRUST_CHANGES = new Set<TrustChange['kind']>(['one-action']);
+const AGENT_TRUST_CHANGES = new Set<TrustChange['kind']>(['one-action', 'pr-description-diff']);
 
 /** Kept as today: the source is not migrated for this kind of row, or a fact the adapter needs is unknown. */
 export const OWNER_NEEDS_LEGACY: OwnerNeedsSourceResult = Object.freeze({ legacy: true as const });

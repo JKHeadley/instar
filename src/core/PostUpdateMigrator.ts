@@ -1,6 +1,8 @@
 import { isActionableApproval } from './trustJourney/approvalPresentation.js';
 import { installedSafeMergePath } from './installedSafeMerge.js';
 import { EXACT_READ_TOOL_NAMES } from '../data/effect-kinds.js';
+import { PR_DESCRIPTION_GUARD } from './prDescriptionGuard.js';
+import { migratePrDescriptionGuardEnforcement } from './trustJourney/prDescriptionReadiness.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from './sqlCommandContext.js';
 import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frameworkFacts.js';
 // Governed by (docs/STANDARDS-REGISTRY.md cites this file as enforcement of):
@@ -19937,6 +19939,14 @@ An agent created in a temporary folder (\`/tmp\`, \`/private/tmp\`, \`/var/folde
       }
     }
 
+    // Round 8 (pr-description-route, Migration Parity): an upgraded installation with no canary source gets
+    // `github.prDescriptionGuard.enforcement: 'after-readiness'`, so the guard observes until readiness is proven by a
+    // canary match and only then enforces. Only a missing value is added; an operator's choice is never rewritten.
+    if (migratePrDescriptionGuardEnforcement(config)) {
+      patched = true;
+      result.upgraded.push('config.json: the pull request description guard observes until its readiness is proven (no canary source yet)');
+    }
+
     // Account-specific feedback triage is dark until the staged live-evidence
     // route is enabled. Add only a missing value; never rewrite operator choice.
     {
@@ -22676,6 +22686,7 @@ if echo "$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9
   exit 2
 fi
 
+${PR_DESCRIPTION_GUARD}
 # Deployment/push commands — check coherence gate first
 for pattern in "vercel deploy" "vercel --prod" "git push" "npm publish" "npx wrangler deploy" "fly deploy" "railway up"; do
   if echo "$INPUT" | grep -qi -e "$pattern"; then
@@ -26071,6 +26082,9 @@ process.stdin.on('end', async () => {
       description,
       itemCount,
       sessionName: process.env.INSTAR_SESSION_NAME || '',
+      // Round 11: the server-issued session id (set by the spawn), so the server can bind a re-invocation or a pushed
+      // result to the session that really asked, never to a name a caller supplied.
+      sessionId: process.env.INSTAR_SESSION_ID || '',
       tool_name: toolName,
       tool_input: toolInputForServer,
     });
