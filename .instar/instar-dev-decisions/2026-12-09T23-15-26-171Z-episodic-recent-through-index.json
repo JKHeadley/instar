@@ -1,0 +1,47 @@
+{
+  "ts": "2026-12-09T23:15:26.171Z",
+  "slug": "episodic-recent-through-index",
+  "headCommit": "a68d043d1b6ab278b484923251c7c35ec5680f81",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 103,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/memory/EpisodicMemory.ts"
+    ],
+    "addedLines": 67,
+    "deletedLines": 36
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR 24af8cc3",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T23-13-39-000Z-episodic-recent-through-index-db77f843.json",
+      "hash": "024dd47e39dbfb9dcb5d259d770274d31c58e647",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/memory/EpisodicMemory.ts",
+        "added": 67,
+        "deleted": 36,
+        "baseBlob": "f8bc45a9006952a46a74b44742388fb75b24ddf6",
+        "stagedBlob": "08c6d5cc343b5a7067f79baef213beb85b52d26b"
+      }
+    ]
+  }
+}

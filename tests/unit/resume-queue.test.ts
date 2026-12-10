@@ -361,7 +361,7 @@ describe('ResumeQueue — requeue clamps + pause refusals (R2.7/R2.10)', () => {
     q.start();
     q.considerEnqueue(candidate({ topicId: 1, tmuxSession: 't1' }));
     q.considerEnqueue(candidate({ topicId: 2, tmuxSession: 't2' }));
-    expect(q.cancelByTopic(1)).toBe(1);
+    expect(q.cancelByTopic(1)).toEqual({ cancelled: 1, refused: 0, unavailable: false });
     const byKey = new Map(q.list().map((e) => [e.stableKey, e.status]));
     expect(byKey.get('topic:1')).toBe('cancelled');
     expect(byKey.get('topic:2')).toBe('queued');
@@ -461,13 +461,15 @@ describe('ResumeQueue — single-writer lockfile (R2.3)', () => {
     );
     const { q, aggregated } = makeQueue({ pidAlive: () => true, now: () => Date.now() });
     expect(q.start()).toBe(false);
-    expect(q.isDisabled()).toContain('another live process');
+    // D3 (reaper-open-work-revival-cmt2813): a plain sentence, no hostname or path.
+    expect(q.isDisabled()).toMatch(/^Revival queue disabled/);
+    expect(q.isDisabled()).toContain('still running');
     expect(aggregated.some((a) => a.kind === 'lock-live-other')).toBe(true);
     // A disabled queue refuses enqueues.
     expect(q.considerEnqueue(candidate()).why).toBe('queue-disabled');
   });
 
-  it('a FOREIGN-HOST lock is NEVER probed or reclaimed — loud disable with the recovery path', () => {
+  it('a FOREIGN-HOST lock is NEVER probed or reclaimed — loud disable in plain words (no host, no deletion advice)', () => {
     fs.mkdirSync(path.join(tmpDir, 'state'), { recursive: true });
     fs.writeFileSync(
       path.join(tmpDir, 'state', 'resume-queue.lock'),
@@ -477,8 +479,11 @@ describe('ResumeQueue — single-writer lockfile (R2.3)', () => {
     const { q } = makeQueue({ pidAlive: () => { probed = true; return false; }, now: () => Date.now() });
     expect(q.start()).toBe(false);
     expect(probed).toBe(false); // the invariant: no cross-host pid probe
-    expect(q.isDisabled()).toContain('some-other-machine');
-    expect(q.isDisabled()).toContain('delete state/resume-queue.lock');
+    // D3: the text names the class, never the hostname, a path, or a deletion.
+    expect(q.isDisabled()).toMatch(/^Revival queue disabled/);
+    expect(q.isDisabled()).toContain('another machine');
+    expect(q.isDisabled()).not.toContain('some-other-machine');
+    expect(q.isDisabled()).not.toMatch(/delete|resume-queue\.lock/);
   });
 });
 

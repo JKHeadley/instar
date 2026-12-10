@@ -1,0 +1,63 @@
+{
+  "ts": "2026-12-09T23:26:19.145Z",
+  "slug": "canary-cos-tick-stall",
+  "headCommit": "b28f483c52ad473b48f79b4d589cce28a9bce37a",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 64,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/ChiefOfStaffLoop.ts",
+      "src/monitoring/ContextBudgetSentinel.ts",
+      "src/monitoring/compactionCanary.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 570bb145",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T23-24-21-000Z-canary-cos-tick-stall-76396bd9.json",
+      "hash": "32463cef5d5aef96ae09324ec76ea8b8969b6112",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/ChiefOfStaffLoop.ts",
+        "added": 10,
+        "deleted": 5,
+        "baseBlob": "6bac413763bd9fc7c795a06bd89e08cebd1d757c",
+        "stagedBlob": "062093424a31c9f42183aba6894193e3e1e304b3"
+      },
+      {
+        "path": "src/monitoring/ContextBudgetSentinel.ts",
+        "added": 4,
+        "deleted": 3,
+        "baseBlob": "370302ff170b4488ed0e5df62e5819278cac1cb7",
+        "stagedBlob": "0b4f5a874ae31b021c0c070e3f7d85e72381c365"
+      },
+      {
+        "path": "src/monitoring/compactionCanary.ts",
+        "added": 41,
+        "deleted": 1,
+        "baseBlob": "108f580ff63dc70de61de23ebc30730dcc8d88b3",
+        "stagedBlob": "25dd802cb311f7c0593b96c13bef3a1041a92fdd"
+      }
+    ]
+  }
+}

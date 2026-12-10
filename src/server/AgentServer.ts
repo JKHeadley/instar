@@ -1028,6 +1028,10 @@ export class AgentServer {
     autonomousLivenessReconciler?:
       | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
       | null;
+    /** D3: late-bound reconciler (built at the queue's first successful acquire). Wins over the value above. */
+    getAutonomousLivenessReconciler?: () =>
+      | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
+      | null;
     autonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor | null;
     /** Chief of Staff (docs/specs/chief-of-staff-topic.md §5): the check-in loop + action protocol, null where the dev-gated feature is off. */
     chiefOfStaffLoop?: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop | null;
@@ -2068,6 +2072,10 @@ export class AgentServer {
     autonomousLivenessReconciler?:
       | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
       | null;
+    /** D3: late-bound reconciler (built at the queue's first successful acquire). Wins over the value above. */
+    getAutonomousLivenessReconciler?: () =>
+      | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
+      | null;
     autonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor | null;
     /** Chief of Staff (docs/specs/chief-of-staff-topic.md §5): the check-in loop + action protocol, null where the dev-gated feature is off. */
     ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
@@ -2085,6 +2093,8 @@ export class AgentServer {
     enforcedTerminationStatus?: (() => unknown) | null;
     /** Records operator stop instructions for the drainer's R2.6 validation. */
     operatorStopRecorder?: (topicId: number | null) => void;
+    /** Records the time of an `/autonomous/stop-all` in memory (D1.3: the reconciler's future-run stop check). */
+    stopAllRecorder?: () => void;
     /** SleepWakeDetector — timer-drift sleep detection with CPU-starvation guard.
      *  Powers GET /monitoring/sleep-wake (wake + suppression telemetry). */
     sleepWakeDetector?: import('../core/SleepWakeDetector.js').SleepWakeDetector;
@@ -4256,7 +4266,9 @@ export class AgentServer {
               this.featureMetricsLedger?.reconcileQualityRollup(30, { rawRetentionDays: qualityDecisionRetentionDays });
             } catch { /* @silent-fallback-ok: quality housekeeping is best-effort — a failed pass leaves rows for the next tick */ }
           };
-          prune();
+          // First pass a minute after start, not in the constructor: it held the main
+          // thread before listen, repeating the fold the ledger constructor just ran.
+          setTimeout(prune, 60_000).unref?.();
           this.featureMetricsPruneTimer = setInterval(prune, 6 * 60 * 60 * 1000);
           // Don't keep the event loop alive solely for retention housekeeping.
           this.featureMetricsPruneTimer.unref?.();
@@ -7563,7 +7575,12 @@ export class AgentServer {
       reapLog: options.reapLog ?? null,
       resumeQueue: options.resumeQueue ?? null,
       resumeDrainer: options.resumeDrainer ?? null,
-      autonomousLivenessReconciler: options.autonomousLivenessReconciler ?? null,
+      // D3 (reaper-open-work-revival-cmt2813): a getter, because a queue that
+      // initializes after boot builds the reconciler late; GET
+      // /autonomous/liveness and shutdown then see it once it exists.
+      get autonomousLivenessReconciler() {
+        return options.getAutonomousLivenessReconciler?.() ?? options.autonomousLivenessReconciler ?? null;
+      },
       ownerNeedsCandidate: options.ownerNeedsCandidate,
       ownerNeedsWithdrawalJournalFor: options.ownerNeedsWithdrawalJournalFor,
       chiefOfStaffLoop: options.chiefOfStaffLoop ?? null,
@@ -7576,6 +7593,7 @@ export class AgentServer {
       autonomousThroughputFloor: options.autonomousThroughputFloor ?? (globalThis as { __instarAutonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor }).__instarAutonomousThroughputFloor ?? null,
       enforcedTerminationStatus: options.enforcedTerminationStatus ?? null,
       operatorStopRecorder: options.operatorStopRecorder ?? null,
+      stopAllRecorder: options.stopAllRecorder ?? null,
       sleepWakeDetector: options.sleepWakeDetector ?? null,
       telegramBridgeConfig: options.telegramBridgeConfig ?? null,
       telegramBridge: options.telegramBridge ?? null,
@@ -7826,8 +7844,9 @@ export class AgentServer {
             dispatch: () => dispatch,
             killSession: (name) => sm?.killSessionByTmuxName?.(name) === true,
             pauseSession: (name) => { sm?.sendKey?.(name, 'Escape'); },
-            onEmergencyStop: (alias, scope) => {
-              try { if (scope !== 'conversation') options.resumeQueue?.pause('message-sentinel emergency stop'); options.resumeQueue?.cancelByTopic(alias); } catch { /* @silent-fallback-ok — the stop itself already ran */ }
+            // A stop ends exactly one conversation: never a queue-wide pause (reaper-open-work-revival D1.1).
+            onEmergencyStop: (alias, _scope) => {
+              try { options.resumeQueue?.cancelByTopic(alias); } catch { /* @silent-fallback-ok — the stop itself already ran */ }
               try { stopAutonomousTopic(options.config.stateDir, String(alias)); } catch { /* @silent-fallback-ok — best-effort, as on the Telegram path */ }
               try { options.operatorStopRecorder?.(alias); } catch { /* @silent-fallback-ok — the stop record is observability */ }
             },
@@ -7923,13 +7942,19 @@ export class AgentServer {
         routeCtx.appConversations = svc;
         if (options.workBoard) {
           // Late-bound real board classification also covers replicas and already-created empty card chats.
+          // Built once per event-loop turn: the list route asks once per row, and each ask looped every card.
+          let hiddenThisTurn: Set<string> | null = null;
           svc.store.hiddenConversationKeys = () => {
             const board = options.workBoard?.();
             if (!board) {
               if (!workBoardEnabled(options.config)) return new Set<string>();
               throw new Error('work-card-visibility-unavailable');
             }
-            return board.hiddenConversationKeys();
+            if (!hiddenThisTurn) {
+              hiddenThisTurn = board.hiddenConversationKeys();
+              setImmediate(() => { hiddenThisTurn = null; });
+            }
+            return hiddenThisTurn;
           };
         }
       } catch (err) {
@@ -8585,10 +8610,19 @@ export class AgentServer {
         }),
         originDisplay: () => currentAgentDisplay({ liveConfig: routeCtx.liveConfig, config: options.config as unknown as Record<string, unknown> }),
       }));
-      /** topicId → the Chief of Staff's project title, read per call (a failed read just means no fallback). */
+      /**
+       * topicId → the Chief of Staff's project title (a failed read just means no fallback). Kept 2 s:
+       * the list route asks up to four times per request and each ask re-read and re-folded the journal.
+       */
+      let cosTitlesKept: { at: number; titles: Map<number, string> } | null = null;
       const cosProjectTitles = (): Map<number, string> => {
-        try { return projectTitlesByTopic(options.chiefOfStaffLoop?.projectsSummary() ?? []); }
-        catch { return new Map(); } // @silent-fallback-ok — the title is only a fallback for a missing name
+        const now = Date.now();
+        if (cosTitlesKept && now - cosTitlesKept.at < 2_000) return cosTitlesKept.titles;
+        let titles: Map<number, string>;
+        try { titles = projectTitlesByTopic(options.chiefOfStaffLoop?.projectsSummary() ?? []); }
+        catch { titles = new Map(); } // @silent-fallback-ok — the title is only a fallback for a missing name
+        cosTitlesKept = { at: now, titles };
+        return titles;
       };
       const connection = this.appConversations ? options.historyAcquisitionConnection : undefined;
       let historyAcquisition: HistoryAcquisitionChat;
@@ -12474,7 +12508,9 @@ export class AgentServer {
         after: () => { if (on()) ladder.raise(); },
       });
       // A pass can be up to six hours away; the numbers should not read empty until then.
-      setTimeout(() => { void ladder.refresh().catch(() => { /* @silent-fallback-ok — the next pass reads again */ }); }, 15_000).unref?.();
+      // Skipped when the scorer's own first pass (10s after boot) already read them: a second
+      // read five seconds later held the starting server about 3s more for the same numbers.
+      setTimeout(() => { if (!ladder.hasRefreshed) void ladder.refresh().catch(() => { /* @silent-fallback-ok — the next pass reads again */ }); }, 15_000).unref?.();
     } catch (err) { // @silent-fallback-ok: logged; the ladder stays null and its route reports it unavailable
       console.warn('[maturation-ladder] init failed (non-fatal):', err);
       this.maturationLadder = null;

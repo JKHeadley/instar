@@ -1,9 +1,9 @@
 // safe-git-allow: detector reads worktree list against a pre-validated
-//   instar repo via execFileSync. SafeGitExecutor.readSync would invoke
+//   instar repo via async execFile. SafeGitExecutor would invoke
 //   the source-tree guard which refuses operations targeting the instar
 //   source tree — exactly the path the detector is here to inspect. The
-//   call is bounded (read-only verb, fixed args, 2s timeout, validated
-//   repo path) so direct execFileSync is the right level here.
+//   call is bounded (read-only verb, fixed args, timeout, validated
+//   repo path) so direct execFile is the right level here.
 
 /**
  * AgentWorktreeDetector — Layer 4 of the agent worktree convention.
@@ -30,11 +30,12 @@
  * maintainers can't drift it into ledger-membership.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { resolveInstarRepo } from './InstarWorktreeManager.js';
 
 // ── Types ────────────────────────────────────────────────────────────────
@@ -223,11 +224,12 @@ export async function runDetection(opts: DetectorOptions): Promise<DetectorResul
     //   instar repo; SafeGitExecutor.readSync would also work but adds the
     //   source-tree check (which would refuse the very repo we're inspecting).
     //   The repo path is validated by the caller via resolveInstarRepo.
-    output = execFileSync('git', ['-C', opts.instarRepo, 'worktree', 'list', '--porcelain'], {
+    // Async: the sync form held the server's main thread for the whole git
+    // run at every start (2.1 s with ~480 worktrees, 2026-12-09 boot log).
+    output = (await promisify(execFile)('git', ['-C', opts.instarRepo, 'worktree', 'list', '--porcelain'], {
       encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'pipe'],
       timeout: opts.gitTimeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
-    }).trim();
+    })).stdout.trim();
   } catch (err) {
     const e = err as NodeJS.ErrnoException & { signal?: string };
     if (e.signal === 'SIGTERM' || e.code === 'ETIMEDOUT') {

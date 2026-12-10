@@ -38,8 +38,8 @@ export interface TelegramRowLike {
   via?: string; senderRole?: string; senderPerson?: { machineId: string; userId: string }; teamPhone?: boolean;
 }
 export interface UnreadTelegramSource {
-  /** The newest `limit` rows of a topic, oldest first (the in-memory tail; never a disk scan). */
-  history: (topicId: number, limit: number) => ReadonlyArray<TelegramRowLike>;
+  /** The newest `limit` rows of a topic, oldest first (the in-memory tail; never a disk scan). Null: the topic is not in memory. */
+  history: (topicId: number, limit: number) => ReadonlyArray<TelegramRowLike> | null;
   /** The tail's append counter: the local revision a count is cached on. */
   version: (topicId: number) => number;
   /** Is this topic one this machine lists? */
@@ -251,11 +251,14 @@ export class ConversationUnreadService {
   countFor(reader: Reader, ref: string): CountResult | null {
     const stored = this.store.storedPosition(reader.key, ref);
     if (!stored) return { count: 0, more: false, ownNewest: null, effective: null };
-    const src = this.sourceRows(ref, reader);
-    if (!src) return null;
     const posKey = `${stored.atMs}:${stored.id}`;
     const ck = `${reader.key}\u0000${ref}`;
     const hit = this.cache.get(ck);
+    // A Telegram revision is known without the rows, so an unchanged topic is answered before they are loaded and copied.
+    const tg = ref.startsWith('telegram:') ? this.deps.telegram : null;
+    if (tg && hit && hit.posKey === posKey && hit.rev === String(tg.version(Number(ref.slice(9))))) return hit.result;
+    const src = this.sourceRows(ref, reader);
+    if (!src) return null;
     if (hit && hit.posKey === posKey && hit.rev === src.rev) return hit.result;
     const rows: CountRow[] = src.rows.map((r) => ({ atMs: r.atMs, id: r.id, own: this.isOwn(reader, r.sender) }));
     const result = countUnread(rows, stored, src.complete);
@@ -278,7 +281,7 @@ export class ConversationUnreadService {
   /** Is this conversation held on this machine? (the message source is here) */
   holdsRef(ref: string): boolean {
     if (ref.startsWith('app:')) { const c = this.deps.app?.getConversation(ref.slice(4)); return !!c && !c.tombstoned; }
-    if (ref.startsWith('telegram:')) { const id = Number(ref.slice(9)); return !!this.deps.telegram && (this.deps.telegram.exists(id) || this.deps.telegram.history(id, 1).length > 0); }
+    if (ref.startsWith('telegram:')) { const id = Number(ref.slice(9)); return !!this.deps.telegram && (this.deps.telegram.exists(id) || (this.deps.telegram.history(id, 1)?.length ?? 0) > 0); }
     const m = /^slack:([\w-]+):(-\d+)$/.exec(ref);
     if (!m) return false;
     return m[1] === this.deps.machineId() && !!this.deps.slack && this.deps.slack.rows(Number(m[2])) !== null;
@@ -312,10 +315,13 @@ export class ConversationUnreadService {
       if (!tg) return null;
       const topicId = Number(ref.slice(9));
       let history = tg.history(topicId, 100);
+      // Not in memory: unknown, never a log scan on the list's request path (the row shows unread without a number).
+      if (!history) return null;
       let complete = history.length < 100;
       if (!complete) {
         // The whole in-memory tail, still no disk read (§3.4): the marker may be past the first page.
         const more = tg.history(topicId, 500);
+        if (!more) return null;
         complete = more.length < 500;
         history = more;
       }

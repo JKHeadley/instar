@@ -26,19 +26,30 @@ export function orderRows(rows: ReadonlyArray<DocRow>): DocRow[] {
   const unique = new Map<RowKey, DocRow>();
   for (const r of rows) if (!unique.has(rowKeyOf(r))) unique.set(rowKeyOf(r), r);
   const all = [...unique.values()].sort((a, b) => (tieKey(a) < tieKey(b) ? -1 : tieKey(a) > tieKey(b) ? 1 : 0));
+  const n = all.length;
+  // Each row's stream name is built once and "placed" is a flag per position. Building a key string
+  // for every comparison made one fold of a 580-row document cost tens of milliseconds on the
+  // server's only thread, and every document list folds every document.
+  const streams = all.map((r) => streamOf(r));
+  const isPlaced = new Array<boolean>(n).fill(false);
+  /** `docSaw(all[i], all[j])`, without rebuilding either stream name. */
+  const saw = (i: number, j: number): boolean =>
+    streams[i] === streams[j] ? all[j].seq < all[i].seq : (all[i].docDeps[streams[j]] ?? 0) >= all[j].seq;
   const placed: DocRow[] = [];
-  const done = new Set<RowKey>();
   // O(n²) by design: documents are small, and the fold runs on one document at a time (§5.1).
-  while (placed.length < all.length) {
+  while (placed.length < n) {
     let progressed = false;
-    for (const r of all) {
-      if (done.has(rowKeyOf(r))) continue;
-      const ready = all.every((o) => o === r || done.has(rowKeyOf(o)) || !docSaw(r, o));
-      if (ready) { placed.push(r); done.add(rowKeyOf(r)); progressed = true; break; }
+    for (let i = 0; i < n; i++) {
+      if (isPlaced[i]) continue;
+      let ready = true;
+      for (let j = 0; j < n; j++) {
+        if (j !== i && !isPlaced[j] && saw(i, j)) { ready = false; break; }
+      }
+      if (ready) { placed.push(all[i]); isPlaced[i] = true; progressed = true; break; }
     }
     if (!progressed) {
       // A cycle can only come from inconsistent vectors; fall back to tie order for the rest.
-      for (const r of all) if (!done.has(rowKeyOf(r))) { placed.push(r); done.add(rowKeyOf(r)); }
+      for (let i = 0; i < n; i++) if (!isPlaced[i]) { placed.push(all[i]); isPlaced[i] = true; }
     }
   }
   return placed;

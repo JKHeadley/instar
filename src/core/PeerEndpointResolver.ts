@@ -118,6 +118,9 @@ export class PeerEndpointResolver {
    * an observed endpoint must be able to outrank a dead advertised endpoint of
    * the same transport kind without borrowing its failure record. */
   private readonly health = new Map<string, HealthRecord>();
+  /** The drop lines last logged per peer. resolve() runs on hot paths (thousands of calls in a
+   * burst), and each repeated line was one synchronous write to the server log on the main thread. */
+  private readonly loggedDrops = new Map<string, Set<string>>();
 
   constructor(deps: PeerEndpointResolverDeps) {
     this.cfg = deps.config;
@@ -181,37 +184,47 @@ export class PeerEndpointResolver {
     if (lastKnownUrl) push({ kind: 'cloudflare', url: lastKnownUrl });
 
     // 2) Validate URL shape per kind (Decision 7) + LAN-subnet gate (Decision 8).
+    // A dropped endpoint is logged once per peer, and again only after it changes or comes back.
+    const prevDrops = this.loggedDrops.get(peerMachineId);
+    const drops = new Set<string>();
+    const drop = (msg: string): void => {
+      drops.add(msg);
+      if (!prevDrops?.has(msg)) this.log(msg);
+    };
     const validated = raw.filter((e) => {
       if (e.kind === 'tailscale' && !this.cfg.tailscaleEnabled) return false;
       const host = hostOf(e.url);
       if (!host) {
-        this.log(`drop endpoint (unparseable url) ${e.kind} ${e.url}`);
+        drop(`drop endpoint (unparseable url) ${e.kind} ${e.url}`);
         return false;
       }
       if (isForbiddenHost(host)) {
-        this.log(`drop endpoint (forbidden host) ${e.kind} ${host}`);
+        drop(`drop endpoint (forbidden host) ${e.kind} ${host}`);
         return false;
       }
       if (e.kind === 'tailscale' && !isTailscaleCgnat(host)) {
-        this.log(`drop endpoint (tailscale not 100.64/10) ${host}`);
+        drop(`drop endpoint (tailscale not 100.64/10) ${host}`);
         return false;
       }
       if (e.kind === 'lan') {
         if (!isRfc1918(host)) {
-          this.log(`drop endpoint (lan not rfc1918) ${host}`);
+          drop(`drop endpoint (lan not rfc1918) ${host}`);
           return false;
         }
         if (this.cfg.lanSubnetGate && !this.sharesSubnet(host)) {
-          this.log(`drop endpoint (lan different subnet) ${host}`);
+          drop(`drop endpoint (lan different subnet) ${host}`);
           return false;
         }
       }
       if (e.kind === 'cloudflare' && !isPublicHttps(e.url)) {
-        this.log(`drop endpoint (cloudflare not public-https) ${e.url}`);
+        drop(`drop endpoint (cloudflare not public-https) ${e.url}`);
         return false;
       }
       return true;
     });
+
+    if (drops.size > 0) this.loggedDrops.set(peerMachineId, drops);
+    else this.loggedDrops.delete(peerMachineId);
 
     // 3) Touch/seed health for surviving endpoints (lastAdvertisedAt for eviction).
     for (const e of validated) {

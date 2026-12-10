@@ -12,7 +12,7 @@ import Database from 'better-sqlite3';
 import type { Database as BetterSqliteDatabase } from 'better-sqlite3';
 import { registerSqliteHandle } from './SqliteRegistry.js';
 import {
-  listSweepTargets, sweepFile, fileUnchanged, bytesStillPending, reapplyIntent, neverTouchIdentities, hashedName, detectorRevision,
+  listSweepTargets, makeYielder, sweepFile, fileUnchanged, bytesStillPending, reapplyIntent, neverTouchIdentities, hashedName, detectorRevision,
   firstPassBytesPerMinute, RETRY_MIN_MS, RETRY_MAX_MS, UNREADABLE_REPORT_MS, BREAKER_THROWS, BREAKER_COOLDOWN_MS,
   type FileState, type RootClass, type SweepTarget, type UnmeasuredReason, type WriteIntent, type ListTargetsInput,
 } from './credentialSweeper.js';
@@ -166,7 +166,8 @@ export class CredentialSweepRunner {
     const revision = detectorRevision(this.deps.patternsSource, own?.size ?? 0);
     const neverTouch = neverTouchIdentities(this.deps.projectDir, this.deps.stateDir);
     const input: ListTargetsInput = { projectDir: this.deps.projectDir, stateDir: this.deps.stateDir, configHomes: this.deps.configHomes(), codexHome: this.deps.codexHome() };
-    const targets = listSweepTargets(input);
+    const yieldTurn = makeYielder();
+    const targets = await listSweepTargets(input, yieldTurn);
     const getState = db.prepare('SELECT state FROM files WHERE path = ?');
     const putState = db.prepare('INSERT INTO files (path, state) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET state = excluded.state');
     const addIntent = db.prepare('INSERT INTO intents (intent) VALUES (?)');
@@ -200,7 +201,7 @@ export class CredentialSweepRunner {
         if (st) totalBytes += st.size;
         const unchanged = !!st && fileUnchanged(prev, st.size, st.mtimeMs)
           && prev!.revision === revision && (mode !== 'on' || prev!.mode === 'on');
-        if (unchanged) { checkedBytes += st!.size; continue; }
+        if (unchanged) { checkedBytes += st!.size; await yieldTurn(); continue; }
         const { state, result } = sweepFile(t, prev, revision, mode, {
           apply: mode === 'on', own, neverTouch, now: this.now, budget: Math.max(0, Math.min(budget, PER_CALL_MAX_BYTES)),
           recordIntent: (i) => { addIntent.run(JSON.stringify(i)); },
@@ -234,6 +235,7 @@ export class CredentialSweepRunner {
         checkedBytes += st ? st.size - pendingHere : 0;
         rs.bytesPending += pendingHere;
         if (result.bytesRead > 0) await new Promise<void>((resolve) => setImmediate(resolve));
+        else await yieldTurn();
       }
       this.noteRoot(rootClass, rootFailed, now);
     }

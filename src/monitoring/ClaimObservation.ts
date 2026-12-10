@@ -582,9 +582,12 @@ export class ClaimObservationRecorder {
   }
   private hmac(value: string): string { return createHmac('sha256', this.opts.pseudonymKey).update(value).digest('hex'); }
   private compactCorpus(): number {
+    // Once a day: record() calls this per claim, and rewriting the whole corpus each time
+    // blocked the server's main thread. The day is stamped only on success, so a failed pass retries.
+    const today = new Date().toISOString().slice(0, 10);
+    if (this.lastCorpusCompactionDay === today) return this.corpusRows;
     try {
-      this.lastCorpusCompactionDay = new Date().toISOString().slice(0, 10);
-      if (!fs.existsSync(this.corpusPath)) return 0;
+      if (!fs.existsSync(this.corpusPath)) { this.lastCorpusCompactionDay = today; return 0; }
       const pendingCutoff = Date.now() - 90 * 86_400_000;
       const settledCutoff = Date.now() - 365 * 86_400_000;
       const rows = fs.readFileSync(this.corpusPath, 'utf8').split('\n').filter(Boolean).flatMap((line) => {
@@ -594,8 +597,12 @@ export class ClaimObservationRecorder {
           return typeof row.observedAt === 'string' && Date.parse(row.observedAt) >= cutoff ? [row] : [];
         } catch { /* @silent-fallback-ok: malformed bounded corpus rows are discarded */ return []; }
       });
-      fs.writeFileSync(this.corpusPath, rows.map((row) => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''), { mode: 0o600 });
+      // Temp file then rename: a crash mid-write would otherwise truncate the corpus.
+      const tmp = `${this.corpusPath}.tmp`;
+      fs.writeFileSync(tmp, rows.map((row) => JSON.stringify(row)).join('\n') + (rows.length ? '\n' : ''), { mode: 0o600 });
+      fs.renameSync(tmp, this.corpusPath);
       fs.chmodSync(this.corpusPath, 0o600);
+      this.lastCorpusCompactionDay = today;
       return rows.length;
     } catch { /* @silent-fallback-ok: compaction failure fails closed at the row cap */ return 500_000; }
   }

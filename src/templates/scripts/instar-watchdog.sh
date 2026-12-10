@@ -771,8 +771,9 @@ for plist in "$LAUNCH_AGENTS_DIR"/ai.instar.*.plist; do
       fi
 
       # Second: bind-probe (port collision / server-locked-out case).
-      probe_out=$(probe_server_identity "$project_dir" "$label")
-      probe_rc=$?
+      # set -e: capture the exit code so one failing launcher never ends the whole run.
+      probe_rc=0
+      probe_out=$(probe_server_identity "$project_dir" "$label") || probe_rc=$?
       if [ "$probe_rc" -eq 0 ]; then
         # Truly healthy — clear heal state
         rm -f "$HEAL_STATE_DIR/$label.last-heal" 2>/dev/null || true
@@ -838,7 +839,8 @@ recovery_end_rule
 
 if [ "$recovered" -gt 0 ]; then
   log "Watchdog complete: $checked checked, $recovered recovered"
-elif $VERBOSE; then
+else
+  # Always, so a quiet healthy run is visible in the log (a silent log read as a dead watchdog).
   log "Watchdog complete: $checked checked, all healthy"
 fi
 

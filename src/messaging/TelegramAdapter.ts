@@ -1089,10 +1089,18 @@ export class TelegramAdapter implements MessagingAdapter {
 
   // Session kill/pause callbacks — used by sentinel to take immediate action
   public onSentinelKillSession: ((sessionName: string, sessionId?: string | null) => boolean) | null = null;
-  /** Durable Inbound Message Queue §3.6: settle a stopped topic's queued
-   *  custody (terminal operator-stop + PIS cleanup + loss report). Wired by
-   *  the server when the queue engine is live; null = no queue, no-op. */
-  public onSentinelStopCustody: ((topicId: number) => void) | null = null;
+  /** Durable Inbound Message Queue §3.6 + reaper-open-work-revival D1.5:
+   *  settle a stopped topic's queued custody (inbound-queue operator-stop,
+   *  revival-queue cancel, the queue's own yield-safety commitment). Returns
+   *  true ONLY when every step completed cleanly. Anything other than an
+   *  explicit `true` — `false`, `undefined`, an unbound hook (null, e.g. a stop
+   *  in the boot window before the server binds it) or a throw — reports the
+   *  stop as custody unknown. */
+  public onSentinelStopCustody: ((topicId: number) => boolean) | null = null;
+  /** reaper-open-work-revival D1.5: record the operator stop for this topic
+   *  (the drain-time per-topic hold). Bound by the server BEFORE polling starts
+   *  and called for every non-refused stop outcome, outside the custody guard. */
+  public onSentinelStopRecord: ((topicId: number) => void) | null = null;
   public onSentinelPauseSession: ((sessionName: string) => void) | null = null;
 
   // Attention queue callbacks
@@ -1463,6 +1471,15 @@ export class TelegramAdapter implements MessagingAdapter {
   /** Entries logged while the index was being built; applied over it when the build finishes. */
   private latestEntryPending: Map<number, LogEntry> | null = null;
   private latestEntryBuild: Promise<void> | null = null;
+  /**
+   * Rows per topic in the log, built with `latestEntryIndex` and raised on every append, so the
+   * first history read of a quiet topic stops at its oldest row instead of reading the whole log
+   * (0.3 to 1.5 s of main thread on a 36 MB log). Never too low: this process is the log's only
+   * writer. Too high after a rotation, which only reads further. null until built.
+   */
+  private topicRowCounts: Map<number, number> | null = null;
+  /** Rows logged while the counts were being built; added to them when the build finishes. */
+  private topicRowCountsPending: Map<number, number> | null = null;
   // 1,000: the window-lifecycle routes and the AgentServer notifier checks ask for 1,000 entries; at
   // 500 those requests bypassed the cache and read the whole log on every call (2026-11-27 stall).
   private static readonly TAIL_CACHE_LIMIT = 1_000;
@@ -5022,8 +5039,10 @@ export class TelegramAdapter implements MessagingAdapter {
     if (this.latestEntryIndex) return Promise.resolve();
     if (this.latestEntryBuild) return this.latestEntryBuild;
     this.latestEntryPending = new Map();
+    this.topicRowCountsPending = new Map();
     const run = async () => {
       const built = new Map<number, LogEntry>();
+      const counts = new Map<number, number>();
       let handle: fs.promises.FileHandle | null = null;
       try {
         handle = await fs.promises.open(this.messageLogPath, 'r');
@@ -5043,17 +5062,20 @@ export class TelegramAdapter implements MessagingAdapter {
             const nl = joined.lastIndexOf(0x0a);
             const complete = nl < 0 ? Buffer.alloc(0) : joined.subarray(0, nl);
             carry = Buffer.from(nl < 0 ? joined : joined.subarray(nl + 1));
-            for (const line of complete.toString('utf-8').split('\n')) this.indexLogLine(built, line);
+            for (const line of complete.toString('utf-8').split('\n')) this.indexLogLine(built, line, counts);
             await new Promise<void>((resolve) => setImmediate(resolve));
           }
-          if (carry.length) this.indexLogLine(built, carry.toString('utf-8'));
+          if (carry.length) this.indexLogLine(built, carry.toString('utf-8'), counts);
         } finally {
           await handle.close().catch(() => { /* @silent-fallback-ok: closing a read-only handle */ });
         }
       }
       for (const [id, entry] of this.latestEntryPending ?? []) built.set(id, entry);
+      for (const [id, n] of this.topicRowCountsPending ?? []) counts.set(id, (counts.get(id) ?? 0) + n);
       this.latestEntryIndex = built;
+      this.topicRowCounts = counts;
       this.latestEntryPending = null;
+      this.topicRowCountsPending = null;
     };
     this.latestEntryBuild = run().catch((err) => {
       console.error(`[telegram] latest-entry index build failed: ${err}`);
@@ -5062,12 +5084,15 @@ export class TelegramAdapter implements MessagingAdapter {
     return this.latestEntryBuild;
   }
 
-  private indexLogLine(index: Map<number, LogEntry>, line: string): void {
+  private indexLogLine(index: Map<number, LogEntry>, line: string, counts: Map<number, number>): void {
     if (!line) return;
     try {
       const entry: LogEntry = JSON.parse(line);
       const topicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
-      if (typeof topicId === 'number') index.set(topicId, entry);
+      if (typeof topicId === 'number') {
+        index.set(topicId, entry);
+        counts.set(topicId, (counts.get(topicId) ?? 0) + 1);
+      }
     } catch { /* @silent-fallback-ok — a malformed log line is skipped, as every log reader here does */ }
   }
 
@@ -5100,12 +5125,17 @@ export class TelegramAdapter implements MessagingAdapter {
       if (!this.tailCacheSeeded) {
         this.seedTailCacheFromLog();
         this.tailCacheSeeded = true;
+        // Start the row counts now: without them every later cold topic reads the whole log below.
+        void this.buildLatestEntryIndex();
         const justSeeded = this.topicTailCache.get(topicId);
         if (justSeeded) return this.authorshipJoin.join(justSeeded.slice(-limit));
       }
       // Not a live topic (e.g. respawn history for an unregistered topic) —
-      // per-topic scan once, then cache it.
-      const seeded = this.scanLogForTopic(topicId, TelegramAdapter.TAIL_CACHE_LIMIT);
+      // per-topic scan once, then cache it. With the row counts built, the scan asks for no more
+      // rows than the topic has, so it stops at the topic's oldest row (a topic with none is not
+      // read at all); a scan for 1,000 rows of a topic with fewer read the whole log to its start.
+      const rows = this.topicRowCounts ? this.topicRowCounts.get(topicId) ?? 0 : TelegramAdapter.TAIL_CACHE_LIMIT;
+      const seeded = rows === 0 ? [] : this.scanLogForTopic(topicId, Math.min(rows, TelegramAdapter.TAIL_CACHE_LIMIT));
       this.topicTailCache.set(topicId, seeded);
       return this.authorshipJoin.join(seeded.slice(-limit));
     }
@@ -5134,10 +5164,17 @@ export class TelegramAdapter implements MessagingAdapter {
       console.error(`[telegram] tail-cache seed failed to read message log: ${err}`);
       return;
     }
+    // This pass also seeds the dedupe keys when they are not seeded yet: seedMessageLogDedupe would
+    // otherwise read and parse the whole log again on the first logged message (0.5 to 2 s of main
+    // thread). The keys are the same: nothing is appended before the dedupe seed has run.
+    const seedDedupe = !this.messageLogDedupeSeeded;
     for (const line of lines) {
       try {
         const entry: LogEntry = JSON.parse(line);
         const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
+        if (seedDedupe && typeof entry.messageId === 'number' && typeof entry.fromUser === 'boolean') {
+          this.loggedMessageKeys.add(this.messageLogDedupeKey({ messageId: entry.messageId, topicId: entryTopicId ?? null, fromUser: entry.fromUser }));
+        }
         if (typeof entryTopicId !== 'number') continue;
         const tail = this.topicTailCache.get(entryTopicId);
         if (!tail) continue; // not a live topic — lazy per-topic path covers it
@@ -5145,6 +5182,7 @@ export class TelegramAdapter implements MessagingAdapter {
         if (tail.length > TelegramAdapter.TAIL_CACHE_LIMIT) tail.shift();
       } catch { /* @silent-fallback-ok — skip a malformed JSONL line, identical to the scan path's long-standing behavior */ }
     }
+    if (seedDedupe) this.messageLogDedupeSeeded = true;
   }
 
   /** Full JSONL scan for a topic's most recent entries (the cache seed / fallback path). */
@@ -5156,6 +5194,7 @@ export class TelegramAdapter implements MessagingAdapter {
   getTopicHistoryBefore(topicId: number, beforeMs: number, limit: number = 20, beforeMessageId?: number): LogEntry[] {
     if (!fs.existsSync(this.messageLogPath)) return [];
     const matching: LogEntry[] = [];
+    const mayBeTopicLine = TelegramAdapter.topicLineTest(topicId);
     // Read backwards in 1 MB chunks and stop once the page is full: the log can
     // be well over 100 MB, and a scroll-back page usually needs only its tail.
     const CHUNK = 1024 * 1024;
@@ -5181,7 +5220,7 @@ export class TelegramAdapter implements MessagingAdapter {
         }
         const lines = buf.toString('utf-8').split('\n');
         for (let i = lines.length - 1; i >= 0 && matching.length < limit; i--) {
-          if (!lines[i]) continue;
+          if (!lines[i] || !mayBeTopicLine(lines[i])) continue;
           try {
             const entry: LogEntry = JSON.parse(lines[i]);
             const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
@@ -5331,6 +5370,18 @@ export class TelegramAdapter implements MessagingAdapter {
     }
   }
 
+  /**
+   * A cheap test for "this raw log line may belong to `topicId`", used before JSON.parse. A topic
+   * with fewer entries than its page reads the log to its start, and parsing every other topic's
+   * line on the way (hundreds of thousands in a 36 MB log) held the server's main thread for about
+   * a second. A line that fails this test cannot be the topic's; a line that passes is still parsed
+   * and compared exactly, so results are unchanged.
+   */
+  static topicLineTest(topicId: number): (line: string) => boolean {
+    const re = new RegExp(`"(?:topicId|channelId)"\\s*:\\s*${String(topicId).replace('-', '\\-')}(?![0-9.eE])`);
+    return (line) => re.test(line);
+  }
+
   private scanLogForTopic(topicId: number, limit: number): LogEntry[] {
     if (!fs.existsSync(this.messageLogPath)) return [];
 
@@ -5347,6 +5398,7 @@ export class TelegramAdapter implements MessagingAdapter {
     // `topicId` (same compat dance as MessageLogger.search) — accept both so the
     // scan (and the tail-cache seed built from it) sees every writer's entries.
     const matching: LogEntry[] = [];
+    const mayBeTopicLine = TelegramAdapter.topicLineTest(topicId);
     const CHUNK = 1024 * 1024;
     let fd: number;
     try { fd = fs.openSync(this.messageLogPath, 'r'); } catch (err) {
@@ -5379,7 +5431,7 @@ export class TelegramAdapter implements MessagingAdapter {
         }
         const lines = buf.toString('utf-8').split('\n');
         for (let i = lines.length - 1; i >= 0 && matching.length < limit; i--) {
-          if (!lines[i]) continue;
+          if (!lines[i] || !mayBeTopicLine(lines[i])) continue;
           try {
             const entry: LogEntry = JSON.parse(lines[i]);
             const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
@@ -5538,6 +5590,8 @@ export class TelegramAdapter implements MessagingAdapter {
     if (typeof entry.topicId !== 'number') return;
     if (this.latestEntryIndex) this.latestEntryIndex.set(entry.topicId, entry);
     else if (this.latestEntryPending) this.latestEntryPending.set(entry.topicId, entry);
+    const counts = this.topicRowCounts ?? this.topicRowCountsPending;
+    if (counts) counts.set(entry.topicId, (counts.get(entry.topicId) ?? 0) + 1);
     this.topicContentVersion.set(entry.topicId, (this.topicContentVersion.get(entry.topicId) ?? 0) + 1);
     const tail = this.topicTailCache.get(entry.topicId);
     if (tail) {
@@ -7325,11 +7379,27 @@ export class TelegramAdapter implements MessagingAdapter {
               }
               const boundAfterStop = this.topicToSession.get(numericTopicId);
               const generationAfterStop = boundAfterStop ? this.onSentinelSessionIdentity?.(boundAfterStop) : null;
+              let queueCancelUnconfirmed = false;
               let custodyKnown = sameSession && (boundAfterStop === undefined ||
                 (boundAfterStop === sessionName && (!generationAfterStop || generationAfterStop === sessionId)));
+              // D1.5: the stop record runs for every outcome that was not refused
+              // (refusals returned above), including `unknown` and an uncertain
+              // custody — recording under uncertainty errs toward holding work.
+              try { this.onSentinelStopRecord?.(numericTopicId); }
+              catch (error) { emergencyStopDegradationReporter.report({
+                feature: 'telegram-stop.record',
+                primary: 'Record the operator stop for this conversation',
+                fallback: 'Keep the stop outcome; queued revivals are still cancelled where custody is known',
+                reason: 'The stop recorder failed.',
+                impact: 'A revival queued before the stop may not be held at drain time.',
+                internalOnly: true,
+              }, error); }
               if (custodyKnown) {
-                try { this.onSentinelStopCustody?.(numericTopicId); }
-                catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                // The guard is read once: a false/unbound custody hook marks the
+                // custody unknown, and the remaining steps of the block still run.
+                let custodyClean = false;
+                try { custodyClean = this.onSentinelStopCustody?.(numericTopicId) === true; }
+                catch (error) { emergencyStopDegradationReporter.report({
                   feature: 'telegram-stop.queue-cleanup',
                   primary: 'Clear queued work for the stopped session',
                   fallback: 'Report that queued work could not be verified',
@@ -7337,6 +7407,7 @@ export class TelegramAdapter implements MessagingAdapter {
                   impact: 'Previously queued work may remain.',
                   internalOnly: true,
                 }, error); }
+                if (!custodyClean) { custodyKnown = false; queueCancelUnconfirmed = true; }
                 try { stopAutonomousTopic(this.stateDir, String(numericTopicId), this.coherenceJournalSeam); }
                 catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
                   feature: 'telegram-stop.autonomous-work',
@@ -7350,9 +7421,10 @@ export class TelegramAdapter implements MessagingAdapter {
               const outcome = !sameSession ? 'unknown'
                 : killed ? (custodyKnown ? 'stopped' : 'stopped-custody-unknown')
                   : sessionName ? 'not-stopped' : 'no-session';
-              stopClaim.finish(reservation, outcome);
+              stopClaim.finish(reservation, outcome, queueCancelUnconfirmed);
               store?.finish(key, outcome, Date.now());
-              const record = store?.get(key);
+              const stored = store?.get(key);
+              const record = stored && queueCancelUnconfirmed ? { ...stored, queueCustodyUnconfirmed: true } : stored;
               if (record) await acknowledge(record);
               else await acknowledgeClaim();
               return;

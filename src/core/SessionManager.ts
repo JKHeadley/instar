@@ -7742,10 +7742,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
       // Get all descendant processes of the pane PID
       // Use ps to find all processes whose parent is in our tree
-      const psOutput = withSyncOp(() => execFileSync(
-        'ps', ['-eo', 'pid,ppid,command'],
-        { encoding: 'utf-8', timeout: 5000, maxBuffer: PS_TABLE_MAX_BUFFER }
-      ));
+      const psOutput = this.psTableSync('pid,ppid,command');
 
       return this.computeHasActiveProcesses(panePid, psOutput);
     } catch {
@@ -7774,10 +7771,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       { encoding: 'utf-8', timeout: 5000 }
     )).trim();
     if (!panePid || !/^\d+$/.test(panePid)) return false;
-    const psOutput = withSyncOp(() => execFileSync(
-      'ps', ['-eo', 'pid,ppid,command'],
-      { encoding: 'utf-8', timeout: 5000, maxBuffer: PS_TABLE_MAX_BUFFER }
-    ));
+    const psOutput = this.psTableSync('pid,ppid,command');
     return SessionManager.computeHasLiveToolShell(panePid, psOutput);
   }
 
@@ -7950,10 +7944,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       )).trim();
       if (!panePid || !/^\d+$/.test(panePid)) return 0;
 
-      const psOutput = withSyncOp(() => execFileSync(
-        'ps', ['-eo', 'pid,ppid,time,command'],
-        { encoding: 'utf-8', timeout: 5000, maxBuffer: PS_TABLE_MAX_BUFFER },
-      ));
+      const psOutput = this.psTableSync('pid,ppid,time,command');
       const procs = new Map<string, { ppid: string; time: string; command: string }>();
       for (const line of psOutput.split('\n').slice(1)) {
         const m = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
@@ -7986,9 +7977,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
 
   /**
    * Pane (shell) PID for each RUNNING session, keyed by instar session id.
-   * Read-only: it issues a single `tmux list-panes` per running session and
-   * returns whatever resolves — sessions whose pane can't be read are simply
-   * omitted (never throws). Consumed by ResourceSampler to attribute per-session
+   * Read-only: it issues ONE `tmux list-panes -a` for all running sessions (not
+   * one blocking call per session) and returns whatever resolves — sessions
+   * whose pane can't be read are simply omitted (never throws). Consumed by
+   * ResourceSampler to attribute per-session
    * CPU/RSS. The pane shell PID is the root of the session's process tree, so a
    * caller measuring it (and its descendants, via `ps`) sees the session's load.
    */
@@ -8000,19 +7992,32 @@ rm()  { "${shimRunner}" rm  "$@"; }
     } catch {
       return out;
     }
+    if (running.length === 0) return out; // no sessions: start no tmux, as before
+    let table: string;
+    try {
+      table = withSyncOp(() => execFileSync(
+        this.config.tmuxPath,
+        ['list-panes', '-a', '-F', '#{pane_pid} #{window_active} #{session_name}'],
+        { encoding: 'utf-8', timeout: 5000 },
+      ));
+    } catch {
+      /* @silent-fallback-ok: tmux busy / no server — omit the sessions, never throw */
+      return out;
+    }
+    // Same answer the per-session `-t =name:` read gave: the pane of the
+    // session's active window, and only when that window has exactly one pane.
+    const pidsBySession = new Map<string, string[]>();
+    for (const line of table.split('\n')) {
+      // Space-separated: tmux prints a tab as `_` without a UTF-8 locale. The name is last, so a space in it is kept.
+      const m = line.match(/^(\d+) 1 (.*)$/);
+      if (!m) continue;
+      const list = pidsBySession.get(m[2]) ?? [];
+      list.push(m[1]);
+      pidsBySession.set(m[2], list);
+    }
     for (const s of running) {
-      try {
-        const panePid = withSyncOp(() => execFileSync(
-          this.config.tmuxPath,
-          ['list-panes', '-t', `=${s.tmuxSession}:`, '-F', '#{pane_pid}'],
-          { encoding: 'utf-8', timeout: 5000 },
-        )).trim();
-        if (panePid && /^\d+$/.test(panePid)) {
-          out.push({ id: s.id, pid: Number(panePid) });
-        }
-      } catch {
-        /* pane gone / tmux busy — omit this session, never throw */
-      }
+      const pids = pidsBySession.get(s.tmuxSession);
+      if (pids?.length === 1) out.push({ id: s.id, pid: Number(pids[0]) });
     }
     return out;
   }
@@ -8085,6 +8090,25 @@ rm()  { "${shimRunner}" rm  "$@"; }
       .catch(() => null);
     this.psSnapshotShared = { atMs: now, promise };
     return promise;
+  }
+
+  /** Sync twin of the shared snapshot, for the synchronous per-session probes:
+   *  one `ps` per column list per TTL instead of one per session per probe (a
+   *  40-session reaper pass read the whole process table 80 times on the main
+   *  thread). A failed `ps` throws and is NOT remembered, so each probe keeps
+   *  its own failure answer and the next call retries. */
+  private readonly psTableSyncCache = new Map<string, { atMs: number; out: string }>();
+
+  private psTableSync(columns: string): string {
+    const now = Date.now();
+    const hit = this.psTableSyncCache.get(columns);
+    if (hit && now - hit.atMs < this.psSnapshotTtlMs) return hit.out;
+    const out = withSyncOp(() => execFileSync(
+      'ps', ['-eo', columns],
+      { encoding: 'utf-8', timeout: 5000, maxBuffer: PS_TABLE_MAX_BUFFER },
+    ));
+    this.psTableSyncCache.set(columns, { atMs: now, out });
+    return out;
   }
 
   /**
@@ -8509,7 +8533,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
           ['list-panes', '-t', `=${session.tmuxSession}:`, '-F', '#{pane_pid}'],
           { encoding: 'utf-8', timeout: 5000 },
         )).trim();
-        const psOutput = withSyncOp(() => execFileSync('ps', ['-eo', 'pid,ppid,command'], { encoding: 'utf-8', timeout: 5000, maxBuffer: PS_TABLE_MAX_BUFFER }));
+        const psOutput = this.psTableSync('pid,ppid,command');
         const shape = drainProcessShape(panePid, psOutput);
         return shape === null ? null : shape.working;
       } catch { return null; /* @silent-fallback-ok — unknown tree ⇒ NOT drained (wait) */ }
