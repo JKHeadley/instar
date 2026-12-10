@@ -566,7 +566,9 @@ describe('the lane deadline', () => {
   });
 
   it('the rest running past what is left of the lane deadline is the lane’s deadline error', async () => {
-    const h = await run({ files, ms: (k) => (k === 'unit-first' ? 30 * MIN : k === 'unit' ? 15 * MIN : 1000) }, on({ list: [u(2)] }));
+    const firstPartMs = LOCAL_VERIFY_DEADLINES.lanes.unit - 5 * MIN;
+    const restPartMs = 6 * MIN;
+    const h = await run({ files, ms: (k) => (k === 'unit-first' ? firstPartMs : k === 'unit' ? restPartMs : 1000) }, on({ list: [u(2)] }));
     expect(h.r.record.outcome).toBe('error');
     expect(h.r.record.errorStep).toBe('deadline:unit');
   });
