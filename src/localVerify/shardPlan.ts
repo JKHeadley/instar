@@ -24,6 +24,34 @@ export const DURATIONS_MAX_FILES = 20_000;
 export type FileDurations = Record<string, number>;
 
 /**
+ * Split a lane's complete file inventory into non-empty parts. Vitest positional
+ * filters are case-insensitive substrings, so overlapping paths stay together.
+ * The optional duration map balances known slow files first; unknown files use
+ * the median known duration (or one when there is no history).
+ */
+export function partitionFiles(files: readonly string[], parts: number, durations: FileDurations = {}): string[][] {
+  const groups = filterOverlapGroups([...new Set(files)]);
+  if (groups.length === 0) return [];
+  const requested = Number.isFinite(parts) ? Math.max(1, Math.floor(parts)) : 1;
+  const count = Math.min(requested, groups.length);
+  const known = groups.flatMap((g) => g.map((f) => durations[f])).filter((n) => Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
+  const fallback = known.length ? known[Math.floor(known.length / 2)] : 1;
+  const weight = (group: string[]) => group.reduce((sum, file) => {
+    const n = durations[file];
+    return sum + (Number.isFinite(n) && n >= 0 ? n : fallback);
+  }, 0);
+  const ordered = [...groups].sort((a, b) => weight(b) - weight(a) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const bins = Array.from({ length: count }, () => ({ files: [] as string[], weight: 0 }));
+  for (const group of ordered) {
+    let target = 0;
+    for (let i = 1; i < bins.length; i++) if (bins[i].weight < bins[target].weight) target = i;
+    bins[target].files.push(...group);
+    bins[target].weight += weight(group);
+  }
+  return bins.map((bin) => bin.files.sort());
+}
+
+/**
  * Explicit per-shard file lists, or null when the history covers too few of the lane's
  * files (the caller then uses vitest's own `--shard=k/n`). A file with no history is
  * assumed to take the median known duration.

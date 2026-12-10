@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "local-verify-unit-parts",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-10T18:19:29.330Z",
+  "artifactPath": "upgrades/side-effects/local-verify-unit-parts.md",
+  "artifactSha256": "ee937e973307de66ef7956b4594079c2045de5b9e70c61a90ce56b0d9fa93007",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/laneReport.ts",
+    "src/localVerify/orchestrator.ts",
+    "src/localVerify/runLoadSample.ts",
+    "src/localVerify/shardPlan.ts",
+    "src/scaffold/templates.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible unit-lane diagnostics and opt-in partitioning; the union trace covers all source files in the stacked branch.",
+  "eli16Path": "upgrades/local-verify-unit-parts.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-unit-parts.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

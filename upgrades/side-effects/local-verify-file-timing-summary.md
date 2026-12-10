@@ -50,7 +50,7 @@ The change adds bounded, path-safe lane diagnostics and one non-blocking resourc
 CONCUR. The added records are bounded, local diagnostics and do not alter the verify result or its scheduling.
 
 **Reviewer:** /root/unit_lane_partition_car3/unit_lane_partition_review (non-author)
-**Exact-tree follow-up:** CONCUR on the stacked tree `c7e367d50b8035fa6fcffae2c2a652b27f5f657b`. The `RunLoadSample` index signature resolves the `Record<string, unknown>` logging callback type error; it is erased at runtime and introduces no behavior change.
+**Exact-tree follow-up:** CONCUR on `c7e367d50b8035fa6fcffae2c2a652b27f5f657b`. The `RunLoadSample` index signature resolves the `Record<string, unknown>` logging callback type error; it is erased at runtime and introduces no behavior change.
 
 ## Evidence pointers
 - `src/localVerify/laneReport.ts`: existing parsed per-file `ms` field and new bounded summary.

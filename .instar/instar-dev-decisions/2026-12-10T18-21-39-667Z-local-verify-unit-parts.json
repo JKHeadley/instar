@@ -1,0 +1,124 @@
+{
+  "ts": "2026-12-10T18:21:39.667Z",
+  "slug": "local-verify-unit-parts",
+  "headCommit": "b27092feed8e677b40d7b0d26d47377872c6c3df",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 135,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/shardPlan.ts",
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 96,
+    "deletedLines": 39
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible unit-lane diagnostics and opt-in partitioning; the union trace covers all source files in the stacked branch.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T18-19-29-330Z-local-verify-unit-parts-c351aeb0.json",
+      "hash": "634270e1c7bc471ec5e1aa9e245e1bc932eed6b6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-unit-parts.md",
+      "hash": "491eea73972bdc225790789a31b27f10cde78405",
+      "stagedHash": "491eea73972bdc225790789a31b27f10cde78405"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 452
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 562
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 339
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 302
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 1408
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 429
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 273
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 239
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 663
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 10,
+        "deleted": 1,
+        "baseBlob": "853dfdd51ca4a5095599e5c6144862908197caa7",
+        "stagedBlob": "01011df17f582f5ebc6c282172588139ed41a2bc"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 6,
+        "deleted": 3,
+        "baseBlob": "e0cdb2a09d55cf80ea67efd1fec83a9095046e82",
+        "stagedBlob": "888646529f534ce6c3758e4d2d201a32220c5810"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 51,
+        "deleted": 34,
+        "baseBlob": "41c8572409c0a39d8be9cb05719747f486683ce9",
+        "stagedBlob": "fe9bc58e6f02c4ac56bfc24d3753299c1bd6f941"
+      },
+      {
+        "path": "src/localVerify/shardPlan.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": "44313f5828faa1f2a38258549b663c7b7121c2e8",
+        "stagedBlob": "5b97fb86343e142c2263fb1f3a00968d3239b56e"
+      },
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "3a93d4173e348e7a6ae275826980c55f017ee466",
+        "stagedBlob": "65b85599798ee3e566f9df517f40e6fdd02b7e05"
+      }
+    ]
+  }
+}
