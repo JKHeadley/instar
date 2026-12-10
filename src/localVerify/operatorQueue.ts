@@ -17,6 +17,7 @@
  * holding the coordinator lease).
  */
 
+import { readWaiterIdentity, type WaiterIdentity } from './waitingList.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isValidBaseRef, isValidPr, isValidSha } from './record.js';
@@ -70,6 +71,7 @@ export interface SavedWaiter {
   firstRefusedAt: number;
   lastOfferedAt: number;
   refusals: number;
+  identity?: WaiterIdentity;
 }
 
 export interface OperatorHold {
@@ -247,7 +249,8 @@ function parseWaiter(w: unknown): SavedWaiter | null {
   const x = w as Record<string, unknown> | null;
   if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
   if (!isValidTime(x.firstRefusedAt) || !isValidTime(x.lastOfferedAt) || !count(x.refusals) || (x.refusals as number) < 1) return null;
-  return { firstRefusedAt: x.firstRefusedAt, lastOfferedAt: x.lastOfferedAt, refusals: x.refusals as number };
+  const identity = readWaiterIdentity(x.identity);
+  return { firstRefusedAt: x.firstRefusedAt, lastOfferedAt: x.lastOfferedAt, refusals: x.refusals as number, ...(identity ? { identity } : {}) };
 }
 
 /** What re-validation left out of a stored record: a whole hold or front mark, or only what a hold had saved. */

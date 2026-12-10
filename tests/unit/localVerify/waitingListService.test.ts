@@ -31,7 +31,7 @@ afterEach(() => { for (const d of dirs.splice(0)) SafeFsExecutor.safeRmSync(d, {
 
 const view = (pr: number, over: Partial<PrView> = {}): PrView => ({
   author: { login: 'EchoOfDawn' }, isCrossRepository: false, headRefName: `echo/pr-${pr}`, headRefOid: head(pr), baseRefName: 'main', baseRefOid: sha('b'),
-  title: 'chore: unrelated', body: 'nothing about the check', files: [{ path: 'src/core/Foo.ts' }], ...over,
+  title: 'chore: unrelated', body: 'nothing about the check', files: [{ path: 'src/core/Foo.ts' }, { path: 'upgrades/next/fixture.md' }], ...over,
 });
 
 function record(over: Partial<LocalVerifyRecord> = {}): LocalVerifyRecord {
@@ -51,7 +51,7 @@ const redMain = (h: string): VerifyRunResult => ({
   failures: [{ file: FILE, lane: 'unit', failed: 1, message: 'expected 495 to be less than or equal to 494' }],
 });
 
-function setup(opts: { views: Record<number, PrView>; stateDir?: string; startAt?: number }) {
+function setup(opts: { views: Record<number, PrView>; readView?: LocalVerifyServiceSeams["prView"]; baseHead?: LocalVerifyServiceSeams["baseHead"]; stateDir?: string; startAt?: number }) {
   const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvwait-')));
   if (!opts.stateDir) {
     dirs.push(stateDir);
@@ -64,8 +64,9 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; startAt
   const spawned: Array<{ inputPath: string; resultPath: string; resolve: (x: { status: number | null; signal: string | null }) => void }> = [];
   let t = opts.startAt ?? Date.parse('2026-11-07T12:00:00.000Z');
   const seams: LocalVerifyServiceSeams = {
-    prView: async (pr) => opts.views[pr] ?? null,
+    prView: opts.readView ?? (async (pr) => opts.views[pr] ?? null),
     isPrOpen: async (pr) => open[pr] ?? true,
+    baseHead: opts.baseHead,
     spawnRun: (a) => {
       let resolve!: (x: { status: number | null; signal: string | null }) => void;
       const exited = new Promise<{ status: number | null; signal: string | null }>((r) => { resolve = r; });
@@ -174,6 +175,260 @@ describe('Local Verify waiting list (fb-7fde7f49-8ee)', () => {
     expect(restarted.prQueue()).toEqual(expect.arrayContaining([50, 60]));
     expect(await restarted.svc.request(70, { explicit: true })).toMatchObject({ ok: false, code: 'queue-full' });
   });
+
+  it.each([
+    ['a pushed head', { headRefOid: head(50, 1) }],
+    ['a retargeted base', { baseRefName: 'release' }],
+  ] as const)('preserves a waiter and queue entry for %s through delayed fragment refusals', async (_label, replacement) => {
+    const pr = 50;
+    const current = views(pr);
+    const missing = view(pr, { files: [{ path: 'src/core/Foo.ts' }] });
+    let delayed: Promise<PrView> | undefined;
+    const s = setup({
+      views: current,
+      readView: async (n) => {
+        if (n !== pr || !delayed) return current[n] ?? null;
+        const reply = delayed;
+        delayed = undefined;
+        return reply;
+      },
+    });
+    const startOldRequest = () => {
+      let resolve!: (value: PrView) => void;
+      delayed = new Promise((r) => { resolve = r; });
+      const result = s.svc.request(pr);
+      return async () => {
+        resolve(missing);
+        expect(await result).toEqual({ ok: false, code: 'release-fragment-missing' });
+      };
+    };
+    await fill(s);
+    const refuseAfterWait = startOldRequest();
+    current[pr] = view(pr, replacement);
+    expect(await s.svc.request(pr)).toEqual({ ok: false, code: 'queue-full' });
+    const waiter = s.svc.waitingList().find((w) => w.pr === pr);
+    expect(waiter).toBeDefined();
+    await refuseAfterWait();
+    expect(s.svc.waitingList().find((w) => w.pr === pr)).toEqual(waiter);
+
+    await s.finishCurrent();
+    const refuseAfterAdmission = startOldRequest();
+    expect(await s.svc.request(pr)).toMatchObject({ ok: true, status: 'queued' });
+    await refuseAfterAdmission();
+    expect(s.svc.snapshot().queue.find((e) => e.pr === pr)).toMatchObject({
+      headSha: current[pr].headRefOid, baseRefName: current[pr].baseRefName,
+      firstRefusedAt: waiter!.firstRefusedAt,
+    });
+  });
+
+  it('preserves newer waiter and queue admissions when only the live base SHA changes', async () => {
+    const pr = 50;
+    const current = views(pr);
+    let base = sha('b');
+    let reply: Promise<PrView> | undefined;
+    const s = setup({
+      views: current,
+      baseHead: async () => base,
+      readView: async (n) => {
+        if (n !== pr || !reply) return current[n] ?? null;
+        const delayed = reply;
+        reply = undefined;
+        return delayed;
+      },
+    });
+    const startFragmentRead = () => {
+      let resolve!: (value: PrView) => void;
+      reply = new Promise((r) => { resolve = r; });
+      const result = s.svc.request(pr);
+      return async () => {
+        resolve(view(pr, { files: [{ path: 'src/core/Foo.ts' }] }));
+        expect(await result).toEqual({ ok: false, code: 'release-fragment-missing' });
+      };
+    };
+
+    await fill(s);
+    expect(await s.svc.request(pr)).toEqual({ ok: false, code: 'queue-full' });
+    const finishWaiterRead = startFragmentRead();
+    base = sha('c');
+    expect(await s.svc.request(pr)).toEqual({ ok: false, code: 'queue-full' });
+    await finishWaiterRead();
+    expect(s.svc.waitingList()).toContainEqual(expect.objectContaining({
+      pr, refusals: 2, identity: { headSha: head(pr), baseRefName: 'main', baseSha: base },
+    }));
+
+    await s.finishCurrent();
+    expect(await s.svc.request(pr)).toMatchObject({ ok: true, status: 'queued' });
+    const finishBeforeRefresh = startFragmentRead();
+    base = sha('e');
+    expect(await s.svc.request(pr)).toMatchObject({ ok: true, status: 'already-queued' });
+    await finishBeforeRefresh();
+    expect(s.svc.snapshot().queue.find((entry) => entry.pr === pr)).toMatchObject({
+      headSha: head(pr), baseRefName: 'main', baseSha: base,
+    });
+
+    const finishBeforeRequeue = startFragmentRead();
+    const eligible = current[pr];
+    current[pr] = view(pr, { files: [{ path: 'src/core/Foo.ts' }] });
+    expect(await s.svc.request(pr)).toEqual({ ok: false, code: 'release-fragment-missing' });
+    expect(s.prQueue()).not.toContain(pr);
+    current[pr] = eligible;
+    expect(await s.svc.request(pr)).toMatchObject({ ok: true, status: 'queued' });
+    await finishBeforeRequeue();
+    expect(s.svc.snapshot().queue.find((entry) => entry.pr === pr)).toMatchObject({
+      headSha: head(pr), baseRefName: 'main', baseSha: base,
+    });
+  });
+
+  it.each(['older first', 'newer first'] as const)('keeps the newer waiter when overlapping base reads finish %s', async (order) => {
+    const pr = 50;
+    const current = views(pr);
+    let nextRead: (() => Promise<string>) | undefined;
+    const s = setup({
+      views: current,
+      baseHead: async () => {
+        const read = nextRead;
+        nextRead = undefined;
+        return read ? read() : sha('b');
+      },
+    });
+    const startOffer = async (baseSha: string, code: 'queue-full' | 'pr-unreadable') => {
+      let finish!: (value: string) => void;
+      const reply = new Promise<string>((resolve) => { finish = resolve; });
+      const started = new Promise<void>((resolve) => {
+        nextRead = () => { resolve(); return reply; };
+      });
+      const result = s.svc.request(pr);
+      await started;
+      return async () => {
+        finish(baseSha);
+        expect(await result).toEqual({ ok: false, code });
+      };
+    };
+    await fill(s);
+    expect(await s.svc.request(pr)).toEqual({ ok: false, code: 'queue-full' });
+    const initial = s.svc.waitingList().find((w) => w.pr === pr);
+    const finishOld = await startOffer(sha('b'), 'pr-unreadable');
+    const finishNew = await startOffer(sha('c'), 'queue-full');
+    if (order === 'older first') {
+      await finishOld();
+      await finishNew();
+    } else {
+      await finishNew();
+      await finishOld();
+    }
+    expect(s.svc.waitingList().find((w) => w.pr === pr)).toMatchObject({
+      firstRefusedAt: initial!.firstRefusedAt,
+      refusals: 2,
+      identity: { headSha: head(pr), baseRefName: 'main', baseSha: sha('c') },
+    });
+  });
+
+  it.each([
+    [true, 'older first'],
+    [true, 'newer first'],
+    [false, 'older first'],
+    [false, 'newer first'],
+  ] as const)('uses the latest fragment decision (older missing: %s, %s)', async (olderMissing, completionOrder) => {
+    const pr = 50;
+    const current = views(pr);
+    const allowed = current[pr];
+    const missing = view(pr, { files: [{ path: 'src/core/Foo.ts' }] });
+    let nextReply: Promise<PrView> | undefined;
+    const s = setup({
+      views: current,
+      readView: async (number) => {
+        if (number !== pr || !nextReply) return current[number] ?? null;
+        const reply = nextReply;
+        nextReply = undefined;
+        return reply;
+      },
+    });
+    await fill(s);
+    expect(await s.svc.request(pr)).toMatchObject({ ok: false, code: 'queue-full' });
+    const initial = s.svc.waitingList().find((w) => w.pr === pr);
+    s.advance(MIN);
+    const startRead = (result: PrView, code: string) => {
+      let resolve!: (value: PrView) => void;
+      nextReply = new Promise((r) => { resolve = r; });
+      const request = s.svc.request(pr);
+      return async () => {
+        resolve(result);
+        expect(await request).toEqual({ ok: false, code });
+      };
+    };
+    const finishOld = startRead(olderMissing ? missing : allowed, olderMissing ? 'release-fragment-missing' : 'pr-unreadable');
+    const finishNew = startRead(olderMissing ? allowed : missing, olderMissing ? 'queue-full' : 'release-fragment-missing');
+    if (completionOrder === 'older first') {
+      await finishOld();
+      expect(s.svc.waitingList().find((w) => w.pr === pr)).toEqual(initial);
+      await finishNew();
+    } else {
+      await finishNew();
+      await finishOld();
+    }
+    const waiter = s.svc.waitingList().find((w) => w.pr === pr);
+    if (olderMissing) expect(waiter).toMatchObject({ firstRefusedAt: initial!.firstRefusedAt, refusals: 2 });
+    else expect(waiter).toBeUndefined();
+  });
+
+  it.each(['refreshed base', 'new head', 'fragment refusal'] as const)('keeps the newer queue decision after a %s', async (decision) => {
+    const pr = 50;
+    const current = views(pr);
+    let base = sha('b');
+    let nextRead: (() => Promise<string>) | undefined;
+    const s = setup({
+      views: current,
+      baseHead: async () => {
+        const read = nextRead;
+        nextRead = undefined;
+        return read ? read() : base;
+      },
+    });
+    expect(await s.svc.request(1)).toMatchObject({ ok: true, status: 'queued' });
+    if (decision === 'refreshed base') {
+      expect(await s.svc.request(pr)).toMatchObject({ ok: true, status: 'queued' });
+    }
+    let resolveOld!: (value: string) => void;
+    const oldBase = new Promise<string>((resolve) => { resolveOld = resolve; });
+    const started = new Promise<void>((resolve) => {
+      nextRead = () => { resolve(); return oldBase; };
+    });
+    const old = s.svc.request(pr);
+    await started;
+    base = sha('c');
+    if (decision === 'new head') current[pr] = view(pr, { headRefOid: head(pr, 1) });
+    if (decision === 'fragment refusal') current[pr] = view(pr, { files: [{ path: 'src/core/Foo.ts' }] });
+    const latest = await s.svc.request(pr);
+    if (decision === 'fragment refusal') expect(latest).toEqual({ ok: false, code: 'release-fragment-missing' });
+    else expect(latest).toMatchObject({ ok: true, status: decision === 'refreshed base' ? 'already-queued' : 'queued' });
+    resolveOld(sha('b'));
+    expect(await old).toEqual({ ok: false, code: 'pr-unreadable' });
+    const entry = s.svc.snapshot().queue.find((item) => item.pr === pr);
+    if (decision === 'fragment refusal') expect(entry).toBeUndefined();
+    else expect(entry).toMatchObject({ headSha: current[pr].headRefOid, baseSha: base });
+  });
+
+  it('removes same-identity waiting and queued work on a fragment refusal', async () => {
+    const pr = 50;
+    const current = views(pr);
+    const eligible = current[pr];
+    const missing = view(pr, { files: [{ path: 'src/core/Foo.ts' }] });
+    const s = setup({ views: current });
+    await fill(s);
+    expect(await s.svc.request(pr)).toEqual({ ok: false, code: 'queue-full' });
+    expect(s.svc.waitingList().some((w) => w.pr === pr)).toBe(true);
+    current[pr] = missing;
+    expect(await s.svc.request(pr)).toEqual({ ok: false, code: 'release-fragment-missing' });
+    expect(s.svc.waitingList().some((w) => w.pr === pr)).toBe(false);
+
+    await s.finishCurrent();
+    current[pr] = eligible;
+    expect(await s.svc.request(pr)).toMatchObject({ ok: true, status: 'queued' });
+    current[pr] = missing;
+    expect(await s.svc.request(pr)).toEqual({ ok: false, code: 'release-fragment-missing' });
+    expect(s.prQueue()).not.toContain(pr);
+  });
+
 
   it('the oldest waiter is admitted first; a newer PR does not take the freed slot', async () => {
     const s = setup({ views: views(50, 60, 70) });

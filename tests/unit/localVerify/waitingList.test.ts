@@ -81,6 +81,22 @@ describe('WaitingList', () => {
     expect(w.audits.filter((a) => a.reason === 'over-cap')).toHaveLength(3);
   });
 
+  it('restores waiter identity and leaves legacy waiters alone on a fragment refusal', () => {
+    const w = make();
+    const identity = { headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40), baseRefName: 'main' };
+    w.list.refused(1);
+    w.list.refused(2, identity);
+    const restored = make(w.file, w.now() + MIN);
+    restored.list.load();
+    restored.list.removeFragmentRefusal(1, restored.list.get(1), identity.headSha, identity.baseRefName);
+    restored.list.removeFragmentRefusal(2, restored.list.get(2), identity.headSha, identity.baseRefName);
+    expect(restored.list.get(1)).not.toBeNull();
+    expect(restored.list.get(2)).toBeNull();
+    restored.list.refused(1, identity);
+    restored.list.removeFragmentRefusal(1, restored.list.get(1), identity.headSha, identity.baseRefName);
+    expect(restored.list.get(1)).toBeNull();
+  });
+
   it('restores with downtime added back; a stale waiter stays stale after a restart', () => {
     const w = make();
     w.list.refused(1);

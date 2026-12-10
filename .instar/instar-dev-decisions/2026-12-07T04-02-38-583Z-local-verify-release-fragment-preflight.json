@@ -1,0 +1,97 @@
+{
+  "ts": "2026-12-07T04:02:38.583Z",
+  "slug": "local-verify-release-fragment-preflight",
+  "headCommit": "cf2d54d7a589a6318c513efd37b8bf9ae5cb5bab",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 213,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/localVerifyRoutes.ts",
+      "src/localVerify/operatorQueue.ts",
+      "src/localVerify/serviceSeams.ts",
+      "src/localVerify/waitingList.ts"
+    ],
+    "addedLines": 168,
+    "deletedLines": 45
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible admission rule in maintainer-only Local Verify, preserving GitHub merge authority. Independent second pass concurred on the exact revised source; refusal cleanup now guarded against stale admission.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-07T04-02-17-999Z-local-verify-release-fragment-preflight-66649bdf.json",
+      "hash": "22b4227c60ab032e6daef24d4b041b3f3ec28f6a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-release-fragment-preflight.md",
+      "hash": "6fbe8756db5c73e772aa897c499ec966b7dc10b5",
+      "stagedHash": "6fbe8756db5c73e772aa897c499ec966b7dc10b5"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 610
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 81,
+        "deleted": 28,
+        "baseBlob": "a36c0fe186e48d7026962395436e3bdc7e20c363",
+        "stagedBlob": "fa694ac3a056ac571dafe9d2e0aa77dad47dd18e"
+      },
+      {
+        "path": "src/localVerify/localVerifyRoutes.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "dd89468cd1acab271440695d7c930461ffd0ea1f",
+        "stagedBlob": "4248aa4624af876dbebcfdb3f9212b166a93d69f"
+      },
+      {
+        "path": "src/localVerify/operatorQueue.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "2b90d1fafc096a3a5bb2c89bf14993e3bc44a3ea",
+        "stagedBlob": "fd27f7be5cf0e481ec8fde67c04f823ad65709a4"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 18,
+        "deleted": 2,
+        "baseBlob": "5619d9cd012e05ddbcf260bbe8d432f6c3cfa445",
+        "stagedBlob": "b2304d7454d5632bedfea3b16fd71df330428fd3"
+      },
+      {
+        "path": "src/localVerify/waitingList.ts",
+        "added": 63,
+        "deleted": 14,
+        "baseBlob": "1ef5f588f0efa7fa010c5a34704bc8b1b232c21d",
+        "stagedBlob": "2c78d1dd8bce2448c7501af1e29571f3eddf6e90"
+      }
+    ]
+  }
+}
