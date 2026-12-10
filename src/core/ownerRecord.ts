@@ -15,10 +15,10 @@
  *     proof, umbrella 4.5a; piece 3). No check supplied → refused.
  */
 import crypto from 'node:crypto';
-import { isStrictLowSDer, parseDevicePublicKey } from './MobileDeviceKeys.js';
+import { isStrictLowSDer, keyHashOf, parseDevicePublicKey } from './MobileDeviceKeys.js';
 import { canonicalJson } from './GraphWitnessTypes.js';
 
-export type OwnerRecordKind = 'genesis' | 'add-machine-key' | 'add-owner-key' | 'revoke-key' | 'policy' | 'tls-key' | 'merge';
+export type OwnerRecordKind = 'genesis' | 'add-machine-key' | 'add-owner-key' | 'revoke-key' | 'revoke-approver' | 'policy' | 'tls-key' | 'merge';
 export type SignerType = 'machine' | 'owner-key';
 
 export interface OwnerRecordEntry {
@@ -36,7 +36,7 @@ export const OWNER_RECORD_ENTRY_MAX_BYTES = 8 * 1024;
  *  and a later piece compacts superseded TLS rotations. A real record holds tens to hundreds of entries. */
 export const OWNER_RECORD_MAX_INPUT = 2_000;
 
-const KINDS: ReadonlySet<string> = new Set(['genesis', 'add-machine-key', 'add-owner-key', 'revoke-key', 'policy', 'tls-key', 'merge']);
+const KINDS: ReadonlySet<string> = new Set(['genesis', 'add-machine-key', 'add-owner-key', 'revoke-key', 'revoke-approver', 'policy', 'tls-key', 'merge']);
 const MACHINE_ID = /^m_[0-9A-Za-z_-]{1,64}$/;
 const OWNER_KEY_ID = /^o_[0-9A-Za-z_-]{1,64}$/;
 
@@ -61,6 +61,8 @@ export interface OwnerRecordState {
   forked: boolean;
   keys: KeyInfo[];
   revoked: string[];
+  /** Presence-key hashes retired by an owner-signed entry, including kept approvers not in the record. */
+  retiredApproverHashes: string[];
   level: string;
   policies: Record<string, unknown>;
   tlsKeys: Record<string, string>;
@@ -160,6 +162,7 @@ function malformed(raw: unknown, agentId: string): string | null {
     case 'add-machine-key': if (!MACHINE_ID.test(txt(b.machineId)) || !str(b.publicKey)) return 'bad-body-fields'; break;
     case 'add-owner-key': if (!OWNER_KEY_ID.test(txt(b.keyId)) || !str(b.publicKey) || (b.keyType !== undefined && b.keyType !== 'ed25519' && b.keyType !== 'p256')) return 'bad-body-fields'; break;
     case 'revoke-key': if (!MACHINE_ID.test(txt(b.keyId)) && !OWNER_KEY_ID.test(txt(b.keyId))) return 'bad-body-fields'; break;
+    case 'revoke-approver': if (!/^[0-9a-f]{64}$/.test(txt(b.presenceKeyHash))) return 'bad-body-fields'; break;
     case 'policy': if (!str(b.path, 200) || !('value' in b)) return 'bad-body-fields'; break;
     case 'tls-key': if (!MACHINE_ID.test(txt(b.machineId)) || !str(b.fingerprint, 200) || !Number.isSafeInteger(b.seq) || (b.seq as number) < 0) return 'bad-body-fields'; break;
     case 'merge': break;
@@ -173,10 +176,11 @@ interface KeyInst extends KeyInfo {}
 interface Fold {
   keys: Map<string, KeyInst>;
   revokedInst: Set<string>;
+  retiredApproverHashes: Set<string>;
   everOwner: boolean;
   policies: Map<string, { value: unknown; by: string }>;
 }
-const cloneFold = (f: Fold): Fold => ({ keys: new Map(f.keys), revokedInst: new Set(f.revokedInst), everOwner: f.everOwner, policies: new Map(f.policies) });
+const cloneFold = (f: Fold): Fold => ({ keys: new Map(f.keys), revokedInst: new Set(f.revokedInst), retiredApproverHashes: new Set(f.retiredApproverHashes), everOwner: f.everOwner, policies: new Map(f.policies) });
 const validKey = (f: Fold, keyId: string): KeyInst | null => { const k = f.keys.get(keyId); return k && !f.revokedInst.has(k.addedBy) ? k : null; };
 
 function authorized(e: OwnerRecordEntry, f: Fold, opts: EvaluateOptions): string | null {
@@ -218,6 +222,18 @@ function apply(e: OwnerRecordEntry, id: string, f: Fold): string | null {
       if (!k) return 'no-such-key'; // revoking a key that doesn't exist does nothing and is never stored
       if (f.revokedInst.has(k.addedBy)) return 'already-revoked';
       f.revokedInst.add(k.addedBy); return null;
+    }
+    case 'revoke-approver': {
+      const hash = String(b.presenceKeyHash);
+      f.retiredApproverHashes.add(hash);
+      // The presence key is also the owner's signing key when enrolled. Retire that authority too,
+      // so a removed phone cannot use a stale replica to mint grants that survive the tombstone.
+      for (const k of f.keys.values()) {
+        if (k.type !== 'owner-key') continue;
+        const keyHash = keyHashOf(k.publicKey);
+        if (keyHash === hash) f.revokedInst.add(k.addedBy);
+      }
+      return null;
     }
     case 'policy': f.policies.set(String(b.path), { value: b.value, by: id }); return null; // along a chain, later wins
     default: return null;
@@ -317,7 +333,7 @@ export function evaluateOwnerRecord(rawEntries: unknown[], opts: EvaluateOptions
     for (const id of ids) {
       const e = first(byId, id);
       if (id === genesisId) {
-        folds.set(id, { keys: new Map([[String(genesis.body.machineId), { keyId: String(genesis.body.machineId), type: 'machine' as const, publicKey: String(genesis.body.publicKey), addedBy: id }]]), revokedInst: new Set(), everOwner: false, policies: new Map() });
+        folds.set(id, { keys: new Map([[String(genesis.body.machineId), { keyId: String(genesis.body.machineId), type: 'machine' as const, publicKey: String(genesis.body.publicKey), addedBy: id }]]), revokedInst: new Set(), retiredApproverHashes: new Set(), everOwner: false, policies: new Map() });
         effective.add(id); continue;
       }
       if (e.parents.some((p) => hard.has(p) || !folds.has(p))) { hard.add(id); reasons.set(id, 'parent-rejected'); continue; }
@@ -342,6 +358,24 @@ export function evaluateOwnerRecord(rawEntries: unknown[], opts: EvaluateOptions
   // Pass A: base rules. It fixes the owner path and the revocations.
   const A = pass(order, () => null);
   const structure = order.filter((id) => !A.hard.has(id));
+  // A signed approver tombstone is a causal cutoff for that key. Actions on a stale sibling branch must not
+  // survive merely because the owner record treats revocations as side entries. Otherwise a removed phone can
+  // revoke the remaining approver from another machine before the tombstone reaches it.
+  const retiredSignerCutoffs = new Map<string, string[]>();
+  for (const id of structure) {
+    const e = first(byId, id);
+    if (e.kind !== 'revoke-approver' || !A.effective.has(id)) continue;
+    const parent = A.folds.get(e.parents[0]);
+    if (!parent) continue;
+    for (const k of parent.keys.values()) {
+      if (k.type === 'owner-key' && keyHashOf(k.publicKey) === e.body.presenceKeyHash) {
+        retiredSignerCutoffs.set(k.addedBy, [...(retiredSignerCutoffs.get(k.addedBy) ?? []), id]);
+      }
+    }
+  }
+  const precedesRetirement = (signerInst: string, id: string): boolean =>
+    (retiredSignerCutoffs.get(signerInst) ?? []).some((tombstoneId) => ancestry(tombstoneId).has(id));
+  const conflictingRetirements = new Set<string>();
   const ownerAdds = structure.filter((id) => A.effective.has(id) && first(byId, id).kind === 'add-owner-key');
   const onOwnerPath = new Set<string>();
   for (const id of ownerAdds) for (const x of ancestry(id)) onOwnerPath.add(x);
@@ -350,15 +384,23 @@ export function evaluateOwnerRecord(rawEntries: unknown[], opts: EvaluateOptions
   const storedRevocation = new Map<string, string>(); // one revocation kept per (signer instance, target instance)
   for (const id of structure) {
     const e = first(byId, id);
-    if (e.kind !== 'revoke-key' || !A.effective.has(id)) continue;
+    if ((e.kind !== 'revoke-key' && e.kind !== 'revoke-approver') || !A.effective.has(id)) continue;
     const parentFold = A.folds.get(e.parents[0])!;
-    const k = parentFold.keys.get(String(e.body.keyId));
-    if (k && !A.hard.has(id)) {
-      const signerInst = parentFold.keys.get(e.signer.keyId)?.addedBy ?? 'self';
-      revokedA.add(k.addedBy); revocationsOf.set(k.addedBy, [...(revocationsOf.get(k.addedBy) ?? []), { id, by: signerInst }]);
-      const pair = `${signerInst}>${k.addedBy}`;
-      const cur = storedRevocation.get(pair);
-      if (!cur || id < cur) storedRevocation.set(pair, id);
+    const signerInst = parentFold.keys.get(e.signer.keyId)?.addedBy ?? 'self';
+    if (signerInst !== 'self' && retiredSignerCutoffs.has(signerInst) && !precedesRetirement(signerInst, id)) {
+      if (e.kind === 'revoke-approver') conflictingRetirements.add(id);
+      continue;
+    }
+    const matches = e.kind === 'revoke-key'
+      ? [parentFold.keys.get(String(e.body.keyId))].filter((k): k is KeyInst => !!k)
+      : [...parentFold.keys.values()].filter((k) => k.type === 'owner-key' && keyHashOf(k.publicKey) === e.body.presenceKeyHash);
+    if (matches.length > 0 && !A.hard.has(id)) {
+      for (const k of matches) {
+        revokedA.add(k.addedBy); revocationsOf.set(k.addedBy, [...(revocationsOf.get(k.addedBy) ?? []), { id, by: signerInst }]);
+        const pair = `${signerInst}>${k.addedBy}`;
+        const cur = storedRevocation.get(pair);
+        if (!cur || id < cur) storedRevocation.set(pair, id);
+      }
     }
   }
   // EVERY revocation, not any: a revoked key can't supply its own "earlier" revocation to legitimise
@@ -375,15 +417,20 @@ export function evaluateOwnerRecord(rawEntries: unknown[], opts: EvaluateOptions
   // Pass B: the two global rules, judged against pass A (one fixed definition, no iteration):
   //  - once any owner key exists, a machine-signed entry other than its own TLS key counts only on the
   //    path to an owner key;
-  //  - a revoked key instance's non-revocation entries count only when they precede its revocation.
+  //  - a revoked key instance's entries count only when they precede its revocation.
   const B = pass(structure, (id, e, inst) => {
+    if (inst !== 'self' && retiredSignerCutoffs.has(inst) && !precedesRetirement(inst, id)) {
+      if (e.kind === 'revoke-approver') conflictingRetirements.add(id);
+      return 'signer-retired';
+    }
     if (ownerAdds.length > 0 && e.signer.type === 'machine' && e.kind !== 'tls-key' && !onOwnerPath.has(id)) return 'machine-key-off-the-owner-path';
-    if (inst !== 'self' && revokedA.has(inst) && e.kind !== 'revoke-key' && !precedesRevocation(inst, id)) {
+    if (inst !== 'self' && revokedA.has(inst) && !precedesRevocation(inst, id)) {
       excludedBy.set(id, (revocationsOf.get(inst) ?? []).filter((r) => !ancestry(r.id).has(id)));
       return 'signer-revoked';
     }
     return null;
   });
+  for (const id of conflictingRetirements) contested.add(id);
   for (const [id, why] of A.reasons) if (A.hard.has(id)) rejected.push({ id, reason: why });
   for (const [id, why] of B.reasons) rejected.push({ id, reason: why });
 
@@ -391,7 +438,7 @@ export function evaluateOwnerRecord(rawEntries: unknown[], opts: EvaluateOptions
   // entries (a revocation's effect applies record-wide from pass A), and ineffective entries are carried
   // only for connectivity: none of them ever makes a fork, so a revoked key can't fork the record.
   const tlsIds = new Set(structure.filter((id) => first(byId, id).kind === 'tls-key'));
-  const sideIds = new Set(structure.filter((id) => { const k = first(byId, id).kind; return k === 'tls-key' || k === 'revoke-key'; }));
+  const sideIds = new Set(structure.filter((id) => { const k = first(byId, id).kind; return k === 'tls-key' || k === 'revoke-key' || k === 'revoke-approver'; }));
   const candidate = (id: string): boolean => !sideIds.has(id) && B.effective.has(id);
   const covered = new Set<string>();
   for (const id of structure) if (candidate(id)) for (const x of ancestry(id)) if (x !== id) covered.add(x);
@@ -404,10 +451,17 @@ export function evaluateOwnerRecord(rawEntries: unknown[], opts: EvaluateOptions
     const common = new Set([...ancestry(tips[0])].filter((x) => tips.every((t) => ancestry(t).has(x))));
     const commonTips = [...common].filter((id) => candidate(id) && ![...common].some((y) => y !== id && candidate(y) && ancestry(y).has(id))).sort();
     final = joinFolds(commonTips.map((id) => B.folds.get(id)!), ancestry);
-    for (const t of tips) for (const r of B.folds.get(t)!.revokedInst) final.revokedInst.add(r); // revocations from every branch count
+    for (const t of tips) {
+      for (const r of B.folds.get(t)!.revokedInst) final.revokedInst.add(r); // revocations from every branch count
+      for (const h of B.folds.get(t)!.retiredApproverHashes) final.retiredApproverHashes.add(h);
+    }
     held = structure.filter((id) => !common.has(id) && candidate(id)).sort();
   }
   for (const r of revokedA) final.revokedInst.add(r); // a revocation judged in pass A is never undone
+  for (const id of structure) {
+    const e = first(byId, id);
+    if (e.kind === 'revoke-approver' && B.effective.has(id)) final.retiredApproverHashes.add(String(e.body.presenceKeyHash));
+  }
   // An exclusion is settled only if a revocation causing it was signed by a key still valid at the end;
   // otherwise it rests on revoked keys revoking each other, and the record is `contested` (never silent).
   const validInsts = new Set([...final.keys.values()].filter((k) => !final.revokedInst.has(k.addedBy)).map((k) => k.addedBy));
@@ -437,11 +491,11 @@ export function evaluateOwnerRecord(rawEntries: unknown[], opts: EvaluateOptions
   const policies = Object.fromEntries([...final.policies].sort(([a], [b]) => (a < b ? -1 : 1)).map(([p, v]) => [p, v.value]));
   // Only each machine's winning TLS entry is kept: a flood of TLS entries can't grow the stored record.
   const tlsWinners = new Set([...tls.values()].map((v) => v.by));
-  const effective = [...new Set([...[...B.effective].filter((id) => { const k = first(byId, id).kind; return k !== 'revoke-key' && (k !== 'tls-key' || tlsWinners.has(id)); }), ...storedRevocation.values(), ...exclusionRevocations])].sort();
+  const effective = [...new Set([...[...B.effective].filter((id) => { const k = first(byId, id).kind; return k !== 'revoke-key' && k !== 'revoke-approver' && (k !== 'tls-key' || tlsWinners.has(id)); }), ...storedRevocation.values(), ...exclusionRevocations, ...structure.filter((id) => first(byId, id).kind === 'revoke-approver' && B.effective.has(id))])].sort();
   return {
     status: keys.length === 0 ? 'no-valid-key' : ownerAdds.length > 0 && !keys.some((k) => k.type === 'owner-key') ? 'owner-lost' : contested.size > 0 ? 'contested' : 'ok', genesis: genesisId,
     contested: [...contested].sort(),
-    head: tips, forked: tips.length > 1, keys, revoked: revokedIds,
+    head: tips, forked: tips.length > 1, keys, revoked: revokedIds, retiredApproverHashes: [...final.retiredApproverHashes].sort(),
     level: typeof policies.level === 'string' ? policies.level : 'basic', policies,
     tlsKeys: Object.fromEntries([...tls].sort(([a], [b]) => (a < b ? -1 : 1)).map(([m, v]) => [m, v.fingerprint])),
     everEnrolled: ownerAdds.length > 0,
@@ -471,6 +525,7 @@ function joinFolds(folds: Fold[], ancestry: (id: string) => Set<string>): Fold {
   for (const f of folds.slice(1)) {
     for (const [k, v] of f.keys) { const cur = out.keys.get(k); out.keys.set(k, !cur ? v : pick(cur.addedBy, v.addedBy) === v.addedBy ? v : cur); }
     for (const r of f.revokedInst) out.revokedInst.add(r);
+    for (const h of f.retiredApproverHashes) out.retiredApproverHashes.add(h);
     out.everOwner = out.everOwner || f.everOwner;
     for (const [p, v] of f.policies) { const cur = out.policies.get(p); out.policies.set(p, !cur ? v : pick(cur.by, v.by) === v.by ? v : cur); }
   }
@@ -478,7 +533,7 @@ function joinFolds(folds: Fold[], ancestry: (id: string) => Set<string>): Fold {
 }
 
 function emptyState(status: OwnerRecordState['status'], genesis: string | null, rejected: RejectedEntry[]): OwnerRecordState {
-  return { status, genesis, head: [], forked: false, keys: [], revoked: [], level: 'basic', policies: {}, tlsKeys: {}, everEnrolled: false, agentProducible: true, held: [], rejected: sortRejected(rejected), effective: [], keep: [], signatures: {}, contested: [] };
+  return { status, genesis, head: [], forked: false, keys: [], revoked: [], retiredApproverHashes: [], level: 'basic', policies: {}, tlsKeys: {}, everEnrolled: false, agentProducible: true, held: [], rejected: sortRejected(rejected), effective: [], keep: [], signatures: {}, contested: [] };
 }
 
 /** Build and sign an entry. `sign` returns a base64 Ed25519 signature over the given text (machine or owner key). */
