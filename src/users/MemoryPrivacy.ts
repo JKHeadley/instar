@@ -351,7 +351,10 @@ export class MemoryPrivacy {
    * Returns true when the place stopped being private, so sessions must be rechecked.
    */
   recordSoleReader(placeKey: string, personId: string | null): boolean {
-    const hadProof = this.readerProof.has(placeKey);
+    // Only a proof still inside READER_PROOF_MS counts (CMT-2851): an expired one already
+    // stopped making the place private, so dropping it changes nothing to retire.
+    const prior = this.readerProof.get(placeKey);
+    const hadProof = !!prior && this.now() - prior.at < READER_PROOF_MS;
     if (personId) {
       this.readerProof.set(placeKey, { personId, at: this.now() });
       return false;

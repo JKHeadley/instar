@@ -262,6 +262,16 @@ describe('MemoryPrivacy', () => {
       time += READER_PROOF_MS + 1;
       expect(p.audienceFor(p.placeFor({ telegramTopicId: 5 }, 'telegram:-100')).kind).toBe('place');
     });
+    it('dropping an EXPIRED proof is not a change to retire for (CMT-2851)', () => {
+      lists = { telegramAuthorizedIds: [1] };
+      users = [user('j', { telegramUserId: 1 })];
+      const p = make();
+      p.recordSoleReader('telegram:-100', 'j');
+      expect(p.recordSoleReader('telegram:-100', null)).toBe(true); // a fresh proof dropped: a real change
+      p.recordSoleReader('telegram:-100', 'j');
+      time += READER_PROOF_MS + 1;
+      expect(p.recordSoleReader('telegram:-100', null)).toBe(false); // already expired: nothing changed
+    });
     it('does not keep sole-reader proof across a restart', () => {
       lists = { telegramAuthorizedIds: [1] };
       make().recordSoleReader('telegram:-100', 'j');

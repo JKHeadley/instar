@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-10T20:01:54.802Z",
+  "slug": "reader-proof-unknown-count",
+  "headCommit": "7014f1e213047efa13a47460564b05d6d627145e",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 22,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/users/MemoryInboundTracker.ts",
+      "src/users/MemoryPrivacy.ts"
+    ],
+    "addedLines": 18,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: in a non-Telegram shared place, an unknown reader count cleared the sole-reader proof on every inbound, so a message with no verified sender retired every owner-audience session in the place (Chief 52876fac, CMT-2851; Laptop 6 Dec). Now an unknown count clears it only for a verified non-owner sender (resolved or not); an expired proof is not reported as a change; one log line names trigger, place kind and sender class, never an id. Known counts other than one, Telegram paths and the multi-person flip are unchanged. Checked by unit tests on both sides (no verified sender keeps the proof; resolved and unresolved non-owner senders clear it; count 2 clears it; fresh vs expired proof drop) and non-author review 85a943c7 then re-check 56455128. No config or credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T19-37-44-083Z-reader-proof-unknown-count-bbe23807.json",
+      "hash": "6f4a641e0250e48c6e1cdc96cad81bad133fb616",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/reader-proof-unknown-count.md",
+      "hash": "a341ccd26d27e901d28efd5a211f0240faab388f",
+      "stagedHash": "a341ccd26d27e901d28efd5a211f0240faab388f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 62
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 683
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 166
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 811
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/users/MemoryInboundTracker.ts",
+        "added": 14,
+        "deleted": 3,
+        "baseBlob": "ddf667780e24f1c41ce2cf8919ee24b2d1f1146c",
+        "stagedBlob": "2b594dd92a22293c854056b2fb08ed657196047c"
+      },
+      {
+        "path": "src/users/MemoryPrivacy.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "b3d6c94051ff6fbbb30281669ebee6d933174b9b",
+        "stagedBlob": "d0449ba674ab598f0d94647d36d24281f311a4ed"
+      }
+    ]
+  }
+}
