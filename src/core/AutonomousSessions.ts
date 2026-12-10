@@ -524,6 +524,8 @@ export function stopAutonomousTopic(stateDir: string, topic: string, journal?: A
 export interface StopAllResult {
   stoppedTopics: string[];
   stoppedLegacy: boolean;
+  /** The emergency-stop flag file was written (reaper-open-work-revival-cmt2813 D3 "Responses"). */
+  flagWritten: boolean;
 }
 
 /**
@@ -550,8 +552,10 @@ export function stopAllAutonomousJobs(stateDir: string, journal?: AutonomousJour
   if (fs.existsSync(legacy)) {
     stoppedLegacy = markStoppedPreservingRecord(legacy);
   }
+  let flagWritten = false;
   try {
     fs.writeFileSync(path.join(stateDir, 'autonomous-emergency-stop'), `stopped-all ${new Date().toISOString()}\n`);
+    flagWritten = true;
   } catch (err) {
     DegradationReporter.getInstance().report({
       feature: 'AutonomousSessions.stopAll.emergencyFlag',
@@ -561,7 +565,7 @@ export function stopAllAutonomousJobs(stateDir: string, journal?: AutonomousJour
       impact: 'Already recorded runs are inactive, but a concurrently exiting session may miss the emergency-stop flag backstop.',
     });
   }
-  return { stoppedTopics, stoppedLegacy };
+  return { stoppedTopics, stoppedLegacy, flagWritten };
 }
 
 /** Pause one topic's job (hook will allow exit until resumed). Returns true if updated. */

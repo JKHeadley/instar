@@ -596,6 +596,8 @@ export interface TolerantReadResult {
   skippedCorrupt: number;
   truncated: boolean;
   ioFailed?: true;
+  /** Set when a `stopAfter` test ended the read before the window or limit was exhausted. */
+  stopped?: true;
 }
 
 /** Per-kind meta sidecar contents. */
@@ -2073,8 +2075,14 @@ export function readTailTolerant(
   limit: number,
   byteCeiling: number,
   checkIo?: { allowMissing: boolean },
+  /**
+   * Optional early stop: called with each entry as it is taken (newest first). When it returns
+   * true that entry is kept and the read ends, so a caller that wants "everything newer than X"
+   * from an append-ordered stream pays for the new entries only, not the whole file.
+   */
+  stopAfter?: (entry: JournalEntry) => boolean,
 ): TolerantReadResult {
-  return timedSync('CoherenceJournal.readTailTolerant', () => readTailTolerantUntimed(io, filePath, limit, byteCeiling, checkIo));
+  return timedSync('CoherenceJournal.readTailTolerant', () => readTailTolerantUntimed(io, filePath, limit, byteCeiling, checkIo, stopAfter));
 }
 
 function readTailTolerantUntimed(
@@ -2083,6 +2091,7 @@ function readTailTolerantUntimed(
   limit: number,
   byteCeiling: number,
   checkIo?: { allowMissing: boolean },
+  stopAfter?: (entry: JournalEntry) => boolean,
 ): TolerantReadResult {
   // Reads the same window as before (the last min(size, byteCeiling) bytes) and returns exactly
   // the same entries, corrupt count and truncation flag, but walks it backwards in
@@ -2113,8 +2122,10 @@ function readTailTolerantUntimed(
     if (!text) return;
     try {
       const obj = JSON.parse(text) as JournalEntry;
-      if (typeof obj.seq === 'number' && typeof obj.kind === 'string') result.entries.push(obj);
-      else result.skippedCorrupt++;
+      if (typeof obj.seq === 'number' && typeof obj.kind === 'string') {
+        result.entries.push(obj);
+        if (stopAfter && stopAfter(obj)) result.stopped = true;
+      } else result.skippedCorrupt++;
     } catch {
       // @silent-fallback-ok: not silent. A corrupt line is counted in skippedCorrupt and returned to
       // the caller, exactly as the previous whole-window body did.
@@ -2130,7 +2141,7 @@ function readTailTolerantUntimed(
     // line longer than a chunk is joined once, when its start is found, not re-copied per chunk.
     let headParts: Buffer[] = [];
     let sawNewline = false;
-    while (pos > windowStart && result.entries.length < limit) {
+    while (pos > windowStart && result.entries.length < limit && !result.stopped) {
       const chunkStart = Math.max(windowStart, pos - TAIL_READ_CHUNK_BYTES);
       const chunk = Buffer.alloc(pos - chunkStart);
       const bytesRead = io.readSync(fd, chunk, 0, chunk.length, chunkStart);
@@ -2150,7 +2161,7 @@ function readTailTolerantUntimed(
       // Every line after the first newline in buf is whole; take them newest-first.
       let lineEnd = buf.length;
       let nl = lastNlInChunk;
-      while (nl >= 0 && result.entries.length < limit) {
+      while (nl >= 0 && result.entries.length < limit && !result.stopped) {
         sawNewline = true;
         take(buf.subarray(nl + 1, lineEnd));
         lineEnd = nl;
@@ -2160,7 +2171,7 @@ function readTailTolerantUntimed(
       if (result.entries.length >= limit) break;
     }
     const head = headParts.length === 1 ? headParts[0] : Buffer.concat(headParts);
-    if (result.entries.length < limit && pos === windowStart && head.length > 0) {
+    if (!result.stopped && result.entries.length < limit && pos === windowStart && head.length > 0) {
       // The window's first line. From file start it is whole. From mid-file it is a partial
       // record and is dropped, unless the window held no newline at all (the old body then
       // parsed the whole window as one line; kept for identical results).

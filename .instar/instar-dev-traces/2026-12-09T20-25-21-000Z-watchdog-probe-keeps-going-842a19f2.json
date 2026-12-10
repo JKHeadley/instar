@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "watchdog-probe-keeps-going",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T20:25:21.000Z",
+  "artifactPath": "upgrades/side-effects/watchdog-probe-keeps-going.md",
+  "artifactSha256": "fbca2c33b0c3c5263db6ccec6c6cad2535ac5ba2b8445295156226b3a5009a81",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/templates/scripts/instar-watchdog.sh",
+    "tests/unit/watchdog-set-e-capture.test.ts",
+    "upgrades/next/watchdog-probe-keeps-going.md",
+    "upgrades/side-effects/watchdog-probe-keeps-going.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Size tier 1 (3 files), risk floor 1. Reviewer Increasing Throughput CONCUR 22cf6634",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

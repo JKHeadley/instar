@@ -1,0 +1,81 @@
+{
+  "ts": "2026-12-09T23:04:43.567Z",
+  "slug": "log-ledger-route-stall",
+  "headCommit": "5eb9c75a26efe9fb2f3c609328aaee5385c3212f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "safety-invariant proximity: src/messaging/TelegramAdapter.ts matches Telegram adapter"
+  ],
+  "belowFloor": true,
+  "files": 5,
+  "loc": 193,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CoherenceJournalReader.ts",
+      "src/core/ParallelActivityIndex.ts",
+      "src/messaging/TelegramAdapter.ts",
+      "src/monitoring/ClaimObservation.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 161,
+    "deletedLines": 32
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 570bb145",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T23-02-43-000Z-log-ledger-route-stall-b78d5938.json",
+      "hash": "b69d050175308739f1d513743b0255dee57160c4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CoherenceJournalReader.ts",
+        "added": 56,
+        "deleted": 12,
+        "baseBlob": "b5eb38850556294fb861e0dcc08b6b90d8acbbe0",
+        "stagedBlob": "d3d2ec6885c061d85de7b2c4e12590b17ee87226"
+      },
+      {
+        "path": "src/core/ParallelActivityIndex.ts",
+        "added": 33,
+        "deleted": 5,
+        "baseBlob": "8ebbcd952f38545367086daeb440a26cef37425a",
+        "stagedBlob": "3a2996e7831fb31fbb97d5bd7024c1209ebda3d2"
+      },
+      {
+        "path": "src/messaging/TelegramAdapter.ts",
+        "added": 54,
+        "deleted": 8,
+        "baseBlob": "8a08aff085209643606309fd07fa70e19f76c730",
+        "stagedBlob": "0568cedce8fccad8c43605dbb4606c149dd200d2"
+      },
+      {
+        "path": "src/monitoring/ClaimObservation.ts",
+        "added": 10,
+        "deleted": 3,
+        "baseBlob": "59d457e9ed4e433c4a6fb97baf18b26a510b79c8",
+        "stagedBlob": "e5f3b96e590bd7cbba9cb57074b8c098f721b5e6"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 4,
+        "baseBlob": "76c988f6c1854d46e0062c039cc09a95983b4d24",
+        "stagedBlob": "5d0285889a18a8285b945d388fc39af3a827350c"
+      }
+    ]
+  }
+}

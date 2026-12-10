@@ -134,9 +134,12 @@ describe('production wiring (src/commands/server.ts)', () => {
     expect(start).toBeGreaterThan(0);
     // The app block grew with session-swap-any-conversation's starter wiring.
     const block = src.slice(start, start + 9000);
-    for (const needle of ['onEmergencyStop', "resumeQueue?.pause('message-sentinel emergency stop')", 'stopAutonomousTopic(', 'recordOperatorStop(alias)', 'relayReady:', 'setReplicationHook(', 'spawnAdmission: () => _spawnAdmission']) {
+    for (const needle of ['onEmergencyStop', 'resumeQueue?.cancelByTopic(alias)', 'stopAutonomousTopic(', 'recordOperatorStop(alias)', 'relayReady:', 'setReplicationHook(', 'spawnAdmission: () => _spawnAdmission']) {
       expect(block).toContain(needle);
     }
+    // reaper-open-work-revival D1.1: the owner's app stop ends one conversation,
+    // so it no longer pauses the whole revival queue.
+    expect(block).not.toContain('resumeQueue?.pause(');
     // Built OUTSIDE the Slack-configured block, so an agent with no Slack has it.
     expect(src.indexOf('const appSvc = new AppConversationService({')).toBeLessThan(src.indexOf('const slackInboundDispatch = async ('));
   });

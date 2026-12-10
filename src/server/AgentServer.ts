@@ -1028,6 +1028,10 @@ export class AgentServer {
     autonomousLivenessReconciler?:
       | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
       | null;
+    /** D3: late-bound reconciler (built at the queue's first successful acquire). Wins over the value above. */
+    getAutonomousLivenessReconciler?: () =>
+      | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
+      | null;
     autonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor | null;
     /** Chief of Staff (docs/specs/chief-of-staff-topic.md §5): the check-in loop + action protocol, null where the dev-gated feature is off. */
     chiefOfStaffLoop?: import('../core/ChiefOfStaffLoop.js').ChiefOfStaffLoop | null;
@@ -2068,6 +2072,10 @@ export class AgentServer {
     autonomousLivenessReconciler?:
       | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
       | null;
+    /** D3: late-bound reconciler (built at the queue's first successful acquire). Wins over the value above. */
+    getAutonomousLivenessReconciler?: () =>
+      | import('../monitoring/AutonomousLivenessReconciler.js').AutonomousLivenessReconciler
+      | null;
     autonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor | null;
     /** Chief of Staff (docs/specs/chief-of-staff-topic.md §5): the check-in loop + action protocol, null where the dev-gated feature is off. */
     ownerNeedsCandidate?: import('./needsRoutes.js').NeedsDeps['ownerCardCandidate'];
@@ -2085,6 +2093,8 @@ export class AgentServer {
     enforcedTerminationStatus?: (() => unknown) | null;
     /** Records operator stop instructions for the drainer's R2.6 validation. */
     operatorStopRecorder?: (topicId: number | null) => void;
+    /** Records the time of an `/autonomous/stop-all` in memory (D1.3: the reconciler's future-run stop check). */
+    stopAllRecorder?: () => void;
     /** SleepWakeDetector — timer-drift sleep detection with CPU-starvation guard.
      *  Powers GET /monitoring/sleep-wake (wake + suppression telemetry). */
     sleepWakeDetector?: import('../core/SleepWakeDetector.js').SleepWakeDetector;
@@ -7565,7 +7575,12 @@ export class AgentServer {
       reapLog: options.reapLog ?? null,
       resumeQueue: options.resumeQueue ?? null,
       resumeDrainer: options.resumeDrainer ?? null,
-      autonomousLivenessReconciler: options.autonomousLivenessReconciler ?? null,
+      // D3 (reaper-open-work-revival-cmt2813): a getter, because a queue that
+      // initializes after boot builds the reconciler late; GET
+      // /autonomous/liveness and shutdown then see it once it exists.
+      get autonomousLivenessReconciler() {
+        return options.getAutonomousLivenessReconciler?.() ?? options.autonomousLivenessReconciler ?? null;
+      },
       ownerNeedsCandidate: options.ownerNeedsCandidate,
       ownerNeedsWithdrawalJournalFor: options.ownerNeedsWithdrawalJournalFor,
       chiefOfStaffLoop: options.chiefOfStaffLoop ?? null,
@@ -7578,6 +7593,7 @@ export class AgentServer {
       autonomousThroughputFloor: options.autonomousThroughputFloor ?? (globalThis as { __instarAutonomousThroughputFloor?: import('../monitoring/AutonomousThroughputFloor.js').AutonomousThroughputFloor }).__instarAutonomousThroughputFloor ?? null,
       enforcedTerminationStatus: options.enforcedTerminationStatus ?? null,
       operatorStopRecorder: options.operatorStopRecorder ?? null,
+      stopAllRecorder: options.stopAllRecorder ?? null,
       sleepWakeDetector: options.sleepWakeDetector ?? null,
       telegramBridgeConfig: options.telegramBridgeConfig ?? null,
       telegramBridge: options.telegramBridge ?? null,
@@ -7828,8 +7844,9 @@ export class AgentServer {
             dispatch: () => dispatch,
             killSession: (name) => sm?.killSessionByTmuxName?.(name) === true,
             pauseSession: (name) => { sm?.sendKey?.(name, 'Escape'); },
-            onEmergencyStop: (alias, scope) => {
-              try { if (scope !== 'conversation') options.resumeQueue?.pause('message-sentinel emergency stop'); options.resumeQueue?.cancelByTopic(alias); } catch { /* @silent-fallback-ok — the stop itself already ran */ }
+            // A stop ends exactly one conversation: never a queue-wide pause (reaper-open-work-revival D1.1).
+            onEmergencyStop: (alias, _scope) => {
+              try { options.resumeQueue?.cancelByTopic(alias); } catch { /* @silent-fallback-ok — the stop itself already ran */ }
               try { stopAutonomousTopic(options.config.stateDir, String(alias)); } catch { /* @silent-fallback-ok — best-effort, as on the Telegram path */ }
               try { options.operatorStopRecorder?.(alias); } catch { /* @silent-fallback-ok — the stop record is observability */ }
             },

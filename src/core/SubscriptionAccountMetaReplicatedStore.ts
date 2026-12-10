@@ -316,6 +316,19 @@ interface AccountForProjection {
   lastQuota?: unknown;
 }
 
+/**
+ * What "this account's row changed" is compared on: the projection without the quota reading's
+ * `measuredAt`, the one field that differs on every reading when nothing else does (re-emitting
+ * for it alone wrote about a row a minute into a store every peer keeps untrimmed). Reset times
+ * and percentages stay in: they are the information a peer reads.
+ */
+export function accountMetaChangeKey(account: AccountForProjection): string {
+  const meta = projectAccountToMeta(account);
+  if (!meta.quota) return JSON.stringify(meta);
+  const { measuredAt: _measuredAt, ...quota } = meta.quota as Record<string, unknown>;
+  return JSON.stringify({ ...meta, quota });
+}
+
 /** Build the full replicated envelope (projection + envelope fields) for an account-meta put. */
 export function buildSubscriptionAccountMetaData(input: {
   account: AccountForProjection;

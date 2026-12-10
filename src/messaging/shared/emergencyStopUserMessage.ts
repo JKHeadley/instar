@@ -16,13 +16,24 @@
  */
 export type EmergencyStopOutcome = 'no-session' | 'killed' | 'kill-failed';
 
+/**
+ * The stop's SCOPE, reported separately from its outcome
+ * (reaper-open-work-revival-cmt2813 D1.3). A stop ends exactly one
+ * conversation; it no longer pauses revivals for every other one. It names no
+ * whole-agent lever on purpose: no chat phrase reaches a whole-agent halt today
+ * (CMT-2884).
+ */
+export const EMERGENCY_STOP_SCOPE_SENTENCE =
+  'The stop applied only to this conversation; other conversations keep running.';
+
 export const EMERGENCY_STOP_USER_MESSAGES: Readonly<Record<EmergencyStopOutcome, string>> = Object.freeze({
   'no-session': 'No active session to stop.',
-  'killed': 'Session terminated.\n\nSend a new message to start a fresh session.',
+  'killed': 'Session terminated.\n\nSend a new message to start a fresh session.\n\n' + EMERGENCY_STOP_SCOPE_SENTENCE,
   'kill-failed':
     'Stop failed — the session is still running.\n\n'
     + 'Your stop request was recorded, but the session itself could not be halted. '
-    + 'Send stop again, or close the session from the dashboard.',
+    + 'Send stop again, or close the session from the dashboard.\n\n'
+    + EMERGENCY_STOP_SCOPE_SENTENCE,
 });
 
 /**

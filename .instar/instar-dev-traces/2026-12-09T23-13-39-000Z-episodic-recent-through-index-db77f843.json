@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "episodic-recent-through-index",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T23:13:39.000Z",
+  "artifactPath": "upgrades/side-effects/episodic-recent-through-index.md",
+  "artifactSha256": "4d2af98e254b4bac5fa071f5e75f3bdc61da9c872da4351d948ee98b1fd8bba1",
+  "coveredFiles": [
+    "docs/specs/episodic-recent-through-index.eli16.md",
+    "src/memory/EpisodicMemory.ts",
+    "tests/unit/episodic-memory-scan-bounds.test.ts",
+    "upgrades/next/episodic-recent-through-index.md",
+    "upgrades/side-effects/episodic-recent-through-index.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR 24af8cc3",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

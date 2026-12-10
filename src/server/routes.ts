@@ -2,6 +2,7 @@ import { hostname } from 'node:os';
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { observeRejectedConversationReply } from './neverSilentRoutes.js';
 import { emergencyStopDegradationReporter } from '../monitoring/EmergencyStopDegradationReporter.js';
+import { normalizeStopTopicId, withdrawYieldSafetyCommitments } from '../monitoring/operatorStopTopic.js';
 import { mountIntentAlignmentRoutes } from './intentAlignmentRoutes.js';
 import { getIntentAlignmentRuntime } from '../intentAlignment/runtime.js';
 import { TrustProfilesUnavailableError } from '../threadline/AgentTrustManager.js';
@@ -2293,6 +2294,8 @@ export interface RouteContext {
    *  drainer's R2.6 operator-stop validation can see stops that post-date an
    *  entry's enqueue. Wired by the boot block alongside the queue. */
   operatorStopRecorder?: ((topicId: number | null) => void) | null;
+  /** Records the time of an `/autonomous/stop-all` in memory (reaper-open-work-revival-cmt2813 D1.3). */
+  stopAllRecorder?: (() => void) | null;
   /** AgentWorktreeReaper — reclaims stale CLI worktrees. Null when not wired.
    *  Powers GET /worktrees/agent-reaper observability. */
   agentWorktreeReaper?: import('../monitoring/AgentWorktreeReaper.js').AgentWorktreeReaper | null;
@@ -4650,12 +4653,15 @@ export function createRoutes(ctx: RouteContext): Router {
   // routes so those remain usable while enforcement is blocking progress.
   router.use((req, res, next) => {
     if (ctx.config.projectName !== WINDOW_LEDGER_AGENT || req.method !== 'POST') return next();
-    const ledger = windowStore.load(WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE); if (!ledger) return next();
-    const enforcement = loadEnforcementState(); if (enforcement.mode === 'off') return next();
+    // The path is tested before the ledger and enforcement files are read: an unguarded POST (most of
+    // them) used to read and validate both files on the main thread for nothing.
     const action = /^\/sessions\/(?:spawn|create|refresh|restart-all)|^\/autonomous\/(?:register|native-goal\/set)|^\/autonomous\/[^/]+\/scope-accretion-override|^\/jobs\/[^/]+\/(?:trigger|run)|^\/messages\/spawn-request|^\/telegram\/topics/.test(req.path) ? 'new-scope'
       : /^\/telegram\/(?:reply|post-update)/.test(req.path) ? 'telegram-send'
         : /^\/autonomous\/(?:evaluate-completion|[^/]+\/run-end)/.test(req.path) ? 'completion-claim' : null;
-    if (!action) return next(); const verdict = evaluateLifecycleGuard(ledger, action); if (enforcement.mode === 'dry-run') { if (!verdict.allowed) auditWouldBlock(action, verdict.reasons); return next(); } if (!verdict.allowed) return res.status(409).json({ error: 'window-lifecycle-enforcement', action, reasons: verdict.reasons });
+    if (!action) return next();
+    const ledger = windowStore.load(WINDOW_LEDGER_AGENT, WINDOW_LEDGER_SCOPE); if (!ledger) return next();
+    const enforcement = loadEnforcementState(); if (enforcement.mode === 'off') return next();
+    const verdict = evaluateLifecycleGuard(ledger, action); if (enforcement.mode === 'dry-run') { if (!verdict.allowed) auditWouldBlock(action, verdict.reasons); return next(); } if (!verdict.allowed) return res.status(409).json({ error: 'window-lifecycle-enforcement', action, reasons: verdict.reasons });
     if (action === 'telegram-send') { const episodes = readRemediationEpisodes(); const corrections = ledger.obligations.filter(item => { if (!['pending', 'unknown', 'open-unexecuted', 'failed', 'blocked', 'expired'].includes(item.status) || !deriveFailureRemediation(item).correctionRequired) return false; const digest = remediationEpisodeDigest(item); return !episodes.some(episode => episode.episodeDigest === digest && episode.disposition === 'resolved-with-live-evidence' && remediationResolutionIsLive(item, episode)); }); const selected = corrections.find(item => { const episode = [...episodes].reverse().find(entry => entry.remediationId === req.body?.remediationId && entry.obligationId === item.id && entry.episodeDigest === remediationEpisodeDigest(item) && entry.disposition === 'awaiting-authoritative-evidence'); if (!episode || typeof req.body?.text !== 'string') return false; return item.failureAction === 'correct-before-report' ? /corrected counts?:/i.test(req.body.text) && /\bsource:/i.test(req.body.text) && /\b[A-Za-z][\w -]*\s*=\s*\d+\b/.test(req.body.text) : isHighLevelSynthesis(req.body.text); }); if (corrections.length && !selected) return res.status(409).json({ error: 'window-lifecycle-correction-required', remediationIds: episodes.filter(episode => corrections.some(item => item.id === episode.obligationId) && episode.disposition === 'awaiting-authoritative-evidence').map(episode => episode.remediationId) }); }
     if (action === 'telegram-send') { try { const topicMatch = req.path.match(/^\/telegram\/(?:reply|post-update)\/(\d+)/); const topicId = Number(topicMatch?.[1] ?? (req.path === '/telegram/post-update' ? ctx.state.get<number>('agent-updates-topic') : req.body?.topicId)); const text = req.body?.text; const registry = ctx.playwrightRegistry?.() ?? new PlaywrightProfileRegistry({ stateDir: ctx.config.stateDir, projectDir: ctx.config.projectDir, listVaultNames: () => [] }); const profileId = registry.resolve('telegram').profile?.id; if (profileId !== 'justin-telegram') throw new Error(`send-time-profile-invalid:${profileId ?? 'missing'}`); if (!Number.isSafeInteger(topicId) || typeof text !== 'string') throw new Error(`send-time-payload-invalid:topic=${topicId}:text=${typeof text}`); const identity = JSON.parse(fs.readFileSync(path.join(ctx.config.stateDir, 'identity.json'), 'utf8')) as { privateKey?: unknown; privateKeyEncryption?: unknown }; if (identity.privateKeyEncryption && identity.privateKeyEncryption !== 'none' || typeof identity.privateKey !== 'string') throw new Error('send-time-signing-key-unavailable'); const signed = signAgentMessage({ agentId: 'echo', topicId, body: text, privateKey: Buffer.from(identity.privateKey, 'base64'), timestamp: Math.floor(Date.parse(windowNow()) / 1000) }); req.body.text = signed.text; const checked = verifyEchoSignedOutbound({ text: signed.text, topicId, timestamp: windowNow(), fromUser: false, authorship: 'agent-outbound' }); if (!checked) throw new Error('send-time-signature-verification-failed'); } catch (error) { return res.status(409).json({ error: 'window-lifecycle-send-time-guard', reason: operatorError(error, res.app?.locals?.stateDir) }); } }
     return next();
@@ -11137,13 +11143,24 @@ export function createRoutes(ctx: RouteContext): Router {
 
   router.post('/autonomous/stop-all', (_req, res) => {
     const result = stopAllAutonomousJobs(ctx.config.stateDir, ctx.state.getCoherenceJournal());
+    // The stop-all time is kept in memory too (D1.3): it holds within this
+    // process's life even when the flag write failed.
+    try { ctx.stopAllRecorder?.(); } catch { /* @silent-fallback-ok — the stop itself already ran */ }
     // Emergency stop reaches the resume queue (reap-notify R2.7): the
     // queue-global pause flag is set (entries + states untouched, TTLs
     // frozen); the explicit unpause lever is POST /sessions/resume-queue/resume.
+    //
+    // D3 (reaper-open-work-revival-cmt2813): on a queue that does not hold its
+    // lock nothing is written and no pause is kept — `pendingPause:
+    // 'not-applied'`; only the flag file holds its topic entries. A pause whose
+    // write failed holds in memory and is retried — `pendingPause:
+    // 'memory-only'` (a restart before the retry loses it).
+    let pendingPause: 'not-applied' | 'memory-only' | undefined;
     try {
-      ctx.resumeQueue?.pause('autonomous stop-all');
-    } catch { /* the stop must succeed regardless */ }
-    res.json({ ok: true, ...result });
+      const outcome = ctx.resumeQueue?.pause('autonomous stop-all');
+      if (outcome === 'not-applied' || outcome === 'memory-only') pendingPause = outcome;
+    } catch { /* @silent-fallback-ok — the stop must succeed regardless */ }
+    res.json({ ok: true, ...result, ...(pendingPause ? { pendingPause } : {}) });
   });
 
   router.post('/autonomous/sessions/:topic/stop', (req, res) => {
@@ -13464,6 +13481,8 @@ export function createRoutes(ctx: RouteContext): Router {
     const drainer = ctx.resumeDrainer?.status() ?? null;
     res.json({
       ...snapshot,
+      // D3: what keeps a lock-holding queue from draining (late steps not yet built).
+      drainBlockedBy: drainer?.drainBlockedBy ?? [],
       lastTickAt: drainer?.lastTickAt ?? null,
       breaker: drainer
         ? { open: drainer.breakerOpen, openUntil: drainer.breakerOpenUntil, consecutiveFailures: drainer.consecutiveFailures }
@@ -13477,21 +13496,48 @@ export function createRoutes(ctx: RouteContext): Router {
       res.status(503).json({ error: 'resume-queue not available on this agent' });
       return;
     }
-    const ok = ctx.resumeQueue.cancel(req.params.id);
-    res.status(ok ? 200 : 404).json({ ok, id: req.params.id });
+    // D3: a disabled queue answers 409 first, from the same text as disabledReason.
+    const disabled = ctx.resumeQueue.isDisabled();
+    if (disabled) {
+      res.status(409).json({ ok: false, id: req.params.id, error: 'queue-disabled', detail: disabled });
+      return;
+    }
+    const result = ctx.resumeQueue.cancel(req.params.id);
+    if (result === 'written') {
+      res.json({ ok: true, id: req.params.id });
+      return;
+    }
+    if (result === 'not-found' || result === 'not-open') {
+      res.status(404).json({ ok: false, id: req.params.id, error: result });
+      return;
+    }
+    // D2: the write did not land — the entry is unchanged and can still drain.
+    res.status(503).json({ ok: false, id: req.params.id, error: 'persist-failed', retryable: true });
   });
 
   // Requeue clamps (R2.10): gave-up:* ONLY (never cancelled — an operator
-  // stop), refused 409 while paused (a Bearer holder cannot undo an
-  // emergency stop). Resets attempts + re-anchors the TTL clock.
+  // stop), refused 409 while paused (a Bearer holder cannot undo a deliberate
+  // stop-all). An emergency stop no longer pauses the queue: it holds such a
+  // requeue on a stopped topic only through the in-memory per-topic stop map at
+  // drain time, until a restart; CMT-2884 makes that durable
+  // (reaper-open-work-revival-cmt2813). Resets attempts + re-anchors the TTL clock.
   router.post('/sessions/resume-queue/:id/requeue', (req, res) => {
     if (!ctx.resumeQueue) {
       res.status(503).json({ error: 'resume-queue not available on this agent' });
       return;
     }
+    const disabled = ctx.resumeQueue.isDisabled();
+    if (disabled) {
+      res.status(409).json({ ok: false, id: req.params.id, error: 'queue-disabled', detail: disabled });
+      return;
+    }
     const result = ctx.resumeQueue.requeue(req.params.id);
     if (result.ok) {
       res.json({ ok: true, id: req.params.id });
+      return;
+    }
+    if (result.why === 'persist-failed') {
+      res.status(503).json({ ok: false, id: req.params.id, error: 'persist-failed', retryable: true });
       return;
     }
     const status = result.why === 'queue-paused' ? 409 : result.why === 'not-found' ? 404 : 409;
@@ -13505,8 +13551,18 @@ export function createRoutes(ctx: RouteContext): Router {
       res.status(503).json({ error: 'resume-queue not available on this agent' });
       return;
     }
+    const disabled = ctx.resumeQueue.isDisabled();
+    if (disabled) {
+      res.status(409).json({ ok: false, error: 'queue-disabled', detail: disabled });
+      return;
+    }
     const wasPaused = ctx.resumeQueue.isPaused();
-    ctx.resumeQueue.unpause();
+    const outcome = ctx.resumeQueue.unpause();
+    if (outcome === 'io-failed' || outcome === 'refused') {
+      // The in-memory pause is lifted; its write is retried on the backoff.
+      res.status(503).json({ ok: false, wasPaused, error: 'persist-failed', retryable: true });
+      return;
+    }
     res.json({ ok: true, wasPaused });
   });
 
@@ -13515,6 +13571,12 @@ export function createRoutes(ctx: RouteContext): Router {
   router.post('/sessions/resume-queue/drain', async (_req, res) => {
     if (!ctx.resumeQueue || !ctx.resumeDrainer) {
       res.status(503).json({ error: 'resume-queue not available on this agent' });
+      return;
+    }
+    // D3: checked before tick(), so a disabled drain request makes no acquire attempt.
+    const disabled = ctx.resumeQueue.isDisabled();
+    if (disabled) {
+      res.status(409).json({ ok: false, error: 'queue-disabled', detail: disabled });
       return;
     }
     if (ctx.resumeQueue.isPaused()) {
@@ -20167,7 +20229,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       res.status(503).json({ error: 'parallel-activity index unavailable (no stateDir or init failed)' });
       return;
     }
-    const activities = ctx.parallelActivityIndex.activities();
+    // fresh: a session reading this right after a sibling asked to restart must see that ask, not a 30 s old row.
+    const activities = ctx.parallelActivityIndex.activities(Date.now(), { fresh: true });
     // P4 (POOL-WIDE-PARALLEL-WORK-SPEC §3): ?scope=pool composes the local
     // rows with replica-derived remote rows (LOCAL replica files — no peer
     // fan-out; an offline peer's last-replicated streams still answer).
@@ -34300,26 +34363,58 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
               // Queue cleanup must not touch a replacement bound during the session kill.
               const boundAfterStop = currentSession();
               const generationAfterStop = boundAfterStop ? identify?.(boundAfterStop) : null;
+              let queueCancelUnconfirmed = false;
               let custodyKnown = sameSession && (boundAfterStop === null ||
                 (boundAfterStop === sessionName && (!generationAfterStop || generationAfterStop === sessionId)));
-              if (custodyKnown) {
-                if (sessionName) {
-                  try { stopAutonomousTopic(ctx.config.stateDir, String(topicId), ctx.state.getCoherenceJournal()); }
-                  catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
-                    feature: 'telegram-stop.autonomous-work',
-                    primary: 'Clear the stopped session’s autonomous work',
-                    fallback: 'Retain the known stop outcome and report cleanup uncertainty',
-                    reason: 'The autonomous-work stop handler failed.',
-                    impact: 'Autonomous work may still be recorded as active.',
-                    internalOnly: true,
-                  }, error); }
-                }
+              // reaper-open-work-revival-cmt2813 D1.1/D1.4: a stop ends exactly ONE
+              // conversation, for the owner and a team member alike, so it never
+              // pauses the whole revival queue. The steps are separated: the stop
+              // recorder runs for every non-refused outcome (refusals returned
+              // above), OUTSIDE the custody guard, because recording under
+              // uncertain custody errs toward holding work; the autonomous-run
+              // stop, the queue cancel and the yield-safety withdrawal stay inside
+              // the guard (a replacement bound during the kill may own them), each
+              // in its own try. The guard is read once, so a failing step marks
+              // custody unknown and the remaining steps still run.
+              const stopTopic = normalizeStopTopicId(topicId);
+              if (stopTopic === null) {
+                // Never reaches a file path, and never recorded as a global stop.
+                emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.topic',
+                  primary: 'Apply the stop to this conversation',
+                  fallback: 'Skip per-conversation cleanup and the stop record for an invalid conversation id',
+                  reason: 'The stop carried a conversation id that is not a valid number.',
+                  impact: 'Queued work for this conversation may remain, and an earlier revival is not held.',
+                  internalOnly: true,
+                });
+              } else {
+                try { ctx.operatorStopRecorder?.(stopTopic); }
+                catch (error) { emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.record',
+                  primary: 'Record the operator stop for this conversation',
+                  fallback: 'Keep the stop outcome; queued revivals are still cancelled where custody is known',
+                  reason: 'The stop recorder failed.',
+                  impact: 'A revival queued before the stop may not be held at drain time.',
+                  internalOnly: true,
+                }, error); }
+              }
+              if (custodyKnown && stopTopic !== null) {
+                // Runs whether or not a session is bound, so an owner's stop on a
+                // topic whose session was already reaped still ends its autonomous
+                // run (matching the server-polling path).
+                try { stopAutonomousTopic(ctx.config.stateDir, String(stopTopic), ctx.state.getCoherenceJournal()); }
+                catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.autonomous-work',
+                  primary: 'Clear the stopped session’s autonomous work',
+                  fallback: 'Retain the known stop outcome and report cleanup uncertainty',
+                  reason: 'The autonomous-work stop handler failed.',
+                  impact: 'Autonomous work may still be recorded as active.',
+                  internalOnly: true,
+                }, error); }
                 try {
-                  // A signed team member can stop only their own conversation.
-                  if (verifiedStopOwner) ctx.resumeQueue?.pause('message-sentinel emergency stop');
-                  ctx.resumeQueue?.cancelByTopic(Number(topicId));
-                  ctx.operatorStopRecorder?.(Number(topicId));
-                } catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                  const cancel = ctx.resumeQueue?.cancelByTopic(stopTopic);
+                  if (cancel && (cancel.refused > 0 || cancel.unavailable === true)) { custodyKnown = false; queueCancelUnconfirmed = true; }
+                } catch (error) { custodyKnown = false; queueCancelUnconfirmed = true; emergencyStopDegradationReporter.report({
                   feature: 'telegram-stop.queue-cleanup',
                   primary: 'Clear queued work for the stopped session',
                   fallback: 'Report that queued work could not be verified',
@@ -34327,13 +34422,24 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
                   impact: 'Previously queued work may remain.',
                   internalOnly: true,
                 }, error); }
+                try {
+                  if (ctx.commitmentTracker) withdrawYieldSafetyCommitments(ctx.commitmentTracker, stopTopic);
+                } catch (error) { custodyKnown = false; emergencyStopDegradationReporter.report({
+                  feature: 'telegram-stop.commitment',
+                  primary: 'Withdraw the revival queue’s follow-up promise for the stopped conversation',
+                  fallback: 'Report that queued work could not be verified',
+                  reason: 'The follow-up promise could not be withdrawn.',
+                  impact: 'A follow-up reminder may still bring the stopped conversation back.',
+                  internalOnly: true,
+                }, error); }
               }
               const outcome = !sameSession ? 'unknown'
                 : killOutcome ? (custodyKnown ? 'stopped' : 'stopped-custody-unknown')
                   : sessionName ? 'not-stopped' : 'no-session';
-              stopClaim?.finish(reservation, outcome);
+              stopClaim?.finish(reservation, outcome, queueCancelUnconfirmed);
               store?.finish(key, outcome, Date.now());
-              const record = store?.get(key);
+              const stored = store?.get(key);
+              const record = stored && queueCancelUnconfirmed ? { ...stored, queueCustodyUnconfirmed: true } : stored;
               if (record) await acknowledgeRecord(record);
               else await acknowledgeClaim();
               // `killed` is the OUTCOME of the kill, never merely "a session name
