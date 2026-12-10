@@ -15,6 +15,7 @@ import {
 } from '../../src/core/frameworkSessionLaunch.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
+import { ensureCleanTmuxServer, setCleanTmuxServerCheckForTests, TmuxCleanServerUnavailableError } from '../../src/core/tmuxCleanServer.js';
 
 const PROMPT = 'job prompt with a secret-looking line: PINEAPPLE-42\nand a second line';
 
@@ -76,39 +77,93 @@ describe('moveHeadlessPromptToStdin (CMT-169)', () => {
   });
 });
 
-describe('ensureCleanTmuxServer (CMT-169)', () => {
+describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', () => {
   let dir: string;
   let fakeTmux: string;
   let log: string;
+  let state: string;
+  const FAKE_ENV = ['FAKE_HANG', 'FAKE_START_FAIL', 'FAKE_SET_FAIL', 'FAKE_START_EXITS'];
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmt169-tmux-'));
     fakeTmux = path.join(dir, 'tmux');
     log = path.join(dir, 'calls.log');
-    // Logs every call; list-sessions exits with $FAKE_LIST_RC (1 = no server running).
-    fs.writeFileSync(fakeTmux, `#!/bin/sh\necho "$*" >> '${log}'\n[ "$1" = list-sessions ] && exit "\${FAKE_LIST_RC:-0}"\nexit 0\n`, { mode: 0o755 });
+    state = path.join(dir, 'server-exit-empty'); // present = a server is running; content = its exit-empty
+    // A fake tmux that behaves like the real one for the three commands the check uses: show-options
+    // fails with "no server" when none runs, start-server starts one, set-option needs a server.
+    fs.writeFileSync(fakeTmux, [
+      '#!/bin/sh',
+      `echo "$*" >> '${log}'`,
+      'case "$1" in',
+      `  show-options) [ -n "$FAKE_HANG" ] && exec sleep 5; [ -f '${state}' ] || { echo 'no server running' >&2; exit 1; }; cat '${state}'; exit 0;;`,
+      // FAKE_START_EXITS: the start "succeeds" but the server is gone at once (the reviewer's case).
+      `  start-server) [ -n "$FAKE_START_FAIL" ] && exit 1; [ -n "$FAKE_START_EXITS" ] && exit 0; echo off > '${state}'; exit 0;;`,
+      `  set-option) [ -n "$FAKE_SET_FAIL" ] && exit 1; [ -f '${state}' ] || exit 1; echo off > '${state}'; exit 0;;`,
+      'esac',
+      'exit 0',
+      '',
+    ].join('\n'), { mode: 0o755 });
   });
   afterEach(() => {
-    delete process.env.FAKE_LIST_RC;
+    for (const k of FAKE_ENV) delete process.env[k];
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/headless-prompt-off-argv.test.ts' });
   });
-  const ensure = () => (SessionManager.prototype as unknown as { ensureCleanTmuxServer(this: unknown): void })
-    .ensureCleanTmuxServer.call({ config: { tmuxPath: fakeTmux } });
   const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n');
+  const ensure = () => ensureCleanTmuxServer(fakeTmux, { timeoutMs: 500 });
 
-  it('with no server running, starts one from a clean argv and keeps it up while empty', () => {
-    process.env.FAKE_LIST_RC = '1';
+  it('a running persistent server is proven with one read and nothing else', () => {
+    fs.writeFileSync(state, 'off\n');
     ensure();
-    expect(calls()).toEqual(['list-sessions', 'start-server ; set-option -g exit-empty off']);
+    expect(calls()).toEqual(['show-options -gv exit-empty']);
   });
 
-  it('with a server running, does nothing more than ask', () => {
-    process.env.FAKE_LIST_RC = '0';
+  it('with no server, starts a clean one and proves it by reading exit-empty back', () => {
     ensure();
-    expect(calls()).toEqual(['list-sessions']);
+    expect(calls()).toEqual(['show-options -gv exit-empty', 'start-server ; set-option -g exit-empty off', 'show-options -gv exit-empty']);
   });
 
-  it('never throws, so a tmux problem leaves the spawn as it was', () => {
-    expect(() => (SessionManager.prototype as unknown as { ensureCleanTmuxServer(this: unknown): void })
-      .ensureCleanTmuxServer.call({ config: { tmuxPath: path.join(dir, 'missing-tmux') } })).not.toThrow();
+  it('a running server with exit-empty on is made persistent, then proven', () => {
+    fs.writeFileSync(state, 'on\n');
+    ensure();
+    expect(calls()).toEqual(['show-options -gv exit-empty', 'set-option -g exit-empty off', 'show-options -gv exit-empty']);
+    expect(fs.readFileSync(state, 'utf8').trim()).toBe('off');
+  });
+
+  it('refuses when start-server fails', () => {
+    process.env.FAKE_START_FAIL = '1';
+    expect(ensure).toThrow(TmuxCleanServerUnavailableError);
+  });
+
+  it('refuses when the started server exits before it can be proven (exit-empty server gone)', () => {
+    process.env.FAKE_START_EXITS = '1';
+    expect(ensure).toThrow(TmuxCleanServerUnavailableError);
+  });
+
+  it('refuses when a running server cannot be made persistent', () => {
+    fs.writeFileSync(state, 'on\n');
+    process.env.FAKE_SET_FAIL = '1';
+    expect(ensure).toThrow(/exit-empty reads "on"/);
+  });
+
+  it('refuses when the server does not answer in time', () => {
+    fs.writeFileSync(state, 'off\n');
+    process.env.FAKE_HANG = '1';
+    expect(ensure).toThrow(TmuxCleanServerUnavailableError);
+  });
+
+  it('refuses when tmux itself is missing', () => {
+    expect(() => ensureCleanTmuxServer(path.join(dir, 'missing-tmux'), { timeoutMs: 500 })).toThrow(TmuxCleanServerUnavailableError);
+  });
+
+  it('SessionManager runs the real check when restored, and its refusal propagates', () => {
+    setCleanTmuxServerCheckForTests(null);
+    try {
+      process.env.FAKE_START_FAIL = '1';
+      const run = () => (SessionManager.prototype as unknown as { ensureCleanTmuxServer(this: unknown): void })
+        .ensureCleanTmuxServer.call({ config: { tmuxPath: fakeTmux } });
+      expect(run).toThrow(TmuxCleanServerUnavailableError);
+      expect(calls()[0]).toBe('show-options -gv exit-empty');
+    } finally {
+      setCleanTmuxServerCheckForTests(() => {}); // back to the suite-wide setting (tests/vitest-setup.ts)
+    }
   });
 });

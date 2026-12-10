@@ -20,19 +20,29 @@ The shell opens the file as stdin, deletes the file and its directory, then exec
 
 **2. The tmux server never starts from a secret-bearing argv.** A tmux server keeps, for its whole life, the argv of the client that started it. Every spawn's `new-session` argv carries `-e` secrets (`INSTAR_AUTH_TOKEN`, and on some paths a Claude login token or API key). So if a spawn starts the server, those secrets stay in `ps` until the server exits.
 
-The new `ensureCleanTmuxServer()` runs before each of the four `runBoundedNewSession` call sites:
-- it asks `tmux list-sessions`;
-- when no server answers, it runs `tmux start-server ; set-option -g exit-empty off`, so a clean server exists and stays up while empty.
+`ensureCleanTmuxServer()` (logic in `src/core/tmuxCleanServer.ts`) runs before each of the four `runBoundedNewSession` call sites. It must PROVE that a persistent server is up, or the spawn is refused:
+- It reads `tmux show-options -gv exit-empty`. That read never starts a server; with none running it exits 1 ("error connecting … No such file or directory", checked on tmux 3.7c). `off` means proven, and nothing more runs.
+- If no server answers, it runs `tmux start-server ; set-option -g exit-empty off`. If a server answers with `on`, it runs `set-option -g exit-empty off`, so that server cannot exit between this check and `new-session`.
+- It then reads `exit-empty` back again. Anything but `off` throws `TmuxCleanServerUnavailableError`: no server, no answer within 5 s, a failed start, a failed set, or a started server that already exited. Each of the four callers' existing catch then refuses the spawn before `new-session` runs. That catch also revokes the origin session, and on the headless path it removes the prompt's private directory.
 
-I verified this on an isolated socket (`-L cmt169probe`): the server survives with no sessions, its argv stays `tmux -L … start-server ; set-option -g exit-empty off` after a later `new-session -e SECRET_PROBE=x`, and `list-sessions` exits 0 with zero sessions. The `-e` values themselves are unchanged.
+Review fix (Identity 6bafe147, PASS-WITH-FIXES). The first version caught every failure and let the spawn go ahead. If the clean start failed, or the started exit-empty server exited, the secret-bearing `new-session` would start the server itself, recreating the long-lived leak. The check now fails closed. `exit-empty off` is accepted only after it is read back from the server.
+
+I verified this on an isolated socket (`-L cmt169probe`):
+- `show-options` exits 1 with no server, `start-server ; set-option -g exit-empty off` exits 0, and the read-back is `off`;
+- the server survives with no sessions;
+- its argv stays `tmux -L … start-server ; set-option -g exit-empty off` after a later `new-session -e SECRET_PROBE=x`.
+
+The `-e` values themselves are unchanged.
+
+Tests: every test config shares `tests/vitest-setup.ts`, and it lifts the check (`setCleanTmuxServerCheckForTests(() => {})`). The spawn tests fake `child_process` and answer `''` to tmux commands they do not model, so the real check would refuse every spawn they drive. The check also must never touch a machine's real default tmux server. The real check is tested against a fake tmux binary, and one spawn test restores a refusing check end to end.
 
 ## Decision-point inventory
 
-None added. Two fixed fact tables (which frameworks read stdin) and one fixed safeguard.
+None added. Two fixed fact tables (which frameworks read stdin) and one fixed safeguard, which now refuses when it cannot prove its condition.
 
 ## 1. Over-block
 
-None. The same prompt reaches the same CLI, and the same env reaches the session.
+The same prompt reaches the same CLI, and the same env reaches the session. New, on purpose: when tmux does not answer within 5 s, or a persistent server cannot be proven, the spawn is refused with "tmux server could not be proven clean and persistent". Before, it went ahead. A tmux that hangs or cannot start would almost always fail the `new-session` that follows anyway, so the practical change is in the narrow case where the clean start fails but a secret-bearing start would have succeeded. That case is exactly the leak.
 
 ## 2. Under-block (residuals, recorded and accepted)
 
@@ -44,6 +54,7 @@ Accepted by the Chief of Staff (ee43449d) and Identity (6ab6910a):
 Not closed by this car:
 - The prompt file is 0600 and its directory 0700. That protects it from other OS users, but not from same-user sibling processes during the short window between writing the file and the wrapper deleting it. During that window the path is in the tmux client and pane argv.
 - This change claims no confidentiality between processes of the same user (the same limit Identity required stated on car 2).
+- A server that was already running before the check is used as it is. The check proves that it is persistent, not how it was first started. A server started by an older build from a secret-bearing argv keeps that argv until it exits, for example at a reboot.
 
 Not changed, and listed as known:
 - Gemini, Pi and Grok headless (not in the map; Grok already uses a prompt file).
@@ -84,7 +95,13 @@ No judgment added.
 - `assertClaudeConfinementContract` runs on the argv before the move. The move only removes the prompt value.
 - Claude's variadic options (`--allowedTools`, `--tools`) no longer have a prompt positional after them to swallow.
 - Tests:
-  - New: `tests/unit/headless-prompt-off-argv.test.ts` covers Claude and Codex shapes, inserted flags, the unknown-shape fallthrough, the map contents, and a real `/bin/sh` run showing stdin delivered, the file and directory gone before exec, and no prompt in the program's argv. It also covers `ensureCleanTmuxServer` against a fake tmux: no server leads to a clean start, a running server leads to no action, and a missing tmux does not throw.
+  - New: `tests/unit/headless-prompt-off-argv.test.ts` covers Claude and Codex shapes, inserted flags, the unknown-shape fallthrough, the map contents, and a real `/bin/sh` run showing stdin delivered, the file and directory gone before exec, and no prompt in the program's argv. It also covers `ensureCleanTmuxServer` against a fake tmux that behaves like the real one. Proven cases:
+- a persistent server: one read, nothing else;
+- no server: a clean start, then the read-back;
+- a server with `exit-empty on`: set off, then the read-back.
+
+It refuses (throws) when the start fails, when the started server is gone before the read-back, when the set fails, when tmux does not answer in time, and when tmux is missing. With the real check restored, SessionManager's method propagates the refusal.
+  - New in `tests/unit/headless-spawn-reroute.test.ts`: with a refusing check, `spawnSession` rejects, no `new-session` runs, and no prompt directory is left behind.
   - Updated, because they asserted the prompt as the last argument: `headless-spawn-reroute` (V1, V5, delivery truth), `session-headless-continuity`, `session-manager-job-confinement`, and `session-manager-threadline-mcp-spawn` (normalises the random prompt path). Each now reads the prompt from the file.
   - Run green on this tree, 30 files: these plus bounded-new-session, job-launch-spawn, codex-model-swap-wiring, session-manager-confined-spawn, session-manager-telemetry-env, session-spawn-gh-token, session-spawn-no-lifeline-secret, session-manager-triage-spawn, pi-framework-phase-a, session-manager-behavioral, interactive-session-cap, session-manager-confined-reroute, session-manager-terminate, job-capacity-episode, session-manager-idle-veto-backoff, framework-id-ratchet, headless-lane-entrypoint-census, lint-no-unfunneled-headless-launch, headless-launch-lint-evasions, HealthChecker, spawn-error-token-leak, session-manager-origin-lifecycle, work-evidence and zombie-kill-topic-binding.
   - Not run by hand on the M5: integration and e2e suites that spawn real headless jobs. They are left to the verify line.

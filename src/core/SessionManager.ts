@@ -74,6 +74,7 @@ import { extractGeminiFinalAssistantBlock, meaningfulTail, meaningfulNonBlankTai
 import { ensureClaudeFirstRunAnswered } from './ensureInteractiveReady.js';
 import { PROJECT_TRUST_SEEDERS } from '../providers/adapters/engineSessionHooks.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { runCleanTmuxServerCheck } from './tmuxCleanServer.js';
 import type { DegradedTmuxGuard } from '../monitoring/DegradedTmuxGuard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2334,25 +2335,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
   /**
    * CMT-169 (car 1 of CMT-136): a tmux server keeps the argv of the client that started it for its
    * whole life, and every spawn's `new-session` argv carries `-e` secrets (INSTAR_AUTH_TOKEN and
-   * others). So before a spawn, when no server is running, start one from a clean argv and keep it
-   * up while empty (`exit-empty off`; otherwise it would exit at once and the spawn would start a
-   * new one). The `-e` values themselves stay: SEC-107 detection and the login refresh read them
-   * back from the session environment. Residual, accepted (Chief ee43449d, Identity 6ab6910a): the
-   * spawn's own client argv for milliseconds, and same-user `show-environment` access.
-   * A failure here is not fatal: the spawn proceeds exactly as before.
+   * others). So before every `new-session`, prove that a persistent server (`exit-empty off`, read
+   * back) is already up, starting one from a clean argv when none runs. The `-e` values themselves
+   * stay: SEC-107 detection and the login refresh read them back from the session environment.
+   * When the server cannot be proven, this THROWS TmuxCleanServerUnavailableError and each caller's
+   * catch refuses the spawn before `new-session` runs (fail closed, Identity 6bafe147). Logic and
+   * accepted residuals: src/core/tmuxCleanServer.ts.
    */
   private ensureCleanTmuxServer(): void {
-    try {
-      withSyncOp(() => execFileSync(this.config.tmuxPath, ['list-sessions'], { encoding: 'utf-8', timeout: 5000, killSignal: 'SIGKILL', stdio: ['ignore', 'ignore', 'ignore'] }), 'tmux.server-check');
-      return; // a server is running
-    } catch {
-      // @silent-fallback-ok: no server (or no answer); try to start a clean one below.
-    }
-    try {
-      withSyncOp(() => execFileSync(this.config.tmuxPath, ['start-server', ';', 'set-option', '-g', 'exit-empty', 'off'], { encoding: 'utf-8', timeout: 5000, killSignal: 'SIGKILL', stdio: ['ignore', 'ignore', 'ignore'] }), 'tmux.server-start');
-    } catch {
-      // @silent-fallback-ok: the spawn below starts the server as it always has.
-    }
+    runCleanTmuxServerCheck(this.config.tmuxPath);
   }
 
   /** Client wait for `tmux new-session` (spec §2.3): worst case on the thread is this plus the lookup. */

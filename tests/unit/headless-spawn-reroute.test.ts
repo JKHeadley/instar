@@ -93,6 +93,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import type { SessionManagerConfig } from '../../src/core/types.js';
 import { HEADLESS_STDIN_WRAPPER_SCRIPT } from '../../src/core/frameworkSessionLaunch.js';
+import { setCleanTmuxServerCheckForTests, TmuxCleanServerUnavailableError } from '../../src/core/tmuxCleanServer.js';
 
 /** Helper: the newest captured new-session argv. */
 function lastNewSessionArgv(): string[] {
@@ -167,6 +168,24 @@ describe('headless-spawn reroute', () => {
 
   afterEach(() => {
     SafeFsExecutor.safeRmSync(tmpDir, { recursive: true, force: true, operation: 'tests/unit/headless-spawn-reroute.test.ts' });
+  });
+
+  // ── CMT-169: no proven clean tmux server → the spawn is refused before new-session ──
+  it('CMT-169: an unproven tmux server refuses the spawn before new-session and removes the prompt file', async () => {
+    const marker = `cmt169-refusal-${process.pid}-${Date.now()}`;
+    const leftovers = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('instar-prompt-')).filter((n) => {
+      try { return fs.readFileSync(path.join(os.tmpdir(), n, 'prompt.txt'), 'utf8').includes(marker); } catch { return false; }
+    });
+    const { manager } = makeManager({}, tmpDir);
+    setCleanTmuxServerCheckForTests(() => { throw new TmuxCleanServerUnavailableError('test: no server answered'); });
+    try {
+      await expect(manager.spawnSession({ name: 'job-refused', prompt: `do the thing ${marker}`, model: 'haiku' }))
+        .rejects.toThrow(/tmux server could not be proven clean/);
+    } finally {
+      setCleanTmuxServerCheckForTests(() => {}); // back to the suite-wide setting (tests/vitest-setup.ts)
+    }
+    expect(newSessionArgvs).toHaveLength(0);
+    expect(leftovers()).toEqual([]);
   });
 
   // ── V1: mode off/unset → byte-for-byte today's headless argv ──

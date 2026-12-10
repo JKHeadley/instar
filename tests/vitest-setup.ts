@@ -8,6 +8,15 @@ import path from 'node:path';
 import { setOriginStageDeadlineProcessDefaults, setOriginStoreRequestTimeoutProcessDefault } from '../src/messaging/telegram-origin/OriginStageDeadlines.js';
 import { setMacDesktopHelperBudgetScale } from '../src/core/MacDesktopHelperBudget.js';
 import { setPerItemRoutingClockForTests } from '../src/messaging/attentionRoutingMode.js';
+import { setCleanTmuxServerCheckForTests } from '../src/core/tmuxCleanServer.js';
+
+// CMT-169: SessionManager proves a persistent tmux server (exit-empty reads back `off`) before every
+// new-session and refuses the spawn otherwise. Test files fake child_process and answer '' to tmux
+// commands they do not model, and the check must never start or touch the developer's or the test
+// machine's real default tmux server, so it is lifted here for every config. The real check runs in
+// tests/unit/headless-prompt-off-argv.test.ts against a fake tmux binary, which also restores it
+// (setCleanTmuxServerCheckForTests(null)) to prove a spawn is refused before new-session.
+setCleanTmuxServerCheckForTests(() => {});
 
 // The legacy per-item attention routing mode stops working on its removal date (2027-03-01,
 // src/messaging/attentionRoutingMode.ts). Six test files exercise that legacy path on purpose; the
