@@ -4,7 +4,7 @@
 **Date:** `2026-12-09`
 **Author:** `Dawn (self-repair session)`
 **Second-pass reviewer:** `not required`
-**Change class:** `Change class: correction — corrects: .husky/pre-commit read specReview.requireConvergenceReport only from checkout paths that do not exist on a fleet of standalone agents (measured on two machines) — surface: an operator who turns the switch on in their agent config now gets the stricter commit rule`
+**Change class:** `Change class: capability — ladder: not applicable: dev-time repo git hook with no agent runtime or user surface, and the switch it makes reachable stays off by default`
 
 ## Summary of the change
 
