@@ -52,8 +52,13 @@ describe('Telegraph E2E publish flow', () => {
   let stateDir: string;
   let service: TelegraphService;
 
+  // A deliberate live test: it publishes to the real Telegraph, so it opts out of the
+  // loopback-only fetch guard in tests/vitest-setup.ts for its own duration.
+  let priorAllow: string | undefined;
   beforeAll(() => {
     if (SKIP) return;
+    priorAllow = process.env.INSTAR_TEST_ALLOW_NETWORK;
+    process.env.INSTAR_TEST_ALLOW_NETWORK = '1';
     stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-telegraph-e2e-'));
     service = new TelegraphService({
       stateDir,
@@ -64,6 +69,7 @@ describe('Telegraph E2E publish flow', () => {
 
   afterAll(() => {
     if (SKIP) return;
+    if (priorAllow === undefined) delete process.env.INSTAR_TEST_ALLOW_NETWORK; else process.env.INSTAR_TEST_ALLOW_NETWORK = priorAllow;
     SafeFsExecutor.safeRmSync(stateDir, { recursive: true, force: true, operation: 'tests/e2e/telegraph-publish.test.ts:38' });
   });
 
