@@ -310,7 +310,8 @@ import { formatForwardedTopicContext, crossMachineReplyEvidence, INCOMPLETE_TOPI
 import { CoherenceJournalReader } from '../core/CoherenceJournalReader.js';
 import { createTopicHistoryPullHandler, createTopicHistoryPoolHandler, pullMovedTopicHistory, TOPIC_HISTORY_PULL_MAX_MESSAGES, TOPIC_HISTORY_PULL_TIMEOUT_MS } from '../core/topicHistoryPull.js';
 import { createSessionTranscriptPullHandler, findSessionTranscriptFile, sessionConversations } from '../core/sessionTranscriptPull.js';
-import { redactForDevice } from '../server/mobileSessionTerminalRoutes.js';
+import { redactForDevice, peerRowsMatch, PEER_LOOKUP_MAX, PEER_LOOKUP_TIMEOUT_MS } from '../server/mobileSessionTerminalRoutes.js';
+import { soleHolderMachine, type HolderAnswer } from '../messaging/holderElsewhere.js';
 import { LastingLinkLedger, lastingLinkUnproved } from '../core/lastingLink.js';
 import { resolveAdvertisedMeshUrl, advertiseSelfMeshUrl, detectTailscaleIp, pickPrimaryLanIp, computeSelfMeshEndpoints, advertiseSelfMeshEndpoints, resolveMeshBindHost } from '../core/MeshUrlAdvertiser.js';
 import { PeerEndpointResolver } from '../core/PeerEndpointResolver.js';
@@ -22635,6 +22636,24 @@ export async function startServer(options: StartOptions): Promise<void> {
     const senderNotifier = new SenderNotifier({
       localMachine: machineId,
       localAgent: config.projectName,
+      // Rung 6: a "no session holds" notice names the one other pool machine that runs
+      // the name, asked the way the phone terminal asks (each peer's /sessions, 3 s).
+      holderElsewhere: async (name) => {
+        const peers = (_resolvePeerUrls?.() ?? []).slice(0, PEER_LOOKUP_MAX);
+        if (peers.length === 0) return null;
+        const { poolPeerFetch } = await import('../server/poolPeerFetch.js');
+        const answers = await Promise.all(peers.map(async (p): Promise<HolderAnswer> => {
+          try {
+            const r = await poolPeerFetch(_recordRopeResult ?? undefined, p, '/sessions', {
+              headers: { Authorization: `Bearer ${config.authToken}` },
+              signal: AbortSignal.timeout(PEER_LOOKUP_TIMEOUT_MS),
+            });
+            if (!r.ok) return { machineId: p.machineId, failed: true };
+            return { machineId: p.machineId, found: peerRowsMatch(await r.json(), name) };
+          } catch { return { machineId: p.machineId, failed: true }; } // @silent-fallback-ok: an unanswered peer is not counted as a holder
+        }));
+        return soleHolderMachine(answers);
+      },
       isRunningExact: (name) => sessionManager.listRunningSessions().some((s) => s.tmuxSession === name),
       typeInto: async (session, text) => {
         try {

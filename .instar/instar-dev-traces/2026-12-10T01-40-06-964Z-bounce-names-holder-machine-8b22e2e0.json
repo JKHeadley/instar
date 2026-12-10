@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "bounce-names-holder-machine",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-10T01:40:06.964Z",
+  "artifactPath": "upgrades/side-effects/bounce-names-holder-machine.md",
+  "artifactSha256": "dd5879291291942bdef9a7d36acef2469a227942bfdfa70c063169c0e693754d",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/messaging/SenderNotifier.ts",
+    "src/messaging/holderElsewhere.ts",
+    "tests/unit/sender-notice-holder-elsewhere.test.ts",
+    "upgrades/next/bounce-names-holder-machine.md",
+    "upgrades/side-effects/bounce-names-holder-machine.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: a sender notice for a local 'no session holds' failure names the one other pool machine that runs the session name, read from each peer's GET /sessions the way the phone terminal does; the message stays failed and nothing is forwarded (Chief 93cc063a, rung 6; named harm: orders sat undelivered because the sender did not know the holding machine). No new route, config, migration or outbound call to a person.",
+  "eli16Path": "upgrades/next/bounce-names-holder-machine.md",
+  "sideEffectsPath": "upgrades/side-effects/bounce-names-holder-machine.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

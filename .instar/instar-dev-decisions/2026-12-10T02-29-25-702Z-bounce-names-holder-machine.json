@@ -1,0 +1,96 @@
+{
+  "ts": "2026-12-10T02:29:25.702Z",
+  "slug": "bounce-names-holder-machine",
+  "headCommit": "2cbdf10dfa043c90dd093bfe931b205ec9fa51e0",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 72,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/SenderNotifier.ts",
+      "src/messaging/holderElsewhere.ts"
+    ],
+    "addedLines": 70,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: a sender notice for a local 'no session holds' failure names the one other pool machine that runs the session name, read from each peer's GET /sessions the way the phone terminal does; the message stays failed and nothing is forwarded (Chief 93cc063a, rung 6; named harm: orders sat undelivered because the sender did not know the holding machine). No new route, config, migration or outbound call to a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T01-40-06-964Z-bounce-names-holder-machine-8b22e2e0.json",
+      "hash": "40bdc54deff01b0605be1b4730b18ca5bb03e57c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/bounce-names-holder-machine.md",
+      "hash": "df61e144a77726b65f41d0c34f35ae6b909fe2e7",
+      "stagedHash": "df61e144a77726b65f41d0c34f35ae6b909fe2e7"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 57
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 205
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 390
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 233
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 55
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 604
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 20,
+        "deleted": 1,
+        "baseBlob": "419d83d556402148c890343790297d74c2630cb0",
+        "stagedBlob": "ff6bb17ad9d52ffbe171c0a6a3b1bbb745a1d893"
+      },
+      {
+        "path": "src/messaging/SenderNotifier.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "1de85ead03db00ef6a1b851245cf5ebb44e0660e",
+        "stagedBlob": "bc79e9854a753cb5942339cc773d87dde600c480"
+      },
+      {
+        "path": "src/messaging/holderElsewhere.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ddabeba5a7e63478963976f52adecfe4e0767198"
+      }
+    ]
+  }
+}
