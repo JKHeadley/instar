@@ -1055,6 +1055,14 @@ export class LocalVerifyService {
   /** The live kill switch (`monitoring.localVerify.mergeLine`); absent ⇒ on. */
   private mergeLineEnabled: (() => boolean) | null = null;
   private mergeHold: { pr: number; headSha: string; since: number } | null = null;
+  /**
+   * Green records whose hand-off was refused because the head's posted status was not yet
+   * `success` (`status-*`, e.g. pending while main was suspect). The watcher's routine tick
+   * reads only the oldest open PRs, so without this a refused green waited forever
+   * (#4526, 10 Dec 2026). Re-offered once each time main is green, one at a time.
+   */
+  private readonly strandedGreens = new Map<number, LocalVerifyRecord>();
+  private strandedRetry: LocalVerifyRecord[] = [];
   /** A PR entry re-reading its base head right before it starts (pump starts nothing meanwhile). */
   private starting: QueueEntry | null = null;
   private mainMovedAt: number | null = null;
@@ -5254,6 +5262,11 @@ export class LocalVerifyService {
         this.mainMovedAt = this.now(); // the next PR verify re-reads its base: it is tested on top of this merge
       }
       this.audit({ event: 'merge-handoff-result', pr: record.pr, headSha: record.headSha, outcome, acted, heldMs: this.now() - hold.since });
+      if (!acted && outcome.startsWith('status-')) {
+        this.strandedGreens.set(record.pr, record);
+        this.audit({ event: 'merge-handoff-stranded', pr: record.pr, headSha: record.headSha, outcome });
+      } else this.strandedGreens.delete(record.pr);
+      this.reofferStranded();
       this.pump();
     };
     const setTimer = this.seams.setTimer ?? ((f: () => void, ms: number) => { const t = setTimeout(f, ms); t.unref?.(); });
@@ -5264,6 +5277,18 @@ export class LocalVerifyService {
         (r) => finish(r && typeof r.reason === 'string' ? r.reason : 'unknown', r?.acted === true),
         (e) => finish(`error:${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`, false),
       );
+  }
+
+  /** Re-offer the next stranded green (one hold at a time), only while main is healthy and it is still its PR's latest record. */
+  private reofferStranded(): void {
+    while (this.strandedRetry.length > 0 && this.mergeHold === null && this.health.isHealthy()) {
+      const rec = this.strandedRetry.shift()!;
+      const newer = [...this.index.values()].some((r) => r.pr === rec.pr && r !== rec && Date.parse(r.finishedAt) > Date.parse(rec.finishedAt));
+      if (newer) { this.audit({ event: 'merge-handoff-reoffer-skipped', pr: rec.pr, headSha: rec.headSha, reason: 'superseded' }); continue; }
+      this.audit({ event: 'merge-handoff-reoffer', pr: rec.pr, headSha: rec.headSha });
+      this.offerMerge(rec);
+      return;
+    }
   }
 
   private start(entry: QueueEntry): void {
@@ -5808,7 +5833,14 @@ export class LocalVerifyService {
     // A green verify hands the age over, so it is written in the same watermark write as the green head (and ends an unknown age).
     const redBefore = this.health.snapshot().redHead;
     const work = this.health.onVerify(head, record.outcome, detail, record.outcome === 'success' ? { oldestUnverifiedAt: this.mainObs.oldestUnverifiedAt } : undefined).then(async (action) => {
-      if (this.health.isHealthy()) this.clearMainFailure();
+      if (this.health.isHealthy()) {
+        this.clearMainFailure();
+        if (this.strandedGreens.size > 0) {
+          this.strandedRetry.push(...this.strandedGreens.values());
+          this.strandedGreens.clear();
+          this.reofferStranded();
+        }
+      }
       if (action === 'cleared') {
         // Close the main-red row so the next red opens a visibly new item (it stayed open from 20 Nov to 9 Dec).
         try { this.seams.clearSignal?.('local-verify:main-red', `main is green on ${head.slice(0, 12)}`); } catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
