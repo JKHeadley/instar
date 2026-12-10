@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "chrome-open-page-ready",
+  "sessionId": "8cd98668-c6cb-44c5-a557-b984c979283b",
+  "timestamp": "2026-12-10T03:52:21.285Z",
+  "artifactPath": "upgrades/side-effects/chrome-open-page-ready.md",
+  "artifactSha256": "cc23d34872170552727ad8a27d6c738aad2ef32aac99033f7a28d3b35bf528bc",
+  "coveredFiles": [
+    "src/core/ChromeCdpReloginBrowser.ts",
+    "tests/unit/chrome-cdp-open-page-ready.test.ts",
+    "upgrades/chrome-open-page-ready.eli16.md",
+    "upgrades/next/relogin-open-page-ready.md",
+    "upgrades/side-effects/chrome-open-page-ready.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "classifyTier: suggestedTier 1 (19 LOC, 1 in-scope file). Split from #4478 (Chief c53a9cb5), feature car. Re-traced on main 5b29b4d2 (tree e43fc816), screen mchrome run-429 GREEN. Reviewer Echo session 'echo' CONCUR c3a207cc.",
+  "eli16Path": "upgrades/chrome-open-page-ready.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/chrome-open-page-ready.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
