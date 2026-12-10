@@ -11,7 +11,7 @@ import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { FailureLedger } from '../../src/monitoring/FailureLedger.js';
 import {
-  CiFailurePoller, ciCategoryFromName, currentFailures, scrubSecrets,
+  CiFailurePoller, ciCategoryFromName, currentFailures, scrubSecrets, resolveGitHubTokenOffThread,
 } from '../../src/monitoring/CiFailurePoller.js';
 
 function ghJson(runs: unknown[]): () => string {
@@ -213,5 +213,152 @@ describe('CiFailurePoller.tick (the §3.1 source behavior)', () => {
         operation: 'tests/unit/CiFailurePoller.test.ts',
       });
     }
+  });
+});
+
+describe('CiFailurePoller token read off the main thread (no sync keychain read on the tick)', () => {
+  let ledger: FailureLedger;
+  beforeEach(() => { ledger = new FailureLedger({ dbPath: ':memory:', machineId: 'tb' }); });
+  afterEach(() => ledger.close());
+
+  const failingRun = [{ headSha: 'shaT', conclusion: 'failure', name: 'Unit Tests', createdAt: '2026-01-01T00:00:00Z' }];
+
+  /** Fake execFile: records each call, answers with the given stdout. Nothing real runs. */
+  function fakeExecFile(stdout: string) {
+    const calls: Array<{ file: string; args: string[]; env: NodeJS.ProcessEnv | undefined }> = [];
+    const impl = ((file: string, args: string[], options: { env?: NodeJS.ProcessEnv }, cb: (err: Error | null, out: string, errOut: string) => void) => {
+      calls.push({ file, args, env: options?.env });
+      cb(null, stdout, '');
+    }) as never;
+    return { calls, impl };
+  }
+
+  it('async token present: gh runs with that token in its env and failures are filed', async () => {
+    const exec = fakeExecFile(JSON.stringify(failingRun));
+    let tokenReads = 0;
+    const p = new CiFailurePoller({
+      ledger,
+      resolveByMergeCommit: () => undefined,
+      resolveRepo: () => 'JKHeadley/instar',
+      resolveTokenAsync: async () => { tokenReads += 1; return 'async-token'; },
+      resolveGhExecutable: () => '/fake/bin/gh',
+      execFileImpl: exec.impl,
+      onError: () => {},
+    });
+    expect(await p.tick()).toBe(1);
+    expect(exec.calls).toHaveLength(1);
+    expect(exec.calls[0].file).toBe('/fake/bin/gh');
+    expect(exec.calls[0].args.slice(0, 2)).toEqual(['run', 'list']);
+    expect(exec.calls[0].env?.GH_TOKEN).toBe('async-token');
+    expect(exec.calls[0].env?.GITHUB_TOKEN).toBe('async-token');
+    expect(ledger.list({ source: 'ci' as never })).toHaveLength(1);
+    // The token is cached in memory: a second tick inside 5 min does not re-read it.
+    await p.tick();
+    expect(tokenReads).toBe(1);
+    expect(exec.calls).toHaveLength(2);
+  });
+
+  it('async token null: files 0, reports github-auth-unavailable, and makes no gh call', async () => {
+    const exec = fakeExecFile(JSON.stringify(failingRun));
+    const errors: unknown[] = [];
+    const p = new CiFailurePoller({
+      ledger,
+      resolveByMergeCommit: () => undefined,
+      resolveRepo: () => 'JKHeadley/instar',
+      resolveTokenAsync: async () => null,
+      resolveGhExecutable: () => '/fake/bin/gh',
+      execFileImpl: exec.impl,
+      onError: (err) => errors.push(err),
+    });
+    await expect(p.tick()).resolves.toBe(0);
+    expect(exec.calls).toHaveLength(0);
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as { code?: string }).code).toBe('github-auth-unavailable');
+    expect(ledger.list({ source: 'ci' as never })).toHaveLength(0);
+  });
+
+  it('async token read throwing: files 0, calls onError, and makes no gh call', async () => {
+    const exec = fakeExecFile(JSON.stringify(failingRun));
+    const errors: unknown[] = [];
+    const p = new CiFailurePoller({
+      ledger,
+      resolveByMergeCommit: () => undefined,
+      resolveRepo: () => 'JKHeadley/instar',
+      resolveTokenAsync: () => Promise.reject(new Error('vault child timed out')),
+      resolveGhExecutable: () => '/fake/bin/gh',
+      execFileImpl: exec.impl,
+      onError: (err) => errors.push(err),
+    });
+    await expect(p.tick()).resolves.toBe(0);
+    expect(exec.calls).toHaveLength(0);
+    expect(errors).toHaveLength(1);
+    expect(ledger.list({ source: 'ci' as never })).toHaveLength(0);
+  });
+
+  it('with resolveTokenAsync given, the synchronous runtime resolver is never called on the tick', async () => {
+    const exec = fakeExecFile('[]');
+    let syncRuntimeCalls = 0;
+    const p = new CiFailurePoller({
+      ledger,
+      resolveByMergeCommit: () => undefined,
+      resolveRepo: () => 'JKHeadley/instar',
+      githubRuntime: () => { syncRuntimeCalls += 1; return { executable: '/fake/bin/gh', env: {} }; },
+      resolveTokenAsync: async () => 'async-token',
+      resolveGhExecutable: () => '/fake/bin/gh',
+      execFileImpl: exec.impl,
+      onError: () => {},
+    });
+    expect(await p.tick()).toBe(0);
+    expect(syncRuntimeCalls).toBe(0);
+    expect(exec.calls).toHaveLength(1);
+  });
+});
+
+describe('resolveGitHubTokenOffThread (default async token reader)', () => {
+  const saved = process.env.GITHUB_TOKEN;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = saved;
+  });
+
+  it('honours GITHUB_TOKEN first and starts no child', async () => {
+    process.env.GITHUB_TOKEN = ' env-token ';
+    let spawned = 0;
+    const run = (() => { spawned += 1; }) as never;
+    await expect(resolveGitHubTokenOffThread('/state', run)).resolves.toBe('env-token');
+    expect(spawned).toBe(0);
+  });
+
+  it('with no stateDir and no GITHUB_TOKEN resolves null and starts no child', async () => {
+    delete process.env.GITHUB_TOKEN;
+    let spawned = 0;
+    const run = (() => { spawned += 1; }) as never;
+    await expect(resolveGitHubTokenOffThread(undefined, run)).resolves.toBeNull();
+    expect(spawned).toBe(0);
+  });
+
+  it('passes stateDir by env (never argv), bounds the child, and returns the trimmed stdout', async () => {
+    delete process.env.GITHUB_TOKEN;
+    const seen: Array<{ file: string; args: string[]; options: { env?: NodeJS.ProcessEnv; timeout?: number; maxBuffer?: number } }> = [];
+    const run = ((file: string, args: string[], options: never, cb: (err: Error | null, out: string, errOut: string) => void) => {
+      seen.push({ file, args, options });
+      cb(null, 'vault-token\n', '');
+    }) as never;
+    await expect(resolveGitHubTokenOffThread('/agent/state', run)).resolves.toBe('vault-token');
+    expect(seen).toHaveLength(1);
+    expect(seen[0].file).toBe(process.execPath);
+    expect(seen[0].args.join(' ')).not.toContain('/agent/state');
+    expect(seen[0].options.env?.INSTAR_CI_POLLER_STATE_DIR).toBe('/agent/state');
+    expect(seen[0].options.env?.INSTAR_CI_POLLER_GH_TOKEN_MODULE).toMatch(/\/core\/ghToken\.js$/);
+    expect(seen[0].options.timeout).toBeGreaterThan(0);
+    expect(seen[0].options.maxBuffer).toBeGreaterThan(0);
+  });
+
+  it('a failed or empty child read resolves null', async () => {
+    delete process.env.GITHUB_TOKEN;
+    const failing = ((_f: string, _a: string[], _o: never, cb: (err: Error | null, out: string, errOut: string) => void) => cb(new Error('timeout'), '', '')) as never;
+    await expect(resolveGitHubTokenOffThread('/agent/state', failing)).resolves.toBeNull();
+    const empty = ((_f: string, _a: string[], _o: never, cb: (err: Error | null, out: string, errOut: string) => void) => cb(null, '  ', '')) as never;
+    await expect(resolveGitHubTokenOffThread('/agent/state', empty)).resolves.toBeNull();
   });
 });

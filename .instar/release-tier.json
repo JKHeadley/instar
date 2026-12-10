@@ -1,6 +1,6 @@
 {
   "tier": "hold",
-  "reason": "The legacy updater fallback can overwrite custom Codex hooks when candidate migration fails. Review December 2 at noon Pacific. Resume stable publication after legacy client containment and Identity concurrence.",
+  "reason": "The legacy updater fallback can overwrite custom Codex hooks when candidate migration fails. Review Friday December 11 at noon Pacific. Lift: enforceable public-side containment, or exact evidence that affected legacy auto-update cases cannot reach the destructive fallback; then disclose untested public cases and the recovery path, and get Identity concurrence again (Identity ce2ee53d).",
   "setAt": "2026-12-02T07:43:51.671Z",
   "setBy": "Chief of Staff, decision 6a1342b7-fa89-4172-9882-d77eca59f60e"
 }
