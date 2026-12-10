@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "ci-poller-token-off-thread",
+  "sessionId": "f3bbf9c1-a1ca-4144-aca3-b2bef66033a8",
+  "timestamp": "2026-12-10T15:53:46.626Z",
+  "artifactPath": "upgrades/side-effects/ci-poller-token-off-thread.md",
+  "artifactSha256": "ced402898dad224c3795f208c3d2dca971b52ea8def2750959d8d6d6267837ca",
+  "coveredFiles": [
+    "src/monitoring/CiFailurePoller.ts",
+    "tests/unit/CiFailurePoller.test.ts",
+    "upgrades/next/ci-poller-token-off-thread.md",
+    "upgrades/side-effects/ci-poller-token-off-thread.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1 under the one-review rule (Justin 2026-12-08, KISS). Ladder Compass car 7, rung 2 (Chief 60f50521): the CI failure poller blocked the Studio server 1.1-1.6 s per tick via the synchronous vault/keychain token read before its async gh call. Fix confined to CiFailurePoller.ts plus its unit test: token read in a bounded async child, token only over stdout. Non-author CONCUR recorded in the side-effects note.",
+  "sideEffectsPath": "upgrades/side-effects/ci-poller-token-off-thread.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
