@@ -318,7 +318,8 @@ export class DefaultMergeRunner implements MergeRunner {
     }
     this.clearInFlight();
     const reasons = parseResultReasons(out.stdout);
-    const result: MergeRunResult = { outcome, confirmedMerged, deadlineKilled: out.deadlineKilled, ...(priorRecord ? { priorRecord } : {}), ...(reasons ? { reasons } : {}) };
+    const detail = parseResultDetail(out.stdout);
+    const result: MergeRunResult = { outcome, confirmedMerged, deadlineKilled: out.deadlineKilled, ...(priorRecord ? { priorRecord } : {}), ...(reasons ? { reasons } : {}), ...(detail ? { detail } : {}) };
     if (outcome === 'armed') result.armedHead = attempt.headRefOid;
     if (outcome === 'deferred:rate-limited') {
       const retryAt = parseResultRetryAt(out.stdout);
@@ -572,6 +573,32 @@ export function parseResultReasons(stdout: string): string[] | null {
         .slice(0, RESULT_REASONS_MAX).map(classifyResultProblem);
       return kept.length ? kept : null;
     } catch { /* @silent-fallback-ok: reasons are signal only; a malformed line keeps today's audit row */ return null; }
+  }
+  return null;
+}
+
+/** Reduce untrusted safe-merge exception text to a bounded, non-secret category. */
+export function classifyReadFailureDetail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const status = value.match(/\b(?:HTTP(?:\s+status)?|status(?:\s+code)?)\s*[:=]?\s*([1-5]\d\d)\b/i);
+  if (status) return `http-status:${status[1]}`;
+  const network = value.match(/\b(ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)\b/i);
+  if (network) return `network:${network[1].toUpperCase()}`;
+  return 'unclassified-read-error';
+}
+
+/** Keep only a fixed category from the contexts-unverifiable result; discard raw detail. */
+export function parseResultDetail(stdout: string): string | null {
+  const lines = stdout.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = lines[i].match(/safe-merge-result:\s*(\{.*\})/);
+    if (!m) continue;
+    try {
+      const parsed = JSON.parse(m[1]);
+      return parsed.result === 'refused:contexts-unverifiable'
+        ? classifyReadFailureDetail(parsed.detail)
+        : null;
+    } catch { /* @silent-fallback-ok: malformed result details are not persisted */ return null; }
   }
   return null;
 }

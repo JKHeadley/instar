@@ -514,7 +514,7 @@ export interface MergeHandoffContext {
   currentMainHead: string | null;
 }
 
-export type MergeHandoffResult = { acted: boolean; reason: string };
+export type MergeHandoffResult = { acted: boolean; reason: string; detail?: string };
 
 /** The late-bound merge watcher: one attempt for exactly this (pr, head), through every existing gate. */
 export type MergeHandoff = (record: LocalVerifyRecord, ctx: MergeHandoffContext) => Promise<MergeHandoffResult>;
@@ -1063,6 +1063,10 @@ export class LocalVerifyService {
    */
   private readonly strandedGreens = new Map<number, LocalVerifyRecord>();
   private strandedRetry: LocalVerifyRecord[] = [];
+  /** One automatic retry per exact PR/head for transient CI-context read failures. */
+  private readonly transientHandoffRetried = new Set<string>();
+  private readonly transientHandoffReady = new Set<string>();
+  private readonly strandedStatusKeys = new Set<string>();
   /** A PR entry re-reading its base head right before it starts (pump starts nothing meanwhile). */
   private starting: QueueEntry | null = null;
   private mainMovedAt: number | null = null;
@@ -5228,16 +5232,34 @@ export class LocalVerifyService {
    * attempt settles (or `MERGE_LINE.handoffMaxMs`), so the next verify starts on top of
    * the merge. One hand-off per record; one hold at a time; every merge gate (lease,
    * latches, breaker, holds, code owners, independent review, safe-merge) stays the
-   * watcher's. A hand-off never retries: a refused merge waits for the watcher's tick.
+   * watcher's. One transient CI-context read refusal may be retried once through that watcher.
    */
   private offerMerge(record: LocalVerifyRecord): void {
+    const currentMainHead = this.mainObs.head;
     const d = decideMergeHandoff({ outcome: record.outcome, kind: record.kind, wired: this.mergeHandoff !== null, enabled: this.mergeLineOn(), stopped: this.stopped, holdOpen: this.mergeHold !== null });
-    if (!d.handoff) {
+    const staleBase = record.baseRefName === 'main' && currentMainHead !== null && record.baseSha !== currentMainHead;
+    if (!d.handoff && !(staleBase && d.skip === 'hold-active')) {
       if (d.skip === 'hold-active') this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip, holdPr: this.mergeHold?.pr });
       return;
     }
+    if (staleBase) {
+      if (this.strandedGreens.get(record.pr) === record) this.strandedGreens.delete(record.pr);
+      this.strandedRetry = this.strandedRetry.filter((candidate) => candidate.pr !== record.pr || candidate.headSha !== record.headSha);
+      this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`);
+      this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
+      this.audit({ event: 'merge-handoff-stale-base', pr: record.pr, headSha: record.headSha, recordedBase: record.baseSha, currentMainHead, action: 'fresh-verify-requested' });
+      void this.request(record.pr, { explicit: true, staleRepair: true }).then((result) => {
+        this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha, currentMainHead, result: result.ok ? result.status : result.code });
+      }, () => {
+        this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha, currentMainHead, result: 'request-error' });
+      });
+      return;
+    }
+    if (!d.handoff) {
+      this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip, holdPr: this.mergeHold?.pr });
+      return;
+    }
     const fn = this.mergeHandoff!;
-    const currentMainHead = this.mainObs.head;
     const baseIsCurrentMain = record.baseRefName !== 'main' || currentMainHead === null ? null : currentMainHead === record.baseSha;
     const hold = { pr: record.pr, headSha: record.headSha, since: this.now() };
     this.mergeHold = hold;
@@ -5246,7 +5268,7 @@ export class LocalVerifyService {
     this.mergeLineStats.lastPr = record.pr;
     this.audit({ event: 'merge-handoff', pr: record.pr, headSha: record.headSha, baseSha: record.baseSha, baseIsCurrentMain, currentMainHead });
     let settled = false;
-    const finish = (outcome: string, acted: boolean) => {
+    const finish = (outcome: string, acted: boolean, detail?: string) => {
       if (settled) {
         // The watcher answered after the hold timed out (a long in-flight wait plus its own merge).
         // The hold is gone, but a landed merge still moves main: the next start re-reads its base.
@@ -5263,11 +5285,43 @@ export class LocalVerifyService {
         this.mergeLineStats.merged++;
         this.mainMovedAt = this.now(); // the next PR verify re-reads its base: it is tested on top of this merge
       }
-      this.audit({ event: 'merge-handoff-result', pr: record.pr, headSha: record.headSha, outcome, acted, heldMs: this.now() - hold.since });
+      const safeDetail = detail && /^(?:http-status:[1-5]\d\d|network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)|unclassified-read-error)$/.test(detail) ? detail : undefined;
+      this.audit({ event: 'merge-handoff-result', pr: record.pr, headSha: record.headSha, outcome, acted, heldMs: this.now() - hold.since, ...(safeDetail ? { detail: safeDetail } : {}) });
       if (!acted && outcome.startsWith('status-')) {
         this.strandedGreens.set(record.pr, record);
+        this.strandedStatusKeys.add(`${record.pr}:${record.headSha}`);
         this.audit({ event: 'merge-handoff-stranded', pr: record.pr, headSha: record.headSha, outcome });
-      } else this.strandedGreens.delete(record.pr);
+      } else if (!acted && outcome === 'refused:contexts-unverifiable'
+        && (safeDetail !== undefined && (/^http-status:(?:408|425|429|5\d\d)$/.test(safeDetail)
+          || /^network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)$/.test(safeDetail)))) {
+        const retryKey = `${record.pr}:${record.headSha}`;
+        if (!this.transientHandoffRetried.has(retryKey)) {
+          this.transientHandoffRetried.add(retryKey);
+          this.strandedGreens.set(record.pr, record);
+          this.audit({ event: 'merge-handoff-retry-scheduled', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable', delayMs: 30_000, maxAttempts: 1 });
+          setTimer(() => {
+            if (this.strandedGreens.get(record.pr) !== record) return;
+            this.transientHandoffReady.add(retryKey);
+            if (!this.health.isHealthy()) {
+              this.audit({ event: 'merge-handoff-retry-waiting-main-green', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable' });
+              return;
+            }
+            this.strandedGreens.delete(record.pr);
+            this.transientHandoffReady.delete(retryKey);
+            this.strandedRetry.push(record);
+            this.audit({ event: 'merge-handoff-retry-ready', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable' });
+            this.reofferStranded();
+          }, 30_000);
+        } else {
+          this.strandedGreens.delete(record.pr);
+          this.transientHandoffReady.delete(retryKey);
+          this.audit({ event: 'merge-handoff-retry-exhausted', pr: record.pr, headSha: record.headSha, reason: 'contexts-unverifiable', attempts: 1 });
+        }
+      } else {
+        this.strandedGreens.delete(record.pr);
+        this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`);
+        this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
+      }
       this.reofferStranded();
       this.pump();
     };
@@ -5276,8 +5330,8 @@ export class LocalVerifyService {
     Promise.resolve()
       .then(() => fn(record, { baseIsCurrentMain, currentMainHead }))
       .then(
-        (r) => finish(r && typeof r.reason === 'string' ? r.reason : 'unknown', r?.acted === true),
-        (e) => finish(`error:${(e instanceof Error ? e.message : String(e)).slice(0, 80)}`, false),
+        (r) => finish(r && typeof r.reason === 'string' ? r.reason : 'unknown', r?.acted === true, r?.detail),
+        () => finish('error:handoff', false, 'unclassified-read-error'),
       );
   }
 
@@ -5838,8 +5892,14 @@ export class LocalVerifyService {
       if (this.health.isHealthy()) {
         this.clearMainFailure();
         if (this.strandedGreens.size > 0) {
-          this.strandedRetry.push(...this.strandedGreens.values());
-          this.strandedGreens.clear();
+          for (const [pr, stranded] of this.strandedGreens) {
+            const retryKey = `${pr}:${stranded.headSha}`;
+            if (!this.strandedStatusKeys.has(retryKey) && !this.transientHandoffReady.has(retryKey)) continue;
+            this.strandedRetry.push(stranded);
+            this.strandedGreens.delete(pr);
+            this.strandedStatusKeys.delete(retryKey);
+            this.transientHandoffReady.delete(retryKey);
+          }
           this.reofferStranded();
         }
       }

@@ -98,6 +98,8 @@ export interface MergeRunResult {
    * `refused:verify-record-unmeasurable` names which check could not be read.
    */
   reasons?: string[];
+  /** Fixed, scrubbed category for an unreadable CI-context check, never free text. */
+  detail?: string;
   /**
    * How a surviving in-flight record from an EARLIER attempt was resolved at
    * the start of this run (e.g. reaped-open, merged-by-other,
@@ -130,7 +132,7 @@ export interface MergeRunResult {
  * waiting hand-off. Owned, never a shared field: an overlapping tick that did not spawn
  * has nothing to release, so it can neither free a waiter early nor drop the real release.
  */
-interface ActResult { acted: boolean; outcome: string | null; settle?: () => void }
+interface ActResult { acted: boolean; outcome: string | null; detail?: string; settle?: () => void }
 
 /**
  * The act-path engine (Step 4): probes the safe-merge contract, records a
@@ -644,7 +646,7 @@ export class GreenPrAutoMerger extends EventEmitter {
    * busy-skip breaker and requests no verifies. It retries only an unknown
    * mergeability read for the same head before candidate evaluation.
    */
-  async tick(opts: { manual?: boolean; handoff?: { pr: number; head: string } } = {}): Promise<{ acted: boolean; reason: string }> {
+  async tick(opts: { manual?: boolean; handoff?: { pr: number; head: string } } = {}): Promise<{ acted: boolean; reason: string; detail?: string }> {
     const discovery: { candidates?: PrSummary[]; leaseCurrent?: () => boolean } = {};
     const result = await this.runTick(opts, (candidates, leaseCurrent) => {
       discovery.candidates = candidates;
@@ -659,7 +661,7 @@ export class GreenPrAutoMerger extends EventEmitter {
   private async runTick(
     opts: { manual?: boolean; handoff?: { pr: number; head: string } },
     onDiscovery: (candidates: PrSummary[], leaseCurrent: () => boolean) => void,
-  ): Promise<{ acted: boolean; reason: string }> {
+  ): Promise<{ acted: boolean; reason: string; detail?: string }> {
     this.tickCount += 1;
     let state = this.deps.loadState();
     state.lastTickAt = this.deps.now();
@@ -853,7 +855,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       } finally {
         r.settle?.(); // only an attempt THIS call spawned has a settle: released after the save
       }
-      return { acted: r.acted, reason: r.outcome ?? (r.acted ? 'merged' : 'skipped') };
+      return { acted: r.acted, reason: r.outcome ?? (r.acted ? 'merged' : 'skipped'), ...(r.detail ? { detail: r.detail } : {}) };
     }
 
     // Verify requests (local-verify §2 "Who starts a verify"): under either floor,
@@ -1246,7 +1248,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     // — NOT "did the PR merge." Both `merged` (immediate) and `armed`
     // (terminal-success-pending; GitHub now owns the merge, the slot is freed,
     // the episode is stamped armedAt) are real terminal actions → acted:true.
-    return { acted: outcome === 'merged' || outcome === 'armed', outcome };
+    return { acted: outcome === 'merged' || outcome === 'armed', outcome, ...(result.detail ? { detail: result.detail } : {}) };
   }
 
   private recordOutcome(state: GreenPrState, target: PrSummary, outcome: string, armedHead?: string, reasons?: string[]): void {

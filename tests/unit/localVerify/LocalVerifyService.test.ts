@@ -2466,7 +2466,9 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     await s2.finish(0, ok(record()));
     await s2.flush();
     expect(s2.spawned).toHaveLength(2);
-    expect(s2.svc.snapshot().mergeLine.lastOutcome).toBe('error:watcher down');
+    expect(s2.svc.snapshot().mergeLine.lastOutcome).toBe('error:handoff');
+    expect(auditLines(s2).some((l) => l.event === 'merge-handoff-result'
+      && l.outcome === 'error:handoff' && l.detail === 'unclassified-read-error')).toBe(true);
   });
 
   it('a planned restart waits for the merge: the hold marker is there before the run marker goes, and it ends with the hand-off', async () => {
