@@ -36,7 +36,7 @@ interface Ask { deviceId: string; presenceKey: string; matchCode: string; at: nu
 const asks = new Map<string, Ask>();
 const askedAt = new Map<string, number[]>();
 const declinedUntil = new Map<string, number>();
-const revokeDrafts = new Map<string, { by: string; entry: Omit<OwnerRecordEntry, 'sig'>; id: string }>();
+const revokeDrafts = new Map<string, { by: string; entry: Omit<OwnerRecordEntry, 'sig'>; id: string; presenceKeyHash: string }>();
 function prune(now: number): void { for (const [id, a] of asks) if (now - a.at >= REQUEST_TTL_MS) asks.delete(id); }
 export function resetApproverGrantForTests(): void { asks.clear(); askedAt.clear(); declinedUntil.clear(); revokeDrafts.clear(); }
 function newMatchCode(): string {
@@ -196,12 +196,15 @@ export function mountApproverGrantRoutes(router: Router, svc: MobilePairingServi
     if (!ready.ok) { res.status(409).json({ error: ready.error, detail: ready.detail }); return; }
     const env = approverClaimEnv()!;
     const target = env.store.state()!.keys.find((k) => k.type === 'owner-key' && k.keyId === keyId);
-    if (!target) { res.status(404).json({ error: 'no-such-key' }); return; }
+    // This route keeps the existing owner-key revocation authority. Kept-only approvers are not record keys;
+    // retiring one here would grant enrolled phones a new target class, so that Basic-state case stays held.
+    const presenceKeyHash = target ? keyHashOf(target.publicKey) : null;
+    if (!presenceKeyHash) { res.status(404).json({ error: 'no-such-key' }); return; }
     const live = liveOwnerKeys(svc);
     if (live.length <= 1 && live.some((k) => k.keyId === keyId)) { res.status(409).json({ error: 'last-approver', detail: 'This is the only device that can approve changes. Add another one first.' }); return; }
-    const entry: Omit<OwnerRecordEntry, 'sig'> = { v: 1, kind: 'revoke-key', agentId: env.agentId, parents: [ready.head], body: { keyId }, signer: { type: 'owner-key', keyId: ownerKeyIdFor(g.key) } };
+    const entry: Omit<OwnerRecordEntry, 'sig'> = { v: 1, kind: 'revoke-approver', agentId: env.agentId, parents: [ready.head], body: { presenceKeyHash }, signer: { type: 'owner-key', keyId: ownerKeyIdFor(g.key) } };
     const id = ownerRecordEntryId(entry as OwnerRecordEntry);
-    revokeDrafts.set(keyId, { by: g.deviceId, entry, id });
+    revokeDrafts.set(keyId, { by: g.deviceId, entry, id, presenceKeyHash });
     res.json({ entry, entryId: id, sign: recordEntryPresenceMessage(env.agentId, id) });
   });
 
@@ -216,16 +219,17 @@ export function mountApproverGrantRoutes(router: Router, svc: MobilePairingServi
     if (!shown || typeof shown !== 'object' || ownerRecordEntryId({ ...shown, sig: '' } as OwnerRecordEntry) !== draft.id) { res.status(400).json({ error: 'entry-changed' }); return; }
     if (typeof body.sig !== 'string') { res.status(400).json({ error: 'presence-invalid' }); return; }
     const env = approverClaimEnv()!;
-    const target = env.store.state()?.keys.find((k) => k.keyId === keyId);
+    const target = env.store.state()?.keys.find((k) => k.type === 'owner-key' && keyHashOf(k.publicKey) === draft.presenceKeyHash);
     // Checked again now, when it takes effect: two approvers revoking each other must not leave no owner key.
     const live = liveOwnerKeys(svc);
-    if (live.length <= 1 && live.some((k) => k.keyId === keyId)) { revokeDrafts.delete(keyId); res.status(409).json({ error: 'last-approver', detail: 'This is the only device that can approve changes. Add another one first.' }); return; }
+    if (live.length <= 1 && target && live.some((k) => k.keyId === target.keyId)) { revokeDrafts.delete(keyId); res.status(409).json({ error: 'last-approver', detail: 'This is the only device that can approve changes. Add another one first.' }); return; }
     const r = env.store.ingest([{ ...draft.entry, sig: body.sig } as OwnerRecordEntry]);
     if (!r.added.includes(draft.id)) { res.status(409).json({ error: 'presence-invalid', detail: 'The ownership record did not accept that signature.' }); return; }
-    if (target) retireApprovalKey(svc.deps.stateDir, target.publicKey); // every machine also stops honouring it at its next check-in
+    const localHolder = heldPresenceKeys(svc).find((h) => keyHashOf(h.key) === draft.presenceKeyHash);
+    if (localHolder) retireApprovalKey(svc.deps.stateDir, localHolder.key);
     revokeDrafts.delete(keyId);
     // The device holding that key on this machine is removed too; other machines drop it through the record.
-    const holder = target ? heldPresenceKeys(svc).find((h) => h.key === target.publicKey) : undefined;
+    const holder = localHolder;
     if (holder && svc.devices.get(holder.deviceId)?.status !== 'revoked') {
       const at = new Date().toISOString();
       const d = svc.devices.get(holder.deviceId)!;
@@ -234,7 +238,7 @@ export function mountApproverGrantRoutes(router: Router, svc: MobilePairingServi
       dropApproverClaimFor(holder.deviceId);
     }
     env.push([draft.id]);
-    res.json({ ok: true, revoked: keyId });
+    res.json({ ok: true, revoked: keyId, presenceKeyHash: draft.presenceKeyHash });
   });
 
   // §3.10 (mobile-approver-mark): the list every owner device reads: who can approve, whether this device may, and
@@ -255,7 +259,7 @@ export function mountApproverGrantRoutes(router: Router, svc: MobilePairingServi
     for (const d of devices) {
       if (!mayApprove(svc, d.id)) continue;
       const k = heldPresenceKeys(svc).find((h) => h.deviceId === d.id)?.key;
-      // keyId (an owner-record key) is what revoke/draft takes; a kept device has none and can't be removed this way.
+      // An enrolled owner-key id names the exact presence key this signed tombstone retires.
       // E2E-PAIRING: EXEMPT — one added field on an existing route, pinned by the 3a claim unit test; the live run uses the stand-in owner chat (card wc_491e135547ea8388).
       const inRecord = !!k && live.has(k);
       holders.push({ deviceId: d.id, name: d.label ?? d.deviceName ?? 'Device', fingerprint: d.fingerprint ?? null, via: inRecord ? 'record' : 'kept', ...(inRecord ? { keyId: keyIdOf.get(k!) } : {}), self: d.id === deviceId });

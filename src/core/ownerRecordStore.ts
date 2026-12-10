@@ -151,7 +151,10 @@ export class OwnerRecordStore {
         if (this.entries.size >= OWNER_RECORD_STORE_HARD_CAP) {
           // Past the cap only an owner key's revocation of a key this record holds may be kept, and only 50.
           const known = this.knownKeys();
-          const ownerRevocation = e.kind === 'revoke-key' && e.signer?.type === 'owner-key' && known.has(e.signer.keyId) && typeof e.body?.keyId === 'string' && known.has(e.body.keyId);
+          const ownerRevocation = e.signer?.type === 'owner-key' && known.has(e.signer.keyId) && (
+            (e.kind === 'revoke-key' && typeof e.body?.keyId === 'string' && known.has(e.body.keyId)) ||
+            (e.kind === 'revoke-approver' && typeof e.body?.presenceKeyHash === 'string' && /^[0-9a-f]{64}$/.test(e.body.presenceKeyHash))
+          );
           if (!ownerRevocation || this.entries.size >= OWNER_RECORD_STORE_HARD_CAP + OVER_CAP_REVOCATIONS) continue;
         }
         this.entries.set(id, e); added.push(id);
