@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "source-block-helper",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T16:34:33.384Z",
+  "artifactPath": "upgrades/side-effects/source-block-helper.md",
+  "artifactSha256": "1ed87d9ab89c318a4a3e7a2494080924ca43c1b5e7b914b52876b2505282955b",
+  "coveredFiles": [
+    "tests/e2e/planned-restart-keeps-lead-boot-path.test.ts",
+    "tests/helpers/sourceBlock.ts",
+    "tests/unit/sourceBlock.test.ts",
+    "upgrades/next/source-block-helper.md",
+    "upgrades/side-effects/source-block-helper.md",
+    "upgrades/source-block-helper.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only, no product code. Screen Turns c2e597e3 GREEN-FOCUSED; reviewer Increasing Throughput CONCUR 8088fd5e",
+  "eli16Path": "upgrades/source-block-helper.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/source-block-helper.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

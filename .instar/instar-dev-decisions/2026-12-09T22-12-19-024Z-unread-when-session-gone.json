@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-09T22:12:19.024Z",
+  "slug": "unread-when-session-gone",
+  "headCommit": "ec4ac3ae950f65e8636c3dc23481a1b34355f390",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 58,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/messaging/recipientTranscriptRead.ts"
+    ],
+    "addedLines": 51,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: the delivered-means-read check answers not read (instead of cannot tell) for a message typed into a pinned session that has since ended, after checking that session's own transcript; the existing pinned-session check then fails it with the existing sender notice (Chief CMT-3429 8184f6a5; named harm: messages lost silently across session moves). No new route, config, migration or outbound call to a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T16-44-11-374Z-unread-when-session-gone.json",
+      "hash": "da70b504542af33d9c83da213a97352d9beb6e88",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/unread-when-session-gone.md",
+      "hash": "fa6d5aafdfcd7919eeadd20b53069c079e692ff2",
+      "stagedHash": "fa6d5aafdfcd7919eeadd20b53069c079e692ff2"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 220
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 117
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 177
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 67
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 59
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 485
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 12,
+        "deleted": 7,
+        "baseBlob": "84782bdac2bd35a90ca524932a1a9a3a6f7a240d",
+        "stagedBlob": "73c81fddf9968f566801d99aad8d0bdf61b2f1ba"
+      },
+      {
+        "path": "src/messaging/recipientTranscriptRead.ts",
+        "added": 39,
+        "deleted": 0,
+        "baseBlob": "aa808fa2d0a5da160f95f15fcf74305ef6a3b467",
+        "stagedBlob": "2727be057cfd06f2a527fcc3eb073aba3e5d6dca"
+      }
+    ]
+  }
+}

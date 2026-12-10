@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "spec-related-work-paperwork",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T15:29:24.498Z",
+  "artifactPath": "upgrades/side-effects/spec-related-work-paperwork.md",
+  "artifactSha256": "354a814a2411475b92b5088a797853bae40c09ccc96de8fb5a9d8e13ccac437a",
+  "coveredFiles": [
+    "docs/specs/claude-md-reference-layout.md",
+    "docs/specs/local-verify-import-related-rerun.md",
+    "docs/specs/paperwork-warn-switch.md",
+    "docs/specs/watchdog-heal-keeps-version.md",
+    "upgrades/next/spec-related-work-paperwork.md",
+    "upgrades/side-effects/spec-related-work-paperwork.md",
+    "upgrades/spec-related-work-paperwork.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Documentation only (four specs; no code). Reviewer Increasing Throughput CONCUR; riskFloor 1",
+  "eli16Path": "upgrades/spec-related-work-paperwork.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/spec-related-work-paperwork.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
