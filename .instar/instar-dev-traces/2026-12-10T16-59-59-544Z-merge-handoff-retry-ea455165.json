@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "merge-handoff-retry",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-10T16:59:59.544Z",
+  "artifactPath": "upgrades/side-effects/merge-handoff-retry.md",
+  "artifactSha256": "4c20849ca893c350343ae07b30d3ffa1ac52899f28e1584735f30f4cfff58f3f",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/MergeRunner.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/strandedGreenReoffer.test.ts",
+    "tests/unit/merge-runner.test.ts",
+    "upgrades/next/merge-handoff-retry.md",
+    "upgrades/side-effects/merge-handoff-retry.eli16.md",
+    "upgrades/side-effects/merge-handoff-retry.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This is a reversible correction: one bounded retry and fresh verification use the existing merge gates, and a revert removes the behavior without migrating durable state.",
+  "eli16Path": "upgrades/side-effects/merge-handoff-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/merge-handoff-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

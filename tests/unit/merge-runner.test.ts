@@ -15,6 +15,8 @@ import {
   DefaultMergeRunner,
   parseResultLine,
   parseResultReasons,
+  parseResultDetail,
+  classifyReadFailureDetail,
   classifyResultProblem,
   RESULT_REASONS_MAX,
   type SpawnArgs,
@@ -123,6 +125,19 @@ describe('parseResultReasons', () => {
       ['changed-file read failed: boom', 'changed-files-read-failed'],
     ];
     for (const [text, code] of cases) expect(classifyResultProblem(text)).toBe(code);
+  });
+});
+
+describe('parseResultDetail', () => {
+  it('keeps only fixed status or network categories for an unverifiable context read', () => {
+    expect(parseResultDetail('safe-merge-result: {"result":"refused:contexts-unverifiable","detail":"HTTP 503 while reading https://user:password@example.test?token=secret"}'))
+      .toBe('http-status:503');
+    expect(parseResultDetail('safe-merge-result: {"result":"refused:contexts-unverifiable","detail":"request failed: ECONNRESET api.example.test"}'))
+      .toBe('network:ECONNRESET');
+    expect(parseResultDetail('safe-merge-result: {"result":"refused:contexts-unverifiable","detail":"Bearer secret-value"}'))
+      .toBe('unclassified-read-error');
+    expect(parseResultDetail('safe-merge-result: {"result":"refused:red-checks","detail":"HTTP 503"}')).toBeNull();
+    expect(classifyReadFailureDetail('HTTP 403 Invalid auth token')).toBe('http-status:403');
   });
 });
 

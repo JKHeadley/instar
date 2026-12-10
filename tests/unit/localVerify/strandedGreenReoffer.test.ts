@@ -59,6 +59,7 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; holdEna
   const spawned: Array<{ inputPath: string; resultPath: string; resolve: (x: { status: number | null; signal: string | null }) => void }> = [];
   const signals: Array<{ key: string; detail: Record<string, unknown> }> = [];
   const cleared: Array<{ key: string; resolution: string }> = [];
+  const timers: Array<{ fn: () => void; ms: number }> = [];
   let t = Date.parse('2026-10-26T13:00:00.000Z');
   const seams: LocalVerifyServiceSeams = {
     prView: async (pr) => opts.views[pr] ?? null,
@@ -77,7 +78,7 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; holdEna
     signal: (key, detail) => { signals.push({ key, detail }); },
     clearSignal: (key, resolution) => { cleared.push({ key, resolution }); },
     now: () => t,
-    setTimer: () => {},
+    setTimer: (fn, ms) => { timers.push({ fn, ms }); },
   };
   const svc = new LocalVerifyService({
     repo: REPO, stateDir, agentHome: '/agents/echo', expectedGhLogin: 'EchoOfDawn', operatorGhLogin: 'JKHeadley',
@@ -93,7 +94,7 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; holdEna
     await svc.settle();
     await new Promise((r) => setImmediate(r));
   };
-  const inputOf = (i: number) => JSON.parse(fs.readFileSync(spawned[i].inputPath, 'utf-8')) as { pr: number; headSha: string; kind?: string };
+  const inputOf = (i: number) => JSON.parse(fs.readFileSync(spawned[i].inputPath, 'utf-8')) as { pr: number; headSha: string; baseSha: string; kind?: string };
   const auditLines = () => fs.readFileSync(path.join(stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
   /** Drive `main` to a failed head: first failure (main-suspect) and, when asked, the failed re-run (main-red). */
   const goRed = async (head: string, red: boolean) => {
@@ -107,7 +108,16 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; holdEna
     await finish(rerun, redMain(head));
     expect(svc.mainHealth().state).toBe('main-red');
   };
-  return { svc, stateDir, spawned, signals, cleared, finish, inputOf, auditLines, goRed, advance: (ms: number) => { t += ms; } };
+  const fireTimer = async (ms: number) => {
+    const i = timers.findIndex((timer) => timer.ms === ms);
+    if (i < 0) throw new Error(`no timer scheduled for ${ms}ms`);
+    const [timer] = timers.splice(i, 1);
+    timer.fn();
+    await new Promise((r) => setImmediate(r));
+    await svc.settle();
+    await new Promise((r) => setImmediate(r));
+  };
+  return { svc, stateDir, spawned, signals, cleared, finish, inputOf, auditLines, goRed, fireTimer, advance: (ms: number) => { t += ms; } };
 }
 
 /** Drive main from healthy to green on a new head (a full local main verify). */
@@ -131,13 +141,61 @@ describe('a green whose hand-off was refused for its status is offered again whe
     await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
     expect(calls).toEqual([1]);
     expect(s.auditLines().filter((l) => l.event === 'merge-handoff-stranded').map((l) => [l.pr, l.outcome])).toEqual([[1, 'status-pending']]);
-    await mainGoesGreen(s, sha('f'));
+    await mainGoesGreen(s, sha('b'));
     expect(calls).toEqual([1, 1]); // offered again, once
     expect(s.auditLines().filter((l) => l.event === 'merge-handoff-reoffer').map((l) => l.pr)).toEqual([1]);
     expect(s.auditLines().filter((l) => l.event === 'merge-handoff-result').map((l) => l.outcome)).toEqual(['status-pending', 'merged']);
     // Merged: nothing left to re-offer on the next green.
     await mainGoesGreen(s, sha('9'));
     expect(calls).toEqual([1, 1]);
+  });
+
+  it('retries contexts-unverifiable once for the same PR/head and records only scrubbed detail', async () => {
+    const s = setup({ views: { 1: view(sha('a')) } });
+    const calls: number[] = [];
+    s.svc.setMergeHandoff(async (rec) => {
+      calls.push(rec.pr);
+      return { acted: false, reason: 'refused:contexts-unverifiable', detail: 'http-status:503' };
+    });
+    expect((await s.svc.request(1)).ok).toBe(true);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+    expect(calls).toEqual([1]);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-result').map((l) => l.detail)).toEqual(['http-status:503']);
+    await s.fireTimer(30_000);
+    expect(calls).toEqual([1, 1]);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-scheduled').map((l) => l.maxAttempts)).toEqual([1]);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-result').map((l) => l.detail)).toEqual(['http-status:503', 'http-status:503']);
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-exhausted').length).toBe(1);
+    expect(calls).toEqual([1, 1]);
+  });
+
+  it('does not retry an authentication refusal or a context failure without a transient category', async () => {
+    const s = setup({ views: { 1: view(sha('a')), 2: view(sha('c')) } });
+    s.svc.setMergeHandoff(async (rec) => ({
+      acted: false,
+      reason: 'refused:contexts-unverifiable',
+      detail: rec.pr === 1 ? 'http-status:403' : undefined,
+    }));
+    await s.svc.request(1);
+    await s.svc.request(2);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+    await s.finish(1, ok(record({ pr: 2, headSha: sha('c') })));
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-retry-scheduled')).toHaveLength(0);
+  });
+
+  it('re-requests verification on the current base instead of handing an old green record to the watcher', async () => {
+    const pr = view(sha('a'));
+    const s = setup({ views: { 1: pr } });
+    const calls: number[] = [];
+    s.svc.setMergeHandoff(async (rec) => { calls.push(rec.pr); return { acted: true, reason: 'merged' }; });
+    expect((await s.svc.request(1)).ok).toBe(true);
+    s.svc.noteMainHead(sha('f'), false);
+    pr.baseRefOid = sha('f');
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a'), baseSha: sha('b') })));
+    expect(calls).toEqual([]);
+    expect(s.spawned).toHaveLength(2);
+    expect(s.inputOf(1)).toMatchObject({ pr: 1, headSha: sha('a'), baseSha: sha('f') });
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-stale-base').map((l) => l.action)).toEqual(['fresh-verify-requested']);
   });
 
   it('a hand-off refused for any other reason is not re-offered; a stranded green with a newer record for its PR is skipped', async () => {

@@ -309,7 +309,7 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
 
 /** The watcher surface the merge line drives (GreenPrAutoMerger.tick with a hand-off). */
 export interface MergeLineWatcher {
-  tick(opts: { handoff: { pr: number; head: string } }): Promise<{ acted: boolean; reason: string }>;
+  tick(opts: { handoff: { pr: number; head: string } }): Promise<{ acted: boolean; reason: string; detail?: string }>;
 }
 
 /** The status-loop surface the merge line reads before a hand-off. */
