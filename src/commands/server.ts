@@ -27243,6 +27243,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           sourceTreeWorktreeManagerOk: true,
         }),
         config: { residueDenylist: ysCfg.residueDenylist, cacheTtlMs: ysCfg.dirtyCheckCacheTtlMs },
+        // The agent home always holds uncommitted agent state; never revival evidence.
+        excludeRoots: [config.projectDir],
       });
       // The age-limit kill collects the same pre-kill evidence as the reaper.
       sessionManager.setWorktreeDirtyCheck(_yieldSafetyDirtyCheck);
