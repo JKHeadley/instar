@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "model-registry-review-1209",
+  "sessionId": "8cd98668-c6cb-44c5-a557-b984c979283b",
+  "timestamp": "2026-12-10T01:18:42.762Z",
+  "artifactPath": "upgrades/side-effects/model-registry-review-1209.md",
+  "artifactSha256": "b20eabcc94a20fd20dddd15748d93731f656320dd6bfbfa0d10bf9e740b50320",
+  "coveredFiles": [
+    "scripts/model-registry-freshness.manifest.json",
+    "upgrades/eli16/model-registry-review-1209.md",
+    "upgrades/next/model-registry-review-1209.md",
+    "upgrades/side-effects/model-registry-review-1209.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Data-only: model-registry 45-day review record (lastReviewedAt + review note). Live probes 2026-12-09; gemini door unprobed per Chief 52de4fa5. No pin or code change.",
+  "eli16Path": "upgrades/eli16/model-registry-review-1209.md",
+  "sideEffectsPath": "upgrades/side-effects/model-registry-review-1209.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
