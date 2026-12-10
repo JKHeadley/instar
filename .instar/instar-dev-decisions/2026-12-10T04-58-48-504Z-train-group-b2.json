@@ -1,0 +1,81 @@
+{
+  "ts": "2026-12-10T04:58:48.504Z",
+  "slug": "train-group-b2",
+  "headCommit": "9c73cc01ba0875a501b840b294a5fdf8d6e0dff2",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 82,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/codexIdleReading.ts",
+      "src/messaging/recipientTranscriptRead.ts"
+    ],
+    "addedLines": 75,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Train group carrier trace at 94935abb7d08b61bd05e2dba047b562788dd358d over base 9c73cc01ba0875a501b840b294a5fdf8d6e0dff2, written after every member edit. Each member was reviewed when published; the group was re-read by a non-author: CONCUR.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T04-57-18-000Z-train-group-b2-94935abb.json",
+      "hash": "8f5e377036c983aead63080eef435370afe177cf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/train-group-b2.md",
+      "hash": "89cdd0b16a315b99ab705d998f482c8a75928712",
+      "stagedHash": "89cdd0b16a315b99ab705d998f482c8a75928712"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 257
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 19,
+        "deleted": 7,
+        "baseBlob": "9003f8e6420a4b1ca99d2059597600605e50bb35",
+        "stagedBlob": "b239cf2d1d002adc6d5f8e7b774a200385ab4f6b"
+      },
+      {
+        "path": "src/core/codexIdleReading.ts",
+        "added": 17,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ba948af27eb92715b87297e862f7f7d73713cc40"
+      },
+      {
+        "path": "src/messaging/recipientTranscriptRead.ts",
+        "added": 39,
+        "deleted": 0,
+        "baseBlob": "aa808fa2d0a5da160f95f15fcf74305ef6a3b467",
+        "stagedBlob": "2727be057cfd06f2a527fcc3eb073aba3e5d6dca"
+      }
+    ]
+  }
+}

@@ -27,6 +27,7 @@ import { LeaseContinuityStore } from '../../src/core/LeaseContinuity.js';
 import { resolveBootClaimSafety, resolvePlannedRestartLeaseContinuity, UNSIGNED_WINDOW_CEILING_MS, type PeerProbeRecord, type ProbeAnswer } from '../../src/core/BootClaimHold.js';
 import { announceRestartRequested, _resetRestartSignalForTests } from '../../src/core/restartRequestSignal.js';
 import type { LeaseRecord } from '../../src/core/types.js';
+import { blockFrom, restOfBlock } from '../helpers/sourceBlock.js';
 
 const KEY = crypto.generateKeyPairSync('ed25519', { publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
 const TTL = 60_000;
@@ -265,9 +266,7 @@ describe('planned restart keeps the lead — production wiring', () => {
   const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf-8');
   it('server.ts hands the coordinator the live switch, the continuity store and the request/ledger readers', () => {
     const server = read('src/commands/server.ts');
-    const start = server.indexOf('const leaseCoordinator = new LeaseCoordinator({');
-    expect(start).toBeGreaterThan(-1);
-    const block = server.slice(start, start + 8000);
+    const block = blockFrom(server, 'const leaseCoordinator = new LeaseCoordinator({');
     expect(block).toContain('plannedRestartContinuity: () => resolvePlannedRestartLeaseContinuity(config),');
     expect(block).toContain('continuity: new LeaseContinuityStore({');
     expect(block).toContain('findConsumption: (lookup) => findRestartRequestRecord(config.stateDir, lookup),');
@@ -276,8 +275,7 @@ describe('planned restart keeps the lead — production wiring', () => {
   });
   it('shutdown stamps the exit as its first action; the foreground watcher waits for the window renewal', () => {
     const server = read('src/commands/server.ts');
-    const shutdown = server.indexOf('_shuttingDown = true;');
-    const tail = server.slice(shutdown, shutdown + 6000);
+    const tail = restOfBlock(server, '_shuttingDown = true;');
     expect(tail).toContain('leaseCoordinatorRef?.stampContinuityExit()');
     expect(tail.indexOf('await ')).toBeGreaterThan(-1);
     expect(tail.indexOf('stampContinuityExit')).toBeLessThan(tail.indexOf('await '));
@@ -294,9 +292,7 @@ describe('planned restart keeps the lead — production wiring', () => {
       ['src/feedback-factory/drain/FeedbackFactoryDefaultsSelfHeal.ts', 'export function requestSelfHealRestart('],
     ] as const) {
       const src = read(file);
-      const at = src.indexOf(fn);
-      expect(at, file).toBeGreaterThan(-1);
-      const body = src.slice(at, at + 2500);
+      const body = blockFrom(src, fn);
       const announce = body.indexOf('announceRestartRequested(');
       const publish = body.search(/(?:publishRestartRequestFile(?:Async)?|replaceRestartRequestFile|publishRestartRequestUnderLock)\(/);
       expect(publish, `${file}: publish`).toBeGreaterThan(-1);
@@ -308,9 +304,9 @@ describe('planned restart keeps the lead — production wiring', () => {
     expect(read('src/core/AutoUpdater.ts')).toContain('await announceRestartRequested(');
     expect(read('src/server/AgentServer.ts')).toContain('await announceRestartRequested(');
     const server = read('src/commands/server.ts');
-    const fix = server.indexOf("if (cmd === 'restart') {");
-    expect(server.slice(fix, fix + 1500)).toContain('await announceRestartRequested(');
-    expect(server.slice(fix, fix + 1500)).toContain('plannedRestart: true');
+    const fix = blockFrom(server, "if (cmd === 'restart') {");
+    expect(fix).toContain('await announceRestartRequested(');
+    expect(fix).toContain('plannedRestart: true');
     // Withdrawal announces too, and the coordinator subscribes to both.
     expect(read('src/core/roleFollowRestart.ts')).toContain('announceRestartWithdrawn();');
     const mmc = read('src/core/MultiMachineCoordinator.ts');
