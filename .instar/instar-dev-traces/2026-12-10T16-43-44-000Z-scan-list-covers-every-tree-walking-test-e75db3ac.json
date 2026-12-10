@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "slug": "scan-list-covers-every-tree-walking-test",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-10T16:43:44.000Z",
+  "artifactPath": "upgrades/side-effects/scan-list-covers-every-tree-walking-test.md",
+  "artifactSha256": "e7a63f533a95f717d7a3c21b310d7ffa3b3f60a0eafc391c1bcffc500a9c726d",
+  "coveredFiles": [
+    "tests/whole-src-scan-tests.json",
+    "upgrades/side-effects/scan-list-covers-every-tree-walking-test.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-increasing-throughput CONCUR 39e5f97e-c056-4674-87ed-32dda0873c17",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
