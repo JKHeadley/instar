@@ -2233,6 +2233,7 @@ const SHARED_DEFAULTS: Record<string, unknown> = {
     maxConcurrentProfileRespawns: 2,      // global stagger cap K (§8)
     spawnFailureBreakerThreshold: 3,      // §10.4 N (attributable failures)
     switchNowConfirmTtlMs: 300000,        // §8 'switch now' validity window
+    proposalConfirmTtlMs: 1800000,       // identified owner proposal lifetime
     defaults: {},                         // per-topic config-default profiles (§5.2)
   },
   // Attribution paper trail (docs/specs/attribution-paper-trail.md). `enabled` is deliberately
