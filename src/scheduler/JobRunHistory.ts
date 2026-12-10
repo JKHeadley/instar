@@ -10,9 +10,9 @@
  *
  * Storage: JSONL at {stateDir}/ledger/job-runs.jsonl
  * Retention: PERMANENT. No deletion, ever. Completed runs are kept forever.
- *   On startup, the file is compacted: duplicate entries (pending → completed
- *   pairs for the same runId) are collapsed to just the final state.
- *   This saves space without losing any information.
+ *   On startup, the file is compacted when duplicates pass a tenth of its rows:
+ *   duplicate entries (pending → completed pairs for the same runId) are
+ *   collapsed to just the final state. This saves space without losing any information.
  * Query: by slug, result, date range, with pagination
  */
 
@@ -22,6 +22,7 @@ import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import { capacityOutcome, type CapacityEnforcementResult } from '../core/CapacityEnforcement.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
+import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
 import type { JobRunLaunch } from '../core/types.js';
 
 // capacity-enforcement-contract: job-run-history-row@1
@@ -256,6 +257,9 @@ export class JobRunHistory {
   private dedupedRuns: JobRun[] = [];
   private dedupedFrom: JobRun[] | null = null;
   private dedupedLen = 0;
+  // Lines parseJsonl could not parse. compact() rewrites when this is not zero,
+  // because supervisionSnapshot() throws on such a line for as long as it stays in the file.
+  private unparsedLines = 0;
 
   /**
    * Read a single stable ledger generation asynchronously. Pages contain only
@@ -333,11 +337,16 @@ export class JobRunHistory {
   /** Lets coverage reporters distinguish an empty ledger from a failed read. */
   isReadHealthy(): boolean { return this.lastReadHealthy; }
 
-  constructor(stateDir: string) {
+  /**
+   * `skipCompaction` is for a process that is not the server (the `instar job` commands):
+   * a rewrite from there replaces the ledger under the running server, which loses any row
+   * the server appended meanwhile and makes the server re-read the whole file.
+   */
+  constructor(stateDir: string, opts?: { skipCompaction?: boolean }) {
     this.ledgerDir = path.join(stateDir, 'ledger');
     this.file = path.join(this.ledgerDir, 'job-runs.jsonl');
     this.ensureDirectory();
-    this.compact();
+    if (!opts?.skipCompaction) this.compact();
   }
 
   setMachineId(machineId: string): void {
@@ -551,8 +560,10 @@ export class JobRunHistory {
       return true;
     });
 
-    // Sort by startedAt descending (most recent first)
-    filtered.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    // Sort by startedAt descending (most recent first). Every writer stamps startedAt with
+    // toISOString(), so a plain comparison gives the order localeCompare gave; localeCompare
+    // on every row of a large ledger held the main thread for seconds per call.
+    filtered.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
 
     const total = filtered.length;
     const offset = opts?.offset ?? 0;
@@ -742,12 +753,42 @@ export class JobRunHistory {
     }
   }
 
+  /** Remove temp files left by a start that was killed during a rewrite (each is the size of the ledger). */
+  private removeStaleCompactionTemps(): void {
+    const prefix = `${path.basename(this.file)}.tmp-`;
+    let names: string[];
+    try {
+      names = fs.readdirSync(this.ledgerDir);
+    } catch {
+      // @silent-fallback-ok: best-effort clean-up; an unreadable directory leaves the temp files for the next start
+      return;
+    }
+    for (const name of names) {
+      if (!name.startsWith(prefix)) continue;
+      const full = path.join(this.ledgerDir, name);
+      try {
+        // A live rewrite finishes in seconds; a minute-old temp file belongs to a start that was killed.
+        if (Date.now() - fs.statSync(full).mtimeMs < 60_000) continue;
+        SafeFsExecutor.safeRmSync(full, { force: true, operation: 'JobRunHistory.compact.stale-temp' });
+      } catch {
+        // @silent-fallback-ok: best-effort clean-up; the next start tries again
+      }
+    }
+  }
+
   /**
    * Compact the JSONL file on startup: deduplicate entries so each runId
    * has exactly one record (the final state). This collapses pending → completed
    * pairs without losing any completed data. Nothing is ever deleted.
+   *
+   * The rewrite is skipped while duplicates are at most a tenth of the rows.
+   * Readers de-duplicate in memory, so a skipped rewrite changes no answer; doing
+   * it at every start cost a sort, a serialise and a whole-file write (75 MB,
+   * 1.2-2.0 s before the server listens) to drop under 1% of the rows. A tenth
+   * keeps the extra bytes read at start to about a tenth of the file.
    */
   private compact(): void {
+    this.removeStaleCompactionTemps();
     if (!fs.existsSync(this.file)) return;
 
     const lines = this.readLines();
@@ -761,11 +802,29 @@ export class JobRunHistory {
     const deduped = Array.from(byId.values());
     const removed = lines.length - deduped.length;
 
-    if (removed > 0) {
+    if (removed * 10 > lines.length || this.unparsedLines > 0) {
       // Sort by startedAt to preserve chronological order in the file
-      deduped.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+      deduped.sort((a, b) => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : 0));
       const content = deduped.map(l => JSON.stringify(l)).join('\n') + '\n';
-      fs.writeFileSync(this.file, content);
+      // Temp file + rename: a start killed during an in-place write left a truncated ledger.
+      const tmp = `${this.file}.tmp-${process.pid}`;
+      try {
+        fs.writeFileSync(tmp, content);
+        fs.renameSync(tmp, this.file);
+      } catch (err) {
+        // The ledger is untouched (the write went to the temp file) and the rows and
+        // (size, mtime) readLines() cached still match it: start without compacting.
+        try { SafeFsExecutor.safeRmSync(tmp, { force: true, operation: 'JobRunHistory.compact.cleanup' }); }
+        catch { /* @silent-fallback-ok: best-effort temp cleanup; the failure is reported below */ }
+        DegradationReporter.getInstance().report({
+          feature: 'JobRunHistory.compact',
+          primary: 'Rewrite the job run ledger without duplicate rows',
+          fallback: 'Keep the ledger as it is; readers de-duplicate in memory',
+          reason: `Compaction write failed: ${err instanceof Error ? err.message : String(err)}`,
+          impact: 'The ledger keeps its duplicate rows until a later start can rewrite it',
+        });
+        return;
+      }
       // The rewrite invalidates the (size, mtime) readLines() just cached.
       // Seed the cache with the deduped set and the post-rewrite stat so the
       // first read after boot is a no-IO cache hit, not a full 13MB re-parse.
@@ -801,11 +860,23 @@ export class JobRunHistory {
       // typically follows a completion does NOT have to re-stat+tail-read. If
       // the cache isn't populated yet, leave it null — the next read builds it.
       if (this.cachedRuns !== null) {
-        this.cachedRuns.push(capped);
         try {
           const stat = fs.statSync(this.file);
-          this.cachedSize = stat.size;
-          this.cachedMtimeMs = stat.mtimeMs;
+          // Only when the file holds exactly the cached bytes plus this row. If another
+          // process appended too (the CLI's handoff row), stamping the new size would hide
+          // its row until restart; left alone, the next read tail-reads both rows.
+          const expected = this.cachedSize + Buffer.byteLength(serialized);
+          if (stat.size === expected) {
+            this.cachedRuns.push(capped);
+            this.cachedSize = stat.size;
+            this.cachedMtimeMs = stat.mtimeMs;
+          } else if (stat.size < expected) {
+            // The file was replaced by a smaller one. A tail-read from the old offset would
+            // start inside this row and drop it from memory: re-read the whole file next.
+            this.cachedRuns = null;
+            this.cachedSize = 0;
+            this.cachedMtimeMs = 0;
+          }
         } catch {
           // @silent-fallback-ok — if we can't stat after writing, drop the cache
           // so the NEXT read does a fresh full re-read rather than trusting a
@@ -932,6 +1003,7 @@ export class JobRunHistory {
         // @silent-fallback-ok — a torn/corrupt JSONL line reads as absent; the
         // next compaction/append repairs it. This is the long-standing readLines
         // convention (moved here unchanged), not a new degradation.
+        this.unparsedLines++;
         return null;
       }
     }).filter(Boolean) as JobRun[];

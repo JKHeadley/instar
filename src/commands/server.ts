@@ -222,7 +222,6 @@ import { StuckInputSentinel } from '../core/StuckInputSentinel.js';
 import { SessionRecoveryChannel } from '../core/SessionRecoveryChannel.js';
 import { JobScheduler } from '../scheduler/JobScheduler.js';
 import { IntegrationGate } from '../scheduler/IntegrationGate.js';
-import { JobRunHistory } from '../scheduler/JobRunHistory.js';
 import { AgentServer } from '../server/AgentServer.js';
 import { BootHealthBeacon } from '../server/BootHealthBeacon.js';
 import { resolveBootClaimSafety, resolvePlannedRestartLeaseContinuity, UNSIGNED_WINDOW_CEILING_MS } from '../core/BootClaimHold.js';
@@ -9993,7 +9992,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       const integrationGate = new IntegrationGate({
         stateDir: config.stateDir,
         intelligence: sharedIntelligence ?? null,
-        runHistory: new JobRunHistory(config.stateDir),
+        // The scheduler's own instance: a second one re-read and re-parsed the whole
+        // ledger (75 MB) before listening and held a second parsed copy for the process's life.
+        runHistory: scheduler.getRunHistory(),
       });
       scheduler.setIntegrationGate(integrationGate);
 
