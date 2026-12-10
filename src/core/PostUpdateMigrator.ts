@@ -12,6 +12,7 @@ import { ANTIGRAVITY_CLI_FRAMEWORK, type AntigravityCliFramework } from './frame
 import { migrateConversationSearchGuidance } from '../scaffold/conversationSearchGuidance.js';
 import { APPROVAL_WHERE_REQUIRED_SKILL_TEXT, applySkillSentenceChanges } from './approvalWhereRequiredSkillText.js';
 import { OrgPolicyGateHooks } from './OrgPolicyGateHooks.js';
+import { HOOK_TOKEN_REFRESH_JS } from './hookTokenRefresh.js';
 import { beginRecoveryAutostartUpdate } from '../recovery/RecoveryAutostartUpdate.js';
 import { beginRecoveryFleetUpdate } from '../recovery/RecoveryFleetUpdate.js';
 import { recoveryAwareness } from '../recovery/RecoveryAwareness.js';
@@ -25587,7 +25588,7 @@ if (typeof module !== 'undefined' && module.exports && require.main !== module) 
    */
   private getStandDownGuardHook(): string {
     return `#!/usr/bin/env node
-// Duplicate-session stand-down muzzle — PreToolUse hook on the '*' matcher.
+${HOOK_TOKEN_REFRESH_JS}// Duplicate-session stand-down muzzle — PreToolUse hook on the '*' matcher.
 // Spec: docs/specs/duplicate-session-standdown.md
 //
 // Blocks NEW work in a session whose conversation is being served on another
@@ -25668,12 +25669,12 @@ process.stdin.on('end', async function () {
     var timer = setTimeout(function () { controller.abort(); }, 1500);
     var body = null;
     try {
-      var resp = await fetch('http://127.0.0.1:' + serverPort + '/standdown/evaluate', {
+      var resp = await instarFetch('standdown-guard', authToken, function (t) { return fetch('http://127.0.0.1:' + serverPort + '/standdown/evaluate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + t },
         body: JSON.stringify({ sessionName: sessionName, tool: toolName }),
         signal: controller.signal,
-      });
+      }); });
       body = await resp.json();
     } catch (e) {
       return process.exit(0); // server down/slow → fail-open
@@ -27178,7 +27179,7 @@ function findContradictions(text, state) {
   private getResponseReviewHook(): string {
     const port = this.config.port;
     return `#!/usr/bin/env node
-// Response Review — Stop hook for the Coherence Gate response review pipeline.
+${HOOK_TOKEN_REFRESH_JS}// Response Review — Stop hook for the Coherence Gate response review pipeline.
 //
 // Thin client: reads stdin JSON, posts to the Instar server's /review/evaluate
 // endpoint, and returns the verdict. All review logic lives server-side.
@@ -27263,15 +27264,15 @@ if (!reviewEnabled) {
     const timeout = setTimeout(() => controller.abort(), 8000);
 
     try {
-      const res = await fetch('http://127.0.0.1:' + serverPort + '/review/evaluate', {
+      const res = await instarFetch('response-review', authToken, (t) => fetch('http://127.0.0.1:' + serverPort + '/review/evaluate', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + authToken,
+          'Authorization': 'Bearer ' + t,
         },
         body,
         signal: controller.signal,
-      });
+      }));
       clearTimeout(timeout);
 
       if (!res.ok) {
@@ -27314,7 +27315,7 @@ if (!reviewEnabled) {
   private getAttributionGateHook(): string {
     const port = this.config.port;
     return `#!/usr/bin/env node
-// Attribution write gate (docs/specs/attribution-paper-trail.md).
+${HOOK_TOKEN_REFRESH_JS}// Attribution write gate (docs/specs/attribution-paper-trail.md).
 //
 // Thin client on the stop-gate-router pattern: the decision stays server-side. It exits at once for
 // any other tool or for a file out of scope (matched after realpath, since the memory folder is a
@@ -27382,12 +27383,12 @@ if (!reviewEnabled) {
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
-  const response = await fetch('http://127.0.0.1:' + serverPort + '/attribution/check', {
+  const response = await instarFetch('attribution-gate', authToken, (t) => fetch('http://127.0.0.1:' + serverPort + '/attribution/check', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + t },
     body: JSON.stringify({ toolName: tool, toolInput }),
     signal: controller.signal,
-  });
+  }));
   clearTimeout(timer);
   if (!response.ok) process.exit(0);
   const answer = await response.json();
@@ -27407,7 +27408,7 @@ if (!reviewEnabled) {
     const STOP_GATE_HOOK_DEFAULT_WAIT_MS = DEFAULT_STOP_GATE_TIME_BUDGET_MS + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS;
     const STOP_GATE_HOOK_MAX_WAIT_MS = MAX_STOP_GATE_TIME_BUDGET_MS + STOP_GATE_HOOK_TRANSPORT_MARGIN_MS;
     return `#!/usr/bin/env node
-// Unjustified Stop Gate router.
+${HOOK_TOKEN_REFRESH_JS}// Unjustified Stop Gate router.
 //
 // Thin client: reads Stop-hook JSON from stdin, asks the local Instar server
 // for hot-path state, and in shadow/enforce mode submits trusted evidence
@@ -27442,15 +27443,15 @@ if (!reviewEnabled) {
   function postJson(urlPath, payload, timeoutMs) {
     const controller = new AbortController();
     const timer = setTimeout(function () { controller.abort(); }, timeoutMs);
-    return fetch('http://127.0.0.1:' + serverPort + urlPath, {
+    return instarFetch('stop-gate-router', authToken, function (t) { return fetch('http://127.0.0.1:' + serverPort + urlPath, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + authToken,
+        'Authorization': 'Bearer ' + t,
       },
       body: JSON.stringify(payload),
       signal: controller.signal,
-    }).then(async function (res) {
+    }); }).then(async function (res) {
       clearTimeout(timer);
       if (!res.ok) throw new Error('http ' + res.status);
       return res.json();
@@ -27463,10 +27464,10 @@ if (!reviewEnabled) {
   function getJson(urlPath, timeoutMs) {
     const controller = new AbortController();
     const timer = setTimeout(function () { controller.abort(); }, timeoutMs);
-    return fetch('http://127.0.0.1:' + serverPort + urlPath, {
-      headers: { 'Authorization': 'Bearer ' + authToken },
+    return instarFetch('stop-gate-router', authToken, function (t) { return fetch('http://127.0.0.1:' + serverPort + urlPath, {
+      headers: { 'Authorization': 'Bearer ' + t },
       signal: controller.signal,
-    }).then(async function (res) {
+    }); }).then(async function (res) {
       clearTimeout(timer);
       if (!res.ok) throw new Error('http ' + res.status);
       return res.json();
