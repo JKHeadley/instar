@@ -13,6 +13,7 @@
 # enforce. (ACT-1264; convergence-towards-coherence Tier 1 item 0.)
 set -e
 
+node scripts/check-repo-invariants.mjs
 npm run lint:parallel
 node scripts/lint-migration-consumer-completeness.js --staged
 

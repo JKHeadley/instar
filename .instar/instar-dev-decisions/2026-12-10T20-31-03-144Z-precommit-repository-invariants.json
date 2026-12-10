@@ -1,0 +1,65 @@
+{
+  "ts": "2026-12-10T20:31:03.144Z",
+  "slug": "precommit-repository-invariants",
+  "headCommit": "7014f1e213047efa13a47460564b05d6d627145e",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 1,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      ".husky/pre-commit"
+    ],
+    "addedLines": 1,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One existing checker is added to the fail-fast pre-commit hook; this adds no new check logic or side effects.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T20-18-29-173Z-precommit-repository-invariants-04323037.json",
+      "hash": "d86141201cca26527d74714b90c9f62220aeb053",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/precommit-repository-invariants.md",
+      "hash": "0f1b4ef3c021a366c8128ab1f4a9cb5dd3009db8",
+      "stagedHash": "0f1b4ef3c021a366c8128ab1f4a9cb5dd3009db8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 377
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": ".husky/pre-commit",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "972beb5a724026f2ba0b9fc9b6f0244c9cef4340",
+        "stagedBlob": "aeac1615b1a1f65529a37d813ab30de407750eb8"
+      }
+    ]
+  }
+}
