@@ -46,7 +46,7 @@ const redMain = (h: string): VerifyRunResult => ({
   failures: [{ file: FILE, lane: 'unit', failed: 1, message: 'expected 495 to be less than or equal to 494' }],
 });
 
-function setup(opts: { views: Record<number, PrView>; stateDir?: string; startAt?: number }) {
+function setup(opts: { views: Record<number, PrView>; stateDir?: string; startAt?: number; isAncestor?: (a: string, b: string) => Promise<boolean | null> }) {
   const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvrecover-')));
   if (!opts.stateDir) {
     dirs.push(stateDir);
@@ -71,7 +71,7 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; startAt
     killGroup: () => {},
     readProcessArgs: async () => null,
     foreignSuiteHolders: () => [],
-    isAncestor: async () => false,
+    isAncestor: opts.isAncestor ?? (async () => false),
     signal: () => {},
     clearSignal: () => {},
     now: () => t,
@@ -143,5 +143,25 @@ describe('(c) a repair verified on an older base is verified again on the curren
     const again = await s.svc.request(1, { explicit: true, staleRepair: true });
     expect(again.ok).toBe(true);
     expect(s.spawned.length + s.prQueue().length).toBeGreaterThan(1);
+  });
+});
+
+describe('(d) confirmed failures against the red main re-run before ones of unknown ancestry', () => {
+  it('an older failure whose ancestry cannot be read goes after a newer confirmed one; a known other base is skipped', async () => {
+    // PR 1 failed first, on a base whose ancestry read fails (null); PR 2 failed later, on a base built on the red head.
+    const s = setup({
+      views: { 1: view(1), 2: view(2), 3: view(3) },
+      isAncestor: async (_red, base) => (base === sha('7') ? true : base === sha('6') ? null : false),
+    });
+    await s.svc.request(1, { explicit: false });
+    await s.finish(0, ok(record({ pr: 1, headSha: head(1), baseSha: sha('6'), outcome: 'failure', finishedAt: '2026-11-07T10:30:00.000Z' })));
+    await s.svc.request(2, { explicit: false });
+    await s.finish(1, ok(record({ pr: 2, headSha: head(2), baseSha: sha('7'), outcome: 'failure', finishedAt: '2026-11-07T10:40:00.000Z' })));
+    await s.svc.request(3, { explicit: false });
+    await s.finish(2, ok(record({ pr: 3, headSha: head(3), baseSha: sha('9'), outcome: 'failure', finishedAt: '2026-11-07T10:50:00.000Z' })));
+    const rerun = (s.svc as unknown as { rerunFailures: (red: string) => Promise<void> }).rerunFailures.bind(s.svc);
+    await rerun(RED);
+    expect(s.audit().filter((l) => l.event === 'rerun-after-green').map((l) => l.pr)).toEqual([2, 1]);
+    expect(s.audit().filter((l) => l.event === 'rerun-after-green-skipped').map((l) => l.pr)).toEqual([3]);
   });
 });

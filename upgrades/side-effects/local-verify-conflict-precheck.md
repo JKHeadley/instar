@@ -72,6 +72,10 @@ The original implementation could hold every PR start while serially checking up
 
 **Reviewer:** `echo-small-failures-big-delays` (non-author, independent review at source tree `613d316b35f66b16e08409629853a18292254b01`). CONCUR: the start barrier covers only the bounded runnable queue; waiting PR checks run without holding starts and admission checks mergeability again. The reviewer found no named harm across the five checks. They noted an existing rerun comment was above the wrong method; that comment has been moved above `rerunFailures`.
 
+**Reviewer:** `conflict_queue_mapper` (non-author, G-V union review at code tree `12610eb5e5cd3fb6aff6b942a46e1989ae613af7`). CONCUR across the combined conflict precheck, unit-lane timeout, and red-main rerun changes. The reviewer checked the seven flagged paths and found no named machine, data, exposure, messaging, or money harm. The confirmed-conflict check remains tied to the current main head; known-other ancestry remains skipped; the unit lane stays within the 120-minute overall cap.
+
+**Reviewer:** `conflict_queue_mapper` (non-author, G-V union review at code tree `12610eb5e5cd3fb6aff6b942a46e1989ae613af7`). CONCUR across the combined conflict precheck, unit-lane timeout, and red-main rerun changes. The reviewer checked the seven flagged paths and found no named machine, data, exposure, messaging, or money harm. The confirmed-conflict check remains tied to the current main head; known-other ancestry remains skipped; the unit lane stays within the 120-minute overall cap.
+
 ## Evidence pointers
 
 - Source: `src/localVerify/LocalVerifyService.ts`, `src/localVerify/serviceSeams.ts`, `src/localVerify/waitingList.ts`.

@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "red-main-reruns-confirmed-failures-first",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-10T16:50:55.000Z",
+  "artifactPath": "upgrades/side-effects/red-main-reruns-confirmed-failures-first.md",
+  "artifactSha256": "ce2c5b4361fad22ef25ac1f967e42cfc8ca37e6e7f416e4b2ac089fe2445824e",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/red-main-recovery.test.ts",
+    "upgrades/next/red-main-reruns-confirmed-failures-first.md",
+    "upgrades/side-effects/red-main-reruns-confirmed-failures-first.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-increasing-throughput CONCUR aed82a05-e6fc-424c-9514-4129d48c248d",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
