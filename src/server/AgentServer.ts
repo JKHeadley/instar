@@ -3017,10 +3017,10 @@ export class AgentServer {
         chat.mobileApproveHandler = (nonce) => {
           // identity-security piece 3a §6: Approve on "remove an approving device" removes it (ledger row first).
           if (isApproverRevokeNonce(nonce)) {
-            const t = takeApproverRevokeTap(mp, nonce, true, (id) => {
+            const t = takeApproverRevokeTap(mp, nonce, true, (id, localOnly = false) => {
               const at = new Date().toISOString();
               const d = mp.devices.get(id);
-              if (d && d.status !== 'revoked') { try { mp.keyLedger?.recordRevocation(d, at); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobilePairing.keyLedger', primary: 'record the revocation for every machine', fallback: 'boot reconciliation backfills it', reason: err instanceof Error ? err.message : String(err), impact: 'Other computers learn of the removal at their next start.' }); } }
+              if (!localOnly && d && d.status !== 'revoked') { try { mp.keyLedger?.recordRevocation(d, at); } catch (err) { DegradationReporter.getInstance().report({ feature: 'MobilePairing.keyLedger', primary: 'record the revocation for every machine', fallback: 'boot reconciliation backfills it', reason: err instanceof Error ? err.message : String(err), impact: 'Other computers learn of the removal at their next start.' }); } }
               return mp.devices.revoke(id, at);
             });
             return { outcome: 'other' as const, text: t.text };

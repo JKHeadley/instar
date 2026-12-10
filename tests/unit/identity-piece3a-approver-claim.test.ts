@@ -55,7 +55,18 @@ function setup() {
     svc.devices.applyConfirm(created.device.id, { ok: true });
     return { dev, presence, id: created.device.id };
   };
-  return { app, svc, dms, pair, dir };
+  return { app, svc, dms, pair, dir, config };
+}
+
+/** A valid machine-only Basic record, matching a pre-enrolment install with kept legacy approvers. */
+async function setupBasic() {
+  const c = setup();
+  const identity = new MachineIdentityManager(c.dir);
+  await identity.generateIdentity({ name: 'Basic test machine' });
+  resetOwnerRecordWiringForTests();
+  const store = wireOwnerRecordStore(c.config, identity)!;
+  store.bootstrap();
+  return c;
 }
 type Phone = ReturnType<ReturnType<typeof setup>['pair']>;
 let tick = 0;
@@ -287,6 +298,46 @@ describe('giving the right to another device (§4)', () => {
     expect(rd.status).toBe(404);
     expect(rd.body.error).toBe('no-such-key');
     expect(mayApprove(c.svc, kept.id)).toBe(true);
+  });
+
+  it('allows owner-confirmed local removal of a kept-only approver while the record is Basic', async () => {
+    const c = await setupBasic();
+    const removed = c.pair();
+    const survivor = c.pair();
+    markApproverForTest(c.svc, removed.id, removed.presence.publicKey);
+    markApproverForTest(c.svc, survivor.id, survivor.presence.publicKey);
+    expect(ownerRecordRouteDeps()!.store.state()).toMatchObject({ status: 'ok', level: 'basic', everEnrolled: false });
+
+    const ask = await request(c.app).post(`/mobile/devices/${removed.id}/revoke`).set('Authorization', 'Bearer tok-1').set('Host', HOST).send({});
+    expect(ask.status).toBe(202);
+    expect(c.dms.at(-1)!.text).toContain('this computer only');
+    const nonce = c.dms.at(-1)!.approve!.slice('md:a:'.length);
+    let localOnly = false;
+    const result = takeApproverRevokeTap(c.svc, nonce, true, (id, local) => {
+      localOnly = local === true;
+      return c.svc.devices.revoke(id, new Date().toISOString());
+    });
+
+    expect(result).toMatchObject({ done: true });
+    expect(result.text).toContain('this computer only');
+    expect(localOnly).toBe(true);
+    expect(c.svc.devices.get(removed.id)?.status).toBe('revoked');
+    expect(mayApprove(c.svc, removed.id)).toBe(false);
+    expect(mayApprove(c.svc, survivor.id)).toBe(true);
+    expect(ownerRecordRouteDeps()!.store.state()!.keys.some((k) => k.type === 'owner-key')).toBe(false);
+  });
+
+  it('refuses local removal of the last kept-only approver while the record is Basic', async () => {
+    const c = await setupBasic();
+    const only = c.pair();
+    markApproverForTest(c.svc, only.id, only.presence.publicKey);
+
+    const refused = await request(c.app).post(`/mobile/devices/${only.id}/revoke`).set('Authorization', 'Bearer tok-1').set('Host', HOST).send({});
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('last-approver');
+    expect(c.dms).toHaveLength(0);
+    expect(c.svc.devices.get(only.id)?.status).toBe('active');
+    expect(mayApprove(c.svc, only.id)).toBe(true);
   });
 });
 
