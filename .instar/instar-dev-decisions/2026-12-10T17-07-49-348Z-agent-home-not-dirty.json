@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-10T17:07:49.348Z",
+  "slug": "agent-home-not-dirty",
+  "headCommit": "2f50efd48b18873883e922d4e4d5b843ad27e10b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 23,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/worktreeDirtyCheck.ts"
+    ],
+    "addedLines": 23,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: the worktree dirty check gains excludeRoots and server.ts passes the agent home, whose ~640 standing uncommitted state files made every session working there read as mid-work and get queued for a commit-your-worktree revival it could not act on (Ladder Compass car 9, rung 4; 9 such reaps since 9 Dec). Closing is unchanged; only a false revival signal goes. Checked by unit tests (home gives false with no git call; <home>/.worktrees/feat still true; no excludeRoots unchanged; symlinked home matches) and non-author review f59681f8. No config or credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T17-05-30-659Z-agent-home-not-dirty-4fbc6b5c.json",
+      "hash": "1751a07e25ade50778e71631771851c3dffc6b2d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/agent-home-not-dirty.md",
+      "hash": "a1745c04d00505ab7871abf6319c1e2f5a0768c5",
+      "stagedHash": "a1745c04d00505ab7871abf6319c1e2f5a0768c5"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 84
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 260
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 325
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 48
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 42
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 618
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "6dbd0893a9aa870416093301fe10ab0a2f7df538",
+        "stagedBlob": "3373b1dc9aafd9498990a3640cf6e51cab1e027b"
+      },
+      {
+        "path": "src/core/worktreeDirtyCheck.ts",
+        "added": 21,
+        "deleted": 0,
+        "baseBlob": "e2bd621d4868a3207d33d85b24b36f11e99fc156",
+        "stagedBlob": "b4dfd1e19527aa2a5de31662c7832f31201467e2"
+      }
+    ]
+  }
+}

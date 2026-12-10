@@ -121,3 +121,55 @@ describe('worktreeDirtyCheck — makeWorktreeDirtyCheck (deps + fail-open + cach
     expect(calls).toBe(2); // re-checked after TTL
   });
 });
+
+describe('worktreeDirtyCheck — excludeRoots (agent home is never dirty evidence)', () => {
+  const fakeRealpath = (p: string): string => p;
+  const home = '/agents/echo';
+  it('cwd equals an excluded root → false, and git is never called', () => {
+    let gitCalls = 0;
+    const check = makeWorktreeDirtyCheck({
+      readGit: () => { gitCalls++; return ' M .instar/MEMORY.md'; },
+      realpath: fakeRealpath,
+      excludeRoots: [home],
+    });
+    expect(check(home)).toBe(false);
+    expect(gitCalls).toBe(0);
+  });
+  it('a worktree nested under the excluded root is still checked → true', () => {
+    let gitCalls = 0;
+    const check = makeWorktreeDirtyCheck({
+      readGit: () => { gitCalls++; return ' M .instar/MEMORY.md'; },
+      realpath: fakeRealpath,
+      excludeRoots: [home],
+    });
+    expect(check(`${home}/.worktrees/feat`)).toBe(true);
+    expect(gitCalls).toBe(1);
+  });
+  it('no excludeRoots → behaviour unchanged (true)', () => {
+    const check = makeWorktreeDirtyCheck({
+      readGit: () => ' M .instar/MEMORY.md',
+      realpath: fakeRealpath,
+    });
+    expect(check(home)).toBe(true);
+  });
+  it('matches after realpath on both sides (symlinked home)', () => {
+    let gitCalls = 0;
+    const check = makeWorktreeDirtyCheck({
+      readGit: () => { gitCalls++; return ' M .instar/MEMORY.md'; },
+      realpath: (p) => p.replace('/link', '/agents'),
+      excludeRoots: ['/link/echo'],
+    });
+    expect(check('/link/echo')).toBe(false);
+    expect(gitCalls).toBe(0);
+  });
+  it('a root whose realpath fails does not throw or disable the other roots', () => {
+    let gitCalls = 0;
+    const check = makeWorktreeDirtyCheck({
+      readGit: () => { gitCalls++; return ' M .instar/MEMORY.md'; },
+      realpath: (p) => { if (p === '/gone') throw new Error('ENOENT'); return p; },
+      excludeRoots: ['/gone', home],
+    });
+    expect(check(home)).toBe(false);
+    expect(gitCalls).toBe(0);
+  });
+});
