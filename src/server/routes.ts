@@ -21273,6 +21273,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // Queue controls: a hold with `blockMerge` also applies the merge-side [HOLD] marker, through
     // the same function POST /green-pr-automerge/hold calls (read at call time: the watcher is late-bound).
     ...(ctx.greenPrAutoMerger ? { applyMergeHold: (pr: number, reason: string) => ctx.greenPrAutoMerger!.applyHold(pr, reason) } : {}),
+    // A release removes exactly the marker its hold added (PR #4514 kept one and could not merge).
+    ...(ctx.greenPrAutoMerger ? { removeMergeHold: (pr: number, marker: string) => ctx.greenPrAutoMerger!.removeHold(pr, marker) } : {}),
     // docs/specs/local-verify-peer-drain.md: a running or queued borrowed-helper slice counts as "machine in use" in the drain answer.
     helperBusy: () => ctx.localVerifyHelper?.get()?.busyNow() === true,
   });

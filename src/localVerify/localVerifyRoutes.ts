@@ -27,7 +27,8 @@
  *   GET  /local-verify/peer-result  ?attemptId=  unknown | running | done + record
  *   POST /local-verify/peer-cancel  { attemptId }: tombstone it, cancel it if running
  *   POST /local-verify/queue/hold     { pr, by, reason, until?, blockMerge? }  hold a change out of the queue
- *   POST /local-verify/queue/release  { pr, by }                               end a hold
+ *   POST /local-verify/queue/release  { pr, by }                               end a hold (and remove the
+ *                                                                              [HOLD] marker that hold added)
  *   POST /local-verify/queue/front    { pr, by, reason }                       the next change to start
  *   POST /local-verify/queue/unfront  { pr, by }                               end a front mark
  *                               (spec docs/specs/local-verify-queue-controls.md; 404 unless
@@ -78,9 +79,15 @@ export interface LocalVerifyRouteDeps {
   /**
    * The merge-side hold (the `[HOLD]` marker): the same function `POST /green-pr-automerge/hold`
    * calls. A queue hold with `blockMerge: true` applies it too. Absent ⇒ the answer says the
-   * merge-side hold is unavailable; the queue hold still applies.
+   * merge-side hold is unavailable; the queue hold still applies. `marker` is the exact title
+   * prefix it added (absent when the title was already held: then it added nothing).
    */
-  applyMergeHold?: (pr: number, reason: string) => Promise<{ ok: boolean; status?: number; detail?: string }>;
+  applyMergeHold?: (pr: number, reason: string) => Promise<{ ok: boolean; status?: number; detail?: string; marker?: string }>;
+  /**
+   * Remove exactly the marker a queue hold added (`POST /local-verify/queue/release`). A title
+   * that no longer starts with it is left alone. Absent ⇒ the answer says removal is unavailable.
+   */
+  removeMergeHold?: (pr: number, marker: string) => Promise<{ ok: boolean; result: 'removed' | 'absent' | 'failed' | 'unavailable'; detail?: string }>;
   /** docs/specs/local-verify-peer-drain.md: whether this machine's borrowed-helper role is running or holding a slice (absent ⇒ false). */
   helperBusy?: () => boolean;
 }
@@ -250,12 +257,22 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     // too. If GitHub refuses, the queue hold still applies and the answer says which of the two did.
     let mergeHold: 'not-requested' | 'applied' | 'failed' | 'unavailable' = 'not-requested';
     let mergeHoldDetail: string | undefined;
+    // The other machine already has this change reserved and is running it (PR #4514, 9 Dec 2026: a
+    // hold placed then cost that run). A hold that asks to block merging still blocks it, since the
+    // change must not merge; the answer says so, so the holder can decide whether that run is wanted.
+    const peerRunning = r.ok && r.running && r.where === 'peer';
+    let markerNotRecorded = false;
     if (body.blockMerge) {
       if (!deps.applyMergeHold) { mergeHold = 'unavailable'; mergeHoldDetail = 'the merge watcher is not configured on this machine'; }
       else {
         try {
           const m = await deps.applyMergeHold(body.pr, cleanMergeHoldReason(body.reason));
           mergeHold = m.ok ? 'applied' : 'failed';
+          // Remember exactly what was added, so the release removes that and nothing a person added.
+          // If it cannot be saved, the answer says so: the release will not remove this marker.
+          if (r.ok && typeof m.marker === 'string' && !svc.operatorNoteMergeMarker(body.pr, m.marker)) {
+            markerNotRecorded = true;
+          }
           if (!m.ok) mergeHoldDetail = typeof m.detail === 'string' ? m.detail.slice(0, 200) : 'the merge-side hold was refused';
         } catch (e) {
           mergeHold = 'failed';
@@ -263,7 +280,7 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
         }
       }
     }
-    const merge = { queueHold: r.ok, mergeHold, ...(mergeHoldDetail ? { mergeHoldDetail } : {}) };
+    const merge = { queueHold: r.ok, mergeHold, ...(mergeHoldDetail ? { mergeHoldDetail } : {}), ...(peerRunning ? { peerRunning: true, peerRunningNote: 'another machine is already running this change; its result will not merge while the hold stands' } : {}), ...(markerNotRecorded ? { markerRecorded: false, markerNote: 'the [HOLD] marker was set but could not be recorded, so a release will not remove it: remove it from the title by hand after the release' } : {}) };
     res.status(r.ok ? 200 : statusForQueueControlRefusal(r.code)).json({ ...r, ...merge });
   });
 
@@ -272,10 +289,27 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     if (!svc) return;
     const body = parseQueueControlBody(req.body, 'release');
     if (!body.ok) { res.status(400).json({ error: body.error }); return; }
+    // Read before the release clears the hold record: the exact marker this hold added, if any.
+    const marker = svc.operatorMergeMarker(body.pr);
     const r = await svc.operatorRelease({ pr: body.pr, by: body.by });
     if (!r.ok) { res.status(statusForQueueControlRefusal(r.code)).json(r); return; }
-    // A release ends the queue hold only: a merge-side [HOLD] marker stays until it is removed on GitHub.
-    res.status(200).json({ ...r, mergeHold: 'not-removed', note: 'A merge-side [HOLD] marker, if one was set, is not removed by a release.' });
+    // The release removes exactly the [HOLD] marker this hold added; a marker a person set stays.
+    let mergeHold: 'none-added' | 'removed' | 'already-gone' | 'failed' | 'unavailable' = 'none-added';
+    let mergeHoldDetail: string | undefined;
+    if (marker) {
+      if (!deps.removeMergeHold) { mergeHold = 'unavailable'; mergeHoldDetail = 'the merge watcher is not configured on this machine'; }
+      else {
+        try {
+          const m = await deps.removeMergeHold(body.pr, marker);
+          mergeHold = m.result === 'removed' ? 'removed' : m.result === 'absent' ? 'already-gone' : m.result;
+          if (!m.ok) mergeHoldDetail = typeof m.detail === 'string' ? m.detail.slice(0, 200) : 'the marker could not be removed';
+        } catch (e) {
+          mergeHold = 'failed';
+          mergeHoldDetail = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+        }
+      }
+    }
+    res.status(200).json({ ...r, mergeHold, ...(mergeHoldDetail ? { mergeHoldDetail } : {}) });
   });
 
   router.post('/local-verify/queue/front', async (req: Request, res: Response) => {

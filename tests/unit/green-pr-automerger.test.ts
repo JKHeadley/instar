@@ -635,6 +635,30 @@ describe('GreenPrAutoMerger — disarm reach (Blocker 3)', () => {
     expect(failRes.detail).toMatch(/could not disable the in-flight auto-merge/);
     expect(failH.state.episodes[42]?.armedAt).toBe(5); // NOT cleared on failure
   });
+
+  it('applyHold returns the exact prefix it added, and none when the title was already held', async () => {
+    const h = harness();
+    h.deps.applyHoldMarker = async () => '[HOLD: wait] ';
+    expect(await new GreenPrAutoMerger(h.deps, cfg).applyHold(42, 'wait')).toEqual({ ok: true, pr: 42, marker: '[HOLD: wait] ' });
+    h.deps.applyHoldMarker = async () => true; // already held: nothing added
+    expect(await new GreenPrAutoMerger(h.deps, cfg).applyHold(42, 'wait')).toEqual({ ok: true, pr: 42 });
+  });
+
+  it('removeHold removes exactly the given marker, reports a title without it as absent, and says when it cannot remove', async () => {
+    const h = harness();
+    const calls: Array<{ pr: number; marker: string }> = [];
+    let answer: 'removed' | 'absent' | 'failed' = 'removed';
+    h.deps.removeHoldMarker = async (pr, marker) => { calls.push({ pr, marker }); return answer; };
+    const m = new GreenPrAutoMerger(h.deps, cfg);
+    expect(await m.removeHold(42, '[HOLD: wait] ')).toEqual({ ok: true, result: 'removed' });
+    expect(calls).toEqual([{ pr: 42, marker: '[HOLD: wait] ' }]);
+    answer = 'absent';
+    expect(await m.removeHold(42, '[HOLD: wait] ')).toEqual({ ok: true, result: 'absent' });
+    answer = 'failed';
+    expect(await m.removeHold(42, '[HOLD: wait] ')).toMatchObject({ ok: false, result: 'failed' });
+    delete h.deps.removeHoldMarker;
+    expect(await new GreenPrAutoMerger(h.deps, cfg).removeHold(42, '[HOLD: wait] ')).toMatchObject({ ok: false, result: 'unavailable' });
+  });
 });
 
 describe('GreenPrAutoMerger — unconfirmed-arm ceiling (Blocker D)', () => {

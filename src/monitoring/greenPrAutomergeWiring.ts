@@ -525,15 +525,29 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       if (view.code !== 0) return false;
       let title = '';
       try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */ return false; }
-      if (title.trim().toLowerCase().startsWith('[hold')) return true; // already held
+      if (title.trim().toLowerCase().startsWith('[hold')) return true; // already held: this call added nothing
       const safeReason = reason.replace(/[\]\n\r]/g, ' ').slice(0, 80);
-      const newTitle = `[HOLD: ${safeReason || 'held'}] ${title}`.slice(0, 256);
+      const marker = `[HOLD: ${safeReason || 'held'}] `;
+      const newTitle = `${marker}${title}`.slice(0, 256);
       // REST, not `gh pr edit`: `gh pr edit` also queries organization and team
       // fields, which need the read:org scope this agent's token does not carry,
       // so every hold failed with 502 (5 Dec 2026, #4288). The REST pull-request
       // update needs only the repo scope. `-f` sends the title as a literal string.
       const edit = await exec(['api', '-X', 'PATCH', `repos/${opts.repo}/pulls/${pr}`, '-f', `title=${newTitle}`]);
-      return edit.code === 0;
+      // The exact prefix this call added, so the hold that added it can remove exactly that.
+      return edit.code === 0 ? marker : false;
+    },
+    removeHoldMarker: async (pr: number, marker: string) => {
+      // Remove exactly the prefix a hold added; a title that no longer starts with it (a person
+      // edited or removed it, or put their own marker first) is left as it is.
+      const view = await exec(['pr', 'view', String(pr), '--repo', opts.repo, '--json', 'title']);
+      if (view.code !== 0) return 'failed';
+      let title = '';
+      try { title = String(JSON.parse(view.stdout).title ?? ''); } catch { /* @silent-fallback-ok: unreadable title — report failed, never guess an edit */ return 'failed'; }
+      const stripped = stripHoldMarker(title, marker);
+      if (stripped === null) return 'absent';
+      const edit = await exec(['api', '-X', 'PATCH', `repos/${opts.repo}/pulls/${pr}`, '-f', `title=${stripped}`]);
+      return edit.code === 0 ? 'removed' : 'failed';
     },
     runner,
     latches,
@@ -543,6 +557,16 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
     saveState,
     now,
   };
+}
+
+/**
+ * The title with exactly `marker` (a `[HOLD: …] ` prefix a hold added) taken off the front, or
+ * null when the title does not start with it: then the marker is gone already or is not ours. Pure.
+ */
+export function stripHoldMarker(title: string, marker: string): string | null {
+  if (!marker || !title.startsWith(marker)) return null;
+  const rest = title.slice(marker.length);
+  return rest.trim() ? rest : null; // never write an empty title
 }
 
 export function mapPr(row: Record<string, unknown>): PrSummary {
