@@ -61,4 +61,6 @@ A Tier 2 reader concurred on an earlier version (commit be3a5dc50, never pushed)
 
 Harm pass on the 2026-12-09 main merge (b0631fbd9): a fresh non-author reviewer subagent (Sonnet) read the resolution and concurred with nits: no harm; main's measureFs test traced green; privacy unchanged (only main's redacted pathTail); nits are that measureFs now shares the 'timed' cap with timedSync and that `dropped` is cumulative per process, both intended.
 
+Split from #4478 on 2026-12-09, per the Chief of Staff (c53a9cb5, 57bbc42d): the Chrome sign-in page-ready change left as its own car, and this pull request is timedSync only. The same commits were re-picked onto 665094ea8 and then merged with main 2cbdf10df. The one conflict was in `src/messaging/MessageStore.ts`, the `measureSyncFs` import: main #4503 removed its last use there, so main's side was taken, and the `MessageStore.get` timer stays. No other code changed. #4478's Studio run failed two unit files that import no changed module (native-capture-receiver and telegram-origin/lease-freshness-lapse). Both are rerun on this head before it is handed over.
+
 **Reviewer:** independent reviewer subagent, fresh, at Tier 2; the verdict naming the exact tree is on the pull request, because writing it here would change the tree.
