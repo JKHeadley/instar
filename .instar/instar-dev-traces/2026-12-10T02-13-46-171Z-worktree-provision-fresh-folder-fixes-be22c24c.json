@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "worktree-provision-fresh-folder-fixes",
+  "sessionId": "4d637262-61d6-4ce8-9ca1-c95bfcee2040",
+  "timestamp": "2026-12-10T02:13:46.171Z",
+  "artifactPath": "upgrades/side-effects/worktree-provision-fresh-folder-fixes.md",
+  "artifactSha256": "da89c3f88127b0e9a39e3293d3fde191baff9ca653712de0697f0570ef5afbd4",
+  "coveredFiles": [
+    "src/cli.ts",
+    "src/core/InstarWorktreeManager.ts",
+    "src/data/awareness/worktree-provision.md",
+    "tests/unit/provisionExistingWorktree.test.ts",
+    "upgrades/eli16/worktree-provision-fresh-folder-fixes.md",
+    "upgrades/next/worktree-provision-fresh-folder-fixes.md",
+    "upgrades/side-effects/worktree-provision-fresh-folder-fixes.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A narrow bug fix in one CLI path; a revert fully undoes it and no state is migrated.",
+  "eli16Path": "upgrades/eli16/worktree-provision-fresh-folder-fixes.md",
+  "sideEffectsPath": "upgrades/side-effects/worktree-provision-fresh-folder-fixes.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
