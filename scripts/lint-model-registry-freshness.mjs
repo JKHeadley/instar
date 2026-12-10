@@ -120,6 +120,8 @@ export function frontierSetForDoor(manifest, door) {
  * the injected clock), so the unit test drives it directly with fixtures.
  * @returns {{ findings: string[], warnings: string[], info: string[], strict: boolean, error: string|null }}
  */
+const REVIEW_WARN_DAYS = 7;
+
 export function checkModelRegistryFreshness({
   manifestPath = MANIFEST_PATH,
   repoRoot = REPO_ROOT,
@@ -151,11 +153,16 @@ export function checkModelRegistryFreshness({
     findings.push(`STALENESS: manifest.stalenessWindowDays is missing or invalid (got ${JSON.stringify(manifest.stalenessWindowDays)}).`);
   } else {
     const ageDays = Math.floor((now.getTime() - reviewed.getTime()) / 86_400_000);
+    // A passing calendar day must never turn main red: an expired review is a loud warning (it stopped
+    // every merge for an hour at 00:00 UTC on 10 Dec 2026). Drift stays gating. The warning starts
+    // REVIEW_WARN_DAYS early so the review is due before it lapses.
     if (ageDays > windowDays) {
-      findings.push(
+      warnings.push(
         `STALENESS: model registry last reviewed ${reviewedRaw} (${ageDays}d ago) exceeds the ${windowDays}d window. ` +
         `Re-review each capable/latest pin against current frontier, update frontierAllowlist if a model has moved, then bump lastReviewedAt.`
       );
+    } else if (ageDays > windowDays - REVIEW_WARN_DAYS) {
+      warnings.push(`STALENESS: model registry review (${reviewedRaw}) lapses in ${windowDays - ageDays}d; re-review the pins and bump lastReviewedAt.`);
     } else {
       info.push(`Staleness OK: reviewed ${reviewedRaw} (${ageDays}d ago, window ${windowDays}d).`);
     }

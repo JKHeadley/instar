@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "model-freshness-never-turns-main-red",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-10T01:10:18.000Z",
+  "artifactPath": "upgrades/side-effects/model-freshness-never-turns-main-red.md",
+  "artifactSha256": "b2f2bbec124aaec987d9d2103a0eb469c387071f4dc996874f739bb2c5d34442",
+  "coveredFiles": [
+    "docs/specs/model-freshness-never-turns-main-red.eli16.md",
+    "scripts/lint-model-registry-freshness.mjs",
+    "tests/unit/model-registry-freshness.test.ts",
+    "upgrades/next/model-freshness-never-turns-main-red.md",
+    "upgrades/side-effects/model-freshness-never-turns-main-red.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR ce1dd5e0",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

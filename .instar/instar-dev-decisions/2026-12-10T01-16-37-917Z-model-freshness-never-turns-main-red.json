@@ -1,0 +1,47 @@
+{
+  "ts": "2026-12-10T01:16:37.917Z",
+  "slug": "model-freshness-never-turns-main-red",
+  "headCommit": "91a55da3a068224ece73f0b3828694ed0b9e1fcf",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 9,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lint-model-registry-freshness.mjs"
+    ],
+    "addedLines": 8,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR ce1dd5e0",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T01-10-18-000Z-model-freshness-never-turns-main-red-da0c5385.json",
+      "hash": "d6e307439cbf5015e6bedf704963ffe115e8c94e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lint-model-registry-freshness.mjs",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "e3eca00cd1e6f5cc8917e4ffa6540400dd941de0",
+        "stagedBlob": "358d069bfe7a1345858ac30a43565159da095bb8"
+      }
+    ]
+  }
+}
