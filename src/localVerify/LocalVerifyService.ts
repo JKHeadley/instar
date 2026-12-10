@@ -5099,7 +5099,9 @@ export class LocalVerifyService {
       || (this.localMainBaselineAt === null && health.redHead === null
         && (health.reason === 'lease-foreign' || health.reason === 'lease-epoch-gap'));
     return { mainHealthy: health.state === 'healthy', mainRed: health.state === 'main-red',
-      oldestUnverifiedMainAt: this.mainObs.oldestUnverifiedAt, oldestUnverifiedMainUnknown: this.health.unverifiedAge().unknownSince !== null,
+      // The older of the two clocks, as the 3-hour suspect check reads it (SEC-113 D2.2): a peer's green moves only the
+      // pool clock, so reading that alone let the Studio's own clock reach 3 h before main was due (01:37 PT, 10 Dec 2026).
+      oldestUnverifiedMainAt: olderClock(this.mainObs.oldestUnverifiedAt, this.cfg.peerOnly ? null : this.trust().notLocallyVerifiedAt), oldestUnverifiedMainUnknown: this.health.unverifiedAge().unknownSince !== null,
       localBaselineOverdue: this.mainCreditGeneration > 0 && !this.baselinePriorityUsed
         && baselineHasPriority && this.mainBaselineRequired(),
       lastStartWasMain: this.lastStartWasMain };
