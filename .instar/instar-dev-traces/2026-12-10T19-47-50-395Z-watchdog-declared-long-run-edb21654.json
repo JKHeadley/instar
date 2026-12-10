@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "watchdog-declared-long-run",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-10T19:47:50.395Z",
+  "artifactPath": "upgrades/side-effects/watchdog-declared-long-run.md",
+  "artifactSha256": "37a824b88bc5dacc9dd10908b88839f8891cb633b9e73a6db3d27b74e6f386d7",
+  "coveredFiles": [
+    "src/data/awareness/watchdog-declared-long-run.md",
+    "src/monitoring/SessionWatchdog.ts",
+    "tests/unit/watchdog-declared-long-run.test.ts",
+    "upgrades/next/watchdog-declared-long-run.md",
+    "upgrades/side-effects/watchdog-declared-long-run.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the session watchdog honours an INSTAR_LONG_RUN=<minutes> declaration in a command line (or its wrapping shell's, for a child started within 5 s) up to min(declared, 6 h), skipping it in stuck selection like a sleeping poll loop; past the bound today's rules apply; one log line when first seen and one when the bound passes (Chief 4291ca48, rung 4: on 10 Dec the watchdog stopped Turns' watch at 2 h 28 min and Disk Steward's rm at ~3 min). Checked by unit tests on the parser (valid, capped, zero/garbage/absent) and the selection loop (declared within bound spared, past bound chosen, later child still judged), and non-author review ef0e84db. No config or credential.",
+  "eli16Path": "upgrades/next/watchdog-declared-long-run.md",
+  "sideEffectsPath": "upgrades/side-effects/watchdog-declared-long-run.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

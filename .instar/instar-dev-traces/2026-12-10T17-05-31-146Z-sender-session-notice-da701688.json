@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "sender-session-notice",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-10T17:05:31.146Z",
+  "artifactPath": "upgrades/side-effects/sender-session-notice.md",
+  "artifactSha256": "75b9c1250b1c46b8e6edb036bb0b16b8842b9995740f9f8ac7284a5bf864d08a",
+  "coveredFiles": [
+    "src/messaging/MessageRouter.ts",
+    "src/messaging/types.ts",
+    "src/server/routes.ts",
+    "tests/integration/messages-reach-renamed-sessions-routes.test.ts",
+    "tests/unit/message-router.test.ts",
+    "upgrades/next/sender-session-notice.md",
+    "upgrades/side-effects/sender-session-notice.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: POST /messages/send adds a senderNotice sentence to its 201 answer when from.session names no running own session, so a sender like Scaling (sending as 'echo') learns its replies cannot reach it (Ladder Compass car 8, rung 6; Turns' replies failed 07:33 and 07:37 on 10 Dec). Signal only: nothing refused, delayed or changed; the check is wrapped so it cannot fail a send. Checked by unit tests on both sides (non-running and missing name vs running name and no ownership check), route tests (send from 'echo' still 201 delivered with the notice; running sender has none), and non-author review 2131cf70. No config or credential.",
+  "eli16Path": "upgrades/next/sender-session-notice.md",
+  "sideEffectsPath": "upgrades/side-effects/sender-session-notice.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

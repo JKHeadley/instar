@@ -213,13 +213,24 @@ export class MemoryInboundTracker {
       }
       const sole = contradicted || count !== 1 ? null
         : facts.verifiedTelegramOwner ? owner : personId ?? (privacy.isMultiPerson() ? null : 'sole-reader');
-      // Preserve the previous non-Telegram null-result behavior.
-      const clearOtherProof = !facts.verifiedTelegramOwner && count === null && !countFailed
+      // An unknown count clears the proof only when a verified sender other than the owner wrote
+      // here, resolved to a person or not: their message is direct proof of a second reader
+      // (CMT-2851). A message with no verified sender (unverified or agent-originated) is no
+      // evidence of a new reader; clearing on it retired every owner-audience session in the place.
+      const otherReader = !!facts.senderKey && !privacy.isOwnerSender(facts.senderKey, facts.personId);
+      const clearOtherProof = !facts.verifiedTelegramOwner && count === null && !countFailed && otherReader
         && this.acceptReaderCheck(facts.placeKey, revision);
       if (fresh || clearOtherProof) readersChanged = privacy.recordSoleReader(facts.placeKey, sole) || readersChanged;
     }
 
-    if (flipped || readersChanged) await this.deps.retireSessions();
+    if (flipped || readersChanged) {
+      // Name what retired the sessions and who wrote, never the sender's id (CMT-2851).
+      const senderClass = !facts.senderKey ? 'unverified'
+        : privacy.isOwnerSender(facts.senderKey, facts.personId) ? 'owner'
+          : facts.personId !== null ? 'other-person' : 'unresolved';
+      console.log(`[memory-privacy] retiring sessions: trigger=${flipped ? 'became-multi-person' : 'readers-changed'} place=${facts.placeKind} sender=${senderClass}`);
+      await this.deps.retireSessions();
+    }
 
     const audience = privacy.audienceFor(privacy.placeFor(facts.placeInput ?? { memoryPlaceKey: facts.placeKey }, null));
     // Whatever started this session, it must match before this message reaches it: this

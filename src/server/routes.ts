@@ -48509,7 +48509,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       }
       // S11 §5: purposeReplyOf on the stored session-to-session message (metadata only; after the send).
       stampPurposeReply('messages-send', null, typeof from?.session === 'string' ? from.session : null, (result as { messageId?: unknown }).messageId, req.body?.purposeReplyOf);
-      res.status(201).json(orderRecorded ? { ...result, orderRecorded } : result);
+      const senderNotice = ctx.messageRouter.senderSessionNotice?.(from) ?? undefined;
+      res.status(201).json({ ...result, ...(orderRecorded ? { orderRecorded } : {}), ...(senderNotice ? { senderNotice } : {}) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Send failed' });
     }
