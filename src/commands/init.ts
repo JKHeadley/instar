@@ -1,3 +1,4 @@
+import { PR_DESCRIPTION_GUARD } from '../core/prDescriptionGuard.js';
 import { SQL_COMMAND_CONTEXT_CHECK } from '../core/sqlCommandContext.js';
 import { ACCOUNT_PAGE_SAFETY_SCRIPT } from '../data/accountPageSafetyScript.js';
 /**
@@ -4547,6 +4548,7 @@ if echo "\$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-
   exit 2
 fi
 
+${PR_DESCRIPTION_GUARD}
 # Safe-case carve-out: \`git push --force-with-lease\` to a NON-protected branch is the
 # legitimate way to update one's OWN amended/rebased PR branch. Still block plain --force/-f
 # and any force-push explicitly targeting a protected branch (main/master/develop/release*).

@@ -1,0 +1,355 @@
+{
+  "ts": "2026-12-10T03:36:57.054Z",
+  "slug": "pr-description-route-full-run-fixes",
+  "headCommit": "2cbdf10dfa043c90dd093bfe931b205ec9fa51e0",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new route (router.<verb>() added",
+    "new capability: new exported class / subsystem added",
+    "new capability: new config key added"
+  ],
+  "belowFloor": false,
+  "files": 30,
+  "loc": 7688,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/WriteDomainRegistry.ts",
+      "src/core/prDescriptionGuard.ts",
+      "src/core/prDescriptionGuardCli.ts",
+      "src/core/trustJourney/AccountPathService.ts",
+      "src/core/trustJourney/TrustJourneyRuntime.ts",
+      "src/core/trustJourney/TrustJourneyStore.ts",
+      "src/core/trustJourney/accountPath.ts",
+      "src/core/trustJourney/admission.ts",
+      "src/core/trustJourney/approvalPresentation.ts",
+      "src/core/trustJourney/prDescriptionCallerBinding.ts",
+      "src/core/trustJourney/prDescriptionCanary.ts",
+      "src/core/trustJourney/prDescriptionCanaryPull.ts",
+      "src/core/trustJourney/prDescriptionDiff.ts",
+      "src/core/trustJourney/prDescriptionGuardMode.ts",
+      "src/core/trustJourney/prDescriptionHandover.ts",
+      "src/core/trustJourney/prDescriptionReadback.ts",
+      "src/core/trustJourney/prDescriptionReadiness.ts",
+      "src/core/trustJourney/prDescriptionTuning.ts",
+      "src/data/awareness/pr-description-route.md",
+      "src/data/feature-ladders.json",
+      "src/monitoring/guardManifest.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/ownerNeedsSources.ts",
+      "src/server/routes.ts",
+      "src/templates/hooks/dangerous-command-guard.sh",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 7620,
+    "deletedLines": 68
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "The self-triggered actions are #4480 own: the readback, the readiness check with its heartbeat, and the canary, each registered in src/testing/selfActionRegistry.ts so tests/unit/self-action-convergence.test.ts proves each settles: readback count-bounded, steady state 0 per dispatch once its record is written, a failed read at or past 30 min is final, one read per pass, retries capped at 6; readiness one degradation report per 30 min while not ready, braked by the persisted last report; heartbeat one record per 6 h, braked by the durable journal time, stops when the switch is off or the lease is lost. This follow-up adds no action; it only skips a read."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Carries all of the PR description route as one commit over main: new routes, a new exported subsystem, new config keys and a PostUpdateMigrator step, gated by the owner Face ID card; the full-run follow-up itself is two lines. Rollback is a revert plus the migrator step being idempotent and inert when the route is off.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T03-19-05-754Z-pr-description-route-full-run-fixes-03c7a791.json",
+      "hash": "649328526fe33e776bb25bb878f1114d6f8358e7",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pr-description-route.md",
+      "hash": "cfbb04a81fe828d21b40442565224183e515261e",
+      "stagedHash": "cfbb04a81fe828d21b40442565224183e515261e"
+    },
+    "spec": {
+      "path": "docs/specs/pr-description-route.md",
+      "hash": "98d5f9cf4a5b1bb98e5593fe4a6b58d6629516d9",
+      "stagedHash": "98d5f9cf4a5b1bb98e5593fe4a6b58d6629516d9",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/pr-description-route-convergence.md",
+        "stagedHash": "a2af29987bf842d4db92e5ea6fbdec3a2cdc39ed"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1126
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1180
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 774
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 1447
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 1744
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1679
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 664
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 3688
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 631
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 458
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 404
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2588
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "7b11e00304faeea43ff242ab640aea5cdc067b4b",
+        "stagedBlob": "c5c0cef272278ab7b6fb45ef96c9f453d3f91088"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 340,
+        "deleted": 0,
+        "baseBlob": "419d83d556402148c890343790297d74c2630cb0",
+        "stagedBlob": "260b6d013e3c2b47b693a627c89c6cec7abea054"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 14,
+        "deleted": 0,
+        "baseBlob": "8aa35e6862449d931f07cf1944a5defa96eff66d",
+        "stagedBlob": "3e51e9cdee9a2169e5bd15f7be08e9dc1feadaea"
+      },
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 10,
+        "deleted": 0,
+        "baseBlob": "bdca9c1891e87d7796497a07539e5fdbcfb82b06",
+        "stagedBlob": "d0023344aa7719773ed087fef848146ebb6a7d5f"
+      },
+      {
+        "path": "src/core/prDescriptionGuard.ts",
+        "added": 1119,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9c6f3e8203aa374580df791636be44a6bec43bb6"
+      },
+      {
+        "path": "src/core/prDescriptionGuardCli.ts",
+        "added": 443,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "6b68f4c9d11ecbe6a83434c73e2e4b21c7405c2e"
+      },
+      {
+        "path": "src/core/trustJourney/AccountPathService.ts",
+        "added": 28,
+        "deleted": 9,
+        "baseBlob": "272001906a592c4d7cfe7ea48748fa86961df014",
+        "stagedBlob": "2cc6ecf515576ae2152c65c84274fef005ba79a9"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyRuntime.ts",
+        "added": 832,
+        "deleted": 48,
+        "baseBlob": "2615ed73e442021852c646a2c5ee3d8b99f81b99",
+        "stagedBlob": "7f75ba7c7dbeac3adfe6b1f4c2853638633b8ac1"
+      },
+      {
+        "path": "src/core/trustJourney/TrustJourneyStore.ts",
+        "added": 888,
+        "deleted": 5,
+        "baseBlob": "86bf757d7b49dcbe28af631ba9670629256932d4",
+        "stagedBlob": "bf3e3d105935dc870deae7c3b445426b07b3316a"
+      },
+      {
+        "path": "src/core/trustJourney/accountPath.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "c2ead6907acd470916389c13a6cf7e29ba628997",
+        "stagedBlob": "92d92cb686fd449ec026071abd63614031c493fa"
+      },
+      {
+        "path": "src/core/trustJourney/admission.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "116839dc12950afd0f9881ff03e84bf40b4a0882",
+        "stagedBlob": "db311fc8603427110a79dfe935681ecb26d1f380"
+      },
+      {
+        "path": "src/core/trustJourney/approvalPresentation.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "12d542cd7f5b58339adbffebc4fe3bbb0e26d04e",
+        "stagedBlob": "ac4bc58e3d4374d9a542c4b355c750b442934579"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionCallerBinding.ts",
+        "added": 32,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "39c1dd16d5a8a2f904210ca03e8481b6bf3f35d9"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionCanary.ts",
+        "added": 692,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ed9f7474b46c32add1fce46a5bccb153cf9363a7"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionCanaryPull.ts",
+        "added": 259,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "f14dfd2413115bacd7641587cdc154932fab1690"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionDiff.ts",
+        "added": 519,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3ee0ffb8768c2b4dd56f88185599929cbac750af"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionGuardMode.ts",
+        "added": 40,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3b04f3720a54e5631f05cef7950a68a375047fd1"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionHandover.ts",
+        "added": 68,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2f52f29fc360943d125ad077efd50833ced5263d"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionReadback.ts",
+        "added": 964,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a16be40828885823b55a646d6b105e645905d700"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionReadiness.ts",
+        "added": 481,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "08196f8bc8357fe61116edf2498a2e8c8d93d26e"
+      },
+      {
+        "path": "src/core/trustJourney/prDescriptionTuning.ts",
+        "added": 322,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "42caf15e8797a0c0deec412c7ac0896b60cc0247"
+      },
+      {
+        "path": "src/data/awareness/pr-description-route.md",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "2239c3314c98bb8c06e2a058bc812c6363998e23"
+      },
+      {
+        "path": "src/data/feature-ladders.json",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "eb8b37da14dd3a6b86bdd49490ff99a002b3de6f",
+        "stagedBlob": "d73426e78e31c6d1175e02aa0b9eacc66ba15084"
+      },
+      {
+        "path": "src/monitoring/guardManifest.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "472e01a53a648b83a8352bf2cd9b65472b918c23",
+        "stagedBlob": "d1468d1e1f43f313f2e0f6842b2601cb81bfe078"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "accaa05b2a755b0645d6cb6dfef5753f5500ff0a",
+        "stagedBlob": "845c5bbf3b18233a15b96b7750a005c04ac2391d"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "acd945325d2ca33e0141afb9e7b615d61adc6357",
+        "stagedBlob": "b2b3c18faa982abfcfc4b065c2295894dc82f9c9"
+      },
+      {
+        "path": "src/server/ownerNeedsSources.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "5f6323a53f35eb1b7756f30c01e0a4fc6d3aa32b",
+        "stagedBlob": "1b7cc71d1e33542b8bf0385aca277ab99efc8f13"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 270,
+        "deleted": 2,
+        "baseBlob": "c40b54a037c4882a2e47dd255baa3cad98129486",
+        "stagedBlob": "9ab4f666c0efa39f1c1a81b92cc531a27d2aa4b1"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "b7f316e851fc52f3b114e05702f1deb89abc3763",
+        "stagedBlob": "dadd61938029f1afd81492220be8ff7d8c9ae744"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 235,
+        "deleted": 0,
+        "baseBlob": "dc3ad008de7864dd590b555813373d30b72cbef8",
+        "stagedBlob": "d7e64ec35ef1cebf0ee96f939d25b243601baf46"
+      }
+    ]
+  }
+}

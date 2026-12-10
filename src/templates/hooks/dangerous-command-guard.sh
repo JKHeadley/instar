@@ -66,6 +66,39 @@ if echo "$INPUT" | grep -qE -e '(gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9
   exit 2
 fi
 
+# Pull request descriptions change only through the GitHub connector.
+# Command-line description edits used to reach GitHub with no gate at all.
+# The decision lives in TypeScript (decidePrDescriptionEdit in src/core/prDescriptionGuard.ts), where
+# the checks can see it. This shim only spots a candidate, runs the compiled helper under a time limit,
+# and maps its exit code: 2 refuses (the helper prints why), anything else allows. The helper reads
+# github.prDescriptionGuard.enabled and the server's readiness itself. Spec: docs/specs/pr-description-route.md section 5
+pr_description_run_limited() {
+  if command -v timeout >/dev/null 2>&1; then timeout 12 "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then gtimeout 12 "$@"
+  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 1' 12 "$@"
+  else "$@"
+  fi
+}
+if printf '%s' "$INPUT" | grep -qiE '(^|[^A-Za-z0-9_.-])(gh|curl)([^A-Za-z0-9_.-]|$)' && printf '%s' "$INPUT" | grep -qiE 'edit|patch|updatepullrequest'; then
+  PR_DESCRIPTION_CLI=""
+  for PR_DESCRIPTION_CANDIDATE in "$INSTAR_DIR/shadow-install/node_modules/instar/dist/core/prDescriptionGuardCli.js" "$INSTAR_DIR/../dist/core/prDescriptionGuardCli.js"; do
+    if [ -f "$PR_DESCRIPTION_CANDIDATE" ]; then
+      PR_DESCRIPTION_CLI="$PR_DESCRIPTION_CANDIDATE"
+      break
+    fi
+  done
+  if [ -n "$PR_DESCRIPTION_CLI" ] && command -v node >/dev/null 2>&1; then
+    printf '%s' "$INPUT" | pr_description_run_limited node "$PR_DESCRIPTION_CLI" --instar-dir "$INSTAR_DIR"
+    if [ "$?" -eq 2 ]; then
+      exit 2
+    fi
+  else
+    # No helper or no node: the guard cannot decide, so it allows and leaves a line for the health check.
+    mkdir -p "$INSTAR_DIR/logs" 2>/dev/null
+    printf '{"at":"%s","event":"helper-unavailable"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$INSTAR_DIR/logs/pr-description-guard.jsonl" 2>/dev/null
+  fi
+fi
+
 # SQL context: only proven literal data operations bypass the SQL-shaped matcher.
 sql_command_is_literal_data() {
   python3 - "$INPUT" <<'INSTAR_SQL_CONTEXT_PY'
