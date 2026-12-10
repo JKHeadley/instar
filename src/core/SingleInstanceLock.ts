@@ -53,6 +53,12 @@ interface InstanceLockRecord {
    * historical pid-only verdict.
    */
   startedAt?: number;
+  /**
+   * Machine key of the holder (CMT-2885): HMAC of the Mac's IOPlatformUUID from readHostKey(), the
+   * same key the revival queue's lock carries (CMT-2813). Optional: absent off macOS, on a virtual
+   * machine, when it could not be read, and in a lock written by an older build.
+   */
+  hostKey?: string;
 }
 
 export interface SingleInstanceLockResult {
@@ -80,6 +86,12 @@ export interface SingleInstanceLockDeps {
   selfStartedAt?: () => number | null;
   /** Host-local FS probe (tests override). */
   isStateDirHostLocal?: (stateDir: string) => boolean;
+  /**
+   * This machine's key from readHostKey() (CMT-2885), or undefined when it could not be read. A lock
+   * whose hostKey equals it was written on THIS machine whatever its hostname says, so a hostname
+   * change (a DHCP rename) no longer makes our own lock look foreign. Absent → hostname rules only.
+   */
+  hostKey?: string;
   /** Deploy-handoff grace (ms) to wait for an outgoing same-host holder. Default 8000. */
   handoffGraceMs?: number;
   /** Poll interval (ms) while waiting for handoff. Default 250. */
@@ -173,6 +185,7 @@ export class SingleInstanceLock {
   private readonly pollIntervalMs: number;
   private readonly autoHealStaleHostRename: boolean;
   private readonly staleHostRenameMs: number;
+  private readonly hostKey: string | undefined;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly env: NodeJS.ProcessEnv;
   private readonly log: (msg: string) => void;
@@ -190,6 +203,7 @@ export class SingleInstanceLock {
     this.pollIntervalMs = deps.pollIntervalMs ?? 250;
     this.autoHealStaleHostRename = deps.autoHealStaleHostRename ?? false;
     this.staleHostRenameMs = deps.staleHostRenameMs ?? 300_000;
+    this.hostKey = typeof deps.hostKey === 'string' && deps.hostKey.length > 0 ? deps.hostKey : undefined;
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     this.env = deps.env ?? process.env;
     this.log = deps.log ?? ((m) => console.error(m));
@@ -275,7 +289,17 @@ export class SingleInstanceLock {
       // rather than corrupt) — OR when THIS host's `os.hostname()` FLAPPED and a
       // dead-holder lock stamped with the old name now looks foreign (the
       // 2026-07-08 wedge: mac.lan ↔ Justins-MacBook-Pro-99 crash-looped every boot).
-      if (existing.hostname && existing.hostname !== this.host) {
+      // SAME MACHINE KEY (CMT-2885): a lock carrying our own machine key was written on THIS machine
+      // under an older hostname. It takes the same-host path below unchanged: a live holder gets the
+      // handoff grace and is never taken; a dead one is reclaimed only on a host-local disk.
+      const sameMachineKey = !!this.hostKey && existing.hostKey === this.hostKey;
+      if (sameMachineKey && existing.hostname && existing.hostname !== this.host) {
+        this.log(
+          `[single-instance] lock hostname "${existing.hostname}" != this host "${this.host}", but it carries this ` +
+          `machine's key: treating it as this host under a previous name (same-host rules apply).`,
+        );
+      }
+      if (!sameMachineKey && existing.hostname && existing.hostname !== this.host) {
         // SINGLE-HOST-RENAME AUTO-HEAL (dev-agent-gated). A "foreign" lock is
         // provably THIS host under a previous name — NOT a shared volume — iff
         // ALL hold: the flag is on, the holder pid is DEAD on this host, the
@@ -415,7 +439,15 @@ export class SingleInstanceLock {
       const heartbeat = typeof obj?.heartbeat === 'number' ? obj.heartbeat : 0;
       const startedAt =
         typeof obj?.startedAt === 'number' && Number.isFinite(obj.startedAt) ? obj.startedAt : undefined;
-      return { pid: obj.pid, hostname: obj.hostname, heartbeat, ...(startedAt === undefined ? {} : { startedAt }) };
+      // A machine key is a 64-char hex HMAC; anything else reads as "no key" (hostname rules only).
+      const hostKey = typeof obj?.hostKey === 'string' && /^[0-9a-f]{64}$/.test(obj.hostKey) ? obj.hostKey : undefined;
+      return {
+        pid: obj.pid,
+        hostname: obj.hostname,
+        heartbeat,
+        ...(startedAt === undefined ? {} : { startedAt }),
+        ...(hostKey === undefined ? {} : { hostKey }),
+      };
     } catch {
       // @silent-fallback-ok: a missing/corrupt lock file reads as "no holder"
       // (null) — the acquire loop then treats the slot as free, the safe direction.
@@ -437,6 +469,7 @@ export class SingleInstanceLock {
     if (typeof selfStart === 'number' && Number.isFinite(selfStart)) {
       rec.startedAt = Math.round(selfStart / 1000) * 1000;
     }
+    if (this.hostKey) rec.hostKey = this.hostKey;
     const body = JSON.stringify(rec);
     const tmp = `${this.lockPath()}.tmp.${process.pid}`;
     try {

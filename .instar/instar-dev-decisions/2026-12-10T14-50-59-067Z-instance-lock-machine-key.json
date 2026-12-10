@@ -1,0 +1,88 @@
+{
+  "ts": "2026-12-10T14:50:59.067Z",
+  "slug": "instance-lock-machine-key",
+  "headCommit": "337106ad1daca1117eb82584436d77521eb1c93e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 45,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/SingleInstanceLock.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: SingleInstanceLock records the readHostKey() machine key and treats a lock with our key as this host, taking the existing same-host path unchanged (live holder never taken; dead holder reclaimed only on a df -P local disk); server.ts reads the key once before the lock and reuses it for the revival queue (CMT-2885; named harm: machine down, a fleet Mac whose hostname flapped after an unclean stop refused every boot). Missing, foreign or malformed keys keep the hostname rules. Checked by seven new unit cases and non-author review 17fd40be (harm found and fixed: import scope) and b8eb6b0f (CONCUR). No route, config or message to a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T14-27-14-987Z-instance-lock-machine-key-9c1ddbd2.json",
+      "hash": "1b354a57dbe790131b8b16e0e814899b62ea60ec",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/instance-lock-machine-key.md",
+      "hash": "2361ee6ff3a85946ba3af6e3384ef683fd2ff563",
+      "stagedHash": "2361ee6ff3a85946ba3af6e3384ef683fd2ff563"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 75
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 572
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 415
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 184
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 77
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 951
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 6,
+        "deleted": 2,
+        "baseBlob": "dd7dbb0501b5cb36e5884a8e39eac42754a29004",
+        "stagedBlob": "75bf26c9e37a4a1f531ba1d21e22e4342390ee19"
+      },
+      {
+        "path": "src/core/SingleInstanceLock.ts",
+        "added": 35,
+        "deleted": 2,
+        "baseBlob": "cf9e4ca406a9e445d0cb19f5162a2bd1bd95cbef",
+        "stagedBlob": "0e7c1839e972adb7367c605cf6820254bff52527"
+      }
+    ]
+  }
+}

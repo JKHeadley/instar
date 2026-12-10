@@ -5613,8 +5613,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // is refused. A standby on a DIFFERENT host with its own state dir boots
     // freely. Override with INSTAR_ALLOW_SECOND_INSTANCE=1.
     const silCfg = config.monitoring?.singleInstanceLock;
+    // Machine key (CMT-2885): read once here and reused by the revival queue below. A lock carrying
+    // this key is ours whatever hostname it names, so a DHCP rename no longer refuses our own boot.
+    const { readHostKey } = await import('../core/readHostKey.js');
+    const bootHostKeyResult = readHostKey(config.projectName);
     const singleInstanceLock = new SingleInstanceLock({
       stateDir: config.stateDir,
+      hostKey: bootHostKeyResult.hostKey,
       // Hostname-flap auto-heal (2026-07-08 wedge). Operator override wins; else
       // the dev-agent gate flips it LIVE on a development agent, DARK on the fleet
       // (mirrors resumeQueue.autoHealStaleHostLock). Fail-closed inside acquire().
@@ -13577,7 +13582,6 @@ export async function startServer(options: StartOptions): Promise<void> {
       // D2: this machine's hardware key and this process's start time, read
       // once at boot (before the listener starts). Absent key ⇒ today's
       // hostname rules; a failed read is an internalOnly degradation.
-      const { readHostKey } = await import('../core/readHostKey.js');
       const { processStartMs } = await import('../core/processIdentity.js');
       const reportResumeQueueDegradation = (ev: { feature: string; reason: string; count: number }): void => {
         try {
@@ -13591,7 +13595,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           });
         } catch { /* @silent-fallback-ok — reporting never endangers boot */ }
       };
-      const hostKeyResult = readHostKey(config.projectName);
+      const hostKeyResult = bootHostKeyResult;
       if (hostKeyResult.degraded) {
         reportResumeQueueDegradation({
           feature: 'resume-queue.host-key',

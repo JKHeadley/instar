@@ -45,6 +45,7 @@ interface Overrides {
   staleHostRenameMs?: number;
   pidStartedAt?: (pid: number) => number | null;
   selfStartedAt?: () => number | null;
+  hostKey?: string;
 }
 
 function makeLock(stateDir: string, o: Overrides = {}): SingleInstanceLock {
@@ -63,13 +64,14 @@ function makeLock(stateDir: string, o: Overrides = {}): SingleInstanceLock {
     staleHostRenameMs: o.staleHostRenameMs,
     ...(o.pidStartedAt ? { pidStartedAt: o.pidStartedAt } : {}),
     ...(o.selfStartedAt ? { selfStartedAt: o.selfStartedAt } : {}),
+    ...(o.hostKey ? { hostKey: o.hostKey } : {}),
     log: () => {},
   });
 }
 
 function seedLock(
   stateDir: string,
-  rec: { pid: number; hostname: string; heartbeat?: number; startedAt?: number },
+  rec: { pid: number; hostname: string; heartbeat?: number; startedAt?: number; hostKey?: string },
 ): void {
   const localDir = path.join(stateDir, 'local');
   fs.mkdirSync(localDir, { recursive: true });
@@ -437,6 +439,74 @@ describe('SingleInstanceLock', () => {
       const r = await lock.acquire();
       expect(r.acquired).toBe(false);
       expect(r.reason).toBe('foreign-host-conflict');
+    });
+  });
+
+  // ── MACHINE KEY (CMT-2885) ─────────────────────────────────────────
+  //
+  // A Mac's hostname follows its DHCP name, and the rename auto-heal above is
+  // off on the fleet, so after an unclean stop a renamed host refused its own
+  // server's boot. A lock carrying this machine's key (readHostKey, the same
+  // key as the revival queue's lock) is ours whatever hostname it names.
+  describe('machine key', () => {
+    const KEY = 'a'.repeat(64);
+    const OTHER_KEY = 'b'.repeat(64);
+
+    it('reclaims a dead lock with our key under an old hostname, with the auto-heal OFF', async () => {
+      seedLock(dir, { pid: 987654, hostname: 'Justins-MacBook-Pro-99.local', heartbeat: Date.now(), hostKey: KEY });
+      const lock = makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, hostLocal: true, autoHealStaleHostRename: false });
+      const r = await lock.acquire();
+      expect(r.acquired).toBe(true);
+      const rec = JSON.parse(fs.readFileSync(path.join(dir, 'local', 'server-instance.lock'), 'utf-8'));
+      expect(rec).toMatchObject({ pid: process.pid, hostname: 'mac.lan', hostKey: KEY });
+    });
+
+    it('never takes a LIVE holder that carries our key: same-host duplicate guard after the grace', async () => {
+      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now(), hostKey: KEY });
+      const lock = makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, alivePids: new Set([process.pid, 987654]) });
+      const r = await lock.acquire();
+      expect(r.acquired).toBe(false);
+      expect(r.reason).toBe('duplicate-live-instance');
+    });
+
+    it('still refuses to reclaim a dead holder with our key when the disk is not confirmed local', async () => {
+      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now(), hostKey: KEY });
+      const lock = makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, hostLocal: false });
+      const r = await lock.acquire();
+      expect(r.acquired).toBe(false);
+      expect(r.reason).toBe('foreign-host-conflict');
+    });
+
+    it('a lock with ANOTHER machine key under another name is still foreign', async () => {
+      seedLock(dir, { pid: 987654, hostname: 'other-mac', heartbeat: Date.now(), hostKey: OTHER_KEY });
+      const lock = makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, autoHealStaleHostRename: false });
+      const r = await lock.acquire();
+      expect(r.acquired).toBe(false);
+      expect(r.reason).toBe('foreign-host-conflict');
+    });
+
+    it('a lock with no key (older build) or our own key unreadable keeps the hostname rules', async () => {
+      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now() });
+      const noRecKey = await makeLock(dir, { hostname: 'mac.lan', hostKey: KEY, autoHealStaleHostRename: false }).acquire();
+      expect(noRecKey.reason).toBe('foreign-host-conflict');
+      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now(), hostKey: KEY });
+      const noOwnKey = await makeLock(dir, { hostname: 'mac.lan', autoHealStaleHostRename: false }).acquire();
+      expect(noOwnKey.reason).toBe('foreign-host-conflict');
+    });
+
+    it('a malformed key in the record reads as no key', async () => {
+      seedLock(dir, { pid: 987654, hostname: 'old-name', heartbeat: Date.now(), hostKey: 'not-a-key' });
+      const r = await makeLock(dir, { hostname: 'mac.lan', hostKey: 'not-a-key', autoHealStaleHostRename: false }).acquire();
+      expect(r.reason).toBe('foreign-host-conflict');
+    });
+
+    it('keeps the key across a heartbeat refresh', async () => {
+      const lock = makeLock(dir, { hostKey: KEY });
+      expect((await lock.acquire()).acquired).toBe(true);
+      lock.heartbeat();
+      const rec = JSON.parse(fs.readFileSync(path.join(dir, 'local', 'server-instance.lock'), 'utf-8'));
+      expect(rec.hostKey).toBe(KEY);
+      lock.release();
     });
   });
 });
