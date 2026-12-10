@@ -1,0 +1,65 @@
+{
+  "ts": "2026-12-10T07:18:05.979Z",
+  "slug": "red-main-notice-and-recovery",
+  "headCommit": "85536309d64853ed8185802036302f8f4ae85ab1",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 165,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/mainRedHold.ts",
+      "src/localVerify/mainRedNotice.ts"
+    ],
+    "addedLines": 155,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR fa2c56aa",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T07-16-18-000Z-red-main-notice-and-recovery-97a9976e.json",
+      "hash": "8ab977083fb554dea8037a0660986e56ca724530",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 117,
+        "deleted": 9,
+        "baseBlob": "918566392a91a9b4d3879b617e40c8d66509dea2",
+        "stagedBlob": "ca2fafcb9ed9c2d5f61b9f8d359537bbd372e46b"
+      },
+      {
+        "path": "src/localVerify/mainRedHold.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "c0bd5927e0fc824e4e7a374261a02940ee487108",
+        "stagedBlob": "8dc098930786d902b6ef32fffbbb112f23040e3a"
+      },
+      {
+        "path": "src/localVerify/mainRedNotice.ts",
+        "added": 30,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "9a23d2ceac50eb9e996303dd838eb5d20c007220"
+      }
+    ]
+  }
+}
