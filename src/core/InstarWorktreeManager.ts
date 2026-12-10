@@ -58,6 +58,11 @@ export interface ResolveAgentHomeOptions {
    *  home path pairs — the legacy-home acceptance path matches the candidate
    *  against these recorded paths. */
   registryEntriesLookup?: () => ReadonlyArray<{ name: string; path?: string }>;
+  /** More folders to walk up from when INSTAR_AGENT_HOME is unset and the walk
+   *  from cwd finds no agent home (for example the folder being provisioned and
+   *  the running CLI's own install, which lives inside the agent home). Every
+   *  candidate found still passes the same agents-root and registry checks. */
+  extraStarts?: string[];
 }
 
 export interface ResolvedAgentHome {
@@ -188,6 +193,24 @@ function realpathOrNull(p: string): string | null {
   }
 }
 
+/**
+ * Real path of `p`, or — when `p` does not exist yet — the real path of its
+ * nearest existing ancestor with the missing segments appended. A symlinked
+ * ancestor pointing outside still resolves outside, so containment checks hold.
+ */
+export function realpathOfNearestExisting(p: string): string | null {
+  const missing: string[] = [];
+  let current = path.resolve(p);
+  while (true) {
+    const real = realpathOrNull(current);
+    if (real) return missing.length ? path.join(real, ...missing.reverse()) : real;
+    const parent = path.dirname(current);
+    if (parent === current) return null;
+    missing.push(path.basename(current));
+    current = parent;
+  }
+}
+
 function isRealDirectory(p: string): boolean {
   // `lstat` so a symlink to a directory still fails the "real dir" check.
   try {
@@ -219,11 +242,15 @@ export function resolveAgentHome(opts: ResolveAgentHomeOptions = {}): ResolvedAg
   if (env.INSTAR_AGENT_HOME && env.INSTAR_AGENT_HOME.trim()) {
     candidate = env.INSTAR_AGENT_HOME.trim();
   } else {
-    // Step 2: walk up from cwd looking for `.instar/AGENT.md`.
-    candidate = walkUpForAgentMd(cwd);
+    // Step 2: walk up from cwd (then any extra start) looking for `.instar/AGENT.md`.
+    const starts = [cwd, ...(opts.extraStarts ?? [])];
+    for (const start of starts) {
+      candidate = walkUpForAgentMd(start);
+      if (candidate) break;
+    }
     if (!candidate) {
       throw new Error(
-        `agent home: INSTAR_AGENT_HOME unset and no .instar/AGENT.md found walking up from ${cwd}`,
+        `agent home: INSTAR_AGENT_HOME unset and no .instar/AGENT.md found walking up from ${starts.join(', ')}`,
       );
     }
   }
@@ -501,7 +528,10 @@ function validateInstarRepoCandidate(
     const resolvedHooks = path.isAbsolute(hooksPath.stdout)
       ? hooksPath.stdout
       : path.resolve(repoPath, hooksPath.stdout);
-    const resolvedHooksReal = realpathOrNull(resolvedHooks);
+    // A fresh linked worktree has no generated .husky/_ yet (the shared
+    // hooksPath names a folder `worktree provision` is about to create), so
+    // judge a missing path by its nearest existing ancestor's real location.
+    const resolvedHooksReal = realpathOfNearestExisting(resolvedHooks);
     if (!resolvedHooksReal || !resolvedHooksReal.startsWith(repoPath + path.sep)) {
       return {
         ok: false,
@@ -571,6 +601,8 @@ export function provisionWorktreeFolder(p: {
   shareNodeModules: boolean;
   stateDir?: string;
   nodeModulesShareMode?: 'clone' | 'symlink';
+  /** Node that runs the dependency check and is pinned for hooks. Defaults to the running Node. */
+  nodePath?: string;
 }): { verifiedDependencyOutcome: VerifiedDependencyOutcome; nodeModulesShared: 'clone' | 'symlink' | null } {
   const { agentHome, instarRepo, worktreePath, shareNodeModules } = p;
   setLocalGitIdentity(worktreePath, instarRepo, p.stateDir ?? path.join(agentHome, '.instar'));
@@ -597,7 +629,8 @@ export function provisionWorktreeFolder(p: {
       p.nodeModulesShareMode ?? (process.platform === 'darwin' ? 'clone' : 'symlink'),
     );
   }
-  const runtimeEnv = { ...process.env, PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter) };
+  const nodePath = p.nodePath ?? process.execPath;
+  const runtimeEnv = { ...process.env, PATH: [path.dirname(nodePath), process.env.PATH].join(path.delimiter) };
   const manifestPath = path.join(worktreePath, 'package.json');
   const needsSqlite = fs.existsSync(manifestPath) &&
     Boolean(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).dependencies?.['better-sqlite3']);
@@ -605,7 +638,7 @@ export function provisionWorktreeFolder(p: {
     try {
       withSyncOp(() => execFileSync('npm', ['ci'], { cwd: worktreePath, env: runtimeEnv, stdio: 'inherit', timeout: 300_000 }));
     } catch (cause) {
-      throw new Error(`Dependency installation failed in ${worktreePath} using ${process.execPath}. Inspect the private checkout before retrying.`, { cause });
+      throw new Error(`Dependency installation failed in ${worktreePath} using ${nodePath}. Inspect the private checkout before retrying.`, { cause });
     }
   }
   if (needsSqlite) {
@@ -616,16 +649,20 @@ export function provisionWorktreeFolder(p: {
         "const Database = createRequire(import.meta.url)(process.argv[1]);",
         "new Database(':memory:').close();",
       ].join('\n');
-      withSyncOp(() => execFileSync(process.execPath, ['--input-type=module', '-e', probe, sqlitePackage], {
+      withSyncOp(() => execFileSync(nodePath, ['--input-type=module', '-e', probe, sqlitePackage], {
         cwd: worktreePath, env: runtimeEnv, stdio: 'inherit', timeout: 15_000,
       }));
     } catch (cause) {
-      throw new Error(`Worktree SQLite check failed in ${worktreePath} using ${process.execPath} (ABI ${process.versions.modules}).`, { cause });
+      throw new Error(
+        `Worktree SQLite check failed in ${worktreePath} using ${nodePath}. Its dependencies were built for a different Node. ` +
+          'Run this again with --node set to the Node the repo builds with; hooks were not switched on.',
+        { cause },
+      );
     }
   }
   ensureHuskyHooksActive(worktreePath, runtimeEnv);
   if (needsSqlite && fs.existsSync(path.join(worktreePath, 'scripts/check-worktree-sqlite.cjs'))) {
-    fs.writeFileSync(path.join(worktreePath, '.husky', '_', 'instar-node'), process.execPath + '\n');
+    fs.writeFileSync(path.join(worktreePath, '.husky', '_', 'instar-node'), nodePath + '\n');
   }
   return { verifiedDependencyOutcome, nodeModulesShared };
 }
@@ -637,6 +674,10 @@ export interface ProvisionWorktreeOptions {
   stateDir?: string;
   resolveAgentHomeOpts?: ResolveAgentHomeOptions;
   resolveInstarRepoOpts?: ResolveInstarRepoOptions;
+  /** Node for the dependency check and hook pin. Default: the repo's own pinned
+   *  hook Node (.husky/_/instar-node in the instar repo) when it is runnable,
+   *  else the Node running this command. */
+  nodePath?: string;
 }
 
 export interface ProvisionWorktreeResult {
@@ -653,12 +694,18 @@ export interface ProvisionWorktreeResult {
  * Refuses a folder that is not a checkout of the resolved instar repo.
  */
 export function provisionExistingWorktree(opts: ProvisionWorktreeOptions): ProvisionWorktreeResult {
-  const { agentHome } = resolveAgentHome(opts.resolveAgentHomeOpts);
-  const { repoPath: instarRepo } = resolveInstarRepo(opts.resolveInstarRepoOpts);
-  const op = 'src/core/InstarWorktreeManager.ts:provisionExistingWorktree';
   if (!isRealDirectory(opts.worktreePath)) {
     throw new Error(`${opts.worktreePath} is not a folder`);
   }
+  // A lane checkout can live outside the agent home: also look up from the
+  // folder itself and from this command's own install (the agent's shadow
+  // install sits inside its home).
+  const { agentHome } = resolveAgentHome({
+    ...opts.resolveAgentHomeOpts,
+    extraStarts: opts.resolveAgentHomeOpts?.extraStarts ?? [opts.worktreePath, path.dirname(process.argv[1] ?? '')],
+  });
+  const { repoPath: instarRepo } = resolveInstarRepo(opts.resolveInstarRepoOpts);
+  const op = 'src/core/InstarWorktreeManager.ts:provisionExistingWorktree';
   const worktreePath = fs.realpathSync(opts.worktreePath);
   const commonDir = (dir: string): string | null => {
     const r = tryGit(['-C', dir, 'rev-parse', '--path-format=absolute', '--git-common-dir'], dir, op, 'read');
@@ -672,10 +719,24 @@ export function provisionExistingWorktree(opts: ProvisionWorktreeOptions): Provi
     agentHome, instarRepo, worktreePath,
     shareNodeModules: opts.shareNodeModules ?? true,
     stateDir: opts.stateDir,
+    nodePath: opts.nodePath ?? repoPinnedNode(instarRepo) ?? undefined,
   });
   const pinPath = path.join(worktreePath, '.husky', '_', 'instar-node');
   const hookNode = fs.existsSync(pinPath) ? fs.readFileSync(pinPath, 'utf8').trim() : null;
   return { worktreePath, instarRepo, ...outcome, hookNode };
+}
+
+/** The hook Node the instar repo's own checkout pinned, when it is still runnable. */
+export function repoPinnedNode(instarRepo: string): string | null {
+  try {
+    const pinned = fs.readFileSync(path.join(instarRepo, '.husky', '_', 'instar-node'), 'utf8').trim();
+    if (!pinned || !path.isAbsolute(pinned)) return null;
+    fs.accessSync(pinned, fs.constants.X_OK);
+    return pinned;
+  } catch {
+    // @silent-fallback-ok — no usable pin; the caller falls back to the running Node.
+    return null;
+  }
 }
 
 // ── Create worktree ──────────────────────────────────────────────────────

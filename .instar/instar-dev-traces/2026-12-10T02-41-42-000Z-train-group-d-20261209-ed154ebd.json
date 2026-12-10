@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "train-group-d-20261209",
+  "sessionId": "d318c317-9bd6-4927-9eee-7b9aa8f7bde9",
+  "timestamp": "2026-12-10T02:41:42.000Z",
+  "artifactPath": "upgrades/side-effects/train-group-d-20261209.md",
+  "artifactSha256": "05b10a2dacbaf3c550d220ddc52e4e3f817d804b7c718b76d07fc08660e72ad6",
+  "coveredFiles": [
+    ".instar/instar-dev-traces/2026-12-10T01-40-06-964Z-bounce-names-holder-machine-8b22e2e0.json",
+    ".instar/instar-dev-traces/2026-12-10T02-13-46-171Z-worktree-provision-fresh-folder-fixes-be22c24c.json",
+    "src/cli.ts",
+    "src/commands/server.ts",
+    "src/core/InstarWorktreeManager.ts",
+    "src/data/awareness/worktree-provision.md",
+    "src/messaging/SenderNotifier.ts",
+    "src/messaging/holderElsewhere.ts",
+    "tests/unit/provisionExistingWorktree.test.ts",
+    "tests/unit/sender-notice-holder-elsewhere.test.ts",
+    "upgrades/eli16/worktree-provision-fresh-folder-fixes.md",
+    "upgrades/next/bounce-names-holder-machine.md",
+    "upgrades/next/worktree-provision-fresh-folder-fixes.md",
+    "upgrades/side-effects/bounce-names-holder-machine.md",
+    "upgrades/side-effects/train-group-d-20261209.md",
+    "upgrades/side-effects/worktree-provision-fresh-folder-fixes.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Train group carrier trace at ed154ebd5df5aef16a9133dac4bdb5b74e87490c over base 2cbdf10dfa043c90dd093bfe931b205ec9fa51e0, written after every member edit. Each member was reviewed when published; the group was re-read by a non-author: CONCUR.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

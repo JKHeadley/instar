@@ -16,6 +16,7 @@
  */
 
 import type { MessageEnvelope } from './types.js';
+import { NO_HOLDER_REASON, heldElsewhereReason } from './holderElsewhere.js';
 
 export const NOTICE_GROUP_WINDOW_MS = 60_000;
 const FIELD_CAP = 120;
@@ -34,6 +35,11 @@ export interface SenderNotifierDeps {
   markNotice: (messageId: string, patch: { noticePending?: boolean; noticeSentAt?: string }) => Promise<void>;
   now?: () => number;
   log?: (line: string) => void;
+  /**
+   * Rung 6: the one other pool machine running a session of this exact name, or null
+   * (none, several, or no pool). Asked only for a local "no session holds" failure.
+   */
+  holderElsewhere?: (name: string) => Promise<string | null>;
 }
 
 interface Pending { items: Array<{ id: string; target: string; reason: string; subject: string }>; }
@@ -87,7 +93,8 @@ export class SenderNotifier {
         this.undelivered.set(key, (this.undelivered.get(key) ?? 0) + 1);
         return;
       }
-      const item = { id, target, reason, subject: envelope.message.subject ?? '' };
+      const told = await this.withHolderElsewhere(envelope, target, reason);
+      const item = { id, target, reason: told, subject: envelope.message.subject ?? '' };
       const last = this.lastSentAt.get(sender) ?? 0;
       if (this.now() - last >= NOTICE_GROUP_WINDOW_MS && !this.pending.has(sender)) {
         await this.send(sender, [item]);
@@ -101,6 +108,23 @@ export class SenderNotifier {
     } catch (err) {
       // @silent-fallback-ok: the failure is already recorded on the envelope; the notice is best-effort and logged
       this.deps.log?.(`[sender-notice] failure handling error: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  /**
+   * Rung 6: a message for this machine (or no machine) that no session here holds,
+   * whose name exactly one other pool machine runs: the notice names that machine.
+   * Any other case, or a lookup that fails, keeps the reason as it was.
+   */
+  private async withHolderElsewhere(envelope: MessageEnvelope, target: string, reason: string): Promise<string> {
+    if (!this.deps.holderElsewhere || envelope.delivery.failureReason !== NO_HOLDER_REASON) return reason;
+    const machine = envelope.message.to?.machine;
+    if (machine && machine !== 'local' && machine !== this.deps.localMachine) return reason;
+    try {
+      const holder = await this.deps.holderElsewhere(target);
+      return holder && holder !== this.deps.localMachine ? heldElsewhereReason(holder) : reason;
+    } catch {
+      return reason; // @silent-fallback-ok: the notice still goes out with today's reason; the lookup only adds a hint
     }
   }
 
