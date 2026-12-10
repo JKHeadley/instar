@@ -34,7 +34,7 @@ I verified this on an isolated socket (`-L cmt169probe`):
 
 The `-e` values themselves are unchanged.
 
-Tests: every test config shares `tests/vitest-setup.ts`, and it lifts the check (`setCleanTmuxServerCheckForTests(() => {})`). The spawn tests fake `child_process` and answer `''` to tmux commands they do not model, so the real check would refuse every spawn they drive. The check also must never touch a machine's real default tmux server. The real check is tested against a fake tmux binary, and one spawn test restores a refusing check end to end.
+Tests: every test config shares `tests/vitest-setup.ts`, and it lifts the check (`setCleanTmuxServerCheckForTests(() => {})`). The spawn tests fake `child_process` and answer `''` to tmux commands they do not model, so the real check would refuse every spawn they drive. The check also must never touch a machine's real default tmux server. The real check is tested against a fake tmux binary, and one spawn test restores a refusing check end to end. The setter is test-only by enforcement: it throws unless `VITEST` is set, so production code cannot lift the check (tested).
 
 ## Decision-point inventory
 

@@ -1,0 +1,92 @@
+{
+  "ts": "2026-12-10T05:29:25.255Z",
+  "slug": "headless-prompt-off-argv",
+  "headCommit": "655b3c8ce5581873950ebc6137b8a52fa32b4e82",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/tmuxCleanServer.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Delivers the existing headless job prompt on stdin instead of argv for Claude and Codex. Before each spawn, proves a persistent tmux server (exit-empty read back as off), starting one from a clean argv when none runs, and refuses the spawn before new-session when that cannot be proven (fail closed, the CMT-169 review fix). No state, config or interface change; a revert restores the old behaviour.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T05-26-19-027Z-headless-prompt-off-argv-129cf8fc.json",
+      "hash": "b1404e4dadd42da885bec850c5ae3a5a95fea0f6",
+      "staged": false
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/headless-prompt-off-argv.md",
+      "hash": "89ada3c68c65d94da8c4263edb61f4236a4dd834",
+      "stagedHash": "89ada3c68c65d94da8c4263edb61f4236a4dd834"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 528
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1895
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 448
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 30
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 18
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 2725
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 43
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 84
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 266
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 123
+      }
+    },
+    "secondPassStatus": "required-not-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/tmuxCleanServer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "061b7a49a004611ef59c3b13c4ffbc85e0caacd6",
+        "stagedBlob": "f5226930cadfe373eff8034523751e5f930ab9e5"
+      }
+    ]
+  }
+}

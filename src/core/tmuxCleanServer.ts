@@ -75,5 +75,7 @@ export function runCleanTmuxServerCheck(tmuxPath: string): void {
  * commands they do not model, which can never read back `off`. null restores the real check.
  */
 export function setCleanTmuxServerCheckForTests(check: ((tmuxPath: string) => void) | null): void {
+  // Test-only, enforced: outside a vitest worker the setter refuses, so production code cannot lift the check.
+  if (!process.env.VITEST) throw new Error('setCleanTmuxServerCheckForTests is test-only (VITEST is not set); the clean tmux server check cannot be lifted in production');
   activeCheck = check ?? ((tmuxPath) => ensureCleanTmuxServer(tmuxPath));
 }

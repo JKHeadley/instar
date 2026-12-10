@@ -154,6 +154,16 @@ describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', 
     expect(() => ensureCleanTmuxServer(path.join(dir, 'missing-tmux'), { timeoutMs: 500 })).toThrow(TmuxCleanServerUnavailableError);
   });
 
+  it('the test setter refuses outside vitest, so production cannot lift the check', () => {
+    const saved = process.env.VITEST;
+    delete process.env.VITEST;
+    try {
+      expect(() => setCleanTmuxServerCheckForTests(() => {})).toThrow(/test-only/);
+    } finally {
+      process.env.VITEST = saved;
+    }
+  });
+
   it('SessionManager runs the real check when restored, and its refusal propagates', () => {
     setCleanTmuxServerCheckForTests(null);
     try {
