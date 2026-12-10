@@ -891,6 +891,51 @@ describe('checkEligibility', () => {
 });
 
 describe('request + queue', () => {
+  it('refuses a confirmed conflict on the current main and notifies once per PR head', async () => {
+    const s = setup({ views: { 1: view({ mergeable: 'CONFLICTING' }) } });
+    const notices: Array<{ subject: string; body: string }> = [];
+    s.svc.setOperatorNotifier(async (message) => { notices.push(message); return { sent: true }; });
+
+    expect(await s.svc.request(1)).toEqual({ ok: false, code: 'merge-conflict' });
+    expect(await s.svc.request(1)).toEqual({ ok: false, code: 'merge-conflict' });
+    await s.flush();
+
+    expect(s.spawned).toHaveLength(0);
+    expect(s.svc.snapshot().queue).toHaveLength(0);
+    expect(s.signals.filter((x) => x.key.startsWith('local-verify:merge-conflict:'))).toHaveLength(1);
+    expect(notices).toHaveLength(1);
+    expect(notices[0].body).toContain('PR #1');
+    expect(notices[0].body).toContain(sha('a').slice(0, 12));
+    s.svc.shutdown();
+  });
+
+  it('does not treat unknown mergeability as a conflict', async () => {
+    const s = setup({ views: { 1: view({ mergeable: 'UNKNOWN' }) } });
+    expect(await s.svc.request(1)).toMatchObject({ ok: true, status: 'queued' });
+    expect(s.spawned).toHaveLength(1);
+    s.svc.shutdown();
+  });
+
+  it('removes a queued PR when a new main head makes it conflict', async () => {
+    const s = setup({ views: { 1: view({ baseRefOid: sha('b'), mergeable: 'MERGEABLE' }) } });
+    let current = sha('b');
+    (s.svc as unknown as { seams: { baseHead: (branch: string) => Promise<string | null> } }).seams.baseHead = async () => current;
+    s.svc.noteMainHead(sha('b'));
+    await s.svc.settle();
+    expect(await s.svc.request(1)).toMatchObject({ ok: true, status: 'queued' });
+    expect(s.svc.snapshot().queue.some((entry) => entry.pr === 1)).toBe(true);
+
+    current = sha('c');
+    s.views[1] = view({ baseRefOid: sha('c'), mergeable: 'CONFLICTING' });
+    s.svc.noteMainHead(sha('c'));
+    await s.svc.settle();
+
+    expect(s.svc.snapshot().queue.some((entry) => entry.pr === 1)).toBe(false);
+    expect(s.svc.snapshot().inFlight?.kind).toBe('main');
+    expect(s.signals.some((x) => x.key === `local-verify:merge-conflict:1:${sha('a').slice(0, 12)}`)).toBe(true);
+    s.svc.shutdown();
+  });
+
   it("verifies against the base branch's CURRENT head, not the PR's stale baseRefOid", async () => {
     const s = setup({ views: { 1: view({ baseRefOid: sha('b') }) } });
     (s.svc as unknown as { seams: { baseHead?: (b: string) => Promise<string | null> } }).seams.baseHead = async (b) => (b === 'main' ? sha('c') : null);
