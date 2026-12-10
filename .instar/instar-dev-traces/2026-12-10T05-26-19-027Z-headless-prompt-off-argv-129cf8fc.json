@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "headless-prompt-off-argv",
+  "sessionId": "8cd98668-c6cb-44c5-a557-b984c979283b",
+  "timestamp": "2026-12-10T05:26:19.027Z",
+  "artifactPath": "upgrades/side-effects/headless-prompt-off-argv.md",
+  "artifactSha256": "b143bebbde1d4df298f2adba2f8eeb96783e0a45137083e50f2d93a419de78fc",
+  "coveredFiles": [
+    ".instar/instar-dev-decisions/2026-12-09T22-23-25-646Z-headless-prompt-off-argv.json",
+    ".instar/instar-dev-decisions/2026-12-10T05-26-09-206Z-unknown.json",
+    "src/core/SessionManager.ts",
+    "src/core/frameworkSessionLaunch.ts",
+    "src/core/tmuxCleanServer.ts",
+    "tests/unit/headless-prompt-off-argv.test.ts",
+    "tests/unit/headless-spawn-reroute.test.ts",
+    "tests/unit/session-headless-continuity.test.ts",
+    "tests/unit/session-manager-job-confinement.test.ts",
+    "tests/unit/session-manager-threadline-mcp-spawn.test.ts",
+    "tests/vitest-setup.ts",
+    "upgrades/eli16/headless-prompt-off-argv.md",
+    "upgrades/next/headless-prompt-off-argv.md",
+    "upgrades/side-effects/headless-prompt-off-argv.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Delivers the existing headless job prompt on stdin instead of argv for Claude and Codex. Before each spawn, proves a persistent tmux server (exit-empty read back as off), starting one from a clean argv when none runs, and refuses the spawn before new-session when that cannot be proven (fail closed, the CMT-169 review fix). No state, config or interface change; a revert restores the old behaviour.",
+  "eli16Path": "upgrades/eli16/headless-prompt-off-argv.md",
+  "sideEffectsPath": "upgrades/side-effects/headless-prompt-off-argv.md",
+  "secondPass": "true",
+  "reviewerConcurred": null
+}

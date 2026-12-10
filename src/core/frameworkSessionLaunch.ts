@@ -31,7 +31,7 @@ import { resolveAgyBinaryPath } from '../providers/adapters/antigravity-cli/conf
 import { AGY_FORBIDDEN_ENV_VARS } from '../providers/adapters/antigravity-cli/policy.js';
 import { buildAgyInteractiveCommand } from '../providers/adapters/antigravity-cli/transport/agyInteractive.js';
 import { buildAgyHeadlessJobLaunch } from '../providers/adapters/antigravity-cli/transport/agyHeadless.js';
-import { ANTIGRAVITY_CLI_FRAMEWORK } from './frameworkFacts.js';
+import { ANTIGRAVITY_CLI_FRAMEWORK, CLAUDE_CODE_FRAMEWORK, CODEX_CLI_FRAMEWORK } from './frameworkFacts.js';
 import { EFFORT_LEVELS, THINKING_MODES, type EffortLevel, type ThinkingMode } from './topicProfileValidation.js';
 
 /**
@@ -1459,6 +1459,57 @@ export function writeGrokPromptFile(prompt: string): string {
   // `wx` fails rather than truncating if the path somehow already exists.
   fs.writeFileSync(file, prompt, { mode: 0o600, flag: 'wx' });
   return file;
+}
+
+/**
+ * CMT-169 (car 1 of CMT-136): frameworks whose headless CLI reads the prompt from stdin, and what
+ * stands in the prompt's argv slot when it does. null = drop it (`claude -p` with no positional
+ * reads stdin, measured on claude 2.1.340); '-' = `codex exec … -` (codex exec --help, 0.172.0).
+ * Any framework not listed keeps the prompt in argv. Undo: make this map empty.
+ */
+export const HEADLESS_STDIN_PROMPT_ARG: Partial<Record<IntelligenceFramework, string | null>> = {
+  [CLAUDE_CODE_FRAMEWORK]: null,
+  [CODEX_CLI_FRAMEWORK]: '-',
+};
+
+/**
+ * Opens the prompt file as stdin, deletes it and its private directory, then execs the CLI: the
+ * pane process is the CLI itself with no prompt in its argv, and the file is gone before the CLI
+ * starts. `$0` is the file, `"$@"` the CLI argv; both travel as positional parameters, never
+ * spliced into the script text.
+ */
+export const HEADLESS_STDIN_WRAPPER_SCRIPT = 'exec <"$0" && rm -f -- "$0" && rmdir -- "${0%/*}" && exec "$@"';
+
+/**
+ * Take the prompt out of a FINAL headless argv (after every flag insertion) and deliver it on
+ * stdin through HEADLESS_STDIN_WRAPPER_SCRIPT. Claude: the value after `-p`. Codex: the last
+ * element, which must equal `prompt`. Returns null (argv unchanged) for any other framework or
+ * when the prompt is not where it is expected, so a shape this does not recognise keeps working
+ * as before rather than losing its prompt.
+ */
+export function moveHeadlessPromptToStdin(
+  framework: IntelligenceFramework,
+  argv: readonly string[],
+  prompt: string,
+  tmpRoot: string = os.tmpdir(),
+): { argv: string[]; promptFile: string } | null {
+  if (!Object.prototype.hasOwnProperty.call(HEADLESS_STDIN_PROMPT_ARG, framework)) return null;
+  const slot = HEADLESS_STDIN_PROMPT_ARG[framework];
+  if (slot === undefined) return null;
+  let at: number;
+  if (slot === null) {
+    at = argv.indexOf('-p') + 1;
+    if (at <= 0 || at >= argv.length) return null;
+  } else {
+    at = argv.length - 1;
+    if (at < 0 || argv[at] !== prompt) return null;
+  }
+  const text = argv[at];
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'instar-prompt-'));
+  const promptFile = path.join(dir, 'prompt.txt');
+  fs.writeFileSync(promptFile, text, { mode: 0o600, flag: 'wx' });
+  const rest = slot === null ? [...argv.slice(0, at), ...argv.slice(at + 1)] : [...argv.slice(0, at), slot];
+  return { argv: ['/bin/sh', '-c', HEADLESS_STDIN_WRAPPER_SCRIPT, promptFile, ...rest], promptFile };
 }
 
 const grokBuildHeadlessBuilder: HeadlessBuilder = (options) => {

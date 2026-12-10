@@ -74,6 +74,7 @@ import { extractGeminiFinalAssistantBlock, meaningfulTail, meaningfulNonBlankTai
 import { ensureClaudeFirstRunAnswered } from './ensureInteractiveReady.js';
 import { PROJECT_TRUST_SEEDERS } from '../providers/adapters/engineSessionHooks.js';
 import { withSyncOp } from './InFlightSyncOpMarker.js';
+import { runCleanTmuxServerCheck } from './tmuxCleanServer.js';
 import type { DegradedTmuxGuard } from '../monitoring/DegradedTmuxGuard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -144,6 +145,7 @@ import {
   clampAdvisorModel,
   clampCodeMode,
   interactiveLaunchRunsCodeMode,
+  moveHeadlessPromptToStdin,
   type LaunchIntentOutcome,
 } from './frameworkSessionLaunch.js';
 import { createCliVersionReader, defaultCliVersionReaderDeps, CLI_VERSION_UNKNOWN, type CliVersionReader } from './cliVersionReader.js';
@@ -2328,6 +2330,20 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
     console.warn(`[SessionManager] tmux new-session for ${tmuxSession} unconfirmed after ${SessionManager.NEW_SESSION_TIMEOUT_MS}ms (attempt ${attemptId}; lookup saw ${observed === null ? 'no session or no answer' : 'another attempt'}). A late session is left to duplicate-session handling.`);
     throw new Error(`tmux session creation unconfirmed after ${Math.round(SessionManager.NEW_SESSION_TIMEOUT_MS / 1000)} s`);
+  }
+
+  /**
+   * CMT-169 (car 1 of CMT-136): a tmux server keeps the argv of the client that started it for its
+   * whole life, and every spawn's `new-session` argv carries `-e` secrets (INSTAR_AUTH_TOKEN and
+   * others). So before every `new-session`, prove that a persistent server (`exit-empty off`, read
+   * back) is already up, starting one from a clean argv when none runs. The `-e` values themselves
+   * stay: SEC-107 detection and the login refresh read them back from the session environment.
+   * When the server cannot be proven, this THROWS TmuxCleanServerUnavailableError and each caller's
+   * catch refuses the spawn before `new-session` runs (fail closed, Identity 6bafe147). Logic and
+   * accepted residuals: src/core/tmuxCleanServer.ts.
+   */
+  private ensureCleanTmuxServer(): void {
+    runCleanTmuxServerCheck(this.config.tmuxPath);
   }
 
   /** Client wait for `tmux new-session` (spec §2.3): worst case on the thread is this plus the lookup. */
@@ -6434,6 +6450,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       omitAuthEnvFlags.push(...applyClaudeConfinement(headlessSpec.argv, options.confinement, { sessionId, tmuxSession, machineId: this.telemetryMachineId() },
         headlessSpec.envOverrides.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR));
     }
+    let headlessStdinPrompt: { argv: string[]; promptFile: string } | null = null;
     try {
       // Origin-token preparation above can await. Recheck the LIVE policy/account/home
       // after it, immediately before the synchronous launch; a queued choice is not authority.
@@ -6444,6 +6461,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // (its synchronous timing is part of the spawn contract) but still funnels
       // through withSyncOp so a drift during the blocking spawn is classed as an
       // event-loop BLOCK, not sleep.
+      // CMT-169: on the FINAL argv (after every flag insertion), move the prompt to stdin for the
+      // frameworks that read it there, so it is not in the pane process's argv for the whole job.
+      headlessStdinPrompt = moveHeadlessPromptToStdin(headlessFramework, headlessSpec.argv, options.prompt);
+      this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
       this.runBoundedNewSession(this.captureLaunchRecord(headlessLaunchCapture, headlessBinaryPath, headlessSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
@@ -6522,7 +6543,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         ...omitAuthEnvFlags,
         // After the blanking: the narrow memory-session token is the session's only credential.
         ...(options.memorySessionToken ? ['-e', `INSTAR_AUTH_TOKEN=${options.memorySessionToken}`] : []),
-        ...headlessSpec.argv,
+        ...(headlessStdinPrompt?.argv ?? headlessSpec.argv),
       ], options.advisorModel, options.codeMode), tmuxSession, sessionId);
 
       // Increase tmux scrollback buffer for dashboard history support
@@ -6535,6 +6556,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
     } catch (err) {
       this.revokeOriginSession(sessionId);
+      // The wrapper never ran, so the prompt file it would have deleted is still there.
+      if (headlessStdinPrompt) {
+        try { SafeFsExecutor.safeRmSync(path.dirname(headlessStdinPrompt.promptFile), { recursive: true, force: true, operation: 'src/core/SessionManager.ts:headless-stdin-prompt-cleanup' }); } catch { /* @silent-fallback-ok: a leftover 0600 file in a private temp dir */ }
+      }
       if ((err as { code?: string } | null)?.code === 'codex-accounts-walled') throw err;
       throw new Error(`Failed to create tmux session: ${this.originSpawnError(err)}`);
     }
@@ -6974,6 +6999,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // §B: excluded from §A async conversion (spawn timing is contractual) but
       // funnels through withSyncOp so a drift during this blocking spawn reads as
       // an event-loop BLOCK, not sleep.
+      this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
       this.runBoundedNewSession(this.captureLaunchRecord(reroutedLaunchCapture, binaryPath, launchSpec, options.thinkingMode, [
         'new-session', '-d',
         '-s', tmuxSession,
@@ -10759,6 +10785,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       }
 
       if (!telegramAudienceStillCurrent()) throw new MemoryPrivacyUnavailableError('Telegram privacy changed during startup');
+      this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
       this.runBoundedNewSession(tmuxArgs, tmuxSession, interactiveSessionId);
       interactiveTmuxCreated = true;
       this.retainFailedExitStatus(tmuxSession);
@@ -11591,6 +11618,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
         tmuxArgs.push('--mcp-config', triageThreadline.claudeConfigPath);
       }
 
+      this.ensureCleanTmuxServer(); // CMT-169: the server must not start from this secret-bearing argv
       this.runBoundedNewSession(tmuxArgs, tmuxSession, triageSessionId);
       this.retainFailedExitStatus(tmuxSession);
 
