@@ -4906,6 +4906,24 @@ export function createRoutes(ctx: RouteContext): Router {
           // longer resolves to this address is not dialed this tick.
           const target = siblingPeerTargets().get(peer.machineId);
           if (!target || target.url !== peer.address) return { ok: false, failure: 'unreachable' };
+          // pool-account-view-signed-read: the account-list surface goes over the signed mesh
+          // first (machine tokens are not shared). A definite "cannot serve" or no mesh falls
+          // through to the bearer read below; a timeout or a refusal is that machine's failure.
+          if (path === '/subscription-pool' && ctx.meshSignedRead) {
+            const outcome = await signedThenBearer<unknown>({
+              machineId: peer.machineId, kind: 'accounts', peerVersion: peerVersionOf(peer.machineId), capability: signedReads, versionFloor: versionFloorOf(peer.machineId), onFallbackRefused: onSignedReadFallbackRefused(peer.machineId, 'accounts'),
+              signed: () => ctx.meshSignedRead!(peer.machineId, { type: 'subscription-pool-pull' }, 5000),
+              accept: (result) => {
+                const b = result as { ok?: unknown; pool?: unknown; reason?: unknown } | null;
+                return b && b.ok === true && b.pool && typeof b.pool === 'object' ? b.pool : String(b?.reason ?? 'refused');
+              },
+              bearer: null,
+            });
+            if (outcome.via !== null) return { ok: true, body: outcome.value };
+            if (outcome.error !== 'no-bearer-route') {
+              return { ok: false, failure: /unauthori[sz]ed/i.test(outcome.error) ? 'unauthorized' : outcome.unreachable ? 'unreachable' : 'surface-off' };
+            }
+          }
           let r: globalThis.Response;
           try {
             r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, target, path, {
@@ -44724,16 +44742,39 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }> = [];
     await Promise.all(peers.map(async (p) => {
       try {
-        const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/subscription-pool`, {
-          headers: { Authorization: `Bearer ${ctx.config.authToken}` },
-          signal: AbortSignal.timeout(5000),
+        // pool-account-view-signed-read: the peer's own account list over the signed mesh
+        // first (machine tokens are not shared, so a bearer-only read is refused by every
+        // peer); the bearer hop only on a definite "cannot serve", never after a timeout.
+        const outcome = await signedThenBearer<Record<string, unknown> | { httpStatus: number }>({
+          machineId: p.machineId, kind: 'accounts', peerVersion: peerVersionOf(p.machineId), capability: signedReads, versionFloor: versionFloorOf(p.machineId), onFallbackRefused: onSignedReadFallbackRefused(p.machineId, 'accounts'),
+          signed: ctx.meshSignedRead ? () => ctx.meshSignedRead!(p.machineId, { type: 'subscription-pool-pull' }, 5000) : null,
+          accept: (result) => {
+            const b = result as { ok?: unknown; pool?: unknown; reason?: unknown } | null;
+            return b && b.ok === true && b.pool && typeof b.pool === 'object' ? b.pool as Record<string, unknown> : String(b?.reason ?? 'refused');
+          },
+          bearer: async () => {
+            const r = await poolPeerFetch(ctx.recordRopeResult ?? undefined, p, `/subscription-pool`, {
+              headers: { Authorization: `Bearer ${ctx.config.authToken}` },
+              signal: AbortSignal.timeout(5000),
+            });
+            if (!r.ok) return { httpStatus: r.status };
+            return (await r.json()) as Record<string, unknown>;
+          },
         });
-        if (!r.ok) {
-          // Normalized reason — NEVER the peer URL or a raw body (no leak).
-          failed.push({ machineId: p.machineId, error: r.status === 401 || r.status === 403 ? 'unauthorized' : 'error' });
+        if (outcome.via === null) {
+          // Normalized reason — NEVER the peer URL or a raw error (no leak).
+          const e = outcome.error;
+          // A peer that has no handler for the verb and may not get the token (SEC-114 floor)
+          // needs an update to be read: name that, not a bare error.
+          failed.push({ machineId: p.machineId, error: /unauthori[sz]ed/i.test(e) ? 'unauthorized' : /timed out|timeout|abort/i.test(e) ? 'timeout' : /no-handler|bearer-fallback-refused/.test(e) ? 'peer-needs-update' : outcome.unreachable ? 'unreachable' : 'error' });
           return;
         }
-        const body = (await r.json()) as {
+        const status = (outcome.value as { httpStatus?: unknown }).httpStatus;
+        if (typeof status === 'number' && !('accounts' in outcome.value)) {
+          failed.push({ machineId: p.machineId, error: status === 401 || status === 403 ? 'unauthorized' : 'error' });
+          return;
+        }
+        const body = outcome.value as {
           accounts?: Record<string, unknown>[];
           emailGaps?: Record<string, unknown>[];
           emailReconciliation?: {

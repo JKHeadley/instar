@@ -1,0 +1,132 @@
+{
+  "ts": "2026-12-10T13:12:44.041Z",
+  "slug": "pool-account-view-signed-read",
+  "headCommit": "916681753ecb2b1b31a792df6a994cabfd981fe6",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 83,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/poolSignedReads.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 73,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Read-only verb joining an existing read-class list; same body the bearer read already returned to the same machines; no write, no token on the signed path, revert-only rollback; SEC-114 caller count 3 -> 5 for the two new account-list reads, both carrying the version floor and refusal reporter; rebased on main 91668175 (clean auto-merge in server.ts, poolSignedReads.ts, routes.ts; no test file changed on main)",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T13-04-21-527Z-pool-account-view-signed-read-3d5d36e2.json",
+      "hash": "237e970c7e284b84232d70accc38e6a2c2b97544",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pool-account-view-signed-read.md",
+      "hash": "cd753047eb7ca4bf6247d1c3eb795dea622767eb",
+      "stagedHash": "cd753047eb7ca4bf6247d1c3eb795dea622767eb"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 130
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 291
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 133
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 100
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 65
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 418
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 99
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 143
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 68
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 119
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 52
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1350
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "e3ba176a2b1f86e98436dcbbb53df830ae402358",
+        "stagedBlob": "dd7dbb0501b5cb36e5884a8e39eac42754a29004"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "8c273e4dc6fb006e66dcb0f17e6c82caef3fb558",
+        "stagedBlob": "8ec2dceacca5950d4ce71923870b4e942f26a4bd"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "141391a3cb74cfb3ebd4332455d0d192947921ff",
+        "stagedBlob": "6076a73301fe466addf5efc2b1aa0f18eebaa8e1"
+      },
+      {
+        "path": "src/core/poolSignedReads.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "30ae4a64e4b49f31f487a4e81e8ecb398c7e91a2",
+        "stagedBlob": "b94f82c3fc23c87e1d884bda0a94632813601711"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 48,
+        "deleted": 7,
+        "baseBlob": "45f275d39e31f9a81158d9611c3a7ae45f319098",
+        "stagedBlob": "f9c491cb61339adfb24b4ae6d2a9dee8b6cfa5ab"
+      }
+    ]
+  }
+}
