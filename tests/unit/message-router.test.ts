@@ -371,6 +371,21 @@ describe('MessageRouter', () => {
 
   // ── Acknowledge ──────────────────────────────────────────────────
 
+  describe('senderSessionNotice (car 8: replies to an unreachable sender name)', () => {
+    const make = (own?: (n: string) => boolean) => new MessageRouter(store, delivery, {
+      localAgent: 'echo', localMachine: 'm1', serverUrl: 'http://localhost:0', ...(own ? { isOwnSession: own } : {}),
+    } as any);
+    it('names the problem when from.session is not a running session here, or is missing', () => {
+      const r = make((n) => n === 'echo-scaling');
+      expect(r.senderSessionNotice({ agent: 'echo', session: 'echo', machine: 'm1' } as any)).toContain('"echo"');
+      expect(r.senderSessionNotice({ agent: 'echo', machine: 'm1' } as any)).toContain('INSTAR_SESSION_NAME');
+    });
+    it('is null for a running own session, and when there is no ownership check', () => {
+      expect(make((n) => n === 'echo-scaling').senderSessionNotice({ agent: 'echo', session: 'echo-scaling', machine: 'm1' } as any)).toBeNull();
+      expect(make().senderSessionNotice({ agent: 'echo', session: 'echo', machine: 'm1' } as any)).toBeNull();
+    });
+  });
+
   describe('acknowledge', () => {
     it('advances delivery phase to read', async () => {
       const result = await router.send(

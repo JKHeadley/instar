@@ -465,6 +465,11 @@ export interface SendResult {
   failureReason?: string;
   /** One plain-language sentence a session can relay as-is when delivery failed. */
   notice?: string;
+  /**
+   * Set when `from.session` names no running session of this agent here, so a reply
+   * addressed to it cannot be delivered. Tells the sender how to name itself.
+   */
+  senderNotice?: string;
 }
 
 /** Filter options for inbox/outbox queries */
