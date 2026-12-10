@@ -1463,6 +1463,15 @@ export class TelegramAdapter implements MessagingAdapter {
   /** Entries logged while the index was being built; applied over it when the build finishes. */
   private latestEntryPending: Map<number, LogEntry> | null = null;
   private latestEntryBuild: Promise<void> | null = null;
+  /**
+   * Rows per topic in the log, built with `latestEntryIndex` and raised on every append, so the
+   * first history read of a quiet topic stops at its oldest row instead of reading the whole log
+   * (0.3 to 1.5 s of main thread on a 36 MB log). Never too low: this process is the log's only
+   * writer. Too high after a rotation, which only reads further. null until built.
+   */
+  private topicRowCounts: Map<number, number> | null = null;
+  /** Rows logged while the counts were being built; added to them when the build finishes. */
+  private topicRowCountsPending: Map<number, number> | null = null;
   // 1,000: the window-lifecycle routes and the AgentServer notifier checks ask for 1,000 entries; at
   // 500 those requests bypassed the cache and read the whole log on every call (2026-11-27 stall).
   private static readonly TAIL_CACHE_LIMIT = 1_000;
@@ -5022,8 +5031,10 @@ export class TelegramAdapter implements MessagingAdapter {
     if (this.latestEntryIndex) return Promise.resolve();
     if (this.latestEntryBuild) return this.latestEntryBuild;
     this.latestEntryPending = new Map();
+    this.topicRowCountsPending = new Map();
     const run = async () => {
       const built = new Map<number, LogEntry>();
+      const counts = new Map<number, number>();
       let handle: fs.promises.FileHandle | null = null;
       try {
         handle = await fs.promises.open(this.messageLogPath, 'r');
@@ -5043,17 +5054,20 @@ export class TelegramAdapter implements MessagingAdapter {
             const nl = joined.lastIndexOf(0x0a);
             const complete = nl < 0 ? Buffer.alloc(0) : joined.subarray(0, nl);
             carry = Buffer.from(nl < 0 ? joined : joined.subarray(nl + 1));
-            for (const line of complete.toString('utf-8').split('\n')) this.indexLogLine(built, line);
+            for (const line of complete.toString('utf-8').split('\n')) this.indexLogLine(built, line, counts);
             await new Promise<void>((resolve) => setImmediate(resolve));
           }
-          if (carry.length) this.indexLogLine(built, carry.toString('utf-8'));
+          if (carry.length) this.indexLogLine(built, carry.toString('utf-8'), counts);
         } finally {
           await handle.close().catch(() => { /* @silent-fallback-ok: closing a read-only handle */ });
         }
       }
       for (const [id, entry] of this.latestEntryPending ?? []) built.set(id, entry);
+      for (const [id, n] of this.topicRowCountsPending ?? []) counts.set(id, (counts.get(id) ?? 0) + n);
       this.latestEntryIndex = built;
+      this.topicRowCounts = counts;
       this.latestEntryPending = null;
+      this.topicRowCountsPending = null;
     };
     this.latestEntryBuild = run().catch((err) => {
       console.error(`[telegram] latest-entry index build failed: ${err}`);
@@ -5062,12 +5076,15 @@ export class TelegramAdapter implements MessagingAdapter {
     return this.latestEntryBuild;
   }
 
-  private indexLogLine(index: Map<number, LogEntry>, line: string): void {
+  private indexLogLine(index: Map<number, LogEntry>, line: string, counts: Map<number, number>): void {
     if (!line) return;
     try {
       const entry: LogEntry = JSON.parse(line);
       const topicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
-      if (typeof topicId === 'number') index.set(topicId, entry);
+      if (typeof topicId === 'number') {
+        index.set(topicId, entry);
+        counts.set(topicId, (counts.get(topicId) ?? 0) + 1);
+      }
     } catch { /* @silent-fallback-ok — a malformed log line is skipped, as every log reader here does */ }
   }
 
@@ -5100,12 +5117,17 @@ export class TelegramAdapter implements MessagingAdapter {
       if (!this.tailCacheSeeded) {
         this.seedTailCacheFromLog();
         this.tailCacheSeeded = true;
+        // Start the row counts now: without them every later cold topic reads the whole log below.
+        void this.buildLatestEntryIndex();
         const justSeeded = this.topicTailCache.get(topicId);
         if (justSeeded) return this.authorshipJoin.join(justSeeded.slice(-limit));
       }
       // Not a live topic (e.g. respawn history for an unregistered topic) —
-      // per-topic scan once, then cache it.
-      const seeded = this.scanLogForTopic(topicId, TelegramAdapter.TAIL_CACHE_LIMIT);
+      // per-topic scan once, then cache it. With the row counts built, the scan asks for no more
+      // rows than the topic has, so it stops at the topic's oldest row (a topic with none is not
+      // read at all); a scan for 1,000 rows of a topic with fewer read the whole log to its start.
+      const rows = this.topicRowCounts ? this.topicRowCounts.get(topicId) ?? 0 : TelegramAdapter.TAIL_CACHE_LIMIT;
+      const seeded = rows === 0 ? [] : this.scanLogForTopic(topicId, Math.min(rows, TelegramAdapter.TAIL_CACHE_LIMIT));
       this.topicTailCache.set(topicId, seeded);
       return this.authorshipJoin.join(seeded.slice(-limit));
     }
@@ -5134,10 +5156,17 @@ export class TelegramAdapter implements MessagingAdapter {
       console.error(`[telegram] tail-cache seed failed to read message log: ${err}`);
       return;
     }
+    // This pass also seeds the dedupe keys when they are not seeded yet: seedMessageLogDedupe would
+    // otherwise read and parse the whole log again on the first logged message (0.5 to 2 s of main
+    // thread). The keys are the same: nothing is appended before the dedupe seed has run.
+    const seedDedupe = !this.messageLogDedupeSeeded;
     for (const line of lines) {
       try {
         const entry: LogEntry = JSON.parse(line);
         const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
+        if (seedDedupe && typeof entry.messageId === 'number' && typeof entry.fromUser === 'boolean') {
+          this.loggedMessageKeys.add(this.messageLogDedupeKey({ messageId: entry.messageId, topicId: entryTopicId ?? null, fromUser: entry.fromUser }));
+        }
         if (typeof entryTopicId !== 'number') continue;
         const tail = this.topicTailCache.get(entryTopicId);
         if (!tail) continue; // not a live topic — lazy per-topic path covers it
@@ -5145,6 +5174,7 @@ export class TelegramAdapter implements MessagingAdapter {
         if (tail.length > TelegramAdapter.TAIL_CACHE_LIMIT) tail.shift();
       } catch { /* @silent-fallback-ok — skip a malformed JSONL line, identical to the scan path's long-standing behavior */ }
     }
+    if (seedDedupe) this.messageLogDedupeSeeded = true;
   }
 
   /** Full JSONL scan for a topic's most recent entries (the cache seed / fallback path). */
@@ -5156,6 +5186,7 @@ export class TelegramAdapter implements MessagingAdapter {
   getTopicHistoryBefore(topicId: number, beforeMs: number, limit: number = 20, beforeMessageId?: number): LogEntry[] {
     if (!fs.existsSync(this.messageLogPath)) return [];
     const matching: LogEntry[] = [];
+    const mayBeTopicLine = TelegramAdapter.topicLineTest(topicId);
     // Read backwards in 1 MB chunks and stop once the page is full: the log can
     // be well over 100 MB, and a scroll-back page usually needs only its tail.
     const CHUNK = 1024 * 1024;
@@ -5181,7 +5212,7 @@ export class TelegramAdapter implements MessagingAdapter {
         }
         const lines = buf.toString('utf-8').split('\n');
         for (let i = lines.length - 1; i >= 0 && matching.length < limit; i--) {
-          if (!lines[i]) continue;
+          if (!lines[i] || !mayBeTopicLine(lines[i])) continue;
           try {
             const entry: LogEntry = JSON.parse(lines[i]);
             const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
@@ -5331,6 +5362,18 @@ export class TelegramAdapter implements MessagingAdapter {
     }
   }
 
+  /**
+   * A cheap test for "this raw log line may belong to `topicId`", used before JSON.parse. A topic
+   * with fewer entries than its page reads the log to its start, and parsing every other topic's
+   * line on the way (hundreds of thousands in a 36 MB log) held the server's main thread for about
+   * a second. A line that fails this test cannot be the topic's; a line that passes is still parsed
+   * and compared exactly, so results are unchanged.
+   */
+  static topicLineTest(topicId: number): (line: string) => boolean {
+    const re = new RegExp(`"(?:topicId|channelId)"\\s*:\\s*${String(topicId).replace('-', '\\-')}(?![0-9.eE])`);
+    return (line) => re.test(line);
+  }
+
   private scanLogForTopic(topicId: number, limit: number): LogEntry[] {
     if (!fs.existsSync(this.messageLogPath)) return [];
 
@@ -5347,6 +5390,7 @@ export class TelegramAdapter implements MessagingAdapter {
     // `topicId` (same compat dance as MessageLogger.search) — accept both so the
     // scan (and the tail-cache seed built from it) sees every writer's entries.
     const matching: LogEntry[] = [];
+    const mayBeTopicLine = TelegramAdapter.topicLineTest(topicId);
     const CHUNK = 1024 * 1024;
     let fd: number;
     try { fd = fs.openSync(this.messageLogPath, 'r'); } catch (err) {
@@ -5379,7 +5423,7 @@ export class TelegramAdapter implements MessagingAdapter {
         }
         const lines = buf.toString('utf-8').split('\n');
         for (let i = lines.length - 1; i >= 0 && matching.length < limit; i--) {
-          if (!lines[i]) continue;
+          if (!lines[i] || !mayBeTopicLine(lines[i])) continue;
           try {
             const entry: LogEntry = JSON.parse(lines[i]);
             const entryTopicId = entry.topicId ?? (entry as unknown as { channelId?: number }).channelId;
@@ -5538,6 +5582,8 @@ export class TelegramAdapter implements MessagingAdapter {
     if (typeof entry.topicId !== 'number') return;
     if (this.latestEntryIndex) this.latestEntryIndex.set(entry.topicId, entry);
     else if (this.latestEntryPending) this.latestEntryPending.set(entry.topicId, entry);
+    const counts = this.topicRowCounts ?? this.topicRowCountsPending;
+    if (counts) counts.set(entry.topicId, (counts.get(entry.topicId) ?? 0) + 1);
     this.topicContentVersion.set(entry.topicId, (this.topicContentVersion.get(entry.topicId) ?? 0) + 1);
     const tail = this.topicTailCache.get(entry.topicId);
     if (tail) {

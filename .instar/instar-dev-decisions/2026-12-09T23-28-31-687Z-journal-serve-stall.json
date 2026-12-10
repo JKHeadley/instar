@@ -1,0 +1,55 @@
+{
+  "ts": "2026-12-09T23:28:31.687Z",
+  "slug": "journal-serve-stall",
+  "headCommit": "91a55da3a068224ece73f0b3828694ed0b9e1fcf",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 30,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/CoherenceJournal.ts",
+      "src/core/JournalSyncApplier.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 6
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR da5db418",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T22-40-17-000Z-journal-serve-stall-94055883.json",
+      "hash": "d3c34079e7abaeeccba97bd4d869c468d3e6ec47",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/CoherenceJournal.ts",
+        "added": 15,
+        "deleted": 5,
+        "baseBlob": "9824a76828fe967ce4490081945ff220a78d1963",
+        "stagedBlob": "4ec2697a3173fe577f597f3a798c5533f3a28df0"
+      },
+      {
+        "path": "src/core/JournalSyncApplier.ts",
+        "added": 9,
+        "deleted": 1,
+        "baseBlob": "6298348102362129d9af6858108f1d73f3b7ba68",
+        "stagedBlob": "05d416443bf345f49c67cb87045823ac8294e2c1"
+      }
+    ]
+  }
+}

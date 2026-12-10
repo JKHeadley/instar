@@ -1218,10 +1218,13 @@ export class ChiefOfStaffLoop {
       if (!this.safe(() => this.d.enabled(), false)) return;
       if (!this.safe(() => this.d.holdsLease(), false)) return;
       const cfg = this.d.config();
-      const lease = this.lease(now);
-      this.health.lease = { live: lease.live, expiresAt: lease.expiresAt, renewedAt: lease.renewedAt };
       let union: UnionEntry[];
-      try { union = this.d.journal.loadUnion(); } catch (e) { /* @silent-fallback-ok: recorded in loop health (lastError) and the tick is skipped; nothing is inferred from an unreadable union */ this.health.lastError = `union-unreadable: ${(e as Error)?.message}`; return; }
+      // An unreadable union still records the lease as expired, as the separate lease read did: status() falls
+      // back to health.lease and must not keep showing the last tick's live lease.
+      try { union = this.d.journal.loadUnion(); } catch (e) { /* @silent-fallback-ok: recorded in loop health (lastError) and the tick is skipped; nothing is inferred from an unreadable union */ this.health.lease = { live: false, expiresAt: null, renewedAt: null }; this.health.lastError = `union-unreadable: ${(e as Error)?.message}`; return; }
+      // The lease is derived from the union just read: a second read here re-parsed the same streams on the main thread.
+      const lease = this.lease(now, union);
+      this.health.lease = { live: lease.live, expiresAt: lease.expiresAt, renewedAt: lease.renewedAt };
       this.memo = { at: now, union };
       const projects = boundProjects(union);
       this.health.projects = projects.length;
@@ -1233,7 +1236,8 @@ export class ChiefOfStaffLoop {
       // tick was taken by another machine, this is the first tick after a holder change — check, but take no action.
       const graceTick = newestTickMachine(union) !== null && newestTickMachine(union) !== this.d.machineId;
       const states = new Map<string, ProjectCheckState>();
-      for (const p of projects) states.set(p.conversationKey, foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding));
+      const shared = projectCheckFolds(union); // once for all projects, as in summarizeProjects
+      for (const p of projects) states.set(p.conversationKey, foldProjectCheckState(union, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding, shared));
       // Settle open intents first (step 4) — a stuck intent blocks everything for its conversation.
       await this.settleOpen(union);
       // One tick less a minute: a tick that fires a little early still honours a request queued one tick ago.
@@ -1254,7 +1258,8 @@ export class ChiefOfStaffLoop {
       this.memo = null;
       const noteUnion = this.unionMemo();
       const noteStates = new Map<string, ProjectCheckState>();
-      for (const p of projects) noteStates.set(p.conversationKey, foldProjectCheckState(noteUnion, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding));
+      const noteShared = projectCheckFolds(noteUnion); // from the fresh union, never the folds made before this tick's checks
+      for (const p of projects) noteStates.set(p.conversationKey, foldProjectCheckState(noteUnion, p.conversationKey, this.stateCfg(cfg, p, p.conversationKey), new Date(now), p.binding, noteShared));
       await this.maybeSendNote(now, cfg, lease, noteUnion, projects, noteStates);
       // Wait cards (work-board-cards-appear §1): mirror this tick's recorded waits onto the board. Not on the grace
       // tick after a holder change, so the previous holder's card records have a tick to arrive. Never fails the tick.

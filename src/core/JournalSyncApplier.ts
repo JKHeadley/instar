@@ -986,13 +986,21 @@ export class JournalSyncApplier {
     // Track the smallest seq we can still serve (for oldestRetainedSeq honesty).
     let minServableSeq = Number.POSITIVE_INFINITY;
 
+    // A stream is appended in seq order and files are walked newest first, so the first entry at
+    // or below `fromSeq` means everything older is already held by the peer: stop there. Without
+    // this every request read and parsed every file whole (about 10 MB plus archives, on the
+    // server's main thread) even for a peer three entries behind. That entry is still returned,
+    // so `minServableSeq` lands at or below `fromSeq` and no false hole is signalled. A `fromSeq`
+    // that has rotated out is never met, and the read is the full one it always was.
+    const heldByPeer = (e: JournalEntry): boolean => e.seq <= fromSeq;
     for (const f of files) {
-      const read = readTailTolerant(this.io, f, Number.MAX_SAFE_INTEGER, SERVE_READ_BYTE_CEILING);
+      const read = readTailTolerant(this.io, f, Number.MAX_SAFE_INTEGER, SERVE_READ_BYTE_CEILING, undefined, heldByPeer);
       for (const e of read.entries) {
         if (typeof e.seq !== 'number') continue;
         if (e.seq < minServableSeq) minServableSeq = e.seq;
         if (e.seq > fromSeq) collected.push(e);
       }
+      if (read.stopped) break;
     }
 
     // Ascending by seq (the apply side requires contiguous in-order).

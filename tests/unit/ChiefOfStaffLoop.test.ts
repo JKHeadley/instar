@@ -78,6 +78,26 @@ function renew(w: World, atMs: number, ok = true) {
 }
 const checks = (w: World) => w.j.entries.filter((e) => e.data.recordType === 'check-event').map((e) => e.data.verdict);
 
+describe('tick derives the lease from the union it loaded', () => {
+  it('has read the union once, not twice, by the time its checks begin', async () => {
+    const w = world();
+    let loads = 0; let loadsAtRoot: number | null = null;
+    // rootConversationKey is the first seam the tick calls after its union read and lease derivation.
+    const l = loop(w, {}, { journal: { emit: w.j.emit('m_a'), loadUnion: () => { loads++; return w.j.entries.slice(); } }, rootConversationKey: () => { loadsAtRoot ??= loads; return null; } });
+    await l.tick();
+    expect(loadsAtRoot).toBe(1);
+  });
+  it('an unreadable union still leaves the status showing an expired lease', async () => {
+    const w = world(); renew(w, T0 - 60_000);
+    let broken = false;
+    const l = loop(w, {}, { journal: { emit: w.j.emit('m_a'), loadUnion: () => { if (broken) throw new Error('disk'); return w.j.entries.slice(); } } });
+    await l.tick(); expect(l.status().lease.live).toBe(true);
+    broken = true; w.now += 3_000; await l.tick(); // 3 s: past the 2 s status memo, so status falls back to the tick's record
+    const s = l.status();
+    expect(s.lease.live).toBe(false); expect(s.lastError).toContain('union-unreadable');
+  });
+});
+
 describe('owner request withdrawal reads', () => {
   it('finds an archived withdrawal and distinguishes an incomplete read from an absent record', () => {
     const w = world();

@@ -24,7 +24,7 @@ import { FailureLedger } from '../../src/monitoring/FailureLedger.js';
 const REPO_ROOT = path.resolve(__dirname, '../..');
 
 describe('RevertDetector against the real instar source tree', () => {
-  it('default SafeGitExecutor.readSync invocation does not throw SourceTreeGuardError on the source tree', () => {
+  it('default SafeGitExecutor.read invocation does not throw SourceTreeGuardError on the source tree', async () => {
     // No `git` override: forces the default SafeGitExecutor.readSync path,
     // which is the path that was silently failing on Echo before the fix.
     const det = new RevertDetector({
@@ -71,12 +71,12 @@ describe('RevertDetector against the real instar source tree', () => {
     const safeGitInvocation = () => {
       // Reach through to the default git function. It's stored on the
       // instance under `git`, which is private; cast to any for the probe.
-      const fn = (det as unknown as { git: (args: readonly string[]) => string }).git;
+      const fn = (det as unknown as { git: (args: readonly string[]) => Promise<string> }).git;
       // A read that exists on every git repo: HEAD commit subject.
       return fn(['log', '-1', '--pretty=%s', 'HEAD']);
     };
-    expect(safeGitInvocation, 'default git invocation against the instar source tree must not throw').not.toThrow();
-    const out = safeGitInvocation();
+    // The default invocation is awaited now: a guard refusal rejects, and the await fails the test.
+    const out = await safeGitInvocation();
     expect(typeof out).toBe('string');
     expect(out.length).toBeGreaterThan(0);
   });

@@ -1,0 +1,71 @@
+{
+  "ts": "2026-12-09T23:50:44.232Z",
+  "slug": "revert-meta-placement-stall",
+  "headCommit": "f7316e8906156ef8eebb3bd55252ea2b608968c9",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 73,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/CreationPlacementSnapshot.ts",
+      "src/core/SubscriptionAccountMetaReplicatedStore.ts",
+      "src/monitoring/RevertDetector.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 18
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 570bb145",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T23-19-12-000Z-revert-meta-placement-stall-58ab82c4.json",
+      "hash": "0b47bf2f88c2ccba334a510f52dcfebf20fe7617",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "419d83d556402148c890343790297d74c2630cb0",
+        "stagedBlob": "7a854b450a014a3dcbd3c9aec1b5e973093be7b6"
+      },
+      {
+        "path": "src/core/CreationPlacementSnapshot.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "60fae545dbf30e01bff358d20761c7d624af71ca",
+        "stagedBlob": "c9580cb2c630185a1471f0f3717c70d0419fbb2d"
+      },
+      {
+        "path": "src/core/SubscriptionAccountMetaReplicatedStore.ts",
+        "added": 13,
+        "deleted": 0,
+        "baseBlob": "34b798c317fd4c6903bf4594a841cb1ca67a2b2d",
+        "stagedBlob": "c3fd385cde3ddbf932c20fb33f280652ee0b694d"
+      },
+      {
+        "path": "src/monitoring/RevertDetector.ts",
+        "added": 23,
+        "deleted": 18,
+        "baseBlob": "1cf29c5b2bb07f10ab4db514552f2ebd426cd216",
+        "stagedBlob": "40380966e0e40ffba2bae0705709f98e263e5c1f"
+      }
+    ]
+  }
+}

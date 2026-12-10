@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "revert-meta-placement-stall",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T23:19:12.000Z",
+  "artifactPath": "upgrades/side-effects/revert-meta-placement-stall.md",
+  "artifactSha256": "46939db79e9f6accdfddf5d15375415600014d8733a89a0302fb2d0692ffaa82",
+  "coveredFiles": [
+    "docs/specs/revert-meta-placement-stall.eli16.md",
+    "src/commands/server.ts",
+    "src/core/CreationPlacementSnapshot.ts",
+    "src/core/SubscriptionAccountMetaReplicatedStore.ts",
+    "src/monitoring/RevertDetector.ts",
+    "tests/integration/failure-learning-real-source-tree.test.ts",
+    "tests/unit/RevertDetector.test.ts",
+    "tests/unit/creation-placement-snapshot.test.ts",
+    "tests/unit/failure-learning-source-tree-readok-wiring.test.ts",
+    "tests/unit/subscription-account-meta-change-key.test.ts",
+    "upgrades/next/revert-meta-placement-stall.md",
+    "upgrades/side-effects/revert-meta-placement-stall.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR 570bb145",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
