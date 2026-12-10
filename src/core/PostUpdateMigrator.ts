@@ -27285,11 +27285,14 @@ if (!reviewEnabled) {
       if (!result.pass) {
         // BLOCK — return feedback to the agent for revision
         const reason = result.feedback || 'Response did not pass coherence review.';
+        // Exit 0 with the decision on stdout: both Claude Code and Codex read a JSON block
+        // decision only on exit 0. On exit 2 they read stderr, which is empty here, so the
+        // reason never reached the session (Codex: "did not write a continuation prompt").
         process.stdout.write(JSON.stringify({
           decision: 'block',
           reason,
-        }));
-        process.exit(2);
+        }), () => process.exit(0));
+        return;
       }
 
       // PASS — optionally include warnings
@@ -27937,8 +27940,9 @@ function findContradictions(text, state) {
     } catch {}
 
     // BLOCK the stop — force the agent to correct itself
-    process.stdout.write(JSON.stringify({ decision: 'block', reason: reason }));
-    process.exit(2);
+    // Exit 0 with the decision on stdout (see response-review): on exit 2 the reason is lost.
+    process.stdout.write(JSON.stringify({ decision: 'block', reason: reason }), () => process.exit(0));
+    return;
   } catch {}
   process.exit(0);
 })();
