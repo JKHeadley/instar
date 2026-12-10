@@ -62,6 +62,7 @@ export const MESH_VERB_FENCE_CLASS: Readonly<Record<MeshCommand['type'], { cls: 
   'session-live-probe': { cls: 'read', why: 'asks whether a session is alive' },
   'pool-view-fetch': { cls: 'read', why: 'reads the pool view' },
   'line-episodes-pull': { cls: 'read', why: 'reads bounded line steward state from a peer' },
+  'subscription-pool-pull': { cls: 'read', why: "reads this machine's own subscription account list for a peer's pool view" },
   'pool-stream-ticket': { cls: 'read', why: 'opens a view-only stream; remote input is blocked separately' },
   'org-state-pull': { cls: 'read', why: 'reads organisation state' },
   'agent-identity-observe': { cls: 'read', why: 'reads the public identity' },

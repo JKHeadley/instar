@@ -19,8 +19,10 @@ import fs from 'node:fs';
  */
 import type { MeshRpcClientResult } from './MeshRpcClient.js';
 
-export type SignedReadKind = 'transcript' | 'list' | 'historyPool' | 'lineEpisodes';
-export const SIGNED_READ_KINDS: readonly SignedReadKind[] = ['transcript', 'list', 'historyPool', 'lineEpisodes'];
+// `accounts` (pool-account-view-signed-read): a machine's own plain GET /subscription-pool over the
+// signed mesh, so the pool account view and the sibling reach read peers without a shared token.
+export type SignedReadKind = 'transcript' | 'list' | 'historyPool' | 'lineEpisodes' | 'accounts';
+export const SIGNED_READ_KINDS: readonly SignedReadKind[] = ['transcript', 'list', 'historyPool', 'lineEpisodes', 'accounts'];
 /** The kinds that HAVE a bearer route to fall back to; `lineEpisodes` never does. */
 export const BEARER_FALLBACK_KINDS: readonly SignedReadKind[] = ['transcript', 'list', 'historyPool'];
 
@@ -186,6 +188,7 @@ export class SignedReadCapability {
       list: !!m?.get('list') && 'signedAt' in m.get('list')!,
       historyPool: !!m?.get('historyPool') && 'signedAt' in m.get('historyPool')!,
       lineEpisodes: !!m?.get('lineEpisodes') && 'signedAt' in m.get('lineEpisodes')!,
+      accounts: !!m?.get('accounts') && 'signedAt' in m.get('accounts')!,
     };
   }
 

@@ -1,0 +1,132 @@
+{
+  "ts": "2026-12-09T18:10:00.892Z",
+  "slug": "pool-account-view-signed-read",
+  "headCommit": "ca599f6910dce2638a581dc6cb4ade3d8f519e6c",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 83,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/MeshRpc.ts",
+      "src/core/meshVerbFenceClass.ts",
+      "src/core/poolSignedReads.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 73,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Read-only verb joining an existing read-class list; same body the bearer read already returned to the same machines; no write, no token on the signed path, revert-only rollback",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T18-01-24-178Z-pool-account-view-signed-read-b10e5c0a.json",
+      "hash": "306e77f5787a8b175badd11a8e7c5d4254babc0c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pool-account-view-signed-read.md",
+      "hash": "cd753047eb7ca4bf6247d1c3eb795dea622767eb",
+      "stagedHash": "cd753047eb7ca4bf6247d1c3eb795dea622767eb"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 130
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 291
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 133
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 100
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 65
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 418
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 99
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 143
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 68
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 119
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 52
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1350
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "e3426caab93251297c3ebc96244a73d273abab1e",
+        "stagedBlob": "3ef445d99051813606dc473f67e15016cca75fa0"
+      },
+      {
+        "path": "src/core/MeshRpc.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "8c273e4dc6fb006e66dcb0f17e6c82caef3fb558",
+        "stagedBlob": "8ec2dceacca5950d4ce71923870b4e942f26a4bd"
+      },
+      {
+        "path": "src/core/meshVerbFenceClass.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "141391a3cb74cfb3ebd4332455d0d192947921ff",
+        "stagedBlob": "6076a73301fe466addf5efc2b1aa0f18eebaa8e1"
+      },
+      {
+        "path": "src/core/poolSignedReads.ts",
+        "added": 5,
+        "deleted": 2,
+        "baseBlob": "d3a1f03fc3637eb61b4c3205a806d77c9e8586d7",
+        "stagedBlob": "4889ceb8053153a210bb104d4f8943362eb51bbf"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 48,
+        "deleted": 7,
+        "baseBlob": "76c988f6c1854d46e0062c039cc09a95983b4d24",
+        "stagedBlob": "2cf1e8996dc0889805e7a948ef7b0c726ff7a823"
+      }
+    ]
+  }
+}
