@@ -6076,13 +6076,22 @@ export class LocalVerifyService {
     const failed = [...latest.values()]
       .filter((r) => r.outcome === 'failure')
       .sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
-    const seen = new Set<number>();
+    // Confirmed descendants of the red head go first, then unknown ancestry: when ancestry reads
+    // fail, old unrelated failures must not fill the queue cap ahead of the red episode's own
+    // (Scaling review of 0dd8c906, 10 Dec 2026). Each group keeps its oldest-first order.
+    const confirmed: LocalVerifyRecord[] = [];
+    const unknown: LocalVerifyRecord[] = [];
     for (const r of failed) {
+      const anc = r.baseSha === redHead ? true : await (this.seams.isAncestor?.(redHead, r.baseSha) ?? Promise.resolve(null)).catch(() => null);
+      // Unknown ancestry re-runs (Scaling: skipping it would leave a red-caused failure un-retried for the episode).
+      if (anc === true) confirmed.push(r);
+      else if (anc === false) this.audit({ event: 'rerun-after-green-skipped', pr: r.pr, headSha: r.headSha, baseSha: r.baseSha, redHead });
+      else unknown.push(r);
+    }
+    const seen = new Set<number>();
+    for (const r of [...confirmed, ...unknown]) {
       if (seen.has(r.pr)) continue;
       seen.add(r.pr);
-      // Unknown ancestry re-runs (Scaling: skipping it would leave a red-caused failure un-retried for the episode).
-      const onRed = r.baseSha === redHead || await (this.seams.isAncestor?.(redHead, r.baseSha) ?? Promise.resolve(null)).catch(() => null) !== false;
-      if (!onRed) { this.audit({ event: 'rerun-after-green-skipped', pr: r.pr, headSha: r.headSha, baseSha: r.baseSha, redHead }); continue; }
       // Skipped at the ordinary cap BEFORE asking (an overflow is audited and left failed, as
       // before). Below the cap the re-run is not held back by the waiting list (fb-7fde7f49-8ee).
       if (this.prQueueLength() >= this.queueCap()) {
