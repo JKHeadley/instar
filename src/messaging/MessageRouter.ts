@@ -891,6 +891,26 @@ export class MessageRouter implements IMessageRouter {
    * `from.agent` and `from.machine` are forced to this agent and machine; any other
    * values are kept in `from.requested` for the record. `from.session` is kept.
    */
+  /**
+   * Replies go to `from.session`. When that names no running session of this agent here
+   * (a sender that wrote the agent name, `echo`, or a stale name), every reply fails with
+   * "no session holds this role" and the answer is lost to the asker (Ladder Compass car 8,
+   * 10 Dec 2026). The send still goes; the sender is told how to name itself. Null when the
+   * name is fine or there is no ownership check to ask.
+   */
+  senderSessionNotice(from: AgentMessage['from']): string | null {
+    if (!this.config.isOwnSession) return null;
+    const session = typeof from?.session === 'string' ? from.session.trim() : '';
+    try {
+      if (session && this.config.isOwnSession(session)) return null;
+    } catch {
+      // @silent-fallback-ok — a pure signal: a failed check must never fail a send that already went.
+      return null;
+    }
+    return `Sent, but replies cannot reach you: no running session here is named "${session}". `
+      + 'Set from.session to your own session name (the INSTAR_SESSION_NAME variable in your shell).';
+  }
+
   forceLocalSender(from: AgentMessage['from']): AgentMessage['from'] {
     const agent = this.config.localAgent;
     const machine = this.config.localMachine;
