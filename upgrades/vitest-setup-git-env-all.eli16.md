@@ -1,0 +1,7 @@
+# Every test starts without git's hidden settings (ELI16)
+
+When git runs a hook, for example the checks before a push, it sets hidden settings that say where the repository is, where its staging list is, and some extra options. Those are meant for the hook. If they reach our tests, a test that makes a small throwaway repository in a temporary folder and runs git commands there can end up acting on the real repository being pushed instead: adding files, making commits or changing its staging list. That can damage real work.
+
+Yesterday we fixed this for the quick test run before a push: its runner now removes every setting whose name starts with GIT_ before starting the tests. But the full test run and the end-to-end run before a push take a different route and did not get that fix. Each test worker did remove five of those settings by name when it started, but git has more of them, and those still got through.
+
+Now the shared setup file that every kind of test run loads removes every setting starting with GIT_, not just five. Right after that, it sets the four harmless "test author name and email" settings again, so tests still make commits under a test identity. This protects every test, on every route, that loads this setup file. The only thing it cannot reach is the test program's own startup steps on those two routes, which run before the setup file. Nothing in the product changes; only how tests start.

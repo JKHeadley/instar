@@ -51,6 +51,34 @@ interface AddWhatsAppOptions {
   webhookPort?: number;
 }
 
+/**
+ * Who may message the agent over WhatsApp after `instar add whatsapp`.
+ * - --authorized given: exactly those numbers ('*' = everyone, only when asked for).
+ * - Otherwise: only the owner's own number (--phone), the same default as
+ *   `instar setup` (src/commands/setup.ts). With no --phone either, the list is
+ *   empty, which the adapter's AuthGate reads as "nobody" (deny all).
+ * Never defaults to everyone: a stranger who can message the number must not be
+ * able to instruct an agent that holds the owner's access.
+ */
+export function resolveAuthorizedNumbers(authorized: string | undefined, ownerPhone: string | undefined): string[] {
+  if (authorized && authorized.trim()) {
+    return authorized.split(',').map(n => n.trim()).filter(Boolean);
+  }
+  const owner = ownerPhone?.trim();
+  return owner ? [owner] : [];
+}
+
+/** Plain description of the allowed list, matching what AuthGate actually enforces. */
+export function describeAuthorizedNumbers(authorizedNumbers: string[]): string {
+  if (authorizedNumbers.includes('*')) {
+    return 'everyone (anyone who messages this number can instruct the agent)';
+  }
+  if (authorizedNumbers.length === 0) {
+    return 'nobody yet (every message is ignored until you add numbers with --authorized)';
+  }
+  return authorizedNumbers.join(', ');
+}
+
 export async function addWhatsApp(opts: AddWhatsAppOptions): Promise<void> {
   const configPath = path.join(process.cwd(), '.instar', 'config.json');
   if (!fs.existsSync(configPath)) {
@@ -99,9 +127,7 @@ export async function addWhatsApp(opts: AddWhatsAppOptions): Promise<void> {
     process.exit(1);
   }
 
-  const authorizedNumbers = opts.authorized
-    ? opts.authorized.split(',').map(n => n.trim()).filter(Boolean)
-    : [];
+  const authorizedNumbers = resolveAuthorizedNumbers(opts.authorized, opts.phone);
 
   const waConfig: Record<string, unknown> = {
     backend,
@@ -141,11 +167,7 @@ export async function addWhatsApp(opts: AddWhatsAppOptions): Promise<void> {
 
   console.log(pc.green('WhatsApp adapter configured successfully!'));
   console.log(`  Backend: ${backend}`);
-  if (authorizedNumbers.length > 0) {
-    console.log(`  Authorized: ${authorizedNumbers.join(', ')}`);
-  } else {
-    console.log(`  Authorized: all users (no restrictions)`);
-  }
+  console.log(`  Authorized: ${describeAuthorizedNumbers(authorizedNumbers)}`);
 
   if (backend === 'baileys') {
     console.log(`  Auth method: ${authMethod}`);

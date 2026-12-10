@@ -74,6 +74,25 @@ describe('PostUpdateMigrator — passkey login-method bullet', () => {
     expect(fs.readFileSync(claudeMd, 'utf8')).toBe(after);
   });
 
+  it('D-100: the bullet no longer sends the user to a dashboard screen, and an installed agent loses the old pointer once', () => {
+    const STALE = 'NEVER ask the user to paste the PIN into chat — point them at the dashboard.';
+    const FIXED = 'No dashboard screen offers these passkey levers yet, so never send the user to one.';
+    expect(PASSKEY_LOGIN_METHOD_CLAUDEMD_BULLET).not.toContain('point them at the dashboard');
+    expect(PASSKEY_LOGIN_METHOD_CLAUDEMD_BULLET).toContain(FIXED);
+    const installed = PLAYWRIGHT_PROFILE_REGISTRY_CLAUDEMD_SECTION(4042).replace(FIXED, '').replace('NEVER ask the user to paste the PIN into chat. ', STALE);
+    expect(installed).toContain(STALE);
+    const mandates = '- Mandates: NEVER ask the user to paste their PIN into chat; point them at the dashboard **Mandates tab** (issue/revoke forms + the decision audit live there).';
+    fs.writeFileSync(claudeMd, '# CLAUDE.md\n' + installed + mandates + '\n');
+    const r = run(newMigrator(projectDir));
+    const after = fs.readFileSync(claudeMd, 'utf8');
+    expect(r.upgraded.some((u) => u.includes('passkey instruction no longer points'))).toBe(true);
+    expect(after).not.toContain(STALE);
+    expect(after.split(FIXED).length - 1).toBe(1);
+    expect(after).toContain(mandates); // another section's pointer is not this step's business
+    run(newMigrator(projectDir));
+    expect(fs.readFileSync(claudeMd, 'utf8')).toBe(after);
+  });
+
   it('is idempotent', () => {
     fs.writeFileSync(claudeMd, '# CLAUDE.md\n' + PLAYWRIGHT_PROFILE_REGISTRY_CLAUDEMD_SECTION(4042));
     run(newMigrator(projectDir));

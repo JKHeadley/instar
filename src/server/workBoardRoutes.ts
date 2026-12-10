@@ -118,6 +118,15 @@ export interface WorkBoardRouteDeps {
   proposeBoardPolicy?: (record: { approvedUnchanged: number; changed: number; declined: number; waiting: number }) => Promise<{ status: string; requestId?: string; message?: string }>;
 }
 
+/**
+ * A decision card (shared card contract §2): its open question carries a bound act. Only the owner's phone settles it;
+ * the console PIN, which the agent can read, is refused like a phone-only card's, so the agent cannot record the
+ * owner's decision itself.
+ */
+export function hasOpenDecision(svc: WorkBoardService, cardId: string): boolean {
+  return isCardId(cardId) && !!svc.view(cardId)?.card.openQuestion?.decision;
+}
+
 /** The card text an approval ask lives in: the fields a person reads to decide. */
 export function cardTextForSpecJudge(fields: Record<string, unknown>): string {
   const parts: string[] = [];
@@ -406,10 +415,18 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     for (const card of cards.slice(0, 10)) {
       const id = String(card?.id ?? '');
       if (!isCardId(id)) { results.push({ id, status: 400, error: 'not-found' }); continue; }
+      // A decision card is the phone's to settle; the PIN never approves it (shared card contract §2).
+      // A phone-only card (project-apps-sandbox §3.4) is refused here as on the single-card tap route: the agent can read the PIN.
+      if (deps.phoneOnlyCard?.(id) || hasOpenDecision(svc, id)) { results.push({ id, status: 403, error: 'phone-only-card' }); continue; }
       const r = await performOwnerTap(deps, svc, id, { action: 'approve', materialHash: card.materialHash, titleHash: card.titleHash }, p);
       results.push({ id, status: r.status, ...(r.status === 200 ? { approved: true } : { error: r.body.error }) });
     }
     return results;
+  };
+  /** The cards the PIN left alone, and why, in one plain line. */
+  const phoneOnlySkipped = (results: Array<Record<string, unknown>>): Record<string, unknown> => {
+    const skipped = results.filter((r) => r.error === 'phone-only-card').map((r) => r.id);
+    return skipped.length ? { skipped, skippedMessage: `${skipped.length} card${skipped.length === 1 ? ' was' : 's were'} not approved: only your phone can approve ${skipped.length === 1 ? 'it' : 'them'}, in the Instar app with Face ID.` } : {};
   };
   const ownerFromPin = (req: Request, res: Response, message: string): WorkPrincipal | null => {
     const c = deps.caller(req);
@@ -425,7 +442,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     const p = ownerFromPin(req, res, 'Enter your dashboard PIN to approve these cards'); if (!p) return;
     const results = await approveShown(svc, (req.body ?? {}) as Record<string, unknown>, p);
     const stale = results.filter((r) => r.error === 'stale-card').map((r) => r.id);
-    res.json({ results, ...(stale.length ? { stale, message: 'Some cards changed between display and tap; reopen the row for those.' } : {}), notStarted: svc.notStartedCardIds().length });
+    res.json({ results, ...phoneOnlySkipped(results), ...(stale.length ? { stale, message: 'Some cards changed between display and tap; reopen the row for those.' } : {}), notStarted: svc.notStartedCardIds().length });
   });
   router.post('/work-board/not-started/approve-and-widen', async (req, res) => {
     const svc = gate(res); if (!svc) return;
@@ -447,7 +464,7 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
       catch (err) { request = { status: 'not-raised', message: `request not raised: ${(err as Error)?.message ?? 'unknown error'}` }; }
     }
     const raised = request.status === 'sent' || request.status === 'awaiting-acceptance';
-    res.json({ results, request, message: raised ? 'The cards shown are approved. The request to start internal cards without asking is raised; answer it in your chat or on your phone.' : `The cards shown are approved. ${request.message ?? `request not raised: ${request.status}`}`, notStarted: waiting });
+    res.json({ results, ...phoneOnlySkipped(results), request, message: raised ? 'The cards shown are approved. The request to start internal cards without asking is raised; answer it in your chat or on your phone.' : `The cards shown are approved. ${request.message ?? `request not raised: ${request.status}`}`, notStarted: waiting });
   });
 
   const applyTap = async (svc: WorkBoardService, req: Request, res: Response, p: WorkPrincipal) => {
@@ -462,7 +479,8 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     if (c.kind !== 'bearer') { res.status(403).json({ error: 'person-required' }); return; }
     // A phone-only card (project-apps-sandbox §3.4): a PIN tap could make it read approved while nothing
     // runs, and the PIN is available to the agent. Only withdraw-approval (it only stops an app) is taken here.
-    if (deps.phoneOnlyCard?.(String(req.params.id)) && (req.body as { action?: unknown } | undefined)?.action !== 'withdraw-approval') {
+    // A decision card (its open question carries a bound act) is refused the same way (shared card contract §2).
+    if ((deps.phoneOnlyCard?.(String(req.params.id)) || hasOpenDecision(svc, String(req.params.id))) && (req.body as { action?: unknown } | undefined)?.action !== 'withdraw-approval') {
       // E2E-PAIRING: EXEMPT — refusal copy only; the HTTP integration file checks this response.
       res.status(403).json({ error: 'phone-only-card', message: 'In the Instar iPhone app, go to Work, then Waiting on you. Open this card, tap Approve, and confirm with Face ID or passcode' });
       return;

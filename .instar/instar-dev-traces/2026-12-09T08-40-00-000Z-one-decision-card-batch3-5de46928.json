@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "slug": "one-decision-card-batch3",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-09T08:40:00.000Z",
+  "artifactPath": "upgrades/side-effects/one-decision-card-batch3.md",
+  "artifactSha256": "f42b409fd095a4bc85b234023707005e543d1483acb880306955db50107f095f",
+  "coveredFiles": [
+    "docs/specs/one-decision-card-batch3.eli16.md",
+    "src/commands/antigravityWiring.ts",
+    "src/commands/server.ts",
+    "src/core/ExternalOperationGate.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/server/AgentServer.ts",
+    "src/server/CapabilityIndex.ts",
+    "src/server/routes.ts",
+    "tests/e2e/external-operation-action-vocabulary-lifecycle.test.ts",
+    "tests/e2e/silent-loss-allow-identity-route.test.ts",
+    "tests/e2e/stale-owner-release-handback-alive.test.ts",
+    "tests/fixtures/write-surface-inventory.json",
+    "tests/integration/external-operation-safety-routes.test.ts",
+    "tests/integration/stale-owner-release-and-handback-routes.test.ts",
+    "tests/integration/trust-governed-effects-routes.test.ts",
+    "tests/unit/ExternalOperationGate.test.ts",
+    "tests/unit/remove-asks-batch3.test.ts",
+    "upgrades/next/one-decision-card-remove-asks-batch3.md",
+    "upgrades/side-effects/one-decision-card-batch3.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Removes more owner asks: the external operation gate refuses an action that needs the person instead of answering with a plan, the attention-topic restart needs an allowlisted sender, and the lease latch early-clear and test-identity override routes are removed. Green screen: mcar5 on the Mini (green-focused). Non-author harm pass: Scaling the Test Line CONCUR 067321a1, no real harm found (Chief 46a4316e).",
+  "eli16Path": "docs/specs/one-decision-card-batch3.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/one-decision-card-batch3.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action is added; touched paths only lose a trigger or a surface."
+  }
+}

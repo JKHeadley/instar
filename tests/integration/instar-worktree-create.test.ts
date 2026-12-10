@@ -510,6 +510,33 @@ describe('createWorktree (integration)', () => {
     expect(fs.readdirSync(wt.worktreePath).filter((n) => n.startsWith('node_modules.clone-'))).toEqual([]);
   });
 
+  it('shares no node_modules when the source install was built from a different lockfile', async () => {
+    // 30 Nov, 1 Dec, 6 Dec: a worktree reused the shared install although its
+    // own lockfile differed, so it ran the wrong packages.
+    fs.writeFileSync(path.join(fix.bareRepo, 'package-lock.json'), '{"lockfileVersion":3,"v":"branch"}');
+    execFileSync('git', ['-C', fix.bareRepo, 'add', 'package-lock.json'], { stdio: 'pipe' });
+    execFileSync('git', ['-C', fix.bareRepo, 'commit', '-q', '-m', 'lock'], { stdio: 'pipe' });
+    // The shared install in the source checkout came from a different lockfile.
+    fs.writeFileSync(path.join(fix.bareRepo, 'package-lock.json'), '{"lockfileVersion":3,"v":"source"}');
+    fs.mkdirSync(path.join(fix.bareRepo, 'node_modules', 'a-pkg'), { recursive: true });
+    fs.writeFileSync(path.join(fix.bareRepo, 'node_modules', 'a-pkg', 'index.js'), 'shared');
+    const wt = await createWorktree({
+      branch: 'feature/lock-differs',
+      resolveAgentHomeOpts: {
+        env: { INSTAR_AGENT_HOME: fix.agentHome },
+        instarHome: fix.instarHome,
+        registryLookup: fix.registryLookup,
+      },
+      resolveInstarRepoOpts: {
+        env: { INSTAR_REPO: fix.bareRepo },
+        fallbackChain: [],
+        urlAllowlist: fix.repoAllowlist,
+      },
+    });
+    expect(wt.nodeModulesShared).toBeNull();
+    expect(fs.existsSync(path.join(wt.worktreePath, 'node_modules', 'a-pkg'))).toBe(false);
+  });
+
   it('refuses a second worktree at the same slug without removing partial state', async () => {
     const first = await createWorktree({
       branch: 'spec/collide',

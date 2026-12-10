@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "test-wait-load-scale-null",
+  "sessionId": "774ea388-f617-43ee-a753-db81c0daf814",
+  "timestamp": "2026-12-09T12:25:58.134Z",
+  "artifactPath": "upgrades/side-effects/test-wait-load-scale-null.md",
+  "artifactSha256": "5fc17a3189d73873fe60e5943af0c47abfc62f69b8504665ff44d9bd12984f4c",
+  "coveredFiles": [
+    "tests/helpers/loadScale.ts",
+    "tests/unit/test-load-scale.test.ts",
+    "upgrades/next/test-wait-load-scale-null.md",
+    "upgrades/side-effects/test-wait-load-scale-null.md",
+    "upgrades/test-wait-load-scale-null.eli16.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tests only. Screen mwait2 GREEN 645/645; reviewer Increasing Throughput CONCUR 8510881d",
+  "eli16Path": "upgrades/test-wait-load-scale-null.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/test-wait-load-scale-null.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

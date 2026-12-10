@@ -32,6 +32,7 @@ import {
   renderLayoutClaudeMd,
   renderReferenceFiles,
 } from '../../src/scaffold/claudeMdLayout.js';
+import { branchRatchetScope, type RatchetScope } from '../helpers/ratchetScope.js';
 
 /**
  * Longest allowed row (a markdown table row or a top-level bullet) under the two guarded
@@ -54,6 +55,17 @@ const MIN_CORE_HEADROOM_CHARS = 2_000;
 
 /** Headings whose rows are guarded (prefix match on the heading text, as the layout does). */
 const GUARDED_HEADINGS = ['Registry First', 'Feature Proactivity'] as const;
+
+/**
+ * The core is rendered only from src/, so a branch that changed nothing under src/ cannot
+ * have moved its size: low headroom there is main's, and holding that branch red blocks it
+ * for someone else's rows. Such a branch skips the headroom check; main (scope null) and any
+ * branch touching src/ still run it. Comparing with the merge-base size would need the base
+ * tree's code rendered, which a test cannot import.
+ */
+function coreSizeIsMains(scope: RatchetScope | null): boolean {
+  return scope !== null && !scope.changed.some(f => f.startsWith('src/'));
+}
 
 const migrator = new PostUpdateMigrator({
   projectDir: '/nonexistent-core-headroom',
@@ -104,7 +116,15 @@ describe('CLAUDE.md core headroom', () => {
     ).toEqual([]);
   });
 
+  it('the headroom check is skipped only on a branch that changed nothing under src/', () => {
+    const branch = (changed: string[]): RatchetScope => ({ base: 'b', changed });
+    expect(coreSizeIsMains(null)).toBe(false); // main: checked
+    expect(coreSizeIsMains(branch(['docs/x.md', 'tests/unit/y.test.ts']))).toBe(true);
+    expect(coreSizeIsMains(branch(['docs/x.md', 'src/data/awareness/z.md']))).toBe(false);
+  });
+
   it(`the core keeps at least ${MIN_CORE_HEADROOM_CHARS} characters free below the limit`, () => {
+    if (coreSizeIsMains(branchRatchetScope())) return;
     const headroom = CLAUDE_MD_CORE_BUDGET_CHARS - claudeMd.length;
     expect(
       headroom,

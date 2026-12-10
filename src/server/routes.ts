@@ -2465,7 +2465,6 @@ export interface RouteContext {
   leaseHandback?: {
     status(): import('../core/LeaseHandbackReconciler.js').LeaseHandbackStatus;
     latchWrite(reason?: string): import('../core/handbackLatch.js').HandbackLatchRecord;
-    latchClear(): void;
     latchRecord(): import('../core/handbackLatch.js').HandbackLatchRecord | null;
   } | null;
   /** Cross-machine secret-sync (spec Phase 4) — backs GET /secrets/sync-status + POST /secrets/sync-now. */
@@ -7083,6 +7082,17 @@ export function createRoutes(ctx: RouteContext): Router {
   let unreadableHealthJobs: number | null = null;
   let resumeHealthJobAt: string | null = null;
 
+  // /health is asked about every 3 s (prompt hooks, lifeline, monitors) and the 24-hour
+  // reliability query is a synchronous SQLite scan (20-30 ms on a 30,000-row day), so it
+  // blocked the very thread the liveness probe measures. The answer covers 24 hours, so a
+  // 15 s old copy reads the same. Failures are not kept: the next call asks again.
+  const HEALTH_RELIABILITY_REFRESH_MS = 15_000;
+  let healthReliability: {
+    ledger: NonNullable<RouteContext['featureMetricsLedger']>;
+    at: number;
+    value: import('../monitoring/FeatureMetricsLedger.js').FeatureReliabilitySummary;
+  } | undefined;
+
   // Retain the slot of a slow native read until it settles. The sampler can
   // still make progress on other jobs without spawning duplicate reads.
   const pendingJobReads = new Map<string, ReturnType<StateManager['getJobStateAsync']>>();
@@ -7190,7 +7200,13 @@ export function createRoutes(ctx: RouteContext): Router {
       | null = null;
     if (ctx.featureMetricsLedger) {
       try {
-        llmReliability = withoutComponents(ctx.featureMetricsLedger.reliability({ sinceHours: 24 }), (f) => DegradationReporter.getInstance().isIgnored(`${LLM_COMPONENT_PREFIX}${f}`));
+        const ledger = ctx.featureMetricsLedger;
+        const now = performance.now();
+        if (!healthReliability || healthReliability.ledger !== ledger || now - healthReliability.at >= HEALTH_RELIABILITY_REFRESH_MS) {
+          healthReliability = { ledger, at: now, value: ledger.reliability({ sinceHours: 24 }) };
+        }
+        // The owner's "ignore" choices are applied to the kept copy on every call, so one takes effect at once.
+        llmReliability = withoutComponents(healthReliability.value, (f) => DegradationReporter.getInstance().isIgnored(`${LLM_COMPONENT_PREFIX}${f}`));
       } catch {
         // Three-outcome health contract: unavailable telemetry is not rendered
         // as healthy and not rendered as an empty component list.
@@ -9845,6 +9861,16 @@ export function createRoutes(ctx: RouteContext): Router {
       timeout: timeoutMs ?? 4000,
     });
 
+  // The sweep's reader: same funnel and timeout, but awaited. The sync reader
+  // held the main thread for the sweep's whole budget (about 10 s with
+  // hundreds of worktrees) on every done-claim.
+  const scopeAccretionReadGitAsync = (args: string[], cwd: string, timeoutMs?: number): Promise<string> =>
+    SafeGitExecutor.read(args, {
+      cwd,
+      operation: 'src/server/routes.ts:scope-accretion-sweep',
+      timeout: timeoutMs ?? 4000,
+    });
+
   const scopeAccretionEffective = (rec: AutonomousRunRecord): boolean =>
     rec.scopeAccretionOverride ? rec.scopeAccretionOverride.enabled : rec.scopeAccretion.enabled;
 
@@ -9887,9 +9913,9 @@ export function createRoutes(ctx: RouteContext): Router {
   }
 
   /** §2.8 steps 1: sweep (R31) + corroboration (R21) + persistence (monotone). */
-  const computeAccretion = (rec: AutonomousRunRecord): AccretionComputation => {
-    const sweep = runAccretionSweep(rec, {
-      readGit: scopeAccretionReadGit,
+  const computeAccretionNow = async (rec: AutonomousRunRecord): Promise<AccretionComputation> => {
+    const sweep = await runAccretionSweep(rec, {
+      readGit: scopeAccretionReadGitAsync,
       worktreesDir: path.join(ctx.config.projectDir, '.worktrees'),
     });
     const declared = parseDeclaredDeliverables(rec.condition, rec.declaredDeliverables);
@@ -9950,6 +9976,23 @@ export function createRoutes(ctx: RouteContext): Router {
       }) ?? updated;
     const clearedCount = Object.keys(final.corroborated).length + final.ratifiedArtifacts.length;
     return { rec: final, sweep, unbuilt, clearedCount, degraded: sweep.degraded || corr.degraded };
+  };
+
+  // One sweep at a time across the server, exactly as when the sweep held the
+  // main thread. Without this, overlapping done-claims would each run their
+  // own git process at once (process load froze a machine) and an older
+  // sweep could overwrite a newer one's lastUnbuilt. The record is re-read
+  // after the wait, so a queued claim sweeps from what the previous sweep saved
+  // (its worktree anchors and cleared artifacts), not from a stale copy.
+  let accretionQueue: Promise<unknown> = Promise.resolve();
+  const computeAccretion = (rec: AutonomousRunRecord): Promise<AccretionComputation> => {
+    const run = accretionQueue.then(() =>
+      computeAccretionNow(autonomousRunStore.getByPair(rec.topicId, rec.runId) ?? rec),
+    );
+    accretionQueue = run.catch(() => {
+      /* @silent-fallback-ok — the caller receives this failure from `run`; the queue only orders sweeps and must not stop on one failure */
+    });
+    return run;
   };
 
   // bounded-input-reviewed: caps an ARRAY of paths and discloses the rest in-band (" — and N more"); its readers (the operator notice, the attention item, the session's scope-accretion hold reason) are all told the list continues.
@@ -10315,7 +10358,7 @@ export function createRoutes(ctx: RouteContext): Router {
     let unbuiltEnumerated = 0;
     if (scopeAccretionEffective(rec)) {
       try {
-        const comp = computeAccretion(rec);
+        const comp = await computeAccretion(rec);
         if (comp.unbuilt.length > 0) {
           await enumerateUnbuiltLoudly(comp.rec, comp.unbuilt, `run-end: ${reason}`);
           unbuiltEnumerated = comp.unbuilt.length;
@@ -10360,7 +10403,7 @@ export function createRoutes(ctx: RouteContext): Router {
     // authority). Re-sweep for freshness; fall back to the last persisted set.
     let current = rec.lastUnbuilt.map((u) => u.path);
     try {
-      const comp = computeAccretion(rec);
+      const comp = await computeAccretion(rec);
       current = comp.unbuilt.map((a) => a.path);
     } catch { /* @silent-fallback-ok — the persisted lastUnbuilt set is the documented fallback */ }
     const ratified = all ? current : listed;
@@ -11268,9 +11311,9 @@ export function createRoutes(ctx: RouteContext): Router {
       // ratification state, then HOLD without spending the judge LLM call.
       let signals = parseStopSignals(req.body);
       if (armedRecord && scopeAccretionEffective(armedRecord)) {
-        let comp: ReturnType<typeof computeAccretion> | null = null;
+        let comp: AccretionComputation | null = null;
         try {
-          comp = computeAccretion(armedRecord);
+          comp = await computeAccretion(armedRecord);
         } catch (err) {
           // A sweep failure degrades to NO HOLD (the judge still runs) — but is
           // recorded; it can never manufacture a false hold or a false done.
@@ -18279,42 +18322,6 @@ export function createRoutes(ctx: RouteContext): Router {
     res.json({ mandate: { ...m, authorshipValid: ctx.coordination.store.verifyAuthorship(m) } });
   });
 
-  // silent-loss-refusal-conservation §2.D — mint a signed allow-marker for a
-  // LEGITIMATE fixture-identity name-collision. PIN-GATED (a Bearer token is
-  // structurally insufficient — else any token-holder could register a
-  // fixture-with-owner-perms, reproducing the S3 escalation). Reuses
-  // checkMandatePin (sha256 + timingSafeEqual + per-IP rate-limit). Returns the
-  // signed `{marker, sig}`; the operator then registers the profile carrying it
-  // (loadUsers/validateProfile VERIFY the HMAC with NO PIN present). The raw
-  // header/marker is never logged; the authenticated principal is audited.
-  router.post('/users/allow-test-identity', async (req, res) => {
-    if (!checkMandatePin(req, res)) return; // 403/429 already sent
-    const body = (req.body ?? {}) as { userId?: unknown; marker?: unknown };
-    const userId = typeof body.userId === 'string' ? body.userId : '';
-    const marker = typeof body.marker === 'string' ? body.marker : '';
-    if (!userId || !marker) {
-      res.status(400).json({ error: 'userId and marker are required' });
-      return;
-    }
-    const { matchesTestIdentityToken, signAllowTestIdentity, loadTestIdentityKey } = await import('../users/testIdentityMarkers.js');
-    // The marker must be a REAL fixture marker from the closed set (exact id or an
-    // anchored reserved-token prefix) — a caller can't mint a signature for an
-    // arbitrary string. The sig binds to (userId, marker); the load path verifies
-    // it against the profile's OWN id + its matched marker.
-    if (!matchesTestIdentityToken(marker)) {
-      res.status(400).json({ error: 'marker is not a recognized fixture-identity marker' });
-      return;
-    }
-    const key = loadTestIdentityKey(ctx.config.stateDir);
-    if (!key) {
-      res.status(503).json({ error: 'no server signing key available to mint an allow-marker' });
-      return;
-    }
-    const sig = signAllowTestIdentity(key, userId, marker);
-    console.log(`[allow-identity] minted allow-marker for a fixture-colliding user (operator-authenticated, PIN)`);
-    res.json({ allowTestIdentity: { marker, sig } });
-  });
-
   // Issue a mandate — PIN-GATED (decision 2A: the human-authenticated surface).
   router.post('/mandate/issue', (req, res) => {
     if (!ctx.coordination) {
@@ -19000,7 +19007,7 @@ export function createRoutes(ctx: RouteContext): Router {
 <style>body{font-family:system-ui,sans-serif;max-width:30rem;margin:2rem auto;padding:0 1rem}button{font-size:1.1rem;padding:.6rem 1.2rem;width:100%}input{font-size:1.1rem;padding:.5rem;width:100%;box-sizing:border-box}</style></head>
 <body><h2>Approve a tool change?</h2>
 <p>The agent wants to <b>${mcpHtmlEscape(verb)}</b> the <b>${mcpHtmlEscape(view.server)}</b> tool for this conversation (${topicRef(view.topicId)}).</p>
-<p>Enter your dashboard PIN to approve. The agent cannot approve this itself.</p>
+<p>Enter your dashboard PIN to approve.</p>
 <form id="mcpForm">
 <p><input id="mcpPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Dashboard PIN" required></p>
 <p><button type="submit">Approve</button></p></form>
@@ -23554,7 +23561,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     // A topic no machine can name shows its bound project's title instead (kept apart from verified names,
     // which `topics` alone carries). 2026-11-20: ~60 names were lost on every machine in the Studio rebuild.
     let projectTitles = new Map<number, string>();
-    try { projectTitles = projectTitlesByTopic(ctx.chiefOfStaffLoop?.projectsSummary() ?? []); } catch { /* @silent-fallback-ok — a fallback title is optional */ }
+    // Only when a topic is unnamed: projectsSummary reads the journal and folds every project on the main thread.
+    try { if (unresolved.length) projectTitles = projectTitlesByTopic(ctx.chiefOfStaffLoop?.projectsSummary() ?? []); } catch { /* @silent-fallback-ok — a fallback title is optional */ }
     const fallbacks = unresolved.filter((id) => projectTitles.has(id)).map((id) => ({ topicId: id, title: projectTitles.get(id)!, source: 'project' as const }));
     res.json({
       topics: filterTopicsForTeam(ctx.mobilePairingService, req, [...named.values()].sort((a, b) => a.topicId - b.topicId), (t) => t.topicId),
@@ -29246,7 +29254,9 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // this, and until that lever ships the manual captain-flip playbook's explicit
   // POST step lands here. Writing the latch only SUPPRESSES automation (the safe
   // direction — the reconciler goes fully inert), so Bearer suffices; body:
-  // { reason?: string }. NEVER inferred from a transfer's origin.
+  // { reason?: string }. NEVER inferred from a transfer's origin. The latch expires
+  // on its own (operatorLatchMs); there is no early clear, because clearing it would
+  // only re-enable automation against the person's flip (One Decision Card D-102).
   router.post('/pool/lease-handback/latch', (req, res) => {
     if (!ctx.leaseHandback) {
       res.status(503).json({ error: 'lease hand-back reconciler not constructed (single-machine / mesh dark)' });
@@ -29256,21 +29266,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     const reason = typeof (req.body ?? {}).reason === 'string' ? String((req.body as { reason: string }).reason).slice(0, 300) : undefined;
     const latch = ctx.leaseHandback.latchWrite(reason);
     res.json({ ok: true, latch });
-  });
-
-  // DELETE /pool/lease-handback/latch — clear the operator latch EARLY (the
-  // re-flip / config-edit path). Clearing RE-ENABLES automation against a human
-  // decision, so it is PIN-GATED (checkMandatePin — Know Your Principal): the
-  // agent's Bearer token is structurally insufficient to un-latch the human's
-  // flip. Body: { pin: "<dashboard PIN>" }.
-  router.delete('/pool/lease-handback/latch', (req, res) => {
-    if (!ctx.leaseHandback) {
-      res.status(503).json({ error: 'lease hand-back reconciler not constructed (single-machine / mesh dark)' });
-      return;
-    }
-    if (!checkMandatePin(req, res)) return; // response already sent on failure
-    ctx.leaseHandback.latchClear();
-    res.json({ ok: true });
   });
 
   // GET /pool/poller-count — B5 (multimachine-lease-poll-robustness, Decision 11):
@@ -30469,9 +30464,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     });
   });
 
-  // POST /pool/pin-quarantine/readmit — U4.1 R-r4-1: the DELIBERATE, explicit
-  // per-record re-admission (an authority decision distinct from dismissing the
-  // attention NOTIFICATION — acking the alert never re-admits). Body: the exact
+  // POST /pool/pin-quarantine/readmit — U4.1 R-r4-1: explicit per-record
+  // re-admission. This is housekeeping the agent does itself, not a decision for
+  // the person (One Decision Card D-153): a record still beyond the skew gate simply
+  // re-quarantines, so a wrong re-admit costs nothing. It is distinct from
+  // dismissing the attention notification, which never re-admits. Body: the exact
   // { key, hlc } pair from GET /pool/pin-quarantine. Forces a full re-fold so the
   // re-admitted record re-enters the comparison; a record STILL beyond the live
   // skew gate simply re-quarantines on that fold (honest — it is still poison by
@@ -34028,22 +34025,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         receivedAt: new Date().toISOString(), receivedBy: 'self',
       });
       if (outcome !== 'not-for-us') { res.json({ ok: true, trustAccountPath: outcome }); return; }
-    }
-
-    // Desktop approval codes are credentials. Consume them before the sentinel,
-    // inbound log, topic memory, and session injection. A malformed code is
-    // consumed too, so a typo cannot leak into durable conversation history.
-    if (typeof text === 'string' && /^\/desktop(?:\s|$)/i.test(text.trim())) {
-      const approval = ctx.telegram?.consumeDesktopApproval({
-        text, topicId: Number(topicId), senderUid: String(fromUserId ?? ''),
-        trusted: !senderUntrusted, forwarded: req.body.forwarded === true,
-      });
-      if (ctx.telegram) await withNotificationEnvelope(stampForwardResponse(), async () => (ctx.telegram)!.sendToTopic(Number(topicId), approval?.approved
-        ? 'Remote desktop approved. Return to the dashboard to connect.'
-        : 'Remote desktop approval was not accepted. Check the request or ask for a new code.',
-      { provenance: 'automation' })).catch(() => {});
-      res.json({ ok: true, desktopApproval: approval?.approved === true });
-      return;
     }
 
     // Log the message so it appears in JSONL + TopicMemory even when
@@ -51980,66 +51961,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   });
 
   /**
-   * GET /prompt-gate/topic/:topicId/override — Get per-topic prompt gate overrides.
-   */
-  router.get('/prompt-gate/topic/:topicId/override', (req, res) => {
-    const topicId = parseInt(req.params.topicId, 10);
-    if (isNaN(topicId)) {
-      res.status(400).json({ error: 'topicId must be a number' });
-      return;
-    }
-    const registryPath = path.join(ctx.config.stateDir, 'topic-session-registry.json');
-    try {
-      const data = JSON.parse(fs.readFileSync(registryPath, 'utf-8'));
-      const overrides = data.topicOverrides?.[String(topicId)] ?? { autoApproveAll: false, relayAll: false };
-      res.json({ topicId, overrides });
-    } catch {
-      res.json({ topicId, overrides: { autoApproveAll: false, relayAll: false } });
-    }
-  });
-
-  /**
-   * PUT /prompt-gate/topic/:topicId/override — Set per-topic prompt gate overrides.
-   * Body: { autoApproveAll?: boolean, relayAll?: boolean }
-   */
-  router.put('/prompt-gate/topic/:topicId/override', (req, res) => {
-    const topicId = parseInt(req.params.topicId, 10);
-    if (isNaN(topicId)) {
-      res.status(400).json({ error: 'topicId must be a number' });
-      return;
-    }
-    if (refuseUnsupportedFields(res, req.body, ['autoApproveAll', 'relayAll'])) return;
-    const { autoApproveAll, relayAll } = req.body ?? {};
-    if (autoApproveAll !== undefined && typeof autoApproveAll !== 'boolean') {
-      res.status(400).json({ error: 'autoApproveAll must be a boolean' });
-      return;
-    }
-    if (relayAll !== undefined && typeof relayAll !== 'boolean') {
-      res.status(400).json({ error: 'relayAll must be a boolean' });
-      return;
-    }
-
-    const registryPath = path.join(ctx.config.stateDir, 'topic-session-registry.json');
-    try {
-      let data: Record<string, unknown> = {};
-      try { data = JSON.parse(fs.readFileSync(registryPath, 'utf-8')); } catch { /* new file */ }
-
-      if (!data.topicOverrides) data.topicOverrides = {};
-      const overrides = (data.topicOverrides as Record<string, unknown>);
-      const existing = (overrides[String(topicId)] ?? {}) as Record<string, boolean>;
-
-      if (autoApproveAll !== undefined) existing.autoApproveAll = autoApproveAll;
-      if (relayAll !== undefined) existing.relayAll = relayAll;
-      overrides[String(topicId)] = existing;
-
-      fs.writeFileSync(registryPath, JSON.stringify(data, null, 2));
-      res.json({ ok: true, topicId, overrides: existing });
-    } catch (err) {
-      res.status(500).json(storageErrorResponse({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'Failed to save override' }, ctx.config.stateDir));
-    }
-  });
-
-  /**
    * GET /prompt-gate/status — Current prompt gate status for all sessions.
    * Returns which sessions have pending prompts, their type, and duration.
    */
@@ -53625,8 +53546,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
 
       const { FrameworkModelRouter } = await import('../providers/uxConfirm/FrameworkModelRouter.js');
       const { TaskClassifier } = await import('../providers/uxConfirm/TaskClassifier.js');
-      const { OverrideDetector } = await import('../providers/uxConfirm/OverrideDetector.js');
-      const { TelegramConfirmer } = await import('../providers/uxConfirm/TelegramConfirmer.js');
       const { StaticCatalogProvider } = await import('../providers/uxConfirm/StaticCatalogProvider.js');
       const { CostStateTracker } = await import('../providers/costAwareRouting.js');
 
@@ -53653,42 +53572,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         },
       };
 
-      // Round-22: was the literal three-name list — the same unannotated shape as
-      // src/commands/route.ts, and the sibling found by grepping for it. It feeds
-      // OverrideDetector, so a request naming grok or pi was not recognised as
-      // naming a framework. Derived from the canonical list, which this file
-      // already imports and validates against elsewhere.
-      const KNOWN_FRAMEWORKS: ReadonlyArray<string> = SUPPORTED_FRAMEWORKS;
-      const KNOWN_MODELS = [
-        'opus-4.7', 'sonnet-4.6', 'haiku-4.5',
-        'gpt-5.3-codex', 'gemini-2.5-flash', 'gemini-2.5-pro', 'deepseek-v4',
-      ];
-
       const classifier = new TaskClassifier({ intelligence: stubIntelligence });
-      const overrideDetector = new OverrideDetector({
-        intelligence: stubIntelligence,
-        knownFrameworks: KNOWN_FRAMEWORKS,
-        knownModels: KNOWN_MODELS,
-      });
       const store = stubStore;
       const catalog = new StaticCatalogProvider();
       const costStateTracker = new CostStateTracker({ readSdkCredit: async () => null });
-      const noopTransport = {
-        async send(): Promise<void> { /* no-op */ },
-        async awaitReply(): Promise<string | null> { return null; },
-      };
-      const confirmer = new TelegramConfirmer({
-        transport: noopTransport,
-        overrideDetector,
-      });
-
       const router2 = new FrameworkModelRouter({
         classifier,
         // Test-mode in-memory store satisfies the surface FrameworkModelRouter
         // consumes (get/set/clear); cast avoids dragging PreferenceStore's
         // internal db/schema fields into the stub.
         store: store as unknown as import('../providers/uxConfirm/PreferenceStore.js').PreferenceStore,
-        confirmer,
         costStateTracker,
         catalog,
       });

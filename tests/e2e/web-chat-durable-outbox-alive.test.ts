@@ -16,6 +16,9 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { useHermeticMediaDisk } from '../helpers/hermeticMediaDisk.js';
+import { useBrowserLane } from '../setup/browserLane.js';
+
+useBrowserLane();
 
 const TOKEN = 'outbox-browser-fixture-token';
 const PIN = '482915';

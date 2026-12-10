@@ -2430,19 +2430,6 @@
       "trackedBy": "CMT-2169"
     },
     {
-      "id": "dashboard-proposals",
-      "surface": "Web",
-      "title": "Remediation Proposals",
-      "mainQuestion": "Which proposed repairs need review?",
-      "route": "/dashboard/proposals.html",
-      "sources": [
-        "dashboard/proposals.html"
-      ],
-      "shared": [],
-      "capture": "uncaptured",
-      "trackedBy": "CMT-2169"
-    },
-    {
       "id": "dashboard-maturation",
       "surface": "Web",
       "title": "Maturation Board",

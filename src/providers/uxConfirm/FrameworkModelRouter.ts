@@ -1,9 +1,8 @@
 /**
  * FrameworkModelRouter — Phase 5b composition root.
  *
- * Wires together TaskClassifier, PreferenceStore, TriggerGate,
- * TelegramConfirmer, CostStateTracker, and the catalog into the
- * full suggest-and-confirm flow described in
+ * Wires together TaskClassifier, PreferenceStore, CostStateTracker,
+ * and the catalog into the routing flow described in
  * `specs/provider-portability/10-suggest-and-confirm-ux.md`.
  *
  * The router answers the question: "given this task, what framework
@@ -14,15 +13,11 @@
  * Locked behavior (per Justin's Telegram answers 2026-05-15):
  *   1. Telegram-only — non-Telegram origins auto-default with note.
  *   2. Sticky-yes with "(auto-picked X)" surfaced via `source: cached-silent`.
- *   3. Re-ask only on three triggers — implemented by `TriggerGate`.
- *   4. Override via slash OR inline phrasing — implemented by `TelegramConfirmer`.
  */
 
 import type { CostStateTracker } from '../costAwareRouting.js';
-import type { PreferenceStore, ConfidenceLevel, FrameworkModelPreference } from './PreferenceStore.js';
+import type { PreferenceStore, ConfidenceLevel } from './PreferenceStore.js';
 import type { TaskClassifier } from './TaskClassifier.js';
-import type { TelegramConfirmer, ConfirmationReason } from './TelegramConfirmer.js';
-import { runTriggerGate, type TriggerGateOutcome } from './TriggerGate.js';
 import { UNCLASSIFIED_PATTERN } from './TaskClassifier.js';
 
 // ---------------------------------------------------------------------------
@@ -105,32 +100,8 @@ export interface RouteResult {
 export interface FrameworkModelRouterOptions {
   classifier: TaskClassifier;
   store: PreferenceStore;
-  confirmer: TelegramConfirmer;
   costStateTracker: CostStateTracker;
   catalog: CatalogProvider;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function outcomeToReason(outcome: TriggerGateOutcome): ConfirmationReason | null {
-  switch (outcome.kind) {
-    case 'ask-new-pattern':
-      return 'new-pattern';
-    case 'ask-cost-shift':
-      return 'cost-shift';
-    case 'ask-low-confidence':
-      return 'low-confidence';
-    case 'silent-use':
-      return null;
-  }
-}
-
-function outcomeDetail(outcome: TriggerGateOutcome): string | undefined {
-  if (outcome.kind === 'ask-cost-shift') return outcome.reason;
-  if (outcome.kind === 'ask-low-confidence') return outcome.reason;
-  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -140,14 +111,12 @@ function outcomeDetail(outcome: TriggerGateOutcome): string | undefined {
 export class FrameworkModelRouter {
   private readonly classifier: TaskClassifier;
   private readonly store: PreferenceStore;
-  private readonly confirmer: TelegramConfirmer;
   private readonly costStateTracker: CostStateTracker;
   private readonly catalog: CatalogProvider;
 
   constructor(options: FrameworkModelRouterOptions) {
     this.classifier = options.classifier;
     this.store = options.store;
-    this.confirmer = options.confirmer;
     this.costStateTracker = options.costStateTracker;
     this.catalog = options.catalog;
   }
@@ -175,160 +144,14 @@ export class FrameworkModelRouter {
       };
     }
 
-    // Step 2: non-Telegram origin → catalog default, skip UX.
-    if (!input.telegramTopicId) {
-      return {
-        framework: catalogDefault.framework,
-        model: catalogDefault.model,
-        taskPattern,
-        source: 'auto-defaulted-no-topic',
-        catalogDefault,
-      };
-    }
-
-    // Step 3: look up cached preference + current state.
-    const cached = this.store.get(input.userId, taskPattern);
-    const currentCostState = await this.costStateTracker.snapshot();
-    const currentCatalogVersion = this.catalog.currentVersion();
-    const currentConfidence = cached
-      ? this.catalog.confidenceFor(taskPattern, cached.framework, cached.model)
-      : undefined;
-
-    // Step 4: run the gate.
-    const outcome = runTriggerGate({
-      cached,
-      currentCostState,
-      currentCatalogVersion,
-      currentConfidence,
-      costStateTracker: this.costStateTracker,
-    });
-
-    if (outcome.kind === 'silent-use') {
-      return {
-        framework: outcome.preference.framework,
-        model: outcome.preference.model,
-        taskPattern,
-        source: 'cached-silent',
-        catalogDefault,
-      };
-    }
-
-    // Step 5: gate fired — invoke the confirmer.
-    const reason = outcomeToReason(outcome);
-    if (reason === null) {
-      // Defensive — TS narrows but be explicit.
-      return {
-        framework: catalogDefault.framework,
-        model: catalogDefault.model,
-        taskPattern,
-        source: 'auto-defaulted-unclassified',
-        catalogDefault,
-      };
-    }
-
-    const confirmation = await this.confirmer.confirm({
-      topicId: input.telegramTopicId,
-      taskDescription: input.taskDescription,
+    // Step 2: catalog default. The Telegram confirmation prompt was never
+    // connected, so every origin takes the catalog default.
+    return {
+      framework: catalogDefault.framework,
+      model: catalogDefault.model,
       taskPattern,
-      proposedFramework: catalogDefault.framework,
-      proposedModel: catalogDefault.model,
-      confidence: catalogDefault.confidence,
-      reason,
-      ...(outcomeDetail(outcome) !== undefined ? { reasonDetail: outcomeDetail(outcome)! } : {}),
-    });
-
-    // Step 6: apply the result.
-    switch (confirmation.kind) {
-      case 'confirmed': {
-        if (confirmation.cache) {
-          this.writeCache(input.userId, taskPattern, {
-            framework: confirmation.framework,
-            model: confirmation.model,
-            confirmedAt: new Date().toISOString(),
-            costStateSnapshot: currentCostState,
-            catalogVersionAtCache: currentCatalogVersion,
-            confidenceAtCache: this.catalog.confidenceFor(
-              taskPattern,
-              confirmation.framework,
-              confirmation.model,
-            ),
-          });
-          return {
-            framework: confirmation.framework,
-            model: confirmation.model,
-            taskPattern,
-            source: 'confirmed',
-            catalogDefault,
-          };
-        }
-        return {
-          framework: confirmation.framework,
-          model: confirmation.model,
-          taskPattern,
-          source: 'confirmed-one-shot',
-          catalogDefault,
-        };
-      }
-
-      case 'overridden': {
-        // Decide on chosen framework / model. If the user didn't name
-        // specifics, fall back to the catalog default for them.
-        const framework = confirmation.framework ?? catalogDefault.framework;
-        const model = confirmation.model ?? catalogDefault.model;
-        if (confirmation.scope === 'this-pattern') {
-          this.writeCache(input.userId, taskPattern, {
-            framework,
-            model,
-            confirmedAt: new Date().toISOString(),
-            costStateSnapshot: currentCostState,
-            catalogVersionAtCache: currentCatalogVersion,
-            confidenceAtCache: this.catalog.confidenceFor(taskPattern, framework, model),
-          });
-          return {
-            framework,
-            model,
-            taskPattern,
-            source: 'overridden-this-pattern',
-            catalogDefault,
-          };
-        }
-        return {
-          framework,
-          model,
-          taskPattern,
-          source: 'overridden-this-task',
-          catalogDefault,
-        };
-      }
-
-      case 'reset': {
-        this.store.clear(input.userId, taskPattern);
-        return {
-          framework: catalogDefault.framework,
-          model: catalogDefault.model,
-          taskPattern,
-          source: 'reset-defaulted',
-          catalogDefault,
-        };
-      }
-
-      case 'default-no-reply': {
-        return {
-          framework: catalogDefault.framework,
-          model: catalogDefault.model,
-          taskPattern,
-          source: 'auto-defaulted-no-reply',
-          catalogDefault,
-        };
-      }
-    }
-  }
-
-  private writeCache(
-    userId: string,
-    taskPattern: string,
-    preference: FrameworkModelPreference,
-  ): void {
-    this.store.set(userId, taskPattern, preference);
+      source: 'auto-defaulted-no-topic',
+      catalogDefault,
+    };
   }
 }

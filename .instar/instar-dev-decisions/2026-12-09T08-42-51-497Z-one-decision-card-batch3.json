@@ -1,0 +1,141 @@
+{
+  "ts": "2026-12-09T08:42:51.497Z",
+  "slug": "one-decision-card-batch3",
+  "headCommit": "692a54846ab7c40d265c3d7761a5a90046c64d10",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 7,
+  "loc": 192,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/antigravityWiring.ts",
+      "src/commands/server.ts",
+      "src/core/ExternalOperationGate.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/server/AgentServer.ts",
+      "src/server/CapabilityIndex.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 137
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-triggered action is added; touched paths only lose a trigger or a surface."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Removes more owner asks: the external operation gate refuses an action that needs the person instead of answering with a plan, the attention-topic restart needs an allowlisted sender, and the lease latch early-clear and test-identity override routes are removed. Green screen: mcar5 on the Mini (green-focused). Non-author harm pass: Scaling the Test Line CONCUR 067321a1, no real harm found (Chief 46a4316e).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-09T08-40-00-000Z-one-decision-card-batch3-5de46928.json",
+      "hash": "2e0c84b8367ef758cfd9d67c0f8f2c98a8fe6a65",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/one-decision-card-batch3.md",
+      "hash": "5faeb828f8c896987b9425576f07ab23a647a20b",
+      "stagedHash": "5faeb828f8c896987b9425576f07ab23a647a20b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1089
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 843
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 343
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 266
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 597
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 320
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 299
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 426
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/antigravityWiring.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "433e5c87acd14efebdc1ee679710c2ab4667d12b",
+        "stagedBlob": "f4192e503060ab7f8d73f060c86c070b380c68b3"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 15,
+        "deleted": 8,
+        "baseBlob": "1bd4c57c9e3abc0d4cef6afd5af3a042d10291d8",
+        "stagedBlob": "01f4af4a0c2413a84a2c98422e87e783fae9b320"
+      },
+      {
+        "path": "src/core/ExternalOperationGate.ts",
+        "added": 27,
+        "deleted": 46,
+        "baseBlob": "cd3ccc411bc748efd286f0601b45735533dcd95f",
+        "stagedBlob": "93c4ac5cd846b77f8f44461a2d1c62ebbe062a0e"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 2,
+        "deleted": 22,
+        "baseBlob": "30c5b50866418d822105a3c0ad7908665feca904",
+        "stagedBlob": "eccf7ad188834fb205ff06eb74865af28e439ca0"
+      },
+      {
+        "path": "src/server/AgentServer.ts",
+        "added": 0,
+        "deleted": 1,
+        "baseBlob": "60099b65f01edd64641143ad421f74fd3ca0480b",
+        "stagedBlob": "fb6412eccff4583c91bdf8f94e43111aa274f9d3"
+      },
+      {
+        "path": "src/server/CapabilityIndex.ts",
+        "added": 2,
+        "deleted": 3,
+        "baseBlob": "66a880a26aeb3c9761342d098f9c80edac67c330",
+        "stagedBlob": "de4d07d42eb07057110c560bafea73427da92d56"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 56,
+        "baseBlob": "36b0310e37cdda5f738e80bde27eec03fe039665",
+        "stagedBlob": "87d449e5489767f9bf9e650685cf79140547f265"
+      }
+    ]
+  }
+}

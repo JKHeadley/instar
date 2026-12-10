@@ -7,6 +7,9 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ChromeCdpReloginBrowser, resolveChromeExecutable } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { useBrowserLane } from '../setup/browserLane.js';
+
+useBrowserLane();
 
 const HAS_CHROME = resolveChromeExecutable() !== null;
 const moduleSource = fs.readFileSync(new URL('../../dashboard/console/chat-outbox.js', import.meta.url), 'utf8');

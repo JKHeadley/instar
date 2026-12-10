@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "local-verify-main-shared-failure",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T17:15:48.000Z",
+  "artifactPath": "upgrades/side-effects/local-verify-main-shared-failure.md",
+  "artifactSha256": "f1160a6b31cf6ece6390695dd6ada5d7a80caedc7ac750751759fdac83486e29",
+  "specPath": "docs/specs/local-verify-main-shared-failure.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-main-shared-failure.eli16.md",
+    "docs/specs/local-verify-main-shared-failure.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/sharedFailureWatch.ts",
+    "tests/unit/sharedFailureWatch.test.ts",
+    "upgrades/local-verify-main-shared-failure.eli16.md",
+    "upgrades/next/local-verify-main-shared-failure.md",
+    "upgrades/side-effects/local-verify-main-shared-failure.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "New capability (SharedFailureWatch), risk floor 2. Screen mredmain GREEN-FOCUSED (Turns 9cda79e0); reviewer Increasing Throughput CONCUR 0ff190c9",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

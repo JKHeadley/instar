@@ -17,7 +17,7 @@
  *     outbound/{machineId}/         — cross-machine offline queue
  */
 
-import { studioTraceBegin, studioTraceEnd, traceStudioSync } from '../monitoring/StudioServingTrace.js';
+import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import fs from 'node:fs';
 import { timedSync } from '../monitoring/timedSync.js';
 import path from 'node:path';
@@ -35,7 +35,6 @@ import type {
 } from './types.js';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
-import { measureSyncFs } from '../monitoring/timedSync.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { isSafeFileId, MAX_FILE_ID_BYTES } from '../core/safeFileId.js';
 
@@ -371,7 +370,16 @@ export class MessageStore implements IMessageStore {
   }
 
   async queryOutbox(agentName: string, filter?: MessageFilter): Promise<MessageEnvelope[]> {
-    const envelopes = traceStudioSync('message-outbox', () => this.readAllEnvelopes());
+    // Async batched read: a synchronous read of every store file held the server's main thread.
+    const span = studioTraceBegin('message-outbox');
+    let envelopes: MessageEnvelope[];
+    try {
+      envelopes = await this.readInboxEnvelopes();
+      studioTraceEnd(span, 'ok');
+    } catch (error) {
+      studioTraceEnd(span, 'error');
+      throw error;
+    }
 
     let results = envelopes.filter(e => e.message.from.agent === agentName);
 
@@ -609,7 +617,7 @@ export class MessageStore implements IMessageStore {
   }
 
   private async collectStats(): Promise<MessagingStats> {
-    const envelopes = this.readAllEnvelopes();
+    const envelopes = await this.readInboxEnvelopes();
     const now = Date.now();
     const fiveMinAgo = now - 5 * 60_000;
     const oneHrAgo = now - 60 * 60_000;
@@ -655,44 +663,45 @@ export class MessageStore implements IMessageStore {
   }
 
   async cleanup(): Promise<{ deleted: number; deadLettered: number }> {
+    // Dead-letter and archived ended messages share the 30-day retention.
+    const cutoff = Date.now() - 30 * 24 * 60 * 60_000;
+    const deadLetterDeleted = await this.pruneOlderThan('dead-letter', cutoff, 'src/messaging/MessageStore.ts:415');
+    const archiveDeleted = await this.pruneOlderThan('archive', cutoff, 'src/messaging/MessageStore.ts:archive-retention');
+    return { deleted: deadLetterDeleted + archiveDeleted, deadLettered: 0 };
+  }
+
+  /**
+   * Delete the `.json` files in one retention directory whose mtime is before `cutoff`.
+   * Async and batched: a synchronous stat of every archived file held the server's main thread.
+   */
+  private async pruneOlderThan(dirName: string, cutoff: number, operation: string): Promise<number> {
+    const dir = path.join(this.basePath, dirName);
+    let files: string[];
+    try {
+      files = await fs.promises.readdir(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+      throw error;
+    }
+
+    const names = files.filter(file => file.endsWith('.json'));
     let deleted = 0;
-    let deadLettered = 0;
-
-    // Scan dead-letter for files past retention (30 days default)
-    const dlDir = path.join(this.basePath, 'dead-letter');
-    if (measureSyncFs('message-store-housekeeping', 'message-retention', 'existsSync', dlDir, () => fs.existsSync(dlDir))) {
-      const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60_000;
-      for (const file of fs.readdirSync(dlDir)) {
-        if (!file.endsWith('.json')) continue;
-        const filePath = path.join(dlDir, file);
+    for (let offset = 0; offset < names.length; offset += MESSAGE_SCAN_BATCH) {
+      const batch = names.slice(offset, offset + MESSAGE_SCAN_BATCH);
+      const results = await Promise.all(batch.map(async file => {
+        const filePath = path.join(dir, file);
         try {
-          const stat = measureSyncFs('message-store-housekeeping', 'message-retention', 'statSync', filePath, () => fs.statSync(filePath));
-          if (stat.mtimeMs < thirtyDaysAgo) {
-            SafeFsExecutor.safeUnlinkSync(filePath, { operation: 'src/messaging/MessageStore.ts:415' });
-            deleted++;
-          }
+          if ((await fs.promises.stat(filePath)).mtimeMs >= cutoff) return 0;
+          await SafeFsExecutor.safeUnlink(filePath, { operation });
+          return 1;
         } catch {
-          // @silent-fallback-ok — best-effort cleanup of expired dead-letter files
+          // @silent-fallback-ok — best-effort cleanup of expired files; the next pass retries
+          return 0;
         }
-      }
+      }));
+      for (const count of results) deleted += count;
     }
-
-    // Archived ended messages: the same 30-day retention.
-    const archiveDir = path.join(this.basePath, 'archive');
-    if (measureSyncFs('message-store-housekeeping', 'message-retention', 'existsSync', archiveDir, () => fs.existsSync(archiveDir))) {
-      const cutoff = Date.now() - 30 * 24 * 60 * 60_000;
-      for (const file of fs.readdirSync(archiveDir)) {
-        if (!file.endsWith('.json')) continue;
-        const filePath = path.join(archiveDir, file);
-        try {
-          if (measureSyncFs('message-store-housekeeping', 'message-retention', 'statSync', filePath, () => fs.statSync(filePath)).mtimeMs < cutoff) { SafeFsExecutor.safeUnlinkSync(filePath, { operation: 'src/messaging/MessageStore.ts:archive-retention' }); deleted++; }
-        } catch {
-          // @silent-fallback-ok — best-effort cleanup of expired archive files
-        }
-      }
-    }
-
-    return { deleted, deadLettered };
+    return deleted;
   }
 
   async destroy(): Promise<void> {
@@ -767,25 +776,6 @@ export class MessageStore implements IMessageStore {
       // The legacy degradation reporter performs synchronous disk I/O.
       console.warn(`[MessageStore] Skipped ${skippedEnvelopes} inbox envelope file(s) that could not be read or parsed`);
     }
-    return envelopes;
-  }
-
-  private readAllEnvelopes(): MessageEnvelope[] {
-    const storeDir = path.join(this.basePath, 'store');
-    if (!fs.existsSync(storeDir)) return [];
-
-    const files = fs.readdirSync(storeDir).filter(f => f.endsWith('.json'));
-    const envelopes: MessageEnvelope[] = [];
-
-    for (const file of files) {
-      try {
-        const data = fs.readFileSync(path.join(storeDir, file), 'utf-8');
-        envelopes.push(JSON.parse(data));
-      } catch {
-        // Skip corrupt files
-      }
-    }
-
     return envelopes;
   }
 

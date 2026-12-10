@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
-  sweepFile, listSweepTargets, neverTouchIdentities, plainReplacement, reapplyIntent, encodedProjectName,
+  sweepFile, listSweepTargets, makeYielder, neverTouchIdentities, plainReplacement, reapplyIntent, encodedProjectName,
   firstPassBytesPerMinute, type PassDeps, type SweepTarget, type WriteIntent,
 } from '../../src/core/credentialSweeper.js';
 import { CredentialSweepRunner } from '../../src/core/credentialSweepRunner.js';
@@ -234,30 +234,30 @@ describe('SEC-164 1d: review fixes', () => {
     expect(fs.readFileSync(f, 'utf8')).not.toContain(gh);
   });
 
-  it('a listed folder reached through a directory link is never entered', () => {
+  it('a listed folder reached through a directory link is never entered', async () => {
     const outside = path.join(root, 'outside-logs');
     fs.mkdirSync(outside);
     fs.writeFileSync(path.join(outside, 'x.jsonl'), 'x');
     fs.mkdirSync(path.join(projectDir, 'logs-real'), { recursive: true });
     fs.symlinkSync(outside, path.join(stateDir, 'hook-events'));
-    const list = listSweepTargets({ projectDir, stateDir, configHomes: [] }).map((x) => x.path);
+    const list = (await listSweepTargets({ projectDir, stateDir, configHomes: [] })).map((x) => x.path);
     expect(list.some((p) => p.startsWith(outside) || p.includes('hook-events'))).toBe(false);
   });
 
-  it('a Claude project folder with no recorded cwd, or one cwd outside the project, is not confirmed', () => {
+  it('a Claude project folder with no recorded cwd, or one cwd outside the project, is not confirmed', async () => {
     const home = path.join(root, 'home2', '.claude');
     const mine = path.join(home, 'projects', encodedProjectName(projectDir));
     fs.mkdirSync(mine, { recursive: true });
     fs.writeFileSync(path.join(mine, 'a.jsonl'), JSON.stringify({ type: 'x' }) + '\n');
-    expect(listSweepTargets({ projectDir, stateDir, configHomes: [home] }).length).toBe(0);
+    expect((await listSweepTargets({ projectDir, stateDir, configHomes: [home] })).length).toBe(0);
     fs.writeFileSync(path.join(mine, 'b.jsonl'), JSON.stringify({ cwd: projectDir }) + '\n');
     fs.writeFileSync(path.join(mine, 'c.jsonl'), JSON.stringify({ cwd: '/somewhere/else' }) + '\n');
-    expect(listSweepTargets({ projectDir, stateDir, configHomes: [home] }).length).toBe(0);
+    expect((await listSweepTargets({ projectDir, stateDir, configHomes: [home] })).length).toBe(0);
   });
 });
 
 describe('SEC-164 1d: the fixed list', () => {
-  it('takes only this agent\'s Claude project folders confirmed by cwd, never the memory link, plus the listed logs', () => {
+  it('takes only this agent\'s Claude project folders confirmed by cwd, never the memory link, plus the listed logs', async () => {
     const home = path.join(root, 'home', '.claude');
     const mine = path.join(home, 'projects', encodedProjectName(projectDir));
     const other = path.join(home, 'projects', encodedProjectName(path.join(root, 'someone-else')));
@@ -271,7 +271,7 @@ describe('SEC-164 1d: the fixed list', () => {
     fs.writeFileSync(path.join(stateDir, 'logs', 'server.log'), 'x');
     fs.writeFileSync(path.join(stateDir, 'logs', 'credential-scrub.jsonl'), 'x');
     fs.writeFileSync(path.join(stateDir, 'config.json'), '{}');
-    const list = listSweepTargets({ projectDir, stateDir, configHomes: [home] }).map((x) => path.relative(root, x.path));
+    const list = (await listSweepTargets({ projectDir, stateDir, configHomes: [home] })).map((x) => path.relative(root, x.path));
     expect(list).toContain(path.relative(root, path.join(mine, 's.jsonl')));
     expect(list).toContain(path.relative(root, path.join(mine, 'sess1', 'tool-results', 'out.txt')));
     expect(list).toContain(path.relative(root, path.join(stateDir, 'logs', 'server.log')));
@@ -369,5 +369,15 @@ describe('SEC-164 1d: wiring', () => {
   });
   it('the settings API cannot change security.credentialScrub (security is not a patchable block)', () => {
     expect(PATCHABLE_CONFIG_KEYS.has('security')).toBe(false);
+  });
+});
+
+describe('SEC-164 sweep shares the event loop', () => {
+  it('yields a turn once its time slice is spent, and not before', async () => {
+    let ran = false; setImmediate(() => { ran = true; });
+    await makeYielder(1e9)();
+    expect(ran).toBe(false);
+    await makeYielder(0)();
+    expect(ran).toBe(true);
   });
 });

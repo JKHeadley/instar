@@ -164,7 +164,7 @@ export function localVerifyAttentionItem(key: string, detail: Record<string, unk
     title: `local-verify: ${key.replace(/^local-verify:/, '')}`,
     // A signal that carries a plain-words `note` (the main-red hold item) reads as that note.
     summary: (typeof detail.note === 'string' ? detail.note : JSON.stringify(detail)).slice(0, 900),
-    priority: ['local-verify:no-required-checks', 'local-verify:main-red', 'local-verify:required-but-not-posting'].includes(key) ? 'HIGH' : 'MEDIUM',
+    priority: ['local-verify:no-required-checks', 'local-verify:main-red', 'local-verify:required-but-not-posting'].includes(key) || key.startsWith('local-verify:main-shared-failure:') ? 'HIGH' : 'MEDIUM',
   };
 }
 

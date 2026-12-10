@@ -922,10 +922,11 @@ export class WhatsAppAdapter implements MessagingAdapter {
         this.registry.unregister(ctx.channelId);
         this.stallDetector.clearStallForChannel(ctx.channelId);
       }
-      // Revoke consent (right to erasure)
+      // Revoke consent: deletes only the consent record. Stored messages are kept, and when
+      // requireConsent is false the next message is still processed, so the reply promises neither.
       this.privacyConsent.revokeConsent(ctx.userId);
       if (this.sendFunction) {
-        await this.sendFunction(ctx.channelId, 'Session stopped and consent revoked. Your data will no longer be processed.').catch(() => {});
+        await this.sendFunction(ctx.channelId, 'Session stopped and consent revoked.').catch(() => {});
       }
       return true;
     }, { description: 'Stop session and revoke consent' });

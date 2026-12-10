@@ -157,6 +157,7 @@ import { repairSlackReplyRelayIfStale, slackReplyRelayReadiness } from '../core/
 import { SlackRefusedHold, setActiveSlackRefusedHold } from '../core/SlackRefusedHold.js';
 import { activeUsageLimitWatch, setActiveUsageLimitWatch, UsageLimitWatch } from '../core/UsageLimitWatch.js';
 import { claimSuspensionExcludesPin } from '../core/TopicClaimAnnotationStore.js';
+import { trimLogToTail } from '../core/trimLogToTail.js';
 import { parseProfileTrigger, platformMessageIdFrom } from '../core/topicProfileIngress.js';
 import { NewTopicDefaultStore, evaluateSessionPoolLocalClaim, createSpawnForTopic, createDashboardPoolClaimOps, seedTopicProfileAtCreation } from '../core/dashboardTopicProfile.js';
 import { movedMachinesMidStepNotice, movedMachinesResumingNotice, SESSION_RESTARTING_NOTICE, SESSION_BACK_NOTICE, SESSION_LIMITED_ACCESS_NOTICE } from '../messaging/userNotices.js';
@@ -619,6 +620,25 @@ export function telegramSenderEnvelope(
   };
 }
 
+/**
+ * One Decision Card D-061: the admin's notice for a Telegram join request under the
+ * `admin-only` registration policy. It used to offer "/approve CODE" and "/deny CODE",
+ * but no handler exists for either command (JoinRequestManager.resolveRequest has no
+ * caller), so the admin's reply did nothing and the person waited forever. The notice
+ * now says only what is true: the request is recorded, there is no approve or deny
+ * command yet, and the person gets access once their Telegram ID is on the agent's
+ * allowed Telegram users list. Doing nothing keeps them out.
+ */
+export function buildJoinRequestNotice(userLabel: string, telegramUserId: number): string {
+  return (
+    `👤 **Join Request** from ${userLabel} (Telegram ID: ${telegramUserId})\n\n` +
+    `This person asked to use the agent. They do not have access, and the request is recorded.\n\n` +
+    `There is no approve or deny command for this yet, so do not reply with one. ` +
+    `To let them in, ask the agent to add Telegram ID ${telegramUserId} to its allowed Telegram users. ` +
+    `If you do nothing, they stay without access.`
+  );
+}
+
 export function shouldInterceptFixCommand(
   text: string,
   topicId: number,
@@ -644,7 +664,7 @@ export const DASHBOARD_PIN_WHERE =
  * These are mechanical server-side operations — no Claude session needed.
  * Returns true if the command was recognized and handled.
  */
-export async function handleFixCommand(topicId: number, text: string, deps: FixCommandDeps): Promise<boolean> {
+export async function handleFixCommand(topicId: number, text: string, deps: FixCommandDeps, fromUserId?: number): Promise<boolean> {
   const cmd = text.trim().toLowerCase();
 
   // Only handle commands in the Agent Attention topic
@@ -718,6 +738,11 @@ export async function handleFixCommand(topicId: number, text: string, deps: FixC
   }
 
   if (cmd === 'restart') {
+    // One Decision Card batch 3: owner-only, as the lifeline's own restart (see restartSenderAllowed).
+    if (!(await restartSenderAllowed(deps.config, fromUserId))) {
+      await send('Only the owner can restart the server.');
+      return true;
+    }
     // Request a graceful server restart — write to state/ subdirectory where
     // the supervisor and ForegroundRestartWatcher poll for it.
     const restartFile = path.join(deps.config.stateDir, 'state', 'restart-requested.json');
@@ -754,37 +779,47 @@ export async function handleFixCommand(topicId: number, text: string, deps: FixC
           // lookup and returns false silently ("the stop that does not stop").
           // killSessionByTmuxName is the single place that resolution lives.
           deps.sessionManager.killSessionByTmuxName(s.tmuxSession);
-        } catch { /* best effort */ }
+        } catch { /* @silent-fallback-ok: best-effort cleanup of one stale session; the reply below still reports it and the next request retries */ }
       }
       await send(`Found ${stale.length} stuck session${stale.length === 1 ? '' : 's'} and cleaned ${stale.length === 1 ? 'it' : 'them'} up. New sessions will start fresh when needed.`);
     }
     return true;
   }
 
-  if (cmd === 'fix lifeline') {
-    // Lifeline is managed by the separate lifeline process, not the server.
-    // Best we can do is suggest the right command.
-    await send('The lifeline runs separately from the main server. Head over to the Lifeline topic and say "restart" — it will reset everything and bring the server back up.');
-    return true;
-  }
-
-  if (cmd === 'fix output') {
-    if (!deps.coherenceMonitor) {
-      await send('The coherence monitor is still starting up. Try again in a minute.');
-      return true;
-    }
-    const report = deps.coherenceMonitor.runCheck();
-    const outputCheck = report.checks.find(c => c.name === 'output-sanity');
-    if (!outputCheck || outputCheck.passed) {
-      await send('Output check passed — no bad patterns found in recent messages. The earlier issue may have resolved itself.');
-    } else {
-      await send(`Output check still showing issues — your agent is including internal links in messages that users can't access. Your agent should be using your public domain instead. This will be flagged to your agent in its next session.`);
-    }
-    return true;
-  }
-
   // Not a recognized fix command
   return false;
+}
+
+/**
+ * Coherence check failures in plain words. No "Reply fix X" offers where the repair
+ * runs on its own (the monitor sets the PIN itself). The missing API token keeps
+ * "fix auth" for now: an automatic token write needs the lifeline to re-read the
+ * token first (follow-up). The shadow install, which deletes files in the project
+ * folder, keeps its command because a person decides it.
+ */
+export function formatCoherenceFailure(checkName: string, message: string): string {
+  switch (checkName) {
+    case 'output-sanity':
+      return `Some of my recent messages may contain placeholder text or internal links you cannot open. Nothing is needed from you.`;
+    case 'readiness-auth-token':
+      return `My API doesn't have an auth token set, which means anyone with the URL could access it. Reply "fix auth" to lock it down.`;
+    case 'readiness-telegram-token':
+      return `I can't connect to Telegram — the bot token is missing from my config. Check .instar/config.json to set it up.`;
+    case 'config-file-valid':
+      return `My config file looks damaged, which might cause unexpected behavior. I have left it untouched so nothing in it is lost.`;
+    case 'process-version-mismatch': {
+      // Extract versions from message like "Running v0.21.0 but disk has v0.21.1 — restart needed"
+      const versionMatch = message.match(/v[\d.]+/g);
+      const newVersion = versionMatch && versionMatch.length >= 2 ? versionMatch[1] : 'A newer version';
+      return `${newVersion} is installed and takes effect at my next restart.`;
+    }
+    case 'shadow-installation':
+      return `A local copy of instar is overriding the global install, which blocks auto-updates. Reply "fix shadow" to remove it.`;
+    case 'state-topic-registry':
+      return `My topic routing file is damaged, so some messages might land in the wrong threads. I have left it untouched so nothing in it is lost.`;
+    default:
+      return `${checkName}: ${message}`;
+  }
 }
 
 interface StartOptions {
@@ -799,6 +834,21 @@ interface StartOptions {
  * Check if autostart is installed for this project.
  * Extracted from the CLI `autostart status` handler for programmatic use.
  */
+/**
+ * One Decision Card batch 3: the same sender rule the lifeline applies to its own restart command
+ * (batch 2). The fix-command restart cuts through holds, so a member who is not on the Telegram
+ * allowlist must not be able to run it; an empty allowlist keeps today's behavior. Kept out of the
+ * restart block so that block stays short.
+ */
+async function restartSenderAllowed(
+  config: { messaging?: Array<{ type: string; config?: Record<string, unknown> }> },
+  fromUserId: number | undefined,
+): Promise<boolean> {
+  const { lifelineSenderAllowed } = await import('../lifeline/TelegramLifeline.js');
+  const authorized = config.messaging?.find(item => item.type === 'telegram')?.config?.authorizedUserIds as number[] | undefined;
+  return lifelineSenderAllowed('/lifeline restart', fromUserId, authorized);
+}
+
 function isAutostartInstalled(projectName: string): boolean {
   if (process.platform === 'darwin') {
     const label = `ai.instar.${projectName}`;
@@ -1641,7 +1691,6 @@ let _leaseHandbackReconciler: import('../core/LeaseHandbackReconciler.js').Lease
 let _leaseHandbackCtx: {
   status(): import('../core/LeaseHandbackReconciler.js').LeaseHandbackStatus;
   latchWrite(reason?: string): import('../core/handbackLatch.js').HandbackLatchRecord;
-  latchClear(): void;
   latchRecord(): import('../core/handbackLatch.js').HandbackLatchRecord | null;
 } | null = null;
 // U4.2 evidence-5 mirror freshness — stamped whenever a journal-sync exchange
@@ -3192,7 +3241,7 @@ export function wireTelegramRouting(
   quotaTracker?: QuotaTracker,
   topicMemory?: TopicMemory,
   userManager?: UserManager,
-  fixCommandHandler?: (topicId: number, text: string) => Promise<boolean>,
+  fixCommandHandler?: (topicId: number, text: string, fromUserId?: number) => Promise<boolean>,
   // Late-bound: the threadline hub deps are constructed AFTER this is wired, so
   // resolve them at message-time (CMT-529 deterministic "open this" intercept).
   getHubDeps?: () => import('../threadline/hubCommands.js').HubBindDeps | null,
@@ -3627,13 +3676,12 @@ export function wireTelegramRouting(
     if (fixCommandHandler && !teamPhone && shouldInterceptFixCommand(text, topicId, getAttentionTopicId?.())) {
       (async () => {
         try {
-          const handled = await fixCommandHandler(topicId, text);
+          const handled = await fixCommandHandler(topicId, text, telegramUserId || undefined);
           if (!handled) {
             // In the attention topic, but not a recognized fix command — show help.
             await withNotificationEnvelope(stampResponse(), async () => (telegram)!.sendToTopic(topicId,
               `I didn't recognize that command. Available fix commands:\n` +
               `• "fix auth" — Generate an API security token\n` +
-              `• "fix lifeline" — Restart the crash-recovery system\n` +
               `• "fix shadow" — Remove shadow installation\n` +
               `• "clean processes" — Kill external Claude processes\n` +
               `• "restart" — Restart the server\n` +
@@ -4959,7 +5007,8 @@ async function wireOwnedRepos(h: {
       authToken: config.authToken,
       atRisk: () => { const l = h.diskLevel(); return l === 'warn' || l === 'escalate'; },
       emit: h.emitter ? (rec) => { h.emitter!.emit(OWNED_REPO_STORE_KEY, deriveOwnedRepoRecordKey(rec.machineId, rec.repoId), buildOwnedRepoRecordData(rec)); } : undefined,
-      loadReplicas: h.peerStreams ? () => [...h.peerStreams!.loadAllOriginRecords(OWNED_REPO_STORE_KEY).values()].flat().map((r) => ({ origin: r.origin, data: r.data })) : undefined,
+      // Peer streams only: the consumer drops this machine's own rows, and reading them re-parsed the own stream after every own write.
+      loadReplicas: h.peerStreams ? () => [...h.peerStreams!.loadPeerOriginRecords(OWNED_REPO_STORE_KEY).values()].flat().map((r) => ({ origin: r.origin, data: r.data })) : undefined,
       agentHomes: () => loadRegistry().entries.map((e) => e.path).filter((x): x is string => typeof x === 'string'),
       hookEvents: h.hookEvents as never,
     });
@@ -5238,12 +5287,7 @@ function setupServerLog(stateDir: string): void {
 
   // Truncate if over 5MB
   try {
-    const stat = fs.statSync(logPath);
-    if (stat.size > 5 * 1024 * 1024) {
-      // Keep last 1MB
-      const content = fs.readFileSync(logPath, 'utf-8');
-      fs.writeFileSync(logPath, content.slice(-1024 * 1024));
-    }
+    trimLogToTail(logPath, 5 * 1024 * 1024, 1024 * 1024); // keep last 1MB
   } catch { /* file doesn't exist yet */ }
 
   const logStream = fs.createWriteStream(logPath, { flags: 'a' });
@@ -5511,36 +5555,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           `configured — surfaced loudly per Inbound-Delivery-Is-Sacred (configure an attention topic so these reach you).`,
         );
       }
-    }
-  }
-
-  /**
-   * Translate coherence check failures into human-readable, actionable messages.
-   */
-  function formatCoherenceFailure(checkName: string, message: string): string {
-    switch (checkName) {
-      case 'output-sanity':
-        return `I noticed some of my recent messages might contain placeholder text or raw internal references. Reply "fix output" and I'll clean that up.`;
-      case 'readiness-auth-token':
-        return `My API doesn't have an auth token set, which means anyone with the URL could access it. Reply "fix auth" to lock it down.`;
-      case 'readiness-dashboard-pin':
-        return `The dashboard doesn't have a PIN yet. Reply "fix dashboard" to set one up.`;
-      case 'readiness-telegram-token':
-        return `I can't connect to Telegram — the bot token is missing from my config. Check .instar/config.json to set it up.`;
-      case 'config-file-valid':
-        return `My config file looks damaged, which might cause unexpected behavior. Reply "fix config" and I'll try to repair it.`;
-      case 'process-version-mismatch': {
-        // Extract versions from message like "Running v0.21.0 but disk has v0.21.1 — restart needed"
-        const versionMatch = message.match(/v[\d.]+/g);
-        const newVersion = versionMatch && versionMatch.length >= 2 ? versionMatch[1] : 'a newer version';
-        return `There's an update ready (${newVersion}). Reply "restart" to apply it.`;
-      }
-      case 'shadow-installation':
-        return `A local copy of instar is overriding the global install, which blocks auto-updates. Reply "fix shadow" to remove it.`;
-      case 'state-topic-registry':
-        return `My topic routing got corrupted — messages might be landing in the wrong threads. Reply "fix registry" to rebuild it.`;
-      default:
-        return `${checkName}: ${message}`;
     }
   }
 
@@ -7827,11 +7841,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           // The /pool/lease-handback route surface (status + the R-r2-5 operator
           // latch levers). latchWrite is the flip-action's POST step — the
           // configured operatorLatchMs is the TTL (default 24h).
-          const { writeHandbackLatch, clearHandbackLatch, readHandbackLatchRecord } = await import('../core/handbackLatch.js');
+          const { writeHandbackLatch, readHandbackLatchRecord } = await import('../core/handbackLatch.js');
           _leaseHandbackCtx = {
             status: () => _leaseHandbackReconciler!.status(),
             latchWrite: (reason?: string) => writeHandbackLatch(config.stateDir, hbCfgRead().operatorLatchMs, reason),
-            latchClear: () => clearHandbackLatch(config.stateDir),
             latchRecord: () => readHandbackLatchRecord(config.stateDir),
           };
         }
@@ -10477,7 +10490,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       attachUserReplication(userManagerSendOnly); // WS2.6 send-side (dark by default)
       _fixDeps = { state, liveConfig, sessionManager, telegram, config };
       wireTelegramRouting(telegram, sessionManager, quotaTracker, topicMemory, userManagerSendOnly,
-        (topicId, text) => handleFixCommand(topicId, text, _fixDeps!),
+        (topicId, text, fromUserId) => handleFixCommand(topicId, text, _fixDeps!, fromUserId),
         () => (collaborationSurfacer && conversationStore && telegram) ? { collaborationSurfacer, conversationStore, commitmentTracker, telegram, brief: briefDeps } : null,
         () => _agentServerRef?.getTopicOperatorStore() ?? null,
         () => state.get<number>('agent-attention-topic'),
@@ -10625,7 +10638,7 @@ export async function startServer(options: StartOptions): Promise<void> {
 
       // Wire up topic → session routing and session management callbacks
       wireTelegramRouting(telegram, sessionManager, quotaTracker, topicMemory, userManager,
-        (topicId, text) => handleFixCommand(topicId, text, _fixDeps!),
+        (topicId, text, fromUserId) => handleFixCommand(topicId, text, _fixDeps!, fromUserId),
         () => (collaborationSurfacer && conversationStore && telegram) ? { collaborationSurfacer, conversationStore, commitmentTracker, telegram, brief: briefDeps } : null,
         () => _agentServerRef?.getTopicOperatorStore() ?? null,
         () => state.get<number>('agent-attention-topic'),
@@ -10643,7 +10656,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       telegram.onNotifyAdminJoinRequest = async (request) => {
         const { JoinRequestManager } = await import('../users/UserOnboarding.js');
         const joinManager = new JoinRequestManager(config.stateDir);
-        const joinRequest = joinManager.createRequest(
+        // The request is still recorded (join-requests.json) for the approval
+        // card that will replace this notice (One Decision Card D-061).
+        joinManager.createRequest(
           request.name,
           request.telegramUserId,
           null, // agentAssessment — could be enhanced later with LLM evaluation
@@ -10654,9 +10669,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (lifelineTopicId) {
           const userLabel = request.username ? `@${request.username}` : request.name;
           await withNotificationEnvelope(stampNotification(), async () => (telegram!)!.sendToTopic(lifelineTopicId,
-            `\ud83d\udc64 **Join Request** from ${userLabel} (ID: ${request.telegramUserId})\n\n` +
-            `To approve: \`/approve ${joinRequest.approvalCode}\`\n` +
-            `To deny: \`/deny ${joinRequest.approvalCode}\``
+            buildJoinRequestNotice(userLabel, request.telegramUserId),
           )).catch(() => {});
         }
       };
@@ -10871,22 +10884,33 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
             }
           : undefined;
-        const detectionResult = await detector.runDetection({
+        // Not awaited: boot must not wait on a signal-only check. Awaited, it
+        // held every start for the 2 s git timeout and then reported nothing.
+        void detector.runDetection({
           instarRepo: repo,
           stateDir: config.stateDir,
           safeRoots,
           emitAttention,
-        });
-        if (detectionResult.misplacedCount > 0 || detectionResult.timedOut) {
-          const channel = telegram ? 'Telegram' : 'JSONL fallback';
+          // 2 s was shorter than the listing takes with ~480 worktrees, so the
+          // check never produced a result; off the boot path 15 s costs nothing.
+          gitTimeoutMs: 15_000,
+        }).then((detectionResult) => {
+          if (detectionResult.misplacedCount > 0 || detectionResult.timedOut) {
+            const channel = telegram ? 'Telegram' : 'JSONL fallback';
+            console.log(pc.yellow(
+              `  Worktree detector: ${detectionResult.misplacedCount} misplaced worktree(s) flagged via ${channel} ` +
+                `(${detectionResult.emitted} aggregated item(s), ` +
+                `enumerated=${detectionResult.enumerated} skipped=${detectionResult.skipped}` +
+                `${detectionResult.deduped ? ` deduped=${detectionResult.deduped}` : ''}` +
+                `${detectionResult.timedOut ? ' [timeout]' : ''})`,
+            ));
+          }
+        }).catch((err) => {
+          // @silent-fallback-ok: signal-only check; logs the same skip line as the catch below, and without this a git failure is an unhandled rejection.
           console.log(pc.yellow(
-            `  Worktree detector: ${detectionResult.misplacedCount} misplaced worktree(s) flagged via ${channel} ` +
-              `(${detectionResult.emitted} aggregated item(s), ` +
-              `enumerated=${detectionResult.enumerated} skipped=${detectionResult.skipped}` +
-              `${detectionResult.deduped ? ` deduped=${detectionResult.deduped}` : ''}` +
-              `${detectionResult.timedOut ? ' [timeout]' : ''})`,
+            `  Worktree detector: skipped (${err instanceof Error ? err.message : String(err)})`,
           ));
-        }
+        });
       }
     } catch (err) {
       console.log(pc.yellow(
@@ -21108,60 +21132,6 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
           promiseBeacon.start();
           (globalThis as Record<string, unknown>).__instarPromiseBeacon = promiseBeacon;
-
-          // ── "keep watching" resume detector ─────────────────────────────
-          // When a user replies on a topic that has any auto-paused beacons,
-          // a literal "keep watching" match resumes them. Brittle detector
-          // (regex) with no blocking authority — it only triggers the
-          // structurally-symmetric /resume endpoint. False-positive cost:
-          // one extra heartbeat that re-pauses on next idle cycle.
-          const KEEP_WATCHING_RE = /\bkeep[\s-]?watching\b/i;
-          const previousTelegramHook = telegram?.onMessageLogged;
-          if (telegram) telegram.onMessageLogged = (entry) => {
-            if (previousTelegramHook) previousTelegramHook(entry);
-            if (!entry.fromUser) return;
-            if (!entry.topicId) return;
-            if (!entry.text || !KEEP_WATCHING_RE.test(entry.text)) return;
-            const topicId = entry.topicId;
-            const paused = commitmentTracker
-              .getActive()
-              .filter(c => c.topicId === topicId && c.beaconPaused);
-            if (paused.length === 0) return;
-            (async () => {
-              let resumed = 0;
-              for (const c of paused) {
-                try {
-                  const url = `http://localhost:${config.port}/commitments/${c.id}/resume`;
-                  const resp = await fetch(url, {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      'Authorization': `Bearer ${config.authToken}`,
-                    },
-                  });
-                  if (resp.ok) resumed += 1;
-                  else console.warn(`[PromiseBeacon] resume call returned ${resp.status} for ${c.id}`);
-                } catch (err) {
-                  console.warn(`[PromiseBeacon] resume call failed for ${c.id}:`, (err as Error).message);
-                }
-              }
-              let ackText: string;
-              if (resumed === paused.length && resumed > 0) {
-                ackText = `⏳ resumed ${resumed === 1 ? 'watcher' : `${resumed} watchers`} on this topic.`;
-              } else if (resumed > 0) {
-                ackText = `⏳ resumed ${resumed} of ${paused.length} watchers — ${paused.length - resumed} didn't resume. Try again or open the dashboard.`;
-              } else {
-                ackText = `⚠️ couldn't resume the watcher${paused.length === 1 ? '' : 's'} on this topic — try again or open the dashboard.`;
-              }
-              try {
-                await sendAutomationReply('promise-beacon-resume', topicId, {
-                  text: ackText, metadata: { source: 'promise-beacon', isProxy: true, tier: 1 },
-                }, deterministicAutomationAuthor());
-              } catch (err) {
-                console.warn('[PromiseBeacon] resume ack send failed:', (err as Error).message);
-              }
-            })();
-          };
         } catch (err) {
           console.warn('[PromiseBeacon] init failed:', (err as Error).message);
         }
@@ -21214,9 +21184,13 @@ export async function startServer(options: StartOptions): Promise<void> {
           console.log(pc.green('  Presence Proxy wired to Slack'));
 
           // Wire standby commands for Slack (unstick, quiet, resume, restart)
-          _slackAdapter.onStandbyCommand = async (channelId, command, userId) => {
+          _slackAdapter.onStandbyCommand = async (channelId, command, _userId) => {
             const syntheticId = slackChannelToSyntheticId(channelId);
-            return presenceProxy!.handleCommand(syntheticId, command, parseInt(userId, 10) || 0);
+            // The Slack adapter calls this only after its fail-closed allowlist accepted
+            // the sender (SlackAdapter isAuthorized, checked before onStandbyCommand).
+            // A Slack id is not a number: parseInt gave 0, which the numeric Telegram
+            // allowlist never contains, so every command was silently ignored (D-067).
+            return presenceProxy!.handleCommand(syntheticId, command, 0, { senderAuthorizedByChannel: true });
           };
 
           // Wire triage status for Slack !triage command
@@ -21836,13 +21810,14 @@ export async function startServer(options: StartOptions): Promise<void> {
     scopeVerifier.loadTopicBindings();
 
     const projectMapper = new ProjectMapper({ projectDir: config.projectDir, stateDir: config.stateDir });
-    try {
-      projectMapper.generateAndSave();
-      console.log(pc.green('  Project map generated'));
-    } catch (err) {
+    // Not awaited: nothing in boot reads the fresh map (sessions and GET /project-map read the
+    // saved files, which keep the previous boot's map until this finishes), and the synchronous
+    // build held a starting server for 2-17s here.
+    void projectMapper.generateAndSaveAsync().then(
+      () => console.log(pc.green('  Project map generated')),
       // @silent-fallback-ok — project map non-critical
-      console.error(`  Project map generation failed (non-critical): ${err instanceof Error ? err.message : err}`);
-    }
+      (err) => console.error(`  Project map generation failed (non-critical): ${err instanceof Error ? err.message : err}`),
+    );
 
     // Cartographer doc-tree — hierarchical semantic map with git-hash staleness
     // (cartographer-doc-tree-schema spec #1). Ships dark behind cartographer.enabled;
@@ -30687,9 +30662,30 @@ export async function startServer(options: StartOptions): Promise<void> {
                   recentShedMs: c?.recentShedMs ?? dflt.recentShedMs,
                 };
               };
+              // Set only while the 15 s timer callback runs (its reads are all synchronous): the
+              // pin fold is refreshed and the run registry read ONCE per tick instead of once per
+              // topic, which blocked the event loop for seconds exactly while this machine was
+              // overloaded. Outside the callback it is null and every read is live, as before.
+              let shedTick: { fold?: true; jobs?: ReturnType<typeof autoSessionsMod.listAutonomousJobs> } | null = null;
+              // _pinPlacementMetadata's own steps, minus the repeat refresh within one tick.
+              const shedMeta = (key: string): ReturnType<NonNullable<typeof _pinPlacementMetadata>> | undefined => {
+                const t = shedTick;
+                if (!t) return _pinPlacementMetadata?.(key);
+                const localMeta = _topicPinStore?.asTopicMetadata(key);
+                try {
+                  if (!resolveDevAgentGate(ws13Cfg().ws13PinReplicate, config)) return localMeta;
+                  if (!t.fold) { pinFoldView.refresh(); t.fold = true; }
+                  return pinFoldView.effectiveTopicMetadata(key, _topicPinStore?.get(key) ?? null);
+                } catch { return localMeta; /* @silent-fallback-ok — a fold fault degrades to the local pin, as _pinPlacementMetadata does */ }
+              };
+              const shedHasLiveRun = (key: string): boolean => {
+                const t = shedTick;
+                const jobs = t ? (t.jobs ??= autoSessionsMod.listAutonomousJobs(config.stateDir)) : autoSessionsMod.listAutonomousJobs(config.stateDir);
+                return !!jobs.find((j) => j.topic === key && j.active && !j.paused);
+              };
               const shedPinned = (key: string): boolean => {
                 try {
-                  const meta = _pinPlacementMetadata?.(key) ?? _topicPinStore?.asTopicMetadata(key);
+                  const meta = shedMeta(key) ?? _topicPinStore?.asTopicMetadata(key);
                   return !!(meta?.preferredMachine || meta?.pinned);
                 } catch { return true; /* @silent-fallback-ok — an unreadable pin view treats the topic as pinned (never moved) */ }
               };
@@ -30714,7 +30710,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   const r = ownReg.read(key);
                   if (r?.status !== 'active' || r.ownerMachineId !== _meshSelfId) return false;
                   if (shedPinned(key) || shedProofTopics().has(Number(key))) return false;
-                  try { return !autoSessionsMod.listAutonomousJobs(config.stateDir).find((j) => j.topic === key && j.active && !j.paused); }
+                  try { return !shedHasLiveRun(key); }
                   catch { return false; /* @silent-fallback-ok: unreadable run registry: treat the topic as not movable */ }
                 },
               });
@@ -30749,10 +30745,8 @@ export async function startServer(options: StartOptions): Promise<void> {
                   pendingHeavy: (m) => heavyReservations.count(m), // resource-aware placement §1
                 }),
                 hasLiveAutonomousRun: (sessionKey) => {
-                  try {
-                    return !!autoSessionsMod.listAutonomousJobs(config.stateDir)
-                      .find((j) => j.topic === sessionKey && j.active && !j.paused);
-                  } catch { return true; /* @silent-fallback-ok — unreadable run registry: never propose moving the topic */ }
+                  try { return shedHasLiveRun(sessionKey); }
+                  catch { return true; /* @silent-fallback-ok — unreadable run registry: never propose moving the topic */ }
                 },
                 statePath: path.join(config.stateDir, 'overload-shed.json'),
                 auditPath: path.join(config.stateDir, '..', 'logs', 'overload-shed.jsonl'),
@@ -30841,8 +30835,11 @@ export async function startServer(options: StartOptions): Promise<void> {
               }));
               _overloadShedTimer = setInterval(() => {
                 // The scan is cheap to skip: it only matters while this machine is a source.
-                if (planner.status().isSource === true) void quietScanner.refresh(); else quietScanner.clear();
-                try { planner.tick(); } catch (err) { console.log(pc.yellow(`  [overload-shed] tick failed: ${err instanceof Error ? err.message : String(err)}`)); /* @silent-fallback-ok (logged) — the next tick retries */ }
+                shedTick = {};
+                try {
+                  if (planner.status().isSource === true) void quietScanner.refresh(); else quietScanner.clear();
+                  try { planner.tick(); } catch (err) { console.log(pc.yellow(`  [overload-shed] tick failed: ${err instanceof Error ? err.message : String(err)}`)); /* @silent-fallback-ok (logged) — the next tick retries */ }
+                } finally { shedTick = null; }
               }, 15_000);
               _overloadShedTimer.unref?.();
               console.log(pc.green(`  Overload shed enabled${shedCfg().dryRun ? ' (dry-run: logs would-move, moves nothing)' : ''}`));

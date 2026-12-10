@@ -13,6 +13,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import type { Session, SessionManagerConfig, JobDefinition } from '../../src/core/types.js';
 import type { IntelligenceFramework } from '../../src/core/intelligenceProviderFactory.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { testLoadScale, waitDeadlineMs } from './loadScale.js';
 
 // ── Temp Project ──────────────────────────────────────────────────
 
@@ -203,18 +204,24 @@ export function createSampleJobsFile(dir: string, jobs?: JobDefinition[]): strin
 
 /**
  * Poll a condition until it returns true or timeout.
+ *
+ * The timeout (default 5000 ms) is stretched by INSTAR_TEST_LOAD_SCALE
+ * (tests/helpers/loadScale.ts) and capped below the runner's test timeout,
+ * never below the caller's own value: a condition that is merely slow on a
+ * loaded machine no longer fails the test early.
  */
 export async function waitFor(
   condition: () => boolean | Promise<boolean>,
   timeoutMs: number = 5000,
   intervalMs: number = 100,
 ): Promise<void> {
+  const deadlineMs = waitDeadlineMs(timeoutMs);
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
+  while (Date.now() - start < deadlineMs) {
     if (await condition()) return;
     await new Promise(r => setTimeout(r, intervalMs));
   }
-  throw new Error(`waitFor timed out after ${timeoutMs}ms`);
+  throw new Error(`waitFor timed out after ${deadlineMs}ms (asked ${timeoutMs}ms, load scale ${testLoadScale()})`);
 }
 
 // ── Tmux Cleanup ──────────────────────────────────────────────────

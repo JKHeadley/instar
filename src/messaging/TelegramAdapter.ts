@@ -753,22 +753,6 @@ export class TelegramAdapter implements MessagingAdapter {
   private pairingDashboardOrigin: (() => OperatorLinkOrigin) | null = null;
   /** Where the dashboard opens, for the direct link in the no-handler invite reply (topic 10000002573). */
   setPairingDashboardOrigin(resolve: (() => OperatorLinkOrigin) | null): void { this.pairingDashboardOrigin = resolve; }
-  /** The desktop code is consumed before ordinary command routing or message
-   * logging. This callback is reachable only after Telegram sender auth. */
-  private desktopApprovalHandler: ((input: { requestId: string; code: string; topicId: number; senderUid: string }) => boolean) | null = null;
-  setDesktopApprovalHandler(handler: typeof this.desktopApprovalHandler): void { this.desktopApprovalHandler = handler; }
-  consumeDesktopApproval(input: { text: string; topicId: number; senderUid: string; trusted: boolean; forwarded: boolean }): { matched: boolean; approved: boolean } {
-    const trimmed = input.text.trim();
-    if (!/^\/desktop(?:\s|$)/i.test(trimmed)) return { matched: false, approved: false };
-    const reply = /^\/desktop ([0-9a-f-]{36}) (\d{6})$/.exec(trimmed);
-    if (!reply) return { matched: true, approved: false };
-    if (!input.trusted || input.forwarded || !this.isAuthorizedSender(Number(input.senderUid))) {
-      return { matched: true, approved: false };
-    }
-    return { matched: true, approved: this.desktopApprovalHandler?.({
-      requestId: reply[1], code: reply[2], topicId: input.topicId, senderUid: input.senderUid,
-    }) ?? false };
-  }
   /** Optional coherence-journal seam (COHERENCE-JOURNAL-SPEC §3.3). The adapter
    *  holds no StateManager, so the emergency-stop path's stopAutonomousTopic call
    *  cannot reach the wired journal on its own. server.ts injects this seam so the
@@ -5950,27 +5934,6 @@ export class TelegramAdapter implements MessagingAdapter {
     return existing;
   }
 
-  /**
-   * Build a calm, named, actionable self-health notice. Resolves a session's
-   * topic id to its HUMAN topic name (never emits a bare `topic-<n>`), and ends
-   * with a plain-language next step the user can just reply to. Used by the
-   * self-health escalators so every Agent-Health notice reads like
-   * "Heads-up on the 'EXO 3.0' session — … reply 'check EXO 3.0' …".
-   */
-  buildHealthNotice(opts: { sessionName: string; topicId?: number; what: string; nextStep: string }):
-    { title: string; summary: string } {
-    const resolved = (typeof opts.topicId === 'number' ? this.getTopicName(opts.topicId) : null);
-    // Prefer a real human name; fall back to the session name only if it isn't the
-    // useless `topic-<n>` form.
-    const display = (resolved && !/^topic-\d+$/.test(resolved))
-      ? resolved
-      : (!/^topic-\d+$/.test(opts.sessionName) ? opts.sessionName : (resolved ?? opts.sessionName));
-    return {
-      title: `Heads-up on the "${display}" session`,
-      summary: `${opts.what}. It's still running — reply "${opts.nextStep}" and I'll take a look, or ignore this if you know it's fine.`,
-    };
-  }
-
   /** Derive the suppression-dedup entity key for an Agent-Health-lane item. */
   private healthKeyFor(item: AttentionItem): string {
     if (item.healthKey && item.healthKey.trim()) return item.healthKey.trim();
@@ -6075,7 +6038,7 @@ export class TelegramAdapter implements MessagingAdapter {
         const intro = [
           `This is your <b>calm agent-health lane</b>. When I notice something about my OWN sessions — one that looks stuck, a peer I can't reach — the routine heads-up lands HERE instead of spawning a new topic each time.`,
           ``,
-          `These are low-key and never urgent. Each names the session and ends with a plain next step you can just reply to. Nothing here blocks anything; ignore what you know is fine.`,
+          `These are low-key and never urgent. Each names the session. Nothing here blocks anything; ignore what you know is fine.`,
         ].join('\n');
         const introParams: Record<string, unknown> = {
           chat_id: this.config.chatId,
@@ -7140,20 +7103,6 @@ export class TelegramAdapter implements MessagingAdapter {
     // native-conversation-base §3c item 1: a path tag a person typed is inert from here on —
     // before the text is forwarded, queued or logged. Commands are unaffected.
     const text = escapeTypedPathTags(msg.text);
-
-    const desktopApproval = this.consumeDesktopApproval({
-      text, topicId: numericTopicId, senderUid: String(msg.from.id), trusted: true,
-      forwarded: !!((msg as unknown as Record<string, unknown>).forward_origin
-        || (msg as unknown as Record<string, unknown>).forward_from
-        || (msg as unknown as Record<string, unknown>).forward_date),
-    });
-    if (desktopApproval.matched) {
-      await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(numericTopicId, desktopApproval.approved
-        ? 'Remote desktop approved. Return to the dashboard to connect.'
-        : 'Remote desktop approval was not accepted. Check the request or ask for a new code.',
-      { provenance: 'automation' })).catch(() => {});
-      return;
-    }
 
     // Check for commands first
     if (text.startsWith('/')) {

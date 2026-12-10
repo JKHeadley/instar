@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "health-and-start-stall",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T21:50:39.000Z",
+  "artifactPath": "upgrades/side-effects/health-and-start-stall.md",
+  "artifactSha256": "ccc40df90c144e41cd1b49a60bcfc2a08051214a7dc980a0d258cf1c4d8010bc",
+  "coveredFiles": [
+    "docs/specs/health-and-start-stall.eli16.md",
+    "src/commands/server.ts",
+    "src/core/AgentWorktreeDetector.ts",
+    "src/core/ProjectMapper.ts",
+    "src/core/trimLogToTail.ts",
+    "src/monitoring/MaturationLadderService.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/unit/AgentWorktreeDetector.test.ts",
+    "tests/unit/MaturationLadderService-refresh-shared.test.ts",
+    "tests/unit/ProjectMapper-async-same-map.test.ts",
+    "tests/unit/health-reliability-memo.test.ts",
+    "tests/unit/trimLogToTail.test.ts",
+    "upgrades/next/health-and-start-stall.md",
+    "upgrades/side-effects/health-and-start-stall.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Machine Stewardship CONCUR af22e9db",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One-shot timers, not loops: the ledger prune first pass moves from the constructor to a single unref setTimeout 60 s after start (its existing periodic prune is unchanged), and the ladder refresh one-shot at 15 s now skips when the scorer already refreshed. Neither re-arms itself or triggers on its own output."
+  }
+}

@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { resolveAuthorizedNumbers, describeAuthorizedNumbers } from '../../src/commands/whatsapp.js';
+import { AuthGate } from '../../src/messaging/shared/AuthGate.js';
 
 describe('WhatsApp CLI commands', () => {
   let tmpDir: string;
@@ -137,6 +139,45 @@ describe('WhatsApp CLI commands', () => {
       const result = readConfig();
       const wa = result.messaging.find((m: any) => m.type === 'whatsapp');
       expect(wa.config.baileys.encryptAuth).toBe(true);
+    });
+  });
+
+  describe('who may message the agent (owner-only default)', () => {
+    it('defaults to only the owner number when --authorized is not given', () => {
+      expect(resolveAuthorizedNumbers(undefined, '+14155552671')).toEqual(['+14155552671']);
+      expect(resolveAuthorizedNumbers('  ', ' +14155552671 ')).toEqual(['+14155552671']);
+    });
+
+    it('defaults to nobody when neither --authorized nor --phone is given', () => {
+      const list = resolveAuthorizedNumbers(undefined, undefined);
+      expect(list).toEqual([]);
+      const gate = new AuthGate({ authorizedUsers: list });
+      expect(gate.isAuthorized('+19995550000')).toBe(false);
+      expect(describeAuthorizedNumbers(list)).toMatch(/^nobody yet/);
+    });
+
+    it('a stranger is refused under the default, the owner is allowed', () => {
+      const gate = new AuthGate({ authorizedUsers: resolveAuthorizedNumbers(undefined, '+14155552671') });
+      expect(gate.isAuthorized('+14155552671')).toBe(true);
+      expect(gate.isAuthorized('+19995550000')).toBe(false);
+    });
+
+    it('an explicit --authorized list wins over the owner default', () => {
+      expect(resolveAuthorizedNumbers('+15550001111, +15550002222', '+14155552671'))
+        .toEqual(['+15550001111', '+15550002222']);
+    });
+
+    it('everyone only when the person asks for it explicitly, and it is described as such', () => {
+      const list = resolveAuthorizedNumbers('*', '+14155552671');
+      expect(list).toEqual(['*']);
+      expect(new AuthGate({ authorizedUsers: list }).isAuthorized('+19995550000')).toBe(true);
+      expect(describeAuthorizedNumbers(list)).toMatch(/^everyone/);
+    });
+
+    it('never describes the default as open to all users', () => {
+      for (const list of [[], ['+14155552671']]) {
+        expect(describeAuthorizedNumbers(list)).not.toMatch(/all users|no restrictions|everyone/);
+      }
     });
   });
 

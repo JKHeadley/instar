@@ -23,7 +23,7 @@
  * "session" identity → they can never alone satisfy the diversity gate.
  */
 import {
-  createAuthenticatedGhSyncExec,
+  createAuthenticatedGhExec,
   type AuthenticatedGitHubCliRuntime,
 } from '../core/githubRuntime.js';
 import type { FailureLedger, FailureCategory } from './FailureLedger.js';
@@ -50,7 +50,7 @@ export interface CiFailurePollerOptions {
   /** Per-agent state root containing the encrypted GitHub token vault. */
   stateDir?: string;
   /** Injectable gh runner (args array). Default: shared explicit-auth helper. */
-  runGh?: (args: string[]) => string;
+  runGh?: (args: string[]) => string | Promise<string>;
   /** Test seam: shared explicit GitHub runtime resolver. */
   githubRuntime?: () => AuthenticatedGitHubCliRuntime;
   /** Only poll when this returns true (fenced-lease holder). Default: always. */
@@ -104,7 +104,9 @@ export class CiFailurePoller {
   private readonly ledger: FailureLedger;
   private readonly resolveByMergeCommit: (oid: string) => CiInitiativeRef | undefined;
   private readonly resolveRepo: () => string | null;
-  private readonly runGh: (args: string[]) => string;
+  private readonly runGh: (args: string[]) => string | Promise<string>;
+  /** First valid repo, kept so the synchronous git read in resolveRepo runs once per process, not once per tick. */
+  private repo: string | null = null;
   private readonly isLeaseHolder: () => boolean;
   private readonly intervalMs: number;
   private readonly maxRunsPerTick: number;
@@ -117,11 +119,19 @@ export class CiFailurePoller {
     this.ledger = opts.ledger;
     this.resolveByMergeCommit = opts.resolveByMergeCommit;
     this.resolveRepo = opts.resolveRepo;
+    // Async runner: the synchronous one blocked the server's main thread for
+    // the whole gh call (up to its 15 s timeout when GitHub hangs).
+    const gh = createAuthenticatedGhExec({
+      stateDir: opts.stateDir,
+      resolveRuntime: opts.githubRuntime,
+    });
     this.runGh =
       opts.runGh ??
-      createAuthenticatedGhSyncExec({
-        stateDir: opts.stateDir,
-        resolveRuntime: opts.githubRuntime,
+      (async (args) => {
+        const res = await gh(args);
+        // A failed gh must skip the tick (as the sync runner's throw did), not parse empty output.
+        if (res.code !== 0) throw new Error(`gh exited ${res.code}: ${res.stderr.slice(0, 200)}`);
+        return res.stdout;
       });
     this.isLeaseHolder = opts.isLeaseHolder ?? (() => true);
     this.intervalMs = opts.intervalMs && opts.intervalMs > 0 ? opts.intervalMs : 6 * 60 * 60 * 1000;
@@ -132,8 +142,8 @@ export class CiFailurePoller {
 
   start(): void {
     if (this.timer) return;
-    queueMicrotask(() => this.tick());
-    this.timer = setInterval(() => this.tick(), this.intervalMs);
+    queueMicrotask(() => void this.tick());
+    this.timer = setInterval(() => void this.tick(), this.intervalMs);
     if (typeof this.timer.unref === 'function') this.timer.unref();
   }
 
@@ -145,15 +155,16 @@ export class CiFailurePoller {
   }
 
   /** One poll. Public for tests. Fail-open throughout. Returns # records filed. */
-  tick(): number {
+  async tick(): Promise<number> {
     if (this.running) return 0;
     this.running = true;
     let filed = 0;
     try {
       if (!this.isLeaseHolder()) return 0;
-      const repo = this.resolveRepo();
+      const repo = this.repo ?? this.resolveRepo();
       if (!repo || !REPO_RE.test(repo)) return 0; // no repo / untrusted remote → skip
-      const raw = this.runGh([
+      this.repo = repo;
+      const raw = await this.runGh([
         'run', 'list', '--repo', repo, '--limit', String(this.ghLimit),
         '--json', 'databaseId,conclusion,status,headBranch,headSha,name,createdAt',
       ]);

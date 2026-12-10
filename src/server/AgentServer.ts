@@ -1709,7 +1709,6 @@ export class AgentServer {
     leaseHandback?: {
       status(): import('../core/LeaseHandbackReconciler.js').LeaseHandbackStatus;
       latchWrite(reason?: string): import('../core/handbackLatch.js').HandbackLatchRecord;
-      latchClear(): void;
       latchRecord(): import('../core/handbackLatch.js').HandbackLatchRecord | null;
     };
     /** Pool Dashboard Streaming (§2.3) — shared single-use ticket store the
@@ -4257,7 +4256,9 @@ export class AgentServer {
               this.featureMetricsLedger?.reconcileQualityRollup(30, { rawRetentionDays: qualityDecisionRetentionDays });
             } catch { /* @silent-fallback-ok: quality housekeeping is best-effort — a failed pass leaves rows for the next tick */ }
           };
-          prune();
+          // First pass a minute after start, not in the constructor: it held the main
+          // thread before listen, repeating the fold the ledger constructor just ran.
+          setTimeout(prune, 60_000).unref?.();
           this.featureMetricsPruneTimer = setInterval(prune, 6 * 60 * 60 * 1000);
           // Don't keep the event loop alive solely for retention housekeeping.
           this.featureMetricsPruneTimer.unref?.();
@@ -7924,13 +7925,19 @@ export class AgentServer {
         routeCtx.appConversations = svc;
         if (options.workBoard) {
           // Late-bound real board classification also covers replicas and already-created empty card chats.
+          // Built once per event-loop turn: the list route asks once per row, and each ask looped every card.
+          let hiddenThisTurn: Set<string> | null = null;
           svc.store.hiddenConversationKeys = () => {
             const board = options.workBoard?.();
             if (!board) {
               if (!workBoardEnabled(options.config)) return new Set<string>();
               throw new Error('work-card-visibility-unavailable');
             }
-            return board.hiddenConversationKeys();
+            if (!hiddenThisTurn) {
+              hiddenThisTurn = board.hiddenConversationKeys();
+              setImmediate(() => { hiddenThisTurn = null; });
+            }
+            return hiddenThisTurn;
           };
         }
       } catch (err) {
@@ -8586,10 +8593,19 @@ export class AgentServer {
         }),
         originDisplay: () => currentAgentDisplay({ liveConfig: routeCtx.liveConfig, config: options.config as unknown as Record<string, unknown> }),
       }));
-      /** topicId → the Chief of Staff's project title, read per call (a failed read just means no fallback). */
+      /**
+       * topicId → the Chief of Staff's project title (a failed read just means no fallback). Kept 2 s:
+       * the list route asks up to four times per request and each ask re-read and re-folded the journal.
+       */
+      let cosTitlesKept: { at: number; titles: Map<number, string> } | null = null;
       const cosProjectTitles = (): Map<number, string> => {
-        try { return projectTitlesByTopic(options.chiefOfStaffLoop?.projectsSummary() ?? []); }
-        catch { return new Map(); } // @silent-fallback-ok — the title is only a fallback for a missing name
+        const now = Date.now();
+        if (cosTitlesKept && now - cosTitlesKept.at < 2_000) return cosTitlesKept.titles;
+        let titles: Map<number, string>;
+        try { titles = projectTitlesByTopic(options.chiefOfStaffLoop?.projectsSummary() ?? []); }
+        catch { titles = new Map(); } // @silent-fallback-ok — the title is only a fallback for a missing name
+        cosTitlesKept = { at: now, titles };
+        return titles;
       };
       const connection = this.appConversations ? options.historyAcquisitionConnection : undefined;
       let historyAcquisition: HistoryAcquisitionChat;
@@ -11238,7 +11254,6 @@ export class AgentServer {
     }
     this.desktopMeshBroker?.close();
     this.directDesktopAccess?.killSwitch();
-    if (this.directDesktopAccess) this.telegramAdapter?.setDesktopApprovalHandler?.(null);
     this.desktopStreamManager?.closeAll();
     this.desktopHelperNotice?.stop();
     this.desktopTunnelListenerOff?.();
@@ -12476,7 +12491,9 @@ export class AgentServer {
         after: () => { if (on()) ladder.raise(); },
       });
       // A pass can be up to six hours away; the numbers should not read empty until then.
-      setTimeout(() => { void ladder.refresh().catch(() => { /* @silent-fallback-ok — the next pass reads again */ }); }, 15_000).unref?.();
+      // Skipped when the scorer's own first pass (10s after boot) already read them: a second
+      // read five seconds later held the starting server about 3s more for the same numbers.
+      setTimeout(() => { if (!ladder.hasRefreshed) void ladder.refresh().catch(() => { /* @silent-fallback-ok — the next pass reads again */ }); }, 15_000).unref?.();
     } catch (err) { // @silent-fallback-ok: logged; the ladder stays null and its route reports it unavailable
       console.warn('[maturation-ladder] init failed (non-fatal):', err);
       this.maturationLadder = null;

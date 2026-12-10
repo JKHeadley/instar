@@ -1002,6 +1002,12 @@ export class WorkBoardService {
         if (q.state === 'replaced') return refuse(409, 'question-replaced', { replacement: card.openQuestion?.id ?? null });
         if (q.state !== 'open') return stale();
         if (typeof input.answer !== 'string' || !input.answer.trim()) return refuse(400, 'answer-required');
+        // A decision card (shared card contract §2): the answer is exactly one shown option, never other text, and an
+        // expired ask takes no answer, so an old yes cannot settle an act the owner may no longer want.
+        if (q.decision) {
+          if (!(Date.parse(q.decision.expiresAt) > this.deps.now())) return refuse(409, 'expired', { expiresAt: q.decision.expiresAt });
+          if (!(q.options ?? []).includes(input.answer)) return refuse(400, 'not-an-option', { options: q.options ?? [] });
+        }
         const t = this.checkText({ answer: input.answer }); if (t) return t;
         fields.questionId = q.id; fields.answer = input.answer; break;
       }

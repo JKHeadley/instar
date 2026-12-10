@@ -201,6 +201,25 @@ export async function readForwardRefused(response: { json?: () => Promise<unknow
 }
 
 /**
+ * Who may run a lifeline command. Status and help are read-only and open to the topic; restart,
+ * reset, doctor and queue (which shows other people's queued text) need a sender on the
+ * configured Telegram allowlist. An empty allowlist keeps today's behavior (everyone), so an
+ * owner who never set one is not locked out of restarting their own server.
+ */
+export function lifelineSenderAllowed(cmd: string, fromUserId: number | undefined, authorized: readonly (number | string)[] | undefined): boolean {
+  if (cmd === '/lifeline' || cmd === '/lifeline status' || cmd === '/lifeline help') return true;
+  if (!authorized?.length) return true;
+  // Compare as strings, like TelegramAdapter.isAuthorized: an id can be written to config as a string.
+  return fromUserId !== undefined && authorized.some(id => String(id) === String(fromUserId));
+}
+
+/** The circuit-breaker notice: what happened and what the lifeline is doing, no commands or paths. */
+export function circuitBrokenNotice(totalFailures: number): string {
+  return `⚠️ My server failed ${totalFailures} times in the last hour, so I paused fast restarts. ` +
+    `I keep retrying on my own and will tell you when it is back.`;
+}
+
+/**
  * Why the lifeline must not start its (Claude Code) doctor session for this
  * agent, or null when it may. Two cases refuse:
  * - the boot env says the agent runs Codex (the original v1.0.0 guard);
@@ -365,9 +384,9 @@ export class TelegramLifeline {
       console.log(`[Lifeline] Server restarting (attempt ${attempt})`);
     });
 
-    this.supervisor.on('circuitBroken', (totalFailures: number, lastCrashOutput: string) => {
+    this.supervisor.on('circuitBroken', (totalFailures: number) => {
       console.error(`[Lifeline] Circuit breaker triggered after ${totalFailures} failures`);
-      this.notifyCircuitBroken(totalFailures, lastCrashOutput);
+      this.notifyCircuitBroken(totalFailures);
     });
 
     // Eternal Sentinel condition 4 (P19): the slow-retry healer never gives up,
@@ -2419,6 +2438,11 @@ export class TelegramLifeline {
 
   private async handleLifelineCommand(text: string, topicId: number, fromUserId?: number): Promise<void> {
     const cmd = text.trim().toLowerCase();
+    const authorized = this.projectConfig.messaging?.find(item => item.type === 'telegram')?.config?.authorizedUserIds as (number | string)[] | undefined;
+    if (!lifelineSenderAllowed(cmd, fromUserId, authorized)) {
+      await this.sendFixedNotice(topicId, 'Only the owner can use that lifeline command.');
+      return;
+    }
 
     if (cmd === '/lifeline' || cmd === '/lifeline status') {
       const status = this.supervisor.getStatus();
@@ -2483,9 +2507,6 @@ export class TelegramLifeline {
     }
 
     if (cmd === '/lifeline doctor') {
-      // Caller authorization — extract from the raw text's context
-      // The fromUserId is extracted from the message in processUpdate; we need to pass it
-      // For now, doctor is available to anyone with topic access (authorization checked below)
       await this.handleDoctorCommand(topicId);
       return;
     }
@@ -2772,32 +2793,12 @@ export class TelegramLifeline {
     await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId, message)).catch(() => {});
   }
 
-  private async notifyCircuitBroken(totalFailures: number, lastCrashOutput: string): Promise<void> {
-    const topicId = this.lifelineTopicId ?? 1;
-    const stateDir = this.projectConfig.stateDir;
-
-    const crashSnippet = lastCrashOutput
-      ? `\n\nLast crash output:\n\`\`\`\n${lastCrashOutput.slice(-500)}\n\`\`\``
-      : '';
-
-    // Tier 1: Static command pointing to log files (no crash output in shell string)
-    const debugCommand =
-      `\nOr open a terminal in your project directory and run:\n` +
-      `  \`claude "Read the crash logs at ${stateDir}/logs/ and diagnose the server failure"\`\n\n` +
-      `Log files:\n` +
-      `  stderr: ${stateDir}/logs/server-stderr.log\n` +
-      `  stdout: ${stateDir}/logs/server-stdout.log`;
-
-    await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId,
-      `⚠️ CIRCUIT BREAKER TRIPPED\n\n` +
-      `Server failed ${totalFailures} times in the last hour. ` +
-      `Auto-restart has been disabled to prevent resource waste.` +
-      crashSnippet +
-      `\n\nTo diagnose: /lifeline doctor (spawns a Claude Code diagnostic session)` +
-      debugCommand +
-      `\n\nTo retry: /lifeline reset (resets circuit breaker and restarts)\n` +
-      `You'll be notified when the server recovers.`
-    )).catch(() => {});
+  private async notifyCircuitBroken(totalFailures: number): Promise<void> {
+    // No crash output, log paths or terminal commands in chat; the supervisor keeps retrying
+    // (fast, then slow). No repair session starts by itself: that session can edit code and
+    // restart the server, so only a person's /lifeline doctor starts it.
+    await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(this.lifelineTopicId ?? 1,
+      circuitBrokenNotice(totalFailures))).catch(() => {});
   }
 
   /**
@@ -2810,11 +2811,8 @@ export class TelegramLifeline {
     await this.sendFixedNotice(topicId,
       `⏳ STILL DOWN AFTER ${info.hoursStalled} HOURS\n\n` +
       `My server has been down for about ${info.hoursStalled} hours. I've kept retrying every ` +
-      `${info.retryIntervalHours} hours and will keep trying — but at this point a human may be needed.\n\n` +
-      `What you can do:\n` +
-      `  /lifeline doctor — spawns a diagnostic session that reads the crash logs\n` +
-      `  /lifeline reset — retry immediately instead of waiting for the next cycle\n\n` +
-      `This is the only nudge I'll send for this outage — I'll tell you when the server recovers.`
+      `${info.retryIntervalHours} hours and will keep trying.\n\n` +
+      `This is the only message I'll send for this outage — I'll tell you when the server recovers.`
     ).catch(() => {});
   }
 
@@ -2824,49 +2822,25 @@ export class TelegramLifeline {
    * Handle `/lifeline doctor` — spawn a Claude Code diagnostic session.
    */
   private async handleDoctorCommand(topicId: number): Promise<void> {
-    // Singleton enforcement — check for existing doctor session
-    const existingSession = this.findExistingDoctorSession();
-    if (existingSession) {
-      await this.sendFixedNotice(topicId,
-        `A diagnostic session is already running: ${existingSession}\n\n` +
-        `Attach from any terminal:\n` +
-        `  tmux attach -t ${existingSession}`
-      );
-      return;
-    }
+    await this.sendFixedNotice(topicId, await this.startDoctor());
+  }
 
-    await this.sendFixedNotice(topicId, '🔍 Gathering crash diagnostics and starting diagnostic session...');
-
+  /**
+   * Start the repair (doctor) session unless one is running, and return one plain line saying
+   * what happened. Only a person's /lifeline doctor calls this.
+   */
+  private async startDoctor(): Promise<string> {
+    if (this.findExistingDoctorSession()) return 'A repair session is already working on it.';
     try {
       const { sessionName, sessionSecret } = await this.spawnDoctorSession();
       this.activeDoctorSession = sessionName;
       this.activeDoctorSecret = sessionSecret;
-
       // Pass the secret to the supervisor for HMAC validation of restart requests
       this.supervisor.setDoctorSessionSecret(sessionSecret);
-
-      const healthNote = this.supervisor.healthy
-        ? '\n\nℹ️ Server is currently healthy. Starting diagnostic session anyway.'
-        : '';
-
-      await this.sendFixedNotice(topicId,
-        `Diagnostic session started: ${sessionName}\n\n` +
-        `Attach from any terminal:\n` +
-        `  tmux attach -t ${sessionName}\n\n` +
-        `The session has crash context and log file paths pre-loaded. ` +
-        `It will diagnose the issue and attempt a fix.\n\n` +
-        `ℹ️ Note: Sanitized server logs are sent to Claude Code for analysis.` +
-        `\n⏱️ Session will auto-terminate after 30 minutes.` +
-        healthNote
-      );
+      return 'I started a repair session that reads the crash logs (secrets removed), fixes what it can and restarts the server. It stops after 30 minutes.';
     } catch (err) {
-      const stateDir = this.projectConfig.stateDir;
-      await withNotificationEnvelope(stampResponse(), async () => this.sendToTopic(topicId,
-        `Failed to start diagnostic session: ${err}\n\n` +
-        `You can diagnose manually:\n` +
-        `  cd ${this.projectConfig.projectDir}\n` +
-        `  claude "Read the crash logs at ${stateDir}/logs/ and diagnose the server failure"`
-      ));
+      console.error(`[Lifeline] Repair session did not start: ${err instanceof Error ? err.message : String(err)}`);
+      return 'I could not start a repair session.';
     }
   }
 
@@ -3050,7 +3024,6 @@ export class TelegramLifeline {
       `   Format: {"requestedAt":"<ISO>","requestedBy":"doctor-session",` +
       `"fixDescription":"<your fix>","hmac":"<HMAC-SHA256 of requestedAt+fixDescription>"}`,
       `   Session secret for HMAC: ${sessionSecret}`,
-      `   Or tell the user to run /lifeline reset in Telegram.`,
     ].join('\n');
 
     // Write the prompt to a temp file for delivery

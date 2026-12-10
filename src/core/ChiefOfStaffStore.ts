@@ -1114,6 +1114,11 @@ export function linkedProgressScope(entries: UnionEntry[], conversationKey: stri
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** The two whole-union folds `foldProjectCheckState` needs, for a caller that folds many projects from one union. */
+export function projectCheckFolds(entries: UnionEntry[]): { intents: Map<string, IntentState>; claims: ReturnType<typeof latestPerKey> } {
+  return { intents: foldIntentState(entries), claims: latestPerKey(entries) };
+}
+
 /**
  * §2.3/§2.7 derived check state for one conversation. An "attempt" is an intent for a
  * restart or redirect whose derived state is `started` or `lost`. A progress check-event
@@ -1123,8 +1128,11 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
  * attempts that tripped it. `nextActionAllowedAt` doubles with each attempt without progress
  * and is independent of `nextCheckAt`, so a dirty event can bring a CHECK forward but never
  * an ACTION.
+ *
+ * `shared` is `projectCheckFolds(entries)` for the SAME `entries`: a caller folding many projects from one union
+ * passes it so the two whole-union folds run once, not once per project. It is only read here.
  */
-export function foldProjectCheckState(entries: UnionEntry[], conversationKey: string, cfg: CheckStateConfig, now: Date, bindingState?: BindingState): ProjectCheckState {
+export function foldProjectCheckState(entries: UnionEntry[], conversationKey: string, cfg: CheckStateConfig, now: Date, bindingState?: BindingState, shared?: ReturnType<typeof projectCheckFolds>): ProjectCheckState {
   const checks: Array<Record<string, unknown>> = [];
   for (const { data } of entries) {
     if (data.conversationKey !== conversationKey || !isIso(data.at)) continue;
@@ -1133,9 +1141,9 @@ export function foldProjectCheckState(entries: UnionEntry[], conversationKey: st
     if (data.recordType === 'check-event' || requestCompletion) checks.push(data);
   }
   checks.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  const intents = foldIntentState(entries);
+  const intents = shared?.intents ?? foldIntentState(entries);
   const attempts: Array<IntentState & { at: string }> = [];
-  const claims = latestPerKey(entries);
+  const claims = shared?.claims ?? latestPerKey(entries);
   for (const st of intents.values()) {
     if (st.conversationKey !== conversationKey || !ACTION_ATTEMPT_ACTIONS.has(st.action)) continue;
     if (st.state === 'started' || st.state === 'lost') {

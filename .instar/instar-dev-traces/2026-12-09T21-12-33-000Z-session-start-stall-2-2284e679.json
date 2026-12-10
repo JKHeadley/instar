@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "session-start-stall-2",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-09T21:12:33.000Z",
+  "artifactPath": "upgrades/side-effects/session-start-stall-2.md",
+  "artifactSha256": "cf93aecaea72eb12efa977ed019c0f45bff918461be198aa7f537a3f0d9f225f",
+  "coveredFiles": [
+    "docs/specs/session-start-stall-2.eli16.md",
+    "src/core/ChiefOfStaffLoop.ts",
+    "src/core/ChiefOfStaffStore.ts",
+    "src/documents/fold.ts",
+    "src/documents/service.ts",
+    "src/memory/WorkingMemoryAssembler.ts",
+    "tests/unit/chief-of-staff-fold-once.test.ts",
+    "tests/unit/documents-fold-order.test.ts",
+    "tests/unit/documents-list-skips-other-conversations.test.ts",
+    "tests/unit/working-memory-hook-boilerplate-terms.test.ts",
+    "upgrades/next/session-start-stall-2.md",
+    "upgrades/side-effects/session-start-stall-2.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Increasing Throughput CONCUR 6dc1d78a",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
