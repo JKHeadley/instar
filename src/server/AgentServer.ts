@@ -1,3 +1,4 @@
+import { PR_DESCRIPTION_SPLIT_MAX_BODY_BYTES } from '../core/trustJourney/prDescriptionTuning.js';
 import { performance } from 'node:perf_hooks';
 import { purposeReviewHub } from './purposeReviewRuntime.js';
 import { RingBuffer } from '../messaging/slack/RingBuffer.js';
@@ -2252,6 +2253,10 @@ export class AgentServer {
     // Public organization routes (org-members-and-keepers §A, §D): small bodies only.
     this.app.use('/org/checkin', boundedBody(4 * 1024, express.json({ limit: '4kb' })));
     this.app.use('/org/pack/propose', boundedBody(80 * 1024, express.json({ limit: '80kb' })));
+    // Round 10, Bounded Blast Radius: the description split route's body is capped before it is read or parsed. A split
+    // must fit one journal record anyway (splitRecordFits), and JSON escapes its parts the same way in the request as in the
+    // journal line, so the journal entry limit plus 4 KB of envelope bounds every acceptable request.
+    this.app.use('/github/pr-description/split', boundedBody(PR_DESCRIPTION_SPLIT_MAX_BODY_BYTES, express.json({ limit: PR_DESCRIPTION_SPLIT_MAX_BODY_BYTES })));
     // A recovery copy at its limit (org-recovery-copy §A); raw body kept for the device signature.
     this.app.use('/mobile/org/recover', credentialAwareJsonParser(bodyBudgetDeps, 32 * 1024 * 1024));
     // Media chunks (mobile-native-chat-media §4.10): the signature covers the raw chunk bytes.

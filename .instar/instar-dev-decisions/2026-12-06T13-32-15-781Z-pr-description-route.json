@@ -1,0 +1,117 @@
+{
+  "ts": "2026-12-06T13:32:15.781Z",
+  "slug": "pr-description-route",
+  "headCommit": "33a06598e7ed1a5b7eb733834c7d115951cee94a",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 3,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WriteDomainRegistry.ts"
+    ],
+    "addedLines": 3,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "pr-description-readback: count-bounded, steady state 0 per dispatch once its record is written; brake is the durable dispatch time (a failed read at or past 30 min is final), one read per pass, retries capped at 6; measured 9 actions, 61 with a restart every pass. pr-description-readiness: eternal sentinel, one degradation report per 30 min while not ready, brake degradeReportDue against the persisted last report, settles when the guard switch goes off or the route is ready. pr-description-readiness-heartbeat: eternal sentinel, one record per 6 h, brake readinessRecordDue against the durable journal time, stops when the switch is off or the lease is lost."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One registry row under the converged CMT-2708 spec: the new readback resolve route is classified cluster-shared, matching the other trust-journal write routes, so the write-domain ratchet passes. No behaviour change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-06T13-31-38-584Z-pr-description-route-b705851b.json",
+      "hash": "a4b41872b6499fdf69042529bc43d57f5e03f9cf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/pr-description-route.md",
+      "hash": "e56fa5f93579fe0186aa834515af57f33bd3e153",
+      "stagedHash": "e56fa5f93579fe0186aa834515af57f33bd3e153"
+    },
+    "spec": {
+      "path": "docs/specs/pr-description-route.md",
+      "hash": "fdc56cc9620aa029d7e671c2a1984a4c61802054",
+      "stagedHash": "fdc56cc9620aa029d7e671c2a1984a4c61802054",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/pr-description-route-convergence.md",
+        "stagedHash": "a2af29987bf842d4db92e5ea6fbdec3a2cdc39ed"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 1126
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 846
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 774
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 853
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 697
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1435
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 664
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 1857
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 631
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 458
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 87
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2588
+      }
+    },
+    "secondPassStatus": "not-required",
+    "perFileLines": [
+      {
+        "path": "src/core/WriteDomainRegistry.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "96cef08e0a0ae76f6c1ec8024c60dcd11279d8a4",
+        "stagedBlob": "49af992d123227f783d554301b1c93b04c662075"
+      }
+    ]
+  }
+}
