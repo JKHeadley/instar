@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { FailureEvidence, FAILURE_EVIDENCE_FILE, keepRawReports } from './failureEvidence.js';
 import type { UnitProcessOutput } from './unitProcessOutput.js';
+import { createRunLoadSampler } from './runLoadSample.js';
 
 export interface UnitProcessTranscript {
   step: string;
@@ -35,7 +36,7 @@ import { clearNamedFlakeFailures, namedFlakeRetryPassed, namedFlakeRetryPattern,
 /** A progress snapshot larger than this is ignored (it is at most ~10 short paths). */
 export const PROGRESS_MAX_BYTES = 64 * 1024;
 import {
-  decideIsolationRerun, evaluateRun, importRelatedEligibility, parseVitestJson, passedByName, withoutNames,
+  decideIsolationRerun, evaluateRun, importRelatedEligibility, parseVitestJson, passedByName, successfulLaneFileTimings, withoutNames,
   type FileCounts, type FlakyOnMainFile, type FlakyOnMainTest, type ImportRelatedRefusal, type LaneRunInput, type LaneTotals, type ParsedLaneReport,
 } from './laneReport.js';
 import { boundedTail } from '../core/boundedInput.js';
@@ -461,6 +462,7 @@ class Requeue extends Error {
 export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
   const d = input.deadlines ?? LOCAL_VERIFY_DEADLINES;
   const p = verifyPaths(input.agentHome, input.headSha);
+  const runLoadSample = createRunLoadSampler(p.verifyRoot, (sample) => seams.log(sample));
   const startedAtMs = seams.now();
   // Written at the start, so a set-up failure and a verify with empty first parts stay in their group.
   const firstPartInput = input.kind === 'main' ? undefined : input.likelyFailingFirst;
@@ -958,6 +960,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         if (key === `${lane.name}-first`) collectEvidence(() => { startedFirstParts.add(lane.name); });
         let r: Awaited<ReturnType<typeof exec>>;
         try {
+          runLoadSample.start();
           // The signal is always passed: a deadline anywhere ends the run as an error, so the
           // sibling lanes stop then too (fail-fast or not); before, they ran on for up to
           // ~11 min holding the suite slot for a run already lost (brainstorm 2026-11-12 E2).
@@ -1231,6 +1234,16 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         const ideal = fileMs / unitWorkers;
         if (ideal > 0) seams.log({ event: 'unit-wall-factor', workers: unitWorkers, fileSeconds: Math.round(fileMs / 1000), laneSeconds: Math.round(laneMs / 1000), factor: Math.round((laneMs / ideal) * 100) / 100, ...(firstPartUsed ? { firstPart: true } : {}), ...(reran ? { reran: true } : {}) });
       };
+      /** Keep only a bounded, path-safe sample from a complete successful lane report. */
+      const noteSuccessfulFileTimings = (report: ParsedLaneReport | null, exitCode: number | null): void => {
+        // Counting lanes can combine local and peer timings. The journal has no per-file source
+        // attribution, so omit those samples rather than label a peer's time as this host's.
+        if (counting) return;
+        const summary = successfulLaneFileTimings(report, laneFiles, exitCode);
+        if (!summary) return;
+        seams.log({ event: 'lane-file-timings', lane: lane.name, files: summary.fileCount,
+          measuredFiles: summary.measuredFileCount, top: summary.top, ...(reran ? { includesIsolationRerun: true } : {}) });
+      };
 
       if (!first) {
         let parts = counting ? await runProcsWithTakeBack() : await runProcs(false);
@@ -1280,6 +1293,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           stopLanes.abort();
         }
         noteUnitWallFactor(report, false);
+        noteSuccessfulFileTimings(report, exitCode);
         return { lane: lane.name, report, seconds: seconds(), exitCode };
       }
 
@@ -1314,7 +1328,11 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       }
       seams.log({ event: 'first-part', lane: lane.name, files: first.files.length, ms: note.ms, failedFinally: firstFinal, endedHere: false });
       // The whole lane fitted in its first part: the lane is completed from that one report.
-      if (restFiles.length === 0) { noteUnitWallFactor(firstReport, true); return { lane: lane.name, report: firstReport, seconds: seconds(), exitCode: firstExit }; }
+      if (restFiles.length === 0) {
+        noteUnitWallFactor(firstReport, true);
+        noteSuccessfulFileTimings(firstReport, firstExit);
+        return { lane: lane.name, report: firstReport, seconds: seconds(), exitCode: firstExit };
+      }
       if (stopLanes.signal.aborted) {
         seams.log({ event: 'lane-stopped-early', lane: lane.name, part: 'rest' });
         return cutShort();
@@ -1347,6 +1365,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         stopLanes.abort();
       }
       noteUnitWallFactor(report, true);
+      noteSuccessfulFileTimings(report, exitCode);
       return { lane: lane.name, report, seconds: seconds(), exitCode };
     }
 
@@ -1916,6 +1935,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
 
   async function cleanup(failed: boolean): Promise<string | null> {
     let kept: string | null = null;
+    runLoadSample.finish();
     // First, end whatever the run's tests left running (a detached tmux server, a stopped
     // helper): every lane is over, so a process still pointing into this run's own folders
     // is a leftover. Before the folders go, so nothing still holds them open.
