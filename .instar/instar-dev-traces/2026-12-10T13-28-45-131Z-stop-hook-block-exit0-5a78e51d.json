@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "stop-hook-block-exit0",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-10T13:28:45.131Z",
+  "artifactPath": "upgrades/side-effects/stop-hook-block-exit0.md",
+  "artifactSha256": "f0f03c9b25c800ad260ed75942b0ddf161e37639d4049635f3612441e707afe5",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "tests/e2e/claim-intercept-lifecycle.test.ts",
+    "tests/unit/CoherenceGateHook.test.ts",
+    "tests/unit/stop-hooks-block-exit0.test.ts",
+    "upgrades/next/stop-hook-block-exit0.md",
+    "upgrades/side-effects/stop-hook-block-exit0.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the generated response-review and claim-intercept-response Stop hooks wrote their block JSON to stdout then exited 2, so Claude Code and Codex read empty stderr and dropped the reason (Chief fe2013e8; named harm: a session blocked without a reason guesses and loops). Both now exit 0 in the stdout write callback, blocking in exactly the same cases. Checked by a unit test running response-review with a stand-in server (block JSON + exit 0 on fail, nothing on pass), the claim-intercept e2e block case on exit 0, a migrate() test showing both files rewritten, and non-author review 00212d8e. No route, config or credential.",
+  "eli16Path": "upgrades/next/stop-hook-block-exit0.md",
+  "sideEffectsPath": "upgrades/side-effects/stop-hook-block-exit0.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

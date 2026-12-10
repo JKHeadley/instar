@@ -51,8 +51,8 @@ describe('PostUpdateMigrator — response-review hook', () => {
     // Fail-open behavior
     expect(content).toContain('process.exit(0)');
 
-    // Block behavior
-    expect(content).toContain('process.exit(2)');
+    // Block behavior: the decision on stdout with exit 0 (a JSON decision is read only on exit 0)
+    expect(content).not.toContain('process.exit(2)');
     expect(content).toContain("decision: 'block'");
 
     // Config check for enabled flag
@@ -226,10 +226,11 @@ describe('response-review hook behavior', () => {
     expect(hookContent).toContain('process.exit(0)');
   });
 
-  it('outputs block decision as JSON on stdout with exit 2', () => {
+  it('outputs block decision as JSON on stdout with exit 0', () => {
     expect(hookContent).toContain("decision: 'block'");
     expect(hookContent).toContain('process.stdout.write');
-    expect(hookContent).toContain('process.exit(2)');
+    expect(hookContent).toContain('}), () => process.exit(0));');
+    expect(hookContent).not.toContain('process.exit(2)');
   });
 
   it('writes warnings to stderr', () => {
