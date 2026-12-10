@@ -26080,17 +26080,41 @@ process.stdin.on('end', async () => {
     const timeout = setTimeout(() => controller.abort(), 8000);
 
     try {
-      const res = await fetch('http://127.0.0.1:' + port + '/operations/evaluate', {
+      const evaluate = (token) => fetch('http://127.0.0.1:' + port + '/operations/evaluate', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + authToken,
+          'Authorization': 'Bearer ' + token,
         },
         body: postData,
         signal: controller.signal,
       });
-      const decision = await res.json();
+      let res = await evaluate(authToken);
+      let decision = await res.json();
+      // A session keeps the token it started with; after the token changes, the server refuses it
+      // (401/403 with no decision). Read the current token once from the secret store and ask again.
+      // Neither token is ever written anywhere: only the HTTP status is reported.
+      const credentialsRefused = () => (res.status === 401 || res.status === 403) && !(decision && decision.action);
+      if (credentialsRefused()) {
+        let current = '';
+        try {
+          const childProcess = await import('node:child_process');
+          const dir = process.env.CLAUDE_PROJECT_DIR || '.';
+          current = String(childProcess.execFileSync(process.execPath, [dir + '/.instar/scripts/secret-get.mjs', 'authToken'],
+            { cwd: dir, timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+        } catch { current = ''; } // @silent-fallback-ok: no current token means the refusal below is reported as it is
+        if (current && current !== authToken) {
+          res = await evaluate(current);
+          decision = await res.json();
+        }
+        current = '';
+      }
       clearTimeout(timeout);
+      if (credentialsRefused()) {
+        process.stderr.write('BLOCKED: the agent server refused the credentials of this session (HTTP ' + res.status + '), so it could not admit this action. The token of this session is out of date; a restarted session gets the current one.\\n');
+        process.stderr.write('Service: ' + service + ', Action: ' + action + '\\n');
+        process.exit(2);
+      }
 
       const actionDecision = decision.action;
       const permitsOperation = actionDecision === 'proceed' || actionDecision === 'allow';

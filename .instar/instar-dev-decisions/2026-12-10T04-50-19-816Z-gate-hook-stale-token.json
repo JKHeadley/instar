@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-10T04:50:19.816Z",
+  "slug": "gate-hook-stale-token",
+  "headCommit": "9c73cc01ba0875a501b840b294a5fdf8d6e0dff2",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 1,
+  "loc": 30,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 27,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: the generated external-operation-gate hook, on a 401/403 with no decision, reads the current token once via secret-get.mjs and asks again; a remaining refusal is named as a credentials refusal instead of 'unknown action' (Chief a3f01112/00cd5113; named harm: a long-running session's sends refused and its report unseen). Token never written out: checked by reading the patch (no token in argv, stdout captured into a cleared local, stderr ignored, block names only the HTTP status), by two non-author reviews (4ca996b2, caa17ac1), and by the unit test that scans all hook output for every 8-character run of both test tokens. No route, config, migration or message to a person.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T04-38-33-261Z-gate-hook-stale-token-65774567.json",
+      "hash": "693ca7694f43e36d72a67ae0c890b907ba9079b9",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/gate-hook-stale-token.md",
+      "hash": "f97c3ade9efa67c44c5a0a50aeb7858d484a9237",
+      "stagedHash": "f97c3ade9efa67c44c5a0a50aeb7858d484a9237"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 76
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 145
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 421
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 165
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 69
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1025
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 27,
+        "deleted": 3,
+        "baseBlob": "a6a1a24552a77ded87542afbe136f449173de88c",
+        "stagedBlob": "cd9db07a8b6ba5594a0904e77bd17c35b303bce8"
+      }
+    ]
+  }
+}
