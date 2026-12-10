@@ -163,6 +163,8 @@ export type ConfirmMatch =
 export interface ProfileConfirmSlotsOptions {
   /** §12.5 switchNowConfirmTtlMs (default 300000). */
   ttlMs?: () => number;
+  /** Identified owner proposal lifetime (default 30 minutes). */
+  proposalTtlMs?: () => number;
   /** Re-proposal rate bound per topic (hardcoded v1 default: 5 per 10min). */
   maxProposalsPerWindow?: number;
   proposalWindowMs?: number;
@@ -191,7 +193,7 @@ export class ProfileConfirmSlots {
       ...opts,
     };
     this.now = opts.now ?? (() => Date.now());
-    this.proposals = new ProfileProposalRequests({ now: this.now, ttlMs: opts.ttlMs,
+    this.proposals = new ProfileProposalRequests({ now: this.now, ttlMs: opts.proposalTtlMs,
       maxSends: this.opts.maxProposalsPerWindow, windowMs: this.opts.proposalWindowMs });
   }
 
