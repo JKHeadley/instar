@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "graph-replication-skip-real-fsync",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T14:41:42.000Z",
+  "artifactPath": "upgrades/side-effects/graph-replication-skip-real-fsync.md",
+  "artifactSha256": "2ee83b0e84f4b8306963bb68afd59910b2677f7a075d2c12087ada9e2f9c0fb1",
+  "coveredFiles": [
+    "tests/integration/conversation-graph-replication-contexts.test.ts",
+    "upgrades/next/graph-replication-skip-real-fsync.md",
+    "upgrades/side-effects/graph-replication-skip-real-fsync.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-scaling-the-test-line CONCUR c1615ea1-b437-4f1a-bf3b-321d6747ff15",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
