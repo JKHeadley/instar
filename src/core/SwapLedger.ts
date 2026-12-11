@@ -61,7 +61,9 @@ export type SwapReason =
 // one refusal that can never write a row (the writer is what died, §3.5/I5);
 // it lives only in status counters and log lines.
 
-export type SwapKind = 'proactive' | 'reactive' | 'interactive';
+/** 'manual' = a move a person or agent asked for through POST /subscription-pool/swap.
+ *  Audit-only: the anti-thrash brake index never counts it (SwapAntiThrashEngine.hydrate). */
+export type SwapKind = 'proactive' | 'reactive' | 'interactive' | 'manual';
 
 export type EpisodeKind =
   | 'thrash-breaker'
@@ -121,6 +123,8 @@ export interface SwapLedgerRow {
   triggerSignature?: TriggerSignature;
   transition?: 'enter' | 'leave' | 'heartbeat';
   errorClass?: string;
+  /** kind 'manual' only: the swap result's own reason string, recorded as returned. */
+  resultReason?: string;
   /** Rung-2 soak marker: this row records a WOULD-decision under dryRun. */
   dryRun?: boolean;
   // ── outage-summary-only fields (§6.1, R5-m3) ──
@@ -145,6 +149,50 @@ export interface SwapLedgerStatus {
   rowsLostWhileDown: number;
   corruptLinesSkipped: number;
   hydration: 'complete' | 'under-primed';
+}
+
+/**
+ * Manual-swap result reasons that are returned BEFORE any session is stopped
+ * (the swap was refused, nothing moved). Every other non-swapped reason is
+ * recorded as 'failed': an unclassified failure is not proof the session
+ * survived, and the audit must not undercount kills.
+ */
+export const MANUAL_SWAP_REFUSAL_REASONS: ReadonlySet<string> = new Set([
+  'scheduler not configured', 'scheduler-not-configured', 'conflicting-swap-intent', 'source-framework-unknown',
+  'antigravity-gates-not-ready', 'agy-target-not-admitted', 'repair-target-not-found', 'repair-target-is-source',
+  'repair-target-ineligible', 'target-framework-mismatch', 'manual-target-ineligible', 'target-revalidation-failed',
+  'intent-stale', 'no-eligible-alternate', 'manual-balance-unavailable', 'manual-balance-custody-unavailable',
+  'manual-balance-source-changed', 'manual-balance-forecast-unavailable', 'manual-balance-no-measured-target',
+  'session-busy', 'session_busy', 'rate_limited', 'refresh_in_progress',
+]);
+
+/**
+ * The ONE ledger row for a manual move made through POST /subscription-pool/swap.
+ * Carries only the spine + who/what moved + the result's reason; never a token,
+ * a credential, or any message text.
+ */
+export function manualSwapRow(args: {
+  nowMs: number;
+  session: string;
+  from: string;
+  result: { swapped: boolean; toAccountId: string | null; reason: string } | { thrown: string };
+  machineId?: string | null;
+}): SwapLedgerRow {
+  const r = args.result;
+  const decision: SwapDecision = 'thrown' in r ? 'failed'
+    : r.swapped ? 'swapped'
+    : MANUAL_SWAP_REFUSAL_REASONS.has(r.reason) ? 'refused' : 'failed';
+  const to = 'thrown' in r ? null : r.toAccountId;
+  return {
+    ts: new Date(args.nowMs).toISOString(),
+    kind: 'manual',
+    decision,
+    session: args.session,
+    ...(args.machineId ? { machineId: args.machineId } : {}),
+    from: args.from,
+    ...(to ? { to } : {}),
+    resultReason: 'thrown' in r ? r.thrown : r.reason,
+  };
 }
 
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024; // 10 MB (§3.5)
