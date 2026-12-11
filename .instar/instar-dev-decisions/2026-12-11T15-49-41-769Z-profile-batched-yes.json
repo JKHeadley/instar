@@ -1,0 +1,97 @@
+{
+  "ts": "2026-12-11T15:49:41.769Z",
+  "slug": "profile-batched-yes",
+  "headCommit": "4aa59304fa1dff0103a3b608ab234e657f059be2",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 136,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/ProfileProposalRequests.ts",
+      "src/core/handleProfileProposalReply.ts",
+      "src/data/awareness/profile-batched-yes.md",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 120,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: when several engine-change proposals are pending, the owner had to answer each one separately, and a plain yes got 'Which change do you mean?' (CMT-2196, failure callout CORR-justinsacstudio-lan-031). The clarification listing two or more now offers 'yes to all' and records exactly the request ids it showed; a native, non-forwarded 'yes to all' reply to that message from the bound owner applies only those requests, each re-checked and written through the existing single-request path with its own result line. A plain yes is unchanged; no new config or route. Checked by unit tests on both sides (all listed applied; plain yes with two pending still asks; later request, expired request, non-owner, forwarded, wrong message, already answered, one-item list, failed write) and non-author review 8f2098fb. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T15-13-49-869Z-profile-batched-yes-321cf7cf.json",
+      "hash": "01721aacd8748efafd1c72ac257ecd71c6ee3d1a",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/profile-batched-yes.md",
+      "hash": "345ed5d1496fdbefc62713507d4e8f89246df94e",
+      "stagedHash": "345ed5d1496fdbefc62713507d4e8f89246df94e"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 968
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 10,
+        "deleted": 4,
+        "baseBlob": "16840a06befbd0ba91ce7ee8da71fd42b7a59dbe",
+        "stagedBlob": "95c36d84f83efa2aace98a2e2d1f95fca3fb1e78"
+      },
+      {
+        "path": "src/core/ProfileProposalRequests.ts",
+        "added": 71,
+        "deleted": 0,
+        "baseBlob": "a99e60d90491739747aee57d97a8d17a0a42a30b",
+        "stagedBlob": "2ada56cc75ea7fa7f0531e3d2f5757cde37baede"
+      },
+      {
+        "path": "src/core/handleProfileProposalReply.ts",
+        "added": 26,
+        "deleted": 9,
+        "baseBlob": "29bc1df0d09cdf840e4e543244ad49a13a45ecf2",
+        "stagedBlob": "841c80b0cf95cf3851536e030ecb80c34f84d48c"
+      },
+      {
+        "path": "src/data/awareness/profile-batched-yes.md",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "394ef40885471fe732356f8b3f578c9f0a3cf34a"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "01f664cd6e159f7e713ff74742c2b7b0d42c4ab3",
+        "stagedBlob": "495504cc7590bcd37616f198dbc1e1590a69176c"
+      }
+    ]
+  }
+}

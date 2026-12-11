@@ -8,7 +8,7 @@ import {ConversationGraphDelegationManager} from '../server/ConversationGraphDel
 import { crossTopicEligible, applyCrossTopicConfirm, safeConversationName } from '../core/topicCreationProvenance.js';
 import { profileProposalPlacement } from '../core/profileProposalPlacement.js';
 import { handleAndAcknowledgeProfileProposalReply, profileProposalConversationContext } from '../core/handleProfileProposalReply.js';
-import { isExactProfileApproval } from '../core/ProfileProposalRequests.js';
+import { isBatchProfileApproval, isExactProfileApproval } from '../core/ProfileProposalRequests.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { ALWAYS_AVAILABLE_REFUSAL, daemonRunsAgent } from '../core/alwaysAvailable.js';
 import { boundedHead, boundedTail, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
@@ -3013,13 +3013,19 @@ async function handleTopicProfileIngress(
   const rawReply = msg.metadata?.replyToMessageId;
   const replyTo = typeof rawReply === 'number' && Number.isSafeInteger(rawReply) && rawReply > 0 ? rawReply : null;
   if (slots && !forwarded) {
-    if (isExactProfileApproval(text) && replyTo !== null && messageId !== null) {
+    const batch = isBatchProfileApproval(text);
+    if ((isExactProfileApproval(text) || batch) && replyTo !== null && messageId !== null) {
+      const ownsSource = (): boolean => {
+        const bound = _agentServerRef?.getTopicOperatorStore()?.getOperator(source);
+        return !!bound && bound.platform === 'telegram' && bound.uid === String(telegramUserId);
+      };
       const result = await handleAndAcknowledgeProfileProposalReply({
         requests: slots.proposals, surface, source, text, messageId, replyTo, forwarded,
         principal: { kind: 'operator', platform: 'telegram', uid: String(telegramUserId) },
+        // "yes to all" counts only as a native reply to a delivered list of pending changes.
+        ...(batch ? { authorized: ownsSource } : {}),
         eligible: target => {
-          const bound = _agentServerRef?.getTopicOperatorStore()?.getOperator(source);
-          if (!bound || bound.platform !== 'telegram' || bound.uid !== String(telegramUserId)) return false;
+          if (!ownsSource()) return false;
           return target === source || (_crossTopicEligibility?.(telegram, String(telegramUserId), target, source).ok ?? false);
         },
         placement: target => _proposalPlacementSnapshot?.(source, target) ?? null,

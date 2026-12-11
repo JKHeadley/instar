@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "profile-batched-yes",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T15:13:49.869Z",
+  "artifactPath": "upgrades/side-effects/profile-batched-yes.md",
+  "artifactSha256": "eef7c1156b9567a7fd757ecb4272f13a899b378a3fad9732baab4a4369458afd",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/ProfileProposalRequests.ts",
+    "src/core/handleProfileProposalReply.ts",
+    "src/data/awareness/profile-batched-yes.md",
+    "src/server/routes.ts",
+    "tests/unit/profile-proposal-requests.test.ts",
+    "tests/unit/topic-profile-server-wiring.test.ts",
+    "upgrades/next/profile-batched-yes.md",
+    "upgrades/side-effects/profile-batched-yes.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: when several engine-change proposals are pending, the owner had to answer each one separately, and a plain yes got 'Which change do you mean?' (CMT-2196, failure callout CORR-justinsacstudio-lan-031). The clarification listing two or more now offers 'yes to all' and records exactly the request ids it showed; a native, non-forwarded 'yes to all' reply to that message from the bound owner applies only those requests, each re-checked and written through the existing single-request path with its own result line. A plain yes is unchanged; no new config or route. Checked by unit tests on both sides (all listed applied; plain yes with two pending still asks; later request, expired request, non-owner, forwarded, wrong message, already answered, one-item list, failed write) and non-author review 8f2098fb. No credential.",
+  "eli16Path": "upgrades/next/profile-batched-yes.md",
+  "sideEffectsPath": "upgrades/side-effects/profile-batched-yes.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -1,8 +1,7 @@
-import type { ProfileProposalRequests, ProposalReply } from './ProfileProposalRequests.js';
-import type { TopicProfileWriteSurface } from './topicProfileWriteSurface.js';
+import { isBatchProfileApproval, type ProfileProposal, type ProfileProposalRequests, type ProposalReply } from './ProfileProposalRequests.js';
+import type { ProfileWriteResult, TopicProfileWriteSurface } from './topicProfileWriteSurface.js';
 
-/** Called only after platform sender authentication. No HTTP body supplies this principal. */
-export function handleProfileProposalReply(input: {
+type ProposalReplyInput = {
   requests: ProfileProposalRequests;
   surface: TopicProfileWriteSurface;
   source: string;
@@ -14,8 +13,11 @@ export function handleProfileProposalReply(input: {
   eligible: (target: string) => boolean;
   placement: (target: string) => string | null;
   name: (target: string) => string;
-}): Promise<ProposalReply> {
-  return input.requests.reply(input.source, input, async proposal => {
+};
+
+/** The per-proposal write, shared by the single and the batch reply so both apply identically. */
+function applyProposal(input: ProposalReplyInput) {
+  return async (proposal: ProfileProposal): Promise<ProfileWriteResult> => {
     const eligible = () => input.eligible(proposal.target)
       && input.placement(proposal.target) === proposal.contextStamp;
     if (!eligible()) return { ok: false,
@@ -28,16 +30,31 @@ export function handleProfileProposalReply(input: {
       confirmation: { echo: proposal.core, name: input.name(proposal.target), eligible,
         validAtCommit: () => input.requests.validAtCommit(proposal) },
     });
-  }, proposal => input.eligible(proposal.target)
+  };
+}
+
+/** Called only after platform sender authentication. No HTTP body supplies this principal. */
+export function handleProfileProposalReply(input: ProposalReplyInput): Promise<ProposalReply> {
+  return input.requests.reply(input.source, input, applyProposal(input), proposal => input.eligible(proposal.target)
     && input.placement(proposal.target) === proposal.contextStamp);
+}
+
+/** "yes to all" as a native reply to a delivered list of pending changes. `authorized` is the
+ * verified-owner check for the confirming conversation; each listed request is then checked and
+ * applied one by one exactly as a single yes would apply it. */
+export function handleProfileProposalBatchReply(input: ProposalReplyInput & { authorized: () => boolean }): Promise<ProposalReply> {
+  return input.requests.replyAll(input.source, input, applyProposal(input), proposal => input.eligible(proposal.target)
+    && input.placement(proposal.target) === proposal.contextStamp, input.authorized);
 }
 
 /** The production consumer keeps delivery failure outside the committed-result cache. */
 export async function handleAndAcknowledgeProfileProposalReply(
-  input: Parameters<typeof handleProfileProposalReply>[0],
+  input: ProposalReplyInput & { authorized?: () => boolean },
   acknowledge: (text: string) => Promise<unknown>,
 ): Promise<ProposalReply & { acknowledgment: 'delivered' | 'failed' | 'not-needed' }> {
-  const outcome = await handleProfileProposalReply(input);
+  const outcome = input.authorized && isBatchProfileApproval(input.text)
+    ? await handleProfileProposalBatchReply({ ...input, authorized: input.authorized })
+    : await handleProfileProposalReply(input);
   if (!outcome.matched || !outcome.result) return { ...outcome, acknowledgment: 'not-needed' };
   try {
     await acknowledge(outcome.result.reply);
