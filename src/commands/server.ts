@@ -1,5 +1,6 @@
 import { unixSocketPath } from '../core/unixSocketPath.js';
 import { publishRestartRequestFileAsync } from '../core/restartRequestFile.js';
+import { configuredMaxSessions } from '../core/configuredMaxSessions.js';
 import { creationPlacementSourceVersion } from '../core/CreationPlacementSnapshot.js';
 import { readPeerMessageGeneration } from '../messaging/peerMessageTarget.js';
 import { resolveStallReconfirm } from '../core/StallReconfirm.js';
@@ -13680,9 +13681,11 @@ export async function startServer(options: StartOptions): Promise<void> {
         // the operator-stop file-mtime arm in particular cannot be forgotten). ──
         const sharedCanSpawnSession = (): boolean =>
           quotaManager ? quotaManager.canSpawnSession().allowed : true;
+        // Reads the live sessions.maxSessions key (it read only the legacy top-level
+        // key, so the drainer stayed capped at 10 and never drained).
         const sharedSessionCountOk = (): boolean =>
           sessionManager.listRunningSessions().length <
-          ((config as { maxSessions?: number }).maxSessions ?? 10);
+          configuredMaxSessions(config as { sessions?: { maxSessions?: number }; maxSessions?: number }, 10);
         const sharedMigrationInFlight = (): boolean => quotaManager?.isMigrationInFlight() ?? false;
         const sharedLiveSessionForTopic = (topicId: number): boolean =>
           sessionManager.listRunningSessions().some((s) => resolveTopicForTmux(s.tmuxSession) === topicId);

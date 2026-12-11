@@ -18,6 +18,7 @@ import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { TopicResumeMap } from '../../src/core/TopicResumeMap.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitFor } from '../helpers/setup.js';
 
 const tmuxBinary = (() => {
   const r = spawnSync('which', ['tmux'], { encoding: 'utf-8' });
@@ -48,7 +49,10 @@ describe.skipIf(!tmuxBinary)('Resume Follows the Account — real tmux dead pane
     tmux('new-session', '-d', '-s', 'crashed', 'sleep 1; exit 3', ';', 'set-option', '-t', 'crashed', 'remain-on-exit', 'failed');
     // A pane that stays running.
     tmux('new-session', '-d', '-s', 'running', 'sleep 60');
-    await new Promise((r) => setTimeout(r, 2500));
+    // Wait for the crashed pane to have exited (a fixed sleep was late under load).
+    await waitFor(() => {
+      try { return tmux('display-message', '-p', '-t', '=crashed:', '#{pane_dead}').trim() === '1'; } catch { return false; }
+    }, 10_000);
 
     manager = new SessionManager({
       tmuxPath: tmuxWrapper, claudePath: '/usr/local/bin/claude', projectDir: dir,

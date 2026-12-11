@@ -559,7 +559,7 @@ describeMaybe('Session Management E2E', () => {
       managers.push(sm);
 
       const tmuxSession = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}killable`);
-      await new Promise(r => setTimeout(r, 1000));
+      await waitFor(() => sm.isSessionAlive(tmuxSession), 10_000);
       expect(sm.isSessionAlive(tmuxSession)).toBe(true);
 
       // When we find and kill the session by ID
@@ -571,7 +571,7 @@ describeMaybe('Session Management E2E', () => {
 
       // Then the session should be dead
       expect(killed).toBe(true);
-      await new Promise(r => setTimeout(r, 300));
+      await waitFor(() => !sm.isSessionAlive(tmuxSession), 10_000);
       expect(sm.isSessionAlive(tmuxSession)).toBe(false);
 
       // And state should reflect the kill
@@ -638,7 +638,8 @@ describeMaybe('Session Management E2E', () => {
       managers.push(sm);
 
       const tmuxSession = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}tg-inject`);
-      await new Promise(r => setTimeout(r, 3000));
+      // Inject only once the mock TUI shows its prompt (a fixed sleep was late under load)
+      await waitFor(() => (sm.captureOutput(tmuxSession, 20) ?? '').includes('❯'), 15_000);
 
       // When we inject a Telegram message
       sm.injectTelegramMessage(tmuxSession, 42, 'Hello from Telegram', 'Test Topic', 'TestUser', 12345);
@@ -661,15 +662,16 @@ describeMaybe('Session Management E2E', () => {
       managers.push(sm);
 
       const tmuxSession = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}tg-long`);
-      await new Promise(r => setTimeout(r, 3000));
+      // Inject only once the mock TUI shows its prompt (a fixed sleep was late under load)
+      await waitFor(() => (sm.captureOutput(tmuxSession, 20) ?? '').includes('❯'), 15_000);
 
       // When we inject a message longer than 500 chars
       const longMessage = 'A'.repeat(600);
       sm.injectTelegramMessage(tmuxSession, 99, longMessage, 'Long Topic', 'TestUser', 12345);
 
       // Then a temp file should be created
-      await new Promise(r => setTimeout(r, 1000));
       const tmpDir = getTelegramInboundDir(project.dir);
+      await waitFor(() => fs.existsSync(tmpDir) && fs.readdirSync(tmpDir).some(f => f.startsWith('msg-99-')), 10_000);
       if (fs.existsSync(tmpDir)) {
         const files = fs.readdirSync(tmpDir).filter(f => f.startsWith('msg-99-'));
         expect(files.length).toBeGreaterThan(0);
@@ -693,7 +695,8 @@ describeMaybe('Session Management E2E', () => {
       managers.push(sm);
 
       const tmuxSession = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}tg-stall`);
-      await new Promise(r => setTimeout(r, 3000));
+      // Inject only once the mock TUI shows its prompt (a fixed sleep was late under load)
+      await waitFor(() => (sm.captureOutput(tmuxSession, 20) ?? '').includes('❯'), 15_000);
 
       // When we inject a message
       sm.injectTelegramMessage(tmuxSession, 77, 'Are you there?', 'Stall Test', 'TestUser', 12345);
@@ -722,7 +725,8 @@ describeMaybe('Session Management E2E', () => {
       managers.push(sm);
 
       const tmuxSession = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}im-inject`);
-      await new Promise(r => setTimeout(r, 3000));
+      // Inject only once the mock TUI shows its prompt (a fixed sleep was late under load)
+      await waitFor(() => (sm.captureOutput(tmuxSession, 20) ?? '').includes('❯'), 15_000);
 
       // When we inject an iMessage
       sm.injectIMessageMessage(tmuxSession, '+14155551234', 'Hello from iMessage', 'Alice');
@@ -745,7 +749,8 @@ describeMaybe('Session Management E2E', () => {
       managers.push(sm);
 
       const tmuxSession = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}im-stall`);
-      await new Promise(r => setTimeout(r, 3000));
+      // Inject only once the mock TUI shows its prompt (a fixed sleep was late under load)
+      await waitFor(() => (sm.captureOutput(tmuxSession, 20) ?? '').includes('❯'), 15_000);
 
       sm.injectIMessageMessage(tmuxSession, '+14155559999', 'Tracking test', 'Bob');
 
@@ -844,7 +849,7 @@ describeMaybe('Session Management E2E', () => {
 
       // Then the session should be alive
       expect(tmuxSession).toContain(`${TMUX_PREFIX}respawn`);
-      await new Promise(r => setTimeout(r, 2000));
+      await waitFor(() => sm.isSessionAlive(tmuxSession), 10_000);
       expect(sm.isSessionAlive(tmuxSession)).toBe(true);
 
       // And the bootstrap message should be injected
@@ -950,7 +955,10 @@ describeMaybe('Session Management E2E', () => {
       await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}list-2`);
       await sm.spawnSession({ name: `${TMUX_PREFIX}list-3`, prompt: 'job' });
 
-      await new Promise(r => setTimeout(r, 1000));
+      await waitFor(() => {
+        const listed = sm.listRunningSessions().map(s => s.tmuxSession);
+        return [1, 2, 3].every(i => listed.some(n => n.includes(`${TMUX_PREFIX}list-${i}`)));
+      }, 10_000);
 
       // When we list running sessions
       const running = sm.listRunningSessions();
@@ -1013,7 +1021,7 @@ describeMaybe('Session Management E2E', () => {
       managers.push(sm);
 
       const tmuxSession = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}capture`);
-      await new Promise(r => setTimeout(r, 2000));
+      await waitFor(() => (sm.captureOutput(tmuxSession, 20) ?? '').includes('Claude Code'), 10_000);
 
       // When we capture output
       const output = sm.captureOutput(tmuxSession, 20);
@@ -1051,7 +1059,7 @@ describeMaybe('Session Management E2E', () => {
         sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}multi-3`),
       ]);
 
-      await new Promise(r => setTimeout(r, 2000));
+      await waitFor(() => [s1, s2, s3].every(s => sm.isSessionAlive(s) && sm.captureOutput(s, 10) !== null), 10_000);
 
       // Then all 3 should be alive
       expect(sm.isSessionAlive(s1)).toBe(true);
@@ -1074,13 +1082,13 @@ describeMaybe('Session Management E2E', () => {
 
       const s1 = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}iso-1`);
       const s2 = await sm.spawnInteractiveSession(undefined, `${TMUX_PREFIX}iso-2`);
-      await new Promise(r => setTimeout(r, 1000));
+      await waitFor(() => sm.isSessionAlive(s1) && sm.isSessionAlive(s2), 10_000);
 
       // When we kill s1
       const sessions = project.state.listSessions({ status: 'running' });
       const target = sessions.find(s => s.tmuxSession === s1);
       sm.killSession(target!.id);
-      await new Promise(r => setTimeout(r, 300));
+      await waitFor(() => !sm.isSessionAlive(s1), 10_000);
 
       // Then s1 should be dead but s2 should still be alive
       expect(sm.isSessionAlive(s1)).toBe(false);
@@ -1106,7 +1114,7 @@ describeMaybe('Session Management E2E', () => {
       // Then the session should start (even though the UUID is fake,
       // claude will just start fresh — but the args should be passed)
       expect(tmuxSession).toContain(`${TMUX_PREFIX}resume`);
-      await new Promise(r => setTimeout(r, 1000));
+      await waitFor(() => project.state.listSessions({ status: 'running' }).some(s => s.tmuxSession === tmuxSession), 10_000);
 
       // The session should be tracked in state
       const sessions = project.state.listSessions({ status: 'running' });
@@ -1130,7 +1138,7 @@ describeMaybe('Session Management E2E', () => {
         { telegramTopicId: 42 },
       );
 
-      await new Promise(r => setTimeout(r, 1000));
+      await waitFor(() => sm.isSessionAlive(tmuxSession), 10_000);
 
       // Then the session should be running
       // (We can't easily inspect env vars from outside, but the session

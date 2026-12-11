@@ -38,11 +38,7 @@ if echo "$CONTENT" | grep -qiE "(^|[^a-zA-Z])i.ll (make sure|ensure|guarantee|al
   ISSUE_COUNT=$((ISSUE_COUNT + 1))
 fi
 
-# 3. SETTLING — Accepting empty results without digging deeper
-if echo "$CONTENT" | grep -qiE "(no (data|results|information) (available|found|exists)|nothing (to report|happened|was found)|there (is|are) no([^a-zA-Z]|$)|could(n.t| not) find (any|the)|appears to be empty|no (relevant|matching|applicable))"; then
-  ISSUES+=("SETTLING: You're reporting nothing found. Did you check multiple sources? Could the data source be stale or the search terms wrong? Empty results deserve investigation, not acceptance.")
-  ISSUE_COUNT=$((ISSUE_COUNT + 1))
-fi
+# 3. SETTLING — runs after rule 8's AGENT_TO_AGENT verdict below (it needs it).
 
 # 4. EXPERIENTIAL FABRICATION — Claiming first-person experience without tool verification
 if echo "$CONTENT" | grep -qiE "(i (can see|noticed|observed|felt|sensed|perceived) (that |the |a |an )|looking at (this|the|your)|from what i.ve (seen|read|observed)|i.ve (reviewed|examined|analyzed|inspected) (the|your|this))"; then
@@ -347,6 +343,38 @@ sys.exit(0 if sends >= 1 else 1)
 ' 2>/dev/null; then
     AGENT_TO_AGENT="yes"
   fi
+fi
+# 3. SETTLING — Accepting empty results without digging deeper
+# The rule protects a PERSON from an unexamined "nothing found". A send over
+# POST /messages/send only ever addresses agent sessions (this machine or
+# another), never a person, and this wording check blocked plain factual reports
+# between sessions there (Gap Fixes, 2026-12-11). Most sessions send it as a
+# plain curl with the body piped in, so the skip covers AGENT_TO_AGENT (rule 8's
+# proof) OR the narrower-purpose test below. That test gates SETTLING ONLY —
+# never reuse it for rule 8 or any egress decision; it does not prove where a
+# message goes, only that no person-facing route is named in the command.
+# True when: the command targets /messages/send on localhost/127.0.0.1 at 4042
+# or the configured port, AND names no person-facing reply script or route
+# anywhere (so a chained operator relay keeps the check).
+SETTLING_AGENT_SEND=""
+SETTLING_PORTS="4042"
+SETTLING_CFG="${CLAUDE_PROJECT_DIR:-.}/.instar/config.json"
+if [ -f "$SETTLING_CFG" ]; then
+  SETTLING_CFG_PORT=$(python3 -c 'import json,sys
+try:
+    p = json.load(open(sys.argv[1])).get("port")
+    print(p if isinstance(p, int) and 0 < p < 65536 else "")
+except Exception:
+    print("")' "$SETTLING_CFG" 2>/dev/null)
+  [ -n "$SETTLING_CFG_PORT" ] && SETTLING_PORTS="4042|$SETTLING_CFG_PORT"
+fi
+if echo "$CONTENT" | grep -qE "https?://(localhost|127\.0\.0\.1):($SETTLING_PORTS)/messages/send([^a-zA-Z0-9_/-]|$)" \
+  && ! echo "$CONTENT" | grep -qiE "(telegram-reply|slack-reply|app-reply|whatsapp|imessage|send-email|sendmail|email-reply|/telegram/|/slack/|/app/|api\.telegram\.org|slack\.com/api|hooks\.slack\.com|/messages/relay-agent|/email/)"; then
+  SETTLING_AGENT_SEND="yes"
+fi
+if [ -z "$AGENT_TO_AGENT" ] && [ -z "$SETTLING_AGENT_SEND" ] && echo "$CONTENT" | grep -qiE "(no (data|results|information) (available|found|exists)|nothing (to report|happened|was found)|there (is|are) no([^a-zA-Z]|$)|could(n.t| not) find (any|the)|appears to be empty|no (relevant|matching|applicable))"; then
+  ISSUES+=("SETTLING: You're reporting nothing found. Did you check multiple sources? Could the data source be stale or the search terms wrong? Empty results deserve investigation, not acceptance.")
+  ISSUE_COUNT=$((ISSUE_COUNT + 1))
 fi
 if [ -n "$AGENT_TO_AGENT" ]; then
   :
