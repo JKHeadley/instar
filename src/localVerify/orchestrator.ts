@@ -1206,15 +1206,15 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           // error) cannot be proved by a name filter. It falls back to the ordinary whole-file re-run
           // below, the same proof every lane used before named retries. With no fallback, Studio main
           // 1680e43f, 549dc15c and 8ef27fa1 (2026-12-05/06) each lost a 50-minute run to one e2e file
-          // that passed alone. A quarantined file or an unreadable history still gets no retry.
+          // that passed alone. An unreadable history still gets no retry. A quarantined test is
+          // re-run alone like any other: refusing it made a test that only fails under load a
+          // certain red for every run for 7 days (main adc2966c, 2026-12-10). Its quarantine row,
+          // audit event and owner stay, and the run's flake record still names it.
           const nfr = input.namedFlakeRetry;
           const refusedBy = !nfr ? null
             : nfr.unavailable ? 'history-unavailable'
             : exit !== 1 ? 'lane-exit'
             : named && cost > rerunBudget ? 'budget'
-            : (named
-              ? nfr.quarantined.some(({ file, test }) => named.get(file)?.includes(test))
-              : nfr.quarantined.some(({ file }) => decision.rerun.includes(file))) ? 'quarantined'
             : null;
           if (refusedBy) {
             seams.log({ event: 'named-flake-retry-refused', lane: lane.name, reason: refusedBy, ...(part ? { part } : {}) });

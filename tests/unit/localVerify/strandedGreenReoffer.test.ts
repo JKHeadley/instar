@@ -218,4 +218,59 @@ describe('a green whose hand-off was refused for its status is offered again whe
     expect(calls).toEqual([1, 2]); // neither re-offered
     expect(s.auditLines().filter((l) => l.event === 'merge-handoff-reoffer-skipped').map((l) => [l.pr, l.reason])).toEqual([[1, 'superseded']]);
   });
+
+  it('a stranded green survives a server restart: the new server re-offers it once main is green (#4542, 10 Dec 2026)', async () => {
+    const s = setup({ views: { 1: view(sha('a')) } });
+    s.svc.setMergeHandoff(async () => ({ acted: false, reason: 'status-pending' }));
+    expect((await s.svc.request(1)).ok).toBe(true);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+    expect(s.auditLines().filter((l) => l.event === 'merge-handoff-stranded').map((l) => l.pr)).toEqual([1]);
+    s.svc.shutdown();
+    // A new server over the same state dir: nothing in memory, only the journal and the stranded file.
+    const s2 = setup({ views: { 1: view(sha('a')) }, stateDir: s.stateDir });
+    const calls: number[] = [];
+    s2.svc.setMergeHandoff(async (rec) => { calls.push(rec.pr); return { acted: true, reason: 'merged' }; });
+    await s2.svc.boot();
+    expect(s2.auditLines().filter((l) => l.event === 'merge-handoff-stranded-restored').map((l) => [l.restored, l.dropped])).toEqual([[1, 0]]);
+    await mainGoesGreen(s2, sha('b'));
+    expect(calls).toEqual([1]);
+    expect(s2.auditLines().filter((l) => l.event === 'merge-handoff-reoffer').map((l) => l.pr)).toEqual([1]);
+  });
+
+  it('after a restart, a stranded entry whose PR has a newer record is not restored', async () => {
+    const pr = view(sha('a'));
+    const s = setup({ views: { 1: pr } });
+    s.svc.setMergeHandoff(async () => ({ acted: false, reason: 'status-pending' }));
+    await s.svc.request(1);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));   // stranded, written to the file
+    pr.headRefOid = sha('d');
+    await s.svc.request(1);
+    const i = s.spawned.findIndex((_, k) => k > 0 && s.inputOf(k).pr === 1 && s.inputOf(k).headSha === sha('d'));
+    expect(i).toBeGreaterThan(0);
+    await s.finish(i, ok(record({ pr: 1, headSha: sha('d'), outcome: 'failure', finishedAt: '2026-10-21T11:40:00.000Z' })));
+    s.svc.shutdown();
+    const s2 = setup({ views: { 1: pr }, stateDir: s.stateDir });
+    const calls: number[] = [];
+    s2.svc.setMergeHandoff(async (rec) => { calls.push(rec.pr); return { acted: true, reason: 'merged' }; });
+    await s2.svc.boot();
+    expect(s2.auditLines().filter((l) => l.event === 'merge-handoff-stranded-restored').map((l) => [l.restored, l.dropped])).toEqual([[0, 1]]);
+    const file = JSON.parse(fs.readFileSync(path.join(s.stateDir, 'state', 'local-verify', 'stranded-greens.json'), 'utf-8')) as { entries: unknown[] };
+    expect(file.entries).toEqual([]);
+    await mainGoesGreen(s2, sha('f'));
+    expect(calls).toEqual([]);
+  });
+
+  it('a damaged stranded file (null, wrong types) never stops boot: bad rows are dropped, good ones restored', async () => {
+    const s = setup({ views: { 1: view(sha('a')) } });
+    s.svc.setMergeHandoff(async () => ({ acted: false, reason: 'status-pending' }));
+    await s.svc.request(1);
+    await s.finish(0, ok(record({ pr: 1, headSha: sha('a') })));
+    s.svc.shutdown();
+    const file = path.join(s.stateDir, 'state', 'local-verify', 'stranded-greens.json');
+    const good = (JSON.parse(fs.readFileSync(file, 'utf-8')) as { entries: unknown[] }).entries;
+    fs.writeFileSync(file, JSON.stringify({ v: 1, entries: [null, 7, 'x', { pr: '1', headSha: sha('a') }, { pr: 2 }, ...good] }));
+    const s2 = setup({ views: { 1: view(sha('a')) }, stateDir: s.stateDir });
+    await expect(s2.svc.boot()).resolves.toBeUndefined();
+    expect(s2.auditLines().filter((l) => l.event === 'merge-handoff-stranded-restored').map((l) => [l.restored, l.dropped])).toEqual([[1, 5]]);
+  });
 });

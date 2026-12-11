@@ -1622,6 +1622,7 @@ export class LocalVerifyService {
     this.loadPeerState(); // after the reap: an interrupted peer attempt is tombstoned, never resumed
     await this.sweepLeftovers('boot');
     await this.rebuildIndex();
+    if (!this.cfg.peerOnly) this.restoreStranded();
     if (!this.cfg.peerOnly) await this.reconcilePreflightReplays();
     if (!this.cfg.peerOnly) this.waiting.load();
     if (!this.cfg.peerOnly) await this.restoreQueue();
@@ -5366,7 +5367,7 @@ export class LocalVerifyService {
     if (staleBase) {
       if (this.strandedGreens.get(record.pr) === record) this.strandedGreens.delete(record.pr);
       this.strandedRetry = this.strandedRetry.filter((candidate) => candidate.pr !== record.pr || candidate.headSha !== record.headSha);
-      this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`);
+      if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
       this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
       this.audit({ event: 'merge-handoff-stale-base', pr: record.pr, headSha: record.headSha, recordedBase: record.baseSha, currentMainHead, action: 'fresh-verify-requested' });
       void this.request(record.pr, { explicit: true, staleRepair: true }).then((result) => {
@@ -5411,6 +5412,7 @@ export class LocalVerifyService {
       if (!acted && outcome.startsWith('status-')) {
         this.strandedGreens.set(record.pr, record);
         this.strandedStatusKeys.add(`${record.pr}:${record.headSha}`);
+        this.writeStrandedKeys(); // survives a restart before main is green again
         this.audit({ event: 'merge-handoff-stranded', pr: record.pr, headSha: record.headSha, outcome });
       } else if (!acted && outcome === 'refused:contexts-unverifiable'
         && (safeDetail !== undefined && (/^http-status:(?:408|425|429|5\d\d)$/.test(safeDetail)
@@ -5440,7 +5442,7 @@ export class LocalVerifyService {
         }
       } else {
         this.strandedGreens.delete(record.pr);
-        this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`);
+        if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
         this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
       }
       this.reofferStranded();
@@ -5830,6 +5832,39 @@ export class LocalVerifyService {
       this.audit({ event: 'merge-hold-write-failed', phase, detail: String(e).slice(0, 200) });
     }
   }
+  /** Stranded greens (`strandedStatusKeys`) on disk, so a restart before main is green again does not drop their re-offer (#4542, 10 Dec 2026). */
+  private strandedPath(): string { return path.join(path.dirname(mergeHoldPath(this.cfg.stateDir)), 'stranded-greens.json'); }
+  private writeStrandedKeys(): void {
+    try {
+      const entries = [...this.strandedStatusKeys].map((k) => { const i = k.indexOf(':'); return { pr: Number(k.slice(0, i)), headSha: k.slice(i + 1) }; });
+      SafeFsExecutor.atomicWriteJsonSync(this.strandedPath(), { v: 1, entries }, { operation: 'local-verify:stranded-greens', mode: 0o600 });
+    } catch (e) {
+      // @silent-fallback-ok: the in-memory set still re-offers; only a restart before main is green loses it, as before this file.
+      this.audit({ event: 'stranded-greens-write-failed', detail: String(e).slice(0, 200) });
+    }
+  }
+  /** Boot: put back each stranded green that is still its PR's latest success record (the same newest test as reofferStranded). */
+  private restoreStranded(): void {
+    let entries: Array<{ pr?: unknown; headSha?: unknown }>;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.strandedPath(), 'utf-8')) as { entries?: unknown };
+      entries = Array.isArray(raw?.entries) ? raw.entries as Array<{ pr?: unknown; headSha?: unknown }> : [];
+    } catch { return; } // @silent-fallback-ok: no file (or a torn one) means nothing stranded to restore
+    if (entries.length === 0) return;
+    const all = [...this.index.values()];
+    let restored = 0;
+    for (const e of entries) {
+      // A damaged or older file must never stop boot: an entry that is not { pr: number, headSha: string } is dropped.
+      if (!e || typeof e !== 'object' || typeof e.pr !== 'number' || typeof e.headSha !== 'string') continue;
+      const rec = all.find((r) => r.kind !== 'main' && r.pr === e.pr && r.headSha === e.headSha && r.outcome === 'success');
+      if (!rec || all.some((r) => r.pr === rec.pr && r !== rec && Date.parse(r.finishedAt) > Date.parse(rec.finishedAt))) continue;
+      this.strandedGreens.set(rec.pr, rec);
+      this.strandedStatusKeys.add(`${rec.pr}:${rec.headSha}`);
+      restored++;
+    }
+    this.writeStrandedKeys();
+    this.audit({ event: 'merge-handoff-stranded-restored', restored, dropped: entries.length - restored });
+  }
   private clearMergeHold(): void {
     if (this.mergeHoldFile === null) return;
     this.mergeHoldFile = null;
@@ -6021,6 +6056,7 @@ export class LocalVerifyService {
             this.strandedStatusKeys.delete(retryKey);
             this.transientHandoffReady.delete(retryKey);
           }
+          this.writeStrandedKeys();
           this.reofferStranded();
         }
       }

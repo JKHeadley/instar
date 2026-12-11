@@ -695,7 +695,7 @@ describe('runVerify — failures', () => {
   // 53556791, main adc2966c 2026-12-10). Under the old one-per-test cost, 4 named failures in one
   // file were refused (4 > 3). A record entry names at most 3 tests, so 4 now take the whole-file
   // re-run (no name filter) and still recover.
-  it.each([1, 4])('re-runs a named failure set of any size in one file unless quarantined, failures=%s', async (count) => {
+  it.each([1, 4])('re-runs a named failure set of any size in one file, quarantined or not, failures=%s', async (count) => {
     const file = 'tests/unit/a.test.ts';
     const failures = Array.from({ length: count }, (_, i) => ({ name: `suite case ${i}`, status: 'failed' }));
     const f = fake({ diff: 'M\tsrc/index.ts\n', laneNamed: { unit: { [file]: failures } }, rerunNamed: {
@@ -704,10 +704,20 @@ describe('runVerify — failures', () => {
     const result = await runVerify(input({ namedFlakeRetry: { quarantined: [] } }), f.seams);
     expect(result).toMatchObject({ kind: 'record', record: { outcome: 'success' } });
     expect(f.execCalls.filter((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toHaveLength(count <= 3 ? 1 : 0);
-    const quarantined = fake({ diff: 'M\tsrc/index.ts\n', laneNamed: { unit: { [file]: [failures[0]] } } });
+    // A quarantined test that passes alone no longer fails the run (main adc2966c, 2026-12-10:
+    // a refused retry turned main red although the test passed alone each time).
+    const quarantined = fake({ diff: 'M\tsrc/index.ts\n', laneNamed: { unit: { [file]: [failures[0]] } }, rerunNamed: {
+      [file]: [[{ ...failures[0], status: 'passed' }]],
+    } });
     expect(await runVerify(input({ namedFlakeRetry: { quarantined: [{ file, test: failures[0].name }] } }), quarantined.seams))
+      .toMatchObject({ kind: 'record', record: { outcome: 'success' } });
+    expect(quarantined.execCalls.filter((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toHaveLength(1);
+    // One that fails alone again stays red.
+    const stillRed = fake({ diff: 'M\tsrc/index.ts\n', laneNamed: { unit: { [file]: [failures[0]] } }, rerunNamed: {
+      [file]: [[failures[0]]],
+    } });
+    expect(await runVerify(input({ namedFlakeRetry: { quarantined: [{ file, test: failures[0].name }] } }), stillRed.seams))
       .toMatchObject({ kind: 'record', record: { outcome: 'failure' } });
-    expect(quarantined.execCalls.some((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toBe(false);
   });
 
   it('one file with 3 failed named tests spends 1 of the budget: another lane\'s failed file still gets its alone re-run', async () => {
@@ -729,7 +739,7 @@ describe('runVerify — failures', () => {
     expect(f.logs.some((l) => l.event === 'named-flake-retry-refused' || l.reason === 'rerun-budget-spent')).toBe(false);
   });
 
-  it('a failure the named retry cannot select falls back to the whole-file re-run, unless the file is quarantined', async () => {
+  it('a failure the named retry cannot select falls back to the whole-file re-run, quarantined or not', async () => {
     // Studio main 8ef27fa1 (2026-12-06): one e2e file failed with no single named assertion, the
     // named retry refused, and with no fallback the run was red although the file passed alone.
     const file = 'tests/integration/b.test.ts';
@@ -741,10 +751,11 @@ describe('runVerify — failures', () => {
     expect(result).toMatchObject({ kind: 'record', record: { outcome: 'success' } });
     expect(f.execCalls.some((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toBe(false);
     expect(f.execCalls.filter((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toHaveLength(1);
+    // A quarantined file that passes alone is no longer a red run (main adc2966c, 2026-12-10).
     const q = fake(opts());
     expect(await runVerify(input({ namedFlakeRetry: { quarantined: [{ file, test: 'suite case' }] } }), q.seams))
-      .toMatchObject({ kind: 'record', record: { outcome: 'failure' } });
-    expect(q.execCalls.some((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toBe(false);
+      .toMatchObject({ kind: 'record', record: { outcome: 'success' } });
+    expect(q.execCalls.filter((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toHaveLength(1);
   });
 
   it('a failed test that fails again on its isolation re-run is a failure and the worktree is kept', async () => {

@@ -1,0 +1,47 @@
+{
+  "ts": "2026-12-11T01:42:37.353Z",
+  "slug": "stranded-green-survives-restart",
+  "headCommit": "348dc1771e6cdfe9e53a862f2984480e8ebf1436",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 40,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 38,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-increasing-throughput CONCUR b18b2ee8-6ba3-4314-aecd-e96534a068a1 Group union trace for cars 16 (stranded greens survive a restart, CONCUR Throughput b18b2ee8) and 18 (a quarantined flake is re-run alone, CONCUR Scaling d2a1ab0a), screened together as tree 9eccc019, run-495 GREEN.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T01-39-39-000Z-stranded-green-survives-restart-group-9eccc019.json",
+      "hash": "24f76839b18179fc205718efa4ccf240f7b3cabb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 38,
+        "deleted": 2,
+        "baseBlob": "12d928f68482bab5d85cb0fc22357a669aa09a4a",
+        "stagedBlob": "c267e81bd335ffe35c64e15234f981eb99f82d77"
+      }
+    ]
+  }
+}
