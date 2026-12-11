@@ -5,11 +5,13 @@ import {GRAPH_CONTEXT_PAGE_BYTES} from '../../src/core/ConversationGraphMaterial
  * explicitly provisions a finite staging disk budget and records actual bytes. */
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import type {FileHandle} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import type {Server} from 'node:http';
-import {afterEach,describe,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {setupGraphRuntimeFixture,runtimes} from '../helpers/conversation-graph-runtime.js';
 import {SafeFsExecutor} from '../../src/core/SafeFsExecutor.js';
 import {MachineIdentityManager} from '../../src/core/MachineIdentity.js';
@@ -41,6 +43,17 @@ import type {LeaseRecord} from '../../src/core/types.js';
 const directories:string[]=[],servers:Server[]=[],locks:SingleInstanceLock[]=[],journals:CoherenceJournal[]=[];
 async function temp(){const directory=await fs.mkdtemp(path.join(os.tmpdir(),'graph-context-scale-'));directories.push(directory);return directory;}
 afterEach(async()=>{for(const server of servers.splice(0))await new Promise<void>(resolve=>server.close(()=>resolve()));for(const journal of journals.splice(0))journal.close();for(const lock of locks.splice(0))lock.release();for(const directory of directories.splice(0))SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'graph-context-scale:cleanup'});});
+// Speed: on macOS every real flush (fs.fsyncSync, fdatasyncSync, FileHandle.sync/datasync) is a full drive flush (about 6 ms idle, far
+// longer on a loaded verifier), and the graph source, witness, transfer and context stores flush each file plus its folder on every
+// write, for every row of a 112-row history. No case here proves crash durability (an in-process test cannot); fstat keeps a bad or
+// closed descriptor failing exactly as a real flush would. Other files keep real flushes and their fsync fault-injection tests.
+let fileHandleProto:FileHandle|null=null;
+beforeEach(async()=>{
+ if(!fileHandleProto){const probe=await fs.open(os.tmpdir(),'r');fileHandleProto=Object.getPrototypeOf(probe) as FileHandle;await probe.close();}
+ const descriptorOnly=(fd:number)=>{fsSync.fstatSync(fd);};vi.spyOn(fsSync,'fsyncSync').mockImplementation(descriptorOnly);vi.spyOn(fsSync,'fdatasyncSync').mockImplementation(descriptorOnly);
+ const handleOnly=async function(this:FileHandle){await this.stat();};vi.spyOn(fileHandleProto,'sync').mockImplementation(handleOnly);vi.spyOn(fileHandleProto,'datasync').mockImplementation(handleOnly);
+});
+afterEach(()=>{vi.restoreAllMocks();});
 async function treeBytes(directory:string):Promise<number>{let total=0;for(const name of await fs.readdir(directory)){const file=path.join(directory,name),stat=await fs.stat(file);total+=stat.isDirectory()?await treeBytes(file):stat.size;}return total;}
 async function boot(identity:MachineIdentityManager,configuration:ConversationGraphRuntimeConfiguration,native:LeaseRecord){
  const stateDir=identity.baseDir,machineId=identity.loadIdentity().machineId,lock=new SingleInstanceLock({stateDir});expect((await lock.acquire()).acquired).toBe(true);locks.push(lock);
