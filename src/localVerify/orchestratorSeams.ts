@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import type { ExecResult, GitCallOpts, GitResult, OrchestratorSeams, RunDegradation } from './orchestrator.js';
 import { localImportGraph } from './verifierVersion.js';
 import { reapLeftovers, realReapDeps } from './leftoverReaper.js';
+import { registryServerPid, sampleHostNow } from './runLoadSample.js';
 
 /** The trusted unhandled-errors reporter installed next to this module (dist), or null. */
 export function installedUnhandledErrorsReporter(): string | null {
@@ -413,6 +414,13 @@ export function realSeams(log: (event: Record<string, unknown>) => void, verifyR
     importGraph: (files) => localImportGraph(files),
     unhandledErrorsReporter: installedUnhandledErrorsReporter,
     reapLeftovers: (prefixes, o) => reapLeftovers(realReapDeps(), prefixes, o),
+    // The server pid comes from the machine agent registry: this child is not the server and,
+    // under the performance-cores launchd job, not the server's child (process.ppid is launchd).
+    sampleHost: async (agentHome) => {
+      let cpuLoad1: number | null = null;
+      try { const l = os.loadavg()[0]; cpuLoad1 = Number.isFinite(l) ? l : null; } catch { /* @silent-fallback-ok: no load average reads as unknown */ }
+      return { ...(await sampleHostNow({ serverPid: () => registryServerPid(agentHome) })), cpuLoad1 };
+    },
   };
 }
 
