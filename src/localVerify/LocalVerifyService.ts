@@ -147,6 +147,8 @@ export const PEER_BUSY_OVERRIDABLE: ReadonlySet<string> = new Set(['machine-busy
 export const FLAKY_REPEAT = Object.freeze({ count: 3, windowMs: 7 * 24 * 60 * 60_000, keep: 20 });
 const NAMED_FLAKE_OWNER = 'Scaling the Test Line';
 const NAMED_FLAKE_HISTORY_LIMIT = 500;
+/** A test file retried in a local main or an accepted PR credit blocks a repeat retry for one day. */
+export const EQUAL_TREE_REPEAT_RETRY_WINDOW_MS = 24 * 60 * 60_000;
 
 interface NamedFlakeHistory {
   file: string;
@@ -1012,6 +1014,12 @@ export class LocalVerifyService {
   private lastMainBaselineRequestAt: number | null = null;
   private localMainRunLease: { generation: number; epoch: number | null; holder: string | null } | null = null;
   private equalTreeMainCredits = 0;
+  /** Files retried since the last clean local main, held only in this process for a rolling 24 hours. */
+  private readonly equalTreeRepeatRetryFiles = new Map<string, number>();
+  /** Retry history is process-local. After restart or lease change it stays unknown until a clean full main. */
+  private equalTreeRetryHistoryKnown = false;
+  /** A repeat-retry decline invalidates proofs but still needs its full-run fallback dispatched. */
+  private equalTreeRepeatRetryFallback: { headSha: string; generation: number } | null = null;
   /** Heads already credited in this process, so a late noteMainHead lookup cannot re-queue them. */
   private equalTreeMainCreditedHeads = new Set<string>();
   private readonly equalTreeMainCreditPending = new Map<string, Promise<boolean>>();
@@ -1893,24 +1901,46 @@ export class LocalVerifyService {
       return this.mainObs.head === sha && !this.stopped && generation === this.mainCreditGeneration
         && live.holds && live.epoch === observedLease.epoch && live.holder === observedLease.holder;
     };
+    const currentHeadAndLease = () => {
+      const live = this.leaseState();
+      return this.mainObs.head === sha && !this.stopped
+        && live.holds && live.epoch === observedLease.epoch && live.holder === observedLease.holder;
+    };
+    const repeatRetryFallbackStillCurrent = () => this.equalTreeRepeatRetryFallback?.headSha === sha
+      && this.equalTreeRepeatRetryFallback.generation === this.mainCreditGeneration && currentHeadAndLease();
     const startupObservation = o.immediate;
     const d = decideMainHeadEnqueue(o, sha, now, MAIN_VERIFY_LIMITS, { healthy: this.health.isHealthy() });
     o.head = d.next.head; o.since = d.next.since; o.firstUnverifiedAt = d.next.firstUnverifiedAt;
     o.handled = d.next.handled; o.immediate = d.next.immediate;
     if (d.enqueue && schedule) {
-      if (startupObservation && this.startupReceiptAllowed && !this.cfg.peerOnly && this.health.isHealthy()
-        && this.health.snapshot().lastGreenHead === sha && this.installedVerifierMatches()) {
+      if (startupObservation && !this.cfg.peerOnly && this.health.snapshot().lastGreenHead === sha) {
         const lease = this.leaseState();
         const epochKnown = !this.leaseView || (typeof lease.epoch === 'number' && Number.isSafeInteger(lease.epoch) && lease.epoch >= 0);
-        const receipt = epochKnown ? matchingLocalMainReceipt(this.trust(), {
-          head: sha, machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
-          policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now,
-        }, lease) : null;
+        const receipt = this.startupReceiptAllowed && this.health.isHealthy() && this.installedVerifierMatches() && epochKnown
+          ? matchingLocalMainReceipt(this.trust(), {
+            head: sha, machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
+            policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now,
+          }, lease)
+          : null;
         if (receipt) {
           this.localMainBaselineAt = Date.parse(receipt.finishedAt);
-          this.audit({ event: 'main-startup-receipt-reused', headSha: sha, finishedAt: receipt.finishedAt });
+          this.equalTreeRetryHistoryKnown = false;
+          this.equalTreeRepeatRetryFiles.clear();
+          this.audit({ event: 'main-startup-receipt-reused', headSha: sha, finishedAt: receipt.finishedAt,
+            retryHistoryKnown: false, retryHistoryReason: 'retry-history-unknown' });
           return;
         }
+        // The watermark says this exact head was green, but the receipt cannot prove
+        // that the current process, lease, verifier, policy, and machine still match.
+        // Do not let later release-collapse logic turn that unknown into a fresh baseline.
+        this.audit({ event: 'main-startup-receipt-rejected', headSha: sha,
+          reason: !this.startupReceiptAllowed ? 'foreign-holder' : !this.health.isHealthy() ? 'unhealthy-watermark'
+            : !this.installedVerifierMatches() ? 'verifier-mismatch' : !epochKnown ? 'lease-epoch-unknown' : 'receipt-mismatch' });
+        // A stale or unusable receipt requires a local baseline, even when a peer
+        // already has this same head reserved. `rerun` bypasses remote-main dedupe;
+        // a peer's green cannot establish this machine's independent baseline.
+        this.enqueueMain(sha, 'rerun');
+        return;
       }
       if (!this.seams.commitInfo) this.enqueueMain(sha, 'head-changed');
       else {
@@ -1936,7 +1966,12 @@ export class LocalVerifyService {
           if (parent === null || this.mainBaselineRequired() && !parentHasLocalRun) {
             if (this.equalTreeMainCreditedHeads.has(sha)) return;
             if (await this.maybeCreditEqualTreeMain(sha, info)) return;
-            if (currentObservation()) this.enqueueMain(sha, 'head-changed');
+            // A repeated retry intentionally advances the credit generation to invalidate
+            // competing proofs. Preserve only that exact fallback under the same head and lease.
+            if (currentObservation() || repeatRetryFallbackStillCurrent()) {
+              this.equalTreeRepeatRetryFallback = null;
+              this.enqueueMain(sha, 'head-changed');
+            }
             return;
           }
           this.releaseAlias.set(sha, parent);
@@ -2033,6 +2068,44 @@ export class LocalVerifyService {
     this.lastMainBaselineRequestAt = null;
     this.equalTreeMainCredits = 0;
     this.equalTreeMainCreditedHeads.clear();
+    this.equalTreeRepeatRetryFiles.clear();
+    this.equalTreeRetryHistoryKnown = false;
+    this.equalTreeRepeatRetryFallback = null;
+  }
+
+  private pruneEqualTreeRepeatRetryFiles(now = this.now()): void {
+    for (const [file, seenAt] of this.equalTreeRepeatRetryFiles) {
+      if (!Number.isFinite(seenAt) || now - seenAt >= EQUAL_TREE_REPEAT_RETRY_WINDOW_MS) this.equalTreeRepeatRetryFiles.delete(file);
+    }
+  }
+
+  private inspectEqualTreeRetryFiles(record: LocalVerifyRecord, now = this.now()): { files: string[]; repeats: string[] } {
+    this.pruneEqualTreeRepeatRetryFiles(now);
+    const files = [...new Set((record.flakyRetried ?? []).map((retry) => retry.file))];
+    const repeats = files.filter((file) => this.equalTreeRepeatRetryFiles.has(file));
+    return { files, repeats };
+  }
+
+  private rememberEqualTreeRetryFiles(files: string[], now = this.now()): void {
+    for (const file of files) this.equalTreeRepeatRetryFiles.set(file, now);
+  }
+
+  private invalidateMainBaselineForRepeatRetry(): void {
+    this.mainCreditGeneration++;
+    this.localMainBaselineAt = null;
+    this.baselinePriorityUsed = false;
+    this.lastMainBaselineRequestAt = null;
+    this.equalTreeMainCredits = 0;
+    this.equalTreeMainCreditedHeads.clear();
+    const trust = this.trust();
+    if (trust.anchor) delete trust.anchor.fullEvidence;
+    this.saveTrust();
+  }
+
+  private reportEqualTreeRepeatRetry(files: string[], detail: Record<string, unknown>): void {
+    for (const file of files) this.signal(`local-verify:flaky:${file}`, {
+      owner: 'Small Failures', category: 'repeated-retry', file, ...detail,
+    });
   }
 
   private mainBaselineRequired(): boolean {
@@ -2051,8 +2124,29 @@ export class LocalVerifyService {
     if (this.equalTreeMainCreditedHeads.has(sha)) return true;
     const pendingCredit = this.equalTreeMainCreditPending.get(sha);
     if (pendingCredit) return pendingCredit;
-    const decline = (reason: string, pr?: number): false => {
-      this.audit({ event: 'main-equal-tree-credit-declined', headSha: sha, reason, ...(pr ? { pr } : {}) });
+    let comparedRecord: LocalVerifyRecord | null = null;
+    let comparedSource = 'unknown';
+    const decline = (reason: string, pr?: number, comparison?: Record<string, unknown>): false => {
+      const lease = this.leaseState();
+      const health = this.health.snapshot();
+      this.audit({ event: 'main-equal-tree-credit-declined', headSha: sha, reason, ...(pr ? { pr } : {}), comparison: comparison ?? {
+        condition: reason, currentHead: this.mainObs.head, lastGreenHead: health.lastGreenHead,
+        mainHealthy: this.health.isHealthy(), leaseHeld: lease.holds, leaseEpoch: lease.epoch,
+        leaseHolder: lease.holder, baselineAt: this.localMainBaselineAt,
+        creditsSinceBaseline: this.equalTreeMainCredits, generation: this.mainCreditGeneration,
+        landingTree: info?.tree ?? null, landingParents: info?.parents.slice(0, 2) ?? null,
+        record: comparedRecord ? {
+          source: comparedSource,
+          outcome: comparedRecord.outcome, mergeTree: comparedRecord.mergeTree,
+          verifierVersion: comparedRecord.verifierVersion, policyHash: comparedRecord.policyHash,
+          nodeVersion: comparedRecord.nodeVersion, borrowed: comparedRecord.borrowed,
+          gatingLanes: comparedRecord.lanes.filter((lane) => lane.gating).map((lane) => ({
+            name: lane.name, files: lane.files, tests: lane.tests, passed: lane.passed,
+            failed: lane.failed, skipped: lane.skipped, todo: lane.todo,
+          })),
+          retriedFiles: (comparedRecord.flakyRetried ?? []).slice(0, 10).map((retry) => retry.file),
+        } : null,
+      } });
       return false;
     };
     if (this.cfg.peerOnly) return decline('peer-only-service');
@@ -2066,7 +2160,9 @@ export class LocalVerifyService {
     const generation = this.mainCreditGeneration;
     const [baseSha, mergeParentHead] = info.parents;
     if (!isValidSha(baseSha)) return decline('invalid-landing-parent');
-    if (this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-not-last-green');
+    if (this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-not-last-green', undefined, {
+      field: 'landingParent', actual: baseSha, expected: this.health.snapshot().lastGreenHead,
+    });
 
     let landing: { pr: number; headSha: string } | null;
     if (info.parents.length === 1 && this.seams.squashLanding) {
@@ -2087,25 +2183,67 @@ export class LocalVerifyService {
     const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
     const localRun = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
     const useSigned = !!signed?.verdict.qualifies;
+    comparedSource = useSigned ? 'signed-import' : localRun ? 'local-run' : 'unknown';
     if (!useSigned && !localRun) {
-      return decline(signed ? 'signed-import-proof-unqualified' : 'signed-import-proof-missing', pr);
+      return decline(signed ? 'signed-import-proof-unqualified' : 'signed-import-proof-missing', pr, {
+        field: 'evidence', expected: 'qualified signed import or exact local run',
+        actual: signed ? (signed.verdict.qualifies ? 'qualified signed import' : signed.verdict.reason) : 'missing',
+      });
     }
     const record = useSigned ? signed!.record : localRun!;
+    comparedRecord = record;
     const proofAttemptId = signed?.verdict.qualifies ? signed.verdict.proof.attemptId : undefined;
-    if (record.outcome !== 'success' || record.mergeTree !== info.tree
-      || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
-      || record.nodeVersion !== this.cfg.nodeVersion || record.borrowed || record.flakyRetried?.length
-      || !hasCompleteGreenGatingLanes(record)) return decline(useSigned ? 'signed-record-does-not-match-landing' : 'local-run-record-does-not-match-landing', pr);
+    const sourceLabel = useSigned ? 'signed-record' : 'local-run-record';
+    const declineRecordCheck = (field: string, reason: string, actual: unknown, expected: unknown): false =>
+      decline(reason, pr, { source: sourceLabel, field, actual, expected });
+    if (record.outcome !== 'success') return declineRecordCheck('outcome', 'record-outcome-mismatch', record.outcome, 'success');
+    if (record.mergeTree !== info.tree) return declineRecordCheck('mergeTree', 'record-tree-mismatch', record.mergeTree, info.tree);
+    if (record.verifierVersion !== this.cfg.verifierVersion) return declineRecordCheck('verifierVersion', 'record-verifier-mismatch', record.verifierVersion, this.cfg.verifierVersion);
+    if (record.policyHash !== this.policyHash) return declineRecordCheck('policyHash', 'record-policy-mismatch', record.policyHash, this.policyHash);
+    if (record.nodeVersion !== this.cfg.nodeVersion) return declineRecordCheck('nodeVersion', 'record-node-version-mismatch', record.nodeVersion, this.cfg.nodeVersion);
+    if (record.borrowed) return declineRecordCheck('borrowed', 'record-borrowed', record.borrowed, false);
+    if (!hasCompleteGreenGatingLanes(record)) {
+      const required = LANES.filter((lane) => lane.gating).map((lane) => lane.name);
+      const actual = record.lanes.map((lane) => ({ name: lane.name, gating: lane.gating, files: lane.files,
+        tests: lane.tests, passed: lane.passed, failed: lane.failed, skipped: lane.skipped, todo: lane.todo }));
+      return declineRecordCheck('gatingLanes', 'record-gating-lanes-incomplete', actual,
+        { required, rule: 'each required gating lane has counted files and tests, at least one pass, and no failures' });
+    }
 
-    const localRunFinishedAt = localRun && !useSigned ? Date.parse(record.finishedAt) : null;
+    const retryState = this.inspectEqualTreeRetryFiles(record);
+    if (retryState.files.length > 0 && !this.equalTreeRetryHistoryKnown) {
+      return decline('retry-history-unknown', pr, {
+        field: 'retryHistory', actual: 'unknown after service start or lease change',
+        expected: 'a clean, complete, current local main run in this process',
+        retriedFiles: retryState.files,
+      });
+    }
+    if (retryState.repeats.length > 0) {
+      const repeated = retryState.repeats.map((file) => ({ file, firstSeenAt: this.equalTreeRepeatRetryFiles.get(file) ?? null }));
+      this.rememberEqualTreeRetryFiles(retryState.files);
+      this.invalidateMainBaselineForRepeatRetry();
+      this.equalTreeRepeatRetryFallback = { headSha: sha, generation: this.mainCreditGeneration };
+      this.reportEqualTreeRepeatRetry(retryState.repeats, { pr, headSha: sha, phase: 'credit' });
+      return decline('repeat-retry', pr, {
+        field: 'flakyRetried.files', actual: repeated,
+        expected: { noRepeatWithinMs: EQUAL_TREE_REPEAT_RETRY_WINDOW_MS },
+      });
+    }
+    const localRunFinishedAt = localRun && !useSigned && !record.flakyRetried?.length ? Date.parse(record.finishedAt) : null;
     const localRunStillFresh = (): boolean => localRunFinishedAt === null
       || (Number.isFinite(localRunFinishedAt) && localRunFinishedAt <= this.now()
         && this.now() - localRunFinishedAt < MAIN_VERIFY_LIMITS.independentBaselineMs);
     if (!localRunStillFresh()) {
-      return decline('local-run-baseline-expired', pr);
+      return decline('local-run-baseline-expired', pr, {
+        field: 'finishedAt', actual: record.finishedAt,
+        expected: { notFuture: true, maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, now: this.now() },
+      });
     }
     const baselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
-    if (baselineReason) return decline(baselineReason, pr);
+    if (baselineReason) return decline(baselineReason, pr, {
+      field: 'independentBaseline', actual: { completedAt: this.localMainBaselineAt, credits: this.equalTreeMainCredits, now: this.now() },
+      expected: { maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, maxCredits: MAIN_VERIFY_LIMITS.maxEqualTreeCredits },
+    });
 
     if (info.parents.length === 1 && !await this.seams.squashAuditInputsUnchanged?.(baseSha, sha).catch(() => false)) {
       this.audit({ event: 'main-equal-tree-audit-inputs-unproved', headSha: sha, pr });
@@ -2123,7 +2261,10 @@ export class LocalVerifyService {
     if (!this.health.isHealthy()) return decline('main-not-healthy-after-proof', pr);
     if (this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-no-longer-last-green', pr);
     const finalBaselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
-    if (finalBaselineReason) return decline(finalBaselineReason, pr);
+    if (finalBaselineReason) return decline(finalBaselineReason, pr, {
+      field: 'independentBaseline', actual: { completedAt: this.localMainBaselineAt, credits: this.equalTreeMainCredits, now: this.now() },
+      expected: { maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, maxCredits: MAIN_VERIFY_LIMITS.maxEqualTreeCredits },
+    });
     // A competing observation may have completed the same proof while this one awaited GitHub.
     // The pending-write map below shares its health write so one head consumes only one credit.
     if (this.equalTreeMainCreditedHeads.has(sha)) return true;
@@ -2133,7 +2274,6 @@ export class LocalVerifyService {
       this.noteMainHead(current);
       return decline('protected-main-head-moved-during-proof', pr);
     }
-
     // Share an in-progress health write with competing observations, but reserve no
     // credited head or budget until that durable write succeeds.
     let localRunExpiredAtCommit = false;
@@ -2149,7 +2289,11 @@ export class LocalVerifyService {
           && this.health.isHealthy() && this.health.snapshot().lastGreenHead === baseSha;
       });
       if (healthAction === 'stale') {
-        return decline(localRunExpiredAtCommit ? 'local-run-baseline-expired-before-health-commit' : 'health-write-guard-rejected', pr);
+        return decline(localRunExpiredAtCommit ? 'local-run-baseline-expired-before-health-commit' : 'health-write-guard-rejected', pr, {
+          field: localRunExpiredAtCommit ? 'finishedAt' : 'healthWriteGuard',
+          actual: localRunExpiredAtCommit ? record.finishedAt : { head: this.mainObs.head, lease: this.leaseState() },
+          expected: localRunExpiredAtCommit ? { maxAgeMs: MAIN_VERIFY_LIMITS.independentBaselineMs, now: this.now() } : { currentHead: sha, leaseEpoch: lease.epoch, leaseHolder: lease.holder },
+        });
       }
       if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-health-write', pr);
       if (this.mainObs.head !== sha) return decline('main-head-changed-during-health-write', pr);
@@ -2158,6 +2302,8 @@ export class LocalVerifyService {
       if (writtenLease.epoch !== lease.epoch) return decline('lease-epoch-changed-during-health-write', pr);
       if (writtenLease.holder !== lease.holder) return decline('lease-holder-changed-during-health-write', pr);
       if (this.equalTreeMainCreditedHeads.has(sha)) return true;
+      // A retry enters the repeat set only after its durable health credit succeeded.
+      if (retryState.files.length > 0) this.rememberEqualTreeRetryFiles(retryState.files);
       // A direct local run tests this exact landed tree, so the run itself is an independent
       // baseline. Its finish time bounds freshness; a partial or old run never gets here.
       if (localRunFinishedAt !== null) {
@@ -2181,6 +2327,11 @@ export class LocalVerifyService {
       if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
       this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree,
         ...(proofAttemptId ? { attemptId: proofAttemptId, evidenceSource: 'signed-import' } : { evidenceSource: 'local-run' }),
+        ...(record.flakyRetried?.length ? { flakyRetried: record.flakyRetried.slice(0, 10).map((retry) => ({
+          file: retry.file, lane: retry.lane,
+          failedTests: retry.failedTests?.slice(0, 20) ?? [],
+          failedTestsTotal: retry.failedTestsTotal ?? retry.failedTests?.length ?? 0,
+        })) } : {}),
         creditsSinceLocalBaseline: this.equalTreeMainCredits });
       return true;
     })();
@@ -2196,7 +2347,9 @@ export class LocalVerifyService {
    */
   private async creditCurrentSquashAfterParentGreen(parentHead: string): Promise<void> {
     const decline = (reason: string, headSha?: string): void => {
-      this.audit({ event: 'main-equal-tree-credit-declined', parentHead, ...(headSha ? { headSha } : {}), reason });
+      this.audit({ event: 'main-equal-tree-credit-declined', parentHead, ...(headSha ? { headSha } : {}), reason,
+        comparison: { condition: reason, expectedParent: parentHead, actualLastGreen: this.health.snapshot().lastGreenHead,
+          currentHead: this.mainObs.head, healthy: this.health.isHealthy(), lease: this.leaseState() } });
     };
     if (this.cfg.peerOnly) { decline('peer-only-service'); return; }
     if (!this.health.isHealthy()) { decline('main-not-healthy-after-parent'); return; }
@@ -3099,9 +3252,10 @@ export class LocalVerifyService {
     return this.trustState;
   }
 
-  private saveTrust(): void {
-    try { writePeerTrust(this.peerTrustPath, this.trust()); } catch (e) {
+  private saveTrust(): boolean {
+    try { writePeerTrust(this.peerTrustPath, this.trust()); return true; } catch (e) {
       this.audit({ event: 'peer-trust-write-failed', detail: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   }
 
@@ -6071,6 +6225,23 @@ export class LocalVerifyService {
       return;
     }
     const head = record.headSha;
+    const mainRetryState = this.inspectEqualTreeRetryFiles(record);
+    const repeatedMainFiles = this.equalTreeRetryHistoryKnown
+      ? mainRetryState.repeats.map((file) => ({ file, firstSeenAt: this.equalTreeRepeatRetryFiles.get(file) ?? null })) : [];
+    const repeatedMainRetry = this.equalTreeRetryHistoryKnown && mainRetryState.repeats.length > 0;
+    const cleanLocalMainCandidate = record.outcome === 'success' && source === 'local'
+      && mainRetryState.files.length === 0;
+    if (mainRetryState.files.length > 0) this.rememberEqualTreeRetryFiles(mainRetryState.files);
+    if (mainRetryState.files.length > 0 && !this.equalTreeRetryHistoryKnown) {
+      this.audit({ event: 'main-baseline-declined', headSha: head, reason: 'retry-history-unknown',
+        retriedFiles: mainRetryState.files, expected: 'clean, complete, current local main in this process' });
+    }
+    if (repeatedMainRetry) {
+      this.invalidateMainBaselineForRepeatRetry();
+      this.audit({ event: 'main-equal-tree-repeat-retry', headSha: head, reason: 'repeat-retry', files: repeatedMainFiles,
+        windowMs: EQUAL_TREE_REPEAT_RETRY_WINDOW_MS });
+      this.reportEqualTreeRepeatRetry(mainRetryState.repeats, { headSha: head, phase: 'main' });
+    }
     // `finishedAt` with the head identifies this verify (a replica is merged on it); `lanesCompleted`
     // says which lanes ran to their end with a report, so a rate counts only real observations.
     this.audit({
@@ -6155,12 +6326,22 @@ export class LocalVerifyService {
             t.anchor = { head, finishedAt: record.finishedAt };
             const live = this.leaseState();
             const started = this.localMainRunLease;
+            const establishesRetryHistory = cleanLocalMainCandidate && isCurrent && this.mainObs.head === head
+              && started?.generation === this.mainCreditGeneration
+              && live.holds && started.epoch === live.epoch && started.holder === live.holder
+              && !record.borrowed && record.machineId === this.cfg.machineId
+              && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
+              && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record);
+            if (establishesRetryHistory) {
+              this.equalTreeRepeatRetryFiles.clear();
+              this.equalTreeRetryHistoryKnown = true;
+            }
             if (isCurrent && started && started.generation === this.mainCreditGeneration
               && live.holds && started.epoch === live.epoch && started.holder === live.holder
               && !record.borrowed && record.machineId === this.cfg.machineId
               && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
               && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record)
-              && !record.flakyRetried?.length) {
+              && !repeatedMainRetry && (this.equalTreeRetryHistoryKnown || mainRetryState.files.length === 0)) {
               t.anchor = {
                 head, finishedAt: record.finishedAt, fullEvidence: true,
                 machineId: record.machineId, verifierVersion: record.verifierVersion,

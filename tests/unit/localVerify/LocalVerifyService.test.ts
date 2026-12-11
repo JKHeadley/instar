@@ -16,7 +16,7 @@ import { recordRestartRequest } from '../../../src/core/restartRequestAttributio
 import {
   LocalVerifyService, checkEligibility, decideBaseRefresh, decideMergeHandoff, decideStarved, INTERRUPTION_LIMITS, MERGE_LINE,
   MERGE_THROUGHPUT_LABEL, QUEUE_PRIORITY, capFor, THROUGHPUT_AGING_MS, effectivePriority, prPriority,
-  type LocalVerifyServiceSeams, type PrView, type InFlightIntent, type MergeHandoffResult,
+  EQUAL_TREE_REPEAT_RETRY_WINDOW_MS, type LocalVerifyServiceSeams, type PrView, type InFlightIntent, type MergeHandoffResult,
 } from '../../../src/localVerify/LocalVerifyService.js';
 import { LOCAL_VERIFY_LIMITS, computePolicyHash } from '../../../src/localVerify/policy.js';
 import { buildDefaultServiceSeams } from '../../../src/localVerify/serviceSeams.js';
@@ -137,6 +137,10 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
   };
 }
 
+function pinMainDispatch(svc: LocalVerifyService, read: () => Promise<string | null>): void {
+  (svc as unknown as { seams: LocalVerifyServiceSeams }).seams.readMainForDispatch = read;
+}
+
 const ok = (r: LocalVerifyRecord): VerifyRunResult => ({ kind: 'record', record: r, reasons: [], overlaps: [], keptWorktree: null });
 
 describe('protected main equal-tree verification credit', () => {
@@ -146,6 +150,9 @@ describe('protected main equal-tree verification credit', () => {
   };
   const landed = fixture.landed[0];
   const independentSince = Date.parse('2026-10-21T12:00:00.000Z');
+  const wireLease = (svc: LocalVerifyService, epoch: number | null) => svc.setPeerWiring({
+    lease: { holdsLease: () => true, leaseEpoch: () => epoch, holderMachineId: () => 'm1' },
+  });
   const beforeLanding = (over: Partial<LocalVerifyRecord> = {}) => record({
     ...fixture.records[1],
     verifierVersion: '1.0.0',
@@ -154,6 +161,28 @@ describe('protected main equal-tree verification credit', () => {
     attempt: { ...fixture.records[1].attempt!, coordinatorMachineId: 'm1' },
     ...over,
   });
+
+  // A separate, fully completed local main is needed to model the clean baseline
+  // between the 02:30 retried main and the #4569 retry. Keep this fixture local to
+  // this describe so the startup-receipt suite's helper remains independently scoped.
+  async function completeCleanLocalMain(head: string): Promise<string> {
+    const previous = setup();
+    previous.svc.setPeerWiring({ lease: {
+      holdsLease: () => true,
+      leaseEpoch: () => 7,
+      holderMachineId: () => 'm1',
+    } });
+    await previous.svc.boot();
+    await previous.svc.tick();
+    previous.svc.noteMainHead(head);
+    await previous.flush();
+    expect(previous.spawned).toHaveLength(1);
+    await previous.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head,
+      finishedAt: new Date(independentSince).toISOString(), lanes: fixture.records[1].lanes })));
+    await previous.svc.settle();
+    previous.svc.shutdown();
+    return previous.stateDir;
+  }
 
   function seed(svc: LocalVerifyService, retained: LocalVerifyRecord, withProof: boolean, source: 'run' | 'derived' | 'peer' = 'peer'): void {
     fs.appendFileSync(svc.journalPath, JSON.stringify({ v: 1, writtenAt: '2026-10-21T12:00:00.000Z', source, record: retained }) + '\n');
@@ -182,6 +211,9 @@ describe('protected main equal-tree verification credit', () => {
     initialBaseline = true,
     advanceMs = 0,
     credits = 0,
+    retryFilesBeforeInitialBaseline = [],
+    retryFilesBeforeLanding = [],
+    retryHistoryKnownBeforeLanding,
     unchangedAuditInputs = true,
     auditInputCheck,
     duringLookup,
@@ -197,6 +229,9 @@ describe('protected main equal-tree verification credit', () => {
     initialBaseline?: boolean;
     advanceMs?: number;
     credits?: number;
+    retryFilesBeforeInitialBaseline?: string[];
+    retryFilesBeforeLanding?: string[];
+    retryHistoryKnownBeforeLanding?: boolean;
     unchangedAuditInputs?: boolean;
     auditInputCheck?: LocalVerifyServiceSeams['squashAuditInputsUnchanged'];
     duringLookup?: (svc: LocalVerifyService) => void;
@@ -205,6 +240,7 @@ describe('protected main equal-tree verification credit', () => {
     const s = setup({ watermark: { lastGreenHead: landing.parents[0] }, views: { 1: view({ baseRefOid: landing.mergeCommit }) } });
     const trustPath = path.join(s.stateDir, 'state/local-verify/peer-trust.json');
     const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    let protectedMain = landing.parents[0];
     const checkedLineage: Array<[number, string, string]> = [];
     seams.commitInfo = async (head) => head === landing.mergeCommit ? {
       subject: squash ? 'A title without any PR number' : `Merge pull request #${landing.pr} from EchoOfDawn/fixture`,
@@ -225,16 +261,23 @@ describe('protected main equal-tree verification credit', () => {
       (async (base, head) => unchangedAuditInputs && base === landing.parents[0] && head === landing.mergeCommit);
     seed(s.svc, retained, withProof, source);
     await s.svc.boot();
+    const retryHistory = s.svc as unknown as { equalTreeRetryHistoryKnown: boolean; equalTreeRepeatRetryFiles: Map<string, number> };
+    // Models a prior full main retry whose path is already in this process's history.
+    for (const file of retryFilesBeforeInitialBaseline) retryHistory.equalTreeRepeatRetryFiles.set(file, independentSince - 60 * 60_000);
     if (initialBaseline) {
       const head = landing.parents[0];
       s.svc.noteMainHead(head);
       await s.svc.settle();
-      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head, lanes: fixture.records[1].lanes })));
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head,
+        lanes: fixture.records[1].lanes })));
       await s.svc.settle();
     }
+    for (const file of retryFilesBeforeLanding) retryHistory.equalTreeRepeatRetryFiles.set(file, independentSince);
+    if (retryHistoryKnownBeforeLanding !== undefined) retryHistory.equalTreeRetryHistoryKnown = retryHistoryKnownBeforeLanding;
     (s.svc as unknown as { equalTreeMainCredits: number }).equalTreeMainCredits = credits;
     seams.baseHead = async () => { duringRead?.(s.svc); return current; };
     s.advance(advanceMs);
+    protectedMain = landing.mergeCommit;
     s.svc.noteMainHead(landing.mergeCommit);
     s.advance(2 * 60_000);
     s.svc.noteMainHead(landing.mergeCommit);
@@ -272,6 +315,301 @@ describe('protected main equal-tree verification credit', () => {
         .map((line) => JSON.parse(line) as { event?: string; reason?: string })
         .filter((entry) => entry.event === 'main-equal-tree-credit-declined');
       expect(declines).toContainEqual(expect.objectContaining({ reason: 'signed-import-proof-unqualified' }));
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('replays #4569: a named retry credits only its exact landing and does not refresh the no-retry baseline', async () => {
+    const landing = {
+      pr: 4569,
+      mergeCommit: '1a992708d747ec0c6a3be57b196ca4141c2f2193',
+      parents: ['f0df4cfc97adf94d69ea0f1fdf28ef16c2b4b246', 'b5313b14fed2a998a48744716079981e0c7927bc'],
+      tree: 'a46a294e7ba38158e02360c17c75a61fdfb32616',
+    };
+    const file = 'tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts';
+    const test = 'D92 e2e: wall → held message → lift → the session answers that message wave 3: an APP conversation goes the same way (held, told in the app, replayed and bound, deleted by the app reply)';
+    const retained = beforeLanding({
+      pr: landing.pr, headSha: landing.parents[1], baseSha: landing.parents[0], mergeTree: landing.tree,
+      flakyRetried: [{ file, lane: 'e2e', firstMessage: 'failed once in the full lane', namedRetry: true,
+        failedTests: [test], failedTestsTotal: 1, soloPassedByName: [test], testSetHash: 'f75b1e67cc557e58a3ed216aca8fc0cc98b568a4b42000ea6a25f99445b4d5c0' }],
+    });
+    // Exact line sequence: the 02:30 main retry added agy-wall, the clean 03:26
+    // main cleared it, and #4569's same-file retry was then eligible for its own tree.
+    const s = await observe({ landing, retained, retryFilesBeforeInitialBaseline: [file] });
+    try {
+      expect(s.landingRuns).toHaveLength(0);
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: landing.mergeCommit,
+        localBaseline: { completedAt: independentSince, credits: 1 } });
+      expect((s.svc as unknown as { equalTreeRepeatRetryFiles: Map<string, number> })
+        .equalTreeRepeatRetryFiles.has(file)).toBe(true);
+      for (const name of ['equal-tree-retry-history.json', 'equal-tree-retry-history.dirty']) {
+        expect(fs.existsSync(path.join(s.stateDir, 'state/local-verify', name))).toBe(false);
+      }
+      const trust = JSON.parse(fs.readFileSync(s.trustPath, 'utf8')) as Record<string, unknown>;
+      expect(trust).not.toHaveProperty('equalTreeRetryHistorySha256');
+      const rows = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(rows).toContainEqual(expect.objectContaining({
+        event: 'main-equal-tree-credit', headSha: landing.mergeCommit, pr: landing.pr,
+        flakyRetried: [expect.objectContaining({ file, lane: 'e2e', failedTests: [test], failedTestsTotal: 1 })],
+      }));
+      expect(rows.filter((entry) => entry.event === 'main-equal-tree-credit-declined'
+        && entry.headSha === landing.mergeCommit)).toEqual([]);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('blocks a retried change credit while retry history is unknown despite a reusable baseline', async () => {
+    const landing = {
+      pr: 4569,
+      mergeCommit: '1a992708d747ec0c6a3be57b196ca4141c2f2193',
+      parents: ['f0df4cfc97adf94d69ea0f1fdf28ef16c2b4b246', 'b5313b14fed2a998a48744716079981e0c7927bc'],
+      tree: 'a46a294e7ba38158e02360c17c75a61fdfb32616',
+    };
+    const file = 'tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts';
+    const retained = beforeLanding({ pr: landing.pr, headSha: landing.parents[1], baseSha: landing.parents[0],
+      mergeTree: landing.tree, flakyRetried: [{ file, lane: 'e2e', firstMessage: 'failed once', namedRetry: true,
+        failedTests: ['held message replay'], failedTestsTotal: 1, soloPassedByName: ['held message replay'], testSetHash: 'f'.repeat(64) }] });
+    const s = await observe({ landing, retained, retryHistoryKnownBeforeLanding: false });
+    try {
+      expect(s.landingRuns).toHaveLength(1);
+      expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: independentSince, due: false, credits: 0 });
+      const rows = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(rows).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined',
+        headSha: landing.mergeCommit, pr: landing.pr, reason: 'retry-history-unknown',
+        comparison: expect.objectContaining({ field: 'retryHistory', expected: 'a clean, complete, current local main run in this process' }) }));
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses #4569 when the same file was retried in its baseline, reports the flaky file and clears the baseline', async () => {
+    const landing = {
+      pr: 4569, mergeCommit: '1a992708d747ec0c6a3be57b196ca4141c2f2193',
+      parents: ['f0df4cfc97adf94d69ea0f1fdf28ef16c2b4b246', 'b5313b14fed2a998a48744716079981e0c7927bc'],
+      tree: 'a46a294e7ba38158e02360c17c75a61fdfb32616',
+    };
+    const file = 'tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts';
+    const test = 'D92 e2e: wall → held message → lift → the session answers that message wave 3: an APP conversation goes the same way (held, told in the app, replayed and bound, deleted by the app reply)';
+    const retry = [{ file, lane: 'e2e', firstMessage: 'failed once in the full e2e lane', namedRetry: true as const,
+      failedTests: [test], failedTestsTotal: 1, soloPassedByName: [test], testSetHash: 'f75b1e67cc557e58a3ed216aca8fc0cc98b568a4b42000ea6a25f99445b4d5c0' }];
+    const retained = beforeLanding({ pr: landing.pr, headSha: landing.parents[1], baseSha: landing.parents[0], mergeTree: landing.tree,
+      flakyRetried: retry });
+    const s = await observe({ landing, retained, retryFilesBeforeLanding: [file] });
+    try {
+      expect(s.landingRuns).toHaveLength(1);
+      expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, due: true, credits: 0 });
+      const rows = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(rows).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined',
+        headSha: landing.mergeCommit, pr: landing.pr, reason: 'repeat-retry',
+        comparison: { field: 'flakyRetried.files', actual: [{ file, firstSeenAt: expect.any(Number) }],
+          expected: { noRepeatWithinMs: EQUAL_TREE_REPEAT_RETRY_WINDOW_MS } } }));
+      expect(s.signals).toContainEqual(expect.objectContaining({ key: `local-verify:flaky:${file}`,
+        detail: expect.objectContaining({ owner: 'Small Failures', category: 'repeated-retry' }) }));
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('rejects a repeat retry on a main run and does not use that green as a baseline', async () => {
+    const parent = sha('a');
+    const child = sha('c');
+    const grandchild = sha('e');
+    const file = 'tests/e2e/repeat-retry.test.ts';
+    const retry = [{ file, lane: 'e2e', firstMessage: 'failed once', namedRetry: true as const,
+      failedTests: ['unstable assertion'], failedTestsTotal: 1, soloPassedByName: ['unstable assertion'], testSetHash: 'a'.repeat(64) }];
+    const s = setup({ watermark: { lastGreenHead: parent } });
+    let protectedMain = parent;
+    pinMainDispatch(s.svc, async () => protectedMain);
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.commitInfo = async () => null;
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      expect((s.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown).toBe(true);
+
+      protectedMain = child;
+      s.svc.noteMainHead(child);
+      s.advance(10 * 60_000);
+      s.svc.noteMainHead(child);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(2);
+      await s.finish(1, ok(record({ kind: 'main', pr: 0, headSha: child, baseSha: child, lanes: fixture.records[1].lanes, flakyRetried: retry })));
+      await s.svc.settle();
+      expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: independentSince + 10 * 60_000, due: false, credits: 0 });
+
+      protectedMain = grandchild;
+      s.svc.noteMainHead(grandchild);
+      s.advance(10 * 60_000);
+      s.svc.noteMainHead(grandchild);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(3);
+      await s.finish(2, ok(record({ kind: 'main', pr: 0, headSha: grandchild, baseSha: grandchild, lanes: fixture.records[1].lanes, flakyRetried: retry })));
+      await s.svc.settle();
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: grandchild,
+        localBaseline: { completedAt: null, due: true, credits: 0 } });
+      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"event":"main-equal-tree-repeat-retry"');
+      expect(s.signals).toContainEqual(expect.objectContaining({ key: `local-verify:flaky:${file}`,
+        detail: expect.objectContaining({ owner: 'Small Failures', category: 'repeated-retry' }) }));
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('tracks alternating retry files and ages them out after 24 hours', () => {
+    const s = setup();
+    const files = (s.svc as unknown as {
+      inspectEqualTreeRetryFiles: (r: LocalVerifyRecord) => { files: string[]; repeats: string[] };
+      rememberEqualTreeRetryFiles: (files: string[]) => void;
+      equalTreeRepeatRetryFiles: Map<string, number>;
+    });
+    const run = (file: string) => record({ flakyRetried: [{ file, lane: 'unit', firstMessage: 'failed once' }] });
+    try {
+      expect(files.inspectEqualTreeRetryFiles(run('A.test.ts')).repeats).toEqual([]);
+      files.rememberEqualTreeRetryFiles(['A.test.ts']);
+      s.advance(1_000);
+      expect(files.inspectEqualTreeRetryFiles(run('B.test.ts')).repeats).toEqual([]);
+      files.rememberEqualTreeRetryFiles(['B.test.ts']);
+      s.advance(1_000);
+      expect(files.inspectEqualTreeRetryFiles(run('A.test.ts')).repeats).toEqual(['A.test.ts']);
+      s.advance(EQUAL_TREE_REPEAT_RETRY_WINDOW_MS);
+      expect(files.inspectEqualTreeRetryFiles(run('A.test.ts')).repeats).toEqual([]);
+      expect(files.equalTreeRepeatRetryFiles.size).toBe(0);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('clears retry history only after a clean full local main establishes baseline', async () => {
+    const head = sha('d');
+    const file = 'tests/unit/previous-flake.test.ts';
+    const s = setup({ watermark: { lastGreenHead: head } });
+    pinMainDispatch(s.svc, async () => head);
+    const retrySet = (s.svc as unknown as { equalTreeRepeatRetryFiles: Map<string, number> }).equalTreeRepeatRetryFiles;
+    try {
+      await s.svc.boot();
+      retrySet.set(file, independentSince);
+      s.svc.noteMainHead(head);
+      await s.svc.settle();
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      expect(retrySet.size).toBe(0);
+      expect((s.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown).toBe(true);
+      expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: independentSince, due: false, credits: 0 });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('does not refresh a reusable receipt from a retried main while retry history is unknown after restart', async () => {
+    const head = 'f0df4cfc97adf94d69ea0f1fdf28ef16c2b4b246';
+    const baselineHead = sha('b');
+    const stateDir = await completeCleanLocalMain(baselineHead);
+    const file = 'tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts';
+    const test = 'D92 e2e: wall → held message → lift → the session answers that message wave 3: an APP conversation goes the same way (held, told in the app, replayed and bound, deleted by the app reply)';
+    const s = setup({ stateDir });
+    wireLease(s.svc, 8);
+    s.setDiskVersion('1.0.0');
+    const flakyRetried = [{ file, lane: 'e2e', firstMessage: 'failed once in the full e2e lane', namedRetry: true as const,
+      failedTests: [test], failedTestsTotal: 1, soloPassedByName: [test], testSetHash: 'f75b1e67cc557e58a3ed216aca8fc0cc98b568a4b42000ea6a25f99445b4d5c0' }];
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(baselineHead);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(0);
+      s.svc.noteMainHead(head, false);
+      const internals = s.svc as unknown as { enqueueMain(sha: string, reason: 'head-changed'): void };
+      internals.enqueueMain(head, 'head-changed');
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(1);
+      expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: independentSince, due: false, credits: 0 });
+      expect((s.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown).toBe(false);
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head,
+        finishedAt: '2026-12-11T10:32:58.340Z', lanes: fixture.records[1].lanes, flakyRetried })));
+      await s.svc.settle();
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: head,
+        localBaseline: { completedAt: independentSince, due: false, credits: 0 } });
+      expect((s.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown).toBe(false);
+      expect((s.svc as unknown as { equalTreeRepeatRetryFiles: Map<string, number> })
+        .equalTreeRepeatRetryFiles.has(file)).toBe(true);
+      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"reason":"retry-history-unknown"');
+      const history = JSON.parse(fs.readFileSync(path.join(s.stateDir, 'state/local-verify/flaky-history.json'), 'utf8'));
+      expect(history.greenMain).toMatchObject({ headSha: head, notClean: [file] });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('after a clean current local main, a non-repeating retried main may establish baseline and remains not-clean', async () => {
+    const parent = 'f0df4cfc97adf94d69ea0f1fdf28ef16c2b4b246';
+    const current = sha('7');
+    const file = 'tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts';
+    const test = 'D92 e2e: wall → held message → lift → the session answers that message wave 3: an APP conversation goes the same way (held, told in the app, replayed and bound, deleted by the app reply)';
+    const s = setup({ watermark: { lastGreenHead: parent } });
+    const flakyRetried = [{ file, lane: 'e2e', firstMessage: 'failed once in the full e2e lane', namedRetry: true as const,
+      failedTests: [test], failedTestsTotal: 1, soloPassedByName: [test], testSetHash: 'f75b1e67cc557e58a3ed216aca8fc0cc98b568a4b42000ea6a25f99445b4d5c0' }];
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(1);
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      expect((s.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown).toBe(true);
+
+      s.svc.noteMainHead(current, false);
+      s.advance(10 * 60_000);
+      const internals = s.svc as unknown as { enqueueMain(sha: string, reason: 'head-changed'): void };
+      internals.enqueueMain(current, 'head-changed');
+      await s.svc.settle();
+      await s.flush();
+      expect(s.spawned).toHaveLength(2);
+      await s.finish(1, ok(record({ kind: 'main', pr: 0, headSha: current, baseSha: current,
+        finishedAt: '2026-12-11T10:32:58.340Z', lanes: fixture.records[1].lanes, flakyRetried })));
+      await s.svc.settle();
+      await s.flush();
+      await s.flush();
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: current,
+        localBaseline: { completedAt: independentSince + 10 * 60_000, due: false, credits: 0 } });
+      expect((s.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown).toBe(true);
+      expect((s.svc as unknown as { equalTreeRepeatRetryFiles: Map<string, number> })
+        .equalTreeRepeatRetryFiles.has(file)).toBe(true);
+      const history = JSON.parse(fs.readFileSync(path.join(s.stateDir, 'state/local-verify/flaky-history.json'), 'utf8'));
+      expect(history.greenMain).toMatchObject({ headSha: current, notClean: [file] });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('declines an actual failed record with its outcome comparison', async () => {
+    const s = await observe({ withProof: false });
+    const internals = s.svc as unknown as {
+      retainedSignedImport: () => { record: LocalVerifyRecord; verdict: { qualifies: true; proof: { attemptId: string } } };
+      retainedLocalRun: () => null;
+      maybeCreditEqualTreeMain: (head: string, info: { subject: string; parents: string[]; tree: string; files: string[] }) => Promise<boolean>;
+    };
+    internals.retainedSignedImport = () => ({ record: beforeLanding({ outcome: 'failure' }),
+      verdict: { qualifies: true, proof: { attemptId: 'replay-failed-record' } } });
+    internals.retainedLocalRun = () => null;
+    try {
+      expect(await internals.maybeCreditEqualTreeMain(landed.mergeCommit, {
+        subject: 'Merge pull request #4339 from fixture', parents: landed.parents, tree: landed.tree, files: [],
+      })).toBe(false);
+      const decline = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .find((entry) => entry.event === 'main-equal-tree-credit-declined'
+          && entry.headSha === landed.mergeCommit && entry.reason === 'record-outcome-mismatch');
+      expect(decline).toMatchObject({ comparison: { source: 'signed-record', field: 'outcome', actual: 'failure', expected: 'success' } });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each([
+    ['a different tree', 'record-tree-mismatch', 'mergeTree', sha('e'), landed.tree, { mergeTree: sha('e') }, 'peer', true],
+    ['a different verifier', 'record-verifier-mismatch', 'verifierVersion', 'old-verifier', '1.0.0', { verifierVersion: 'old-verifier' }, 'peer', true],
+  ] as const)('declines retried-credit candidates with the exact reason and comparison for %s', async (_label, reason, field, actual, expected, override, source, withProof) => {
+    const s = await observe({
+      retained: beforeLanding({ ...override, flakyRetried: [{
+        file: 'tests/e2e/agy-wall-held-message-replay-lifecycle.test.ts', lane: 'e2e',
+        firstMessage: 'failed once', namedRetry: true, failedTests: ['held message replay'],
+        failedTestsTotal: 1, soloPassedByName: ['held message replay'], testSetHash: 'f75b1e67cc557e58a3ed216aca8fc0cc98b568a4b42000ea6a25f99445b4d5c0',
+      }] }),
+      source, withProof,
+    });
+    try {
+      expect(s.landingRuns).toHaveLength(1);
+      const decline = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+        .find((entry) => entry.event === 'main-equal-tree-credit-declined'
+          && entry.headSha === landed.mergeCommit && entry.reason === reason);
+      expect(decline).toMatchObject({ comparison: { source: source === 'peer' ? 'signed-record' : 'local-run-record', field, actual, expected } });
     } finally { s.svc.shutdown(); }
   });
 
@@ -413,7 +751,7 @@ describe('protected main equal-tree verification credit', () => {
     try {
       expect(s.landingRuns).toHaveLength(1);
       expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
-      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"reason":"local-run-record-does-not-match-landing"');
+      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"reason":"record-gating-lanes-incomplete"');
     } finally { s.svc.shutdown(); }
   });
 
@@ -807,6 +1145,8 @@ esac
     try {
       expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
       expect(s.landingRuns).toHaveLength(0);
+      expect((s.svc as unknown as { equalTreeRetryHistoryKnown: boolean }).equalTreeRetryHistoryKnown).toBe(false);
+      expect((s.svc as unknown as { equalTreeRepeatRetryFiles: Map<string, number> }).equalTreeRepeatRetryFiles.size).toBe(0);
       s.svc.noteMainHead(landed.mergeCommit);
       await s.svc.settle();
       expect(s.spawned).toHaveLength(2);
@@ -4083,15 +4423,16 @@ describe('local main receipts at startup', () => {
     lease: { holdsLease: () => true, leaseEpoch: () => epoch, holderMachineId: () => 'm1' },
   });
 
-  async function completeLocalMain(completedLanes = lanes) {
+  async function completeLocalMain(mainHead = head, completedLanes = lanes, flakyRetried?: LocalVerifyRecord['flakyRetried']) {
     const previous = setup();
     wireLease(previous.svc, 7);
     await previous.svc.boot();
     await previous.svc.tick();
-    previous.svc.noteMainHead(head);
+    previous.svc.noteMainHead(mainHead);
+    await previous.svc.settle();
     await previous.flush();
     expect(previous.spawned).toHaveLength(1);
-    await previous.finish(0, ok(record({ kind: 'main', pr: 0, headSha: head, baseSha: head, finishedAt, lanes: completedLanes })));
+    await previous.finish(0, ok(record({ kind: 'main', pr: 0, headSha: mainHead, baseSha: mainHead, finishedAt, lanes: completedLanes, flakyRetried })));
     await previous.svc.settle();
     previous.svc.shutdown();
     return previous.stateDir;
@@ -4248,7 +4589,7 @@ describe('local main receipts at startup', () => {
     'discontinuous lease', 'foreign holder', 'missing epoch', 'skipped lane', 'foreign receipt',
     'unhealthy watermark', 'different last green'])(
     'queues a local baseline when the receipt is %s', async (shape) => {
-      const stateDir = await completeLocalMain(shape === 'skipped lane'
+      const stateDir = await completeLocalMain(head, shape === 'skipped lane'
         ? lanes.map(lane => lane.name === 'e2e' ? { ...lane, passed: 0, skipped: 1 } : lane)
         : lanes);
       const dir = path.join(stateDir, 'state', 'local-verify');
