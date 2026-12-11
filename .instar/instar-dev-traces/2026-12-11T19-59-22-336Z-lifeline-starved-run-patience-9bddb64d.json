@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "lifeline-starved-run-patience",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T19:59:22.336Z",
+  "artifactPath": "upgrades/side-effects/lifeline-starved-run-patience.md",
+  "artifactSha256": "ab8450e3b216538305fe9ebd95f3e673187795815fdaeb0df8cf8ff098f13920",
+  "coveredFiles": [
+    "src/lifeline/ServerSupervisor.ts",
+    "tests/unit/supervisor-starved-run-patience.test.ts",
+    "upgrades/next/lifeline-starved-run-patience.md",
+    "upgrades/side-effects/lifeline-starved-run-patience.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1, top ladder car rung 2 (Chief 91689b0c): from 11:05 PT 11 Dec the Studio lifeline force-restarted an alive, CPU-starved server at its 30-check cap about every 17 min (boots 11:06, 11:22, 11:39, 11:42) while the lead's own main verify, which needs 30-33 min, was in flight; every restart cancelled that run and cured nothing. Change: while the sustained-starvation verdict holds AND a local-verify run is in flight on this machine (state/local-verify/inflight.json names a live pid), the cap is 270 checks (45 min, longer than one run); otherwise 30, unchanged. Run-in-flight costs a dozen lines and reuses the service's own marker, so the Chief's preferred condition is used. Cost: a truly hung server on a starved box with a run in flight restarts up to 40 min later than today. Bounded, fail-safe to 30 on any read error. Unit tests for 31-269 defer, 270 restart, 30 with no run, not starved, throwing check, and the reader. Non-author CONCUR. No credential.",
+  "eli16Path": "upgrades/next/lifeline-starved-run-patience.md",
+  "sideEffectsPath": "upgrades/side-effects/lifeline-starved-run-patience.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Defers an existing bounded restart longer under one measured condition (starved and a local-verify run in flight); still capped at 270 checks. No new restart, retry, spawn or notify path."
+  }
+}
