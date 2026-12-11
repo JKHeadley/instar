@@ -7,6 +7,7 @@ import request from 'supertest';
 import { createRoutes } from '../../src/server/routes.js';
 import { TelegramOriginRuntime } from '../../src/messaging/telegram-origin/TelegramOriginRuntime.js';
 import type { OriginSessionLifecycle } from '../../src/messaging/telegram-origin/OriginSessionRegistry.js';
+import { scaled } from '../helpers/loadScale.js';
 import { compileOriginWorker, temporaryState } from '../helpers/telegramOriginStore.js';
 import { OriginBrowserExecutor } from '../../src/messaging/telegram-origin/OriginBrowserExecutor.js';
 import { generateIdentityKeyPair } from '../../src/threadline/ThreadlineCrypto.js';
@@ -119,29 +120,33 @@ describe('reply claim renewal while queued (the one send-path change)', () => {
     .send({ text: 'A reply that waits behind slow browser work.', destination: { kind: 'channel', id: '123', topicId: 42 } });
   it('a reply that waits longer than its lease still dispatches because the claim is renewed', async () => {
     const h = await appHarness();
+    // Keep the fixture delay beyond the lease and within the broker’s 60 s budget.
+    const claimLeaseMs = Math.min(scaled(1500), 15_000);
     let first = true;
     const { executor, invoke } = executorFor(h, {
-      canary: async () => { if (first) { first = false; await new Promise(resolve => setTimeout(resolve, 3000)); }
+      canary: async () => { if (first) { first = false; await new Promise(resolve => setTimeout(resolve, 2 * claimLeaseMs)); }
         return { transport: 'web-k', accountId: ACCOUNT, buildId: 'fixture', supported: true }; },
-    }, { claimLeaseMs: 1500, claimRenewMs: 400 });
+    }, { claimLeaseMs, claimRenewMs: 400 });
     h.runtime.browsers.set('operator', { executor, resolvePeer: async () => ({ _: 'inputPeerChannel', channel_id: '123', access_hash: '456' }) });
     const response = await send(h);
     expect(response.status).toBe(200);
     expect(invoke).toHaveBeenCalledOnce();
-  }, 30_000);
+  }, scaled(30_000));
   it('one transient renewal error with lease headroom left does not drop the reply', async () => {
     const h = await appHarness();
     const renew = h.runtime.store.renewClaim.bind(h.runtime.store);
-    vi.spyOn(h.runtime.store, 'renewClaim').mockRejectedValueOnce(new Error('worker restarting')).mockImplementation(renew);
+    const renewal = vi.spyOn(h.runtime.store, 'renewClaim')
+      .mockRejectedValueOnce(new Error('worker restarting')).mockImplementation(renew);
     let first = true;
     const { executor, invoke } = executorFor(h, {
-      canary: async () => { if (first) { first = false; await new Promise(resolve => setTimeout(resolve, 2500)); }
+      canary: async () => { if (first) { first = false; await new Promise(resolve => setTimeout(resolve, Math.min(scaled(2500), 25_000))); }
         return { transport: 'web-k', accountId: ACCOUNT, buildId: 'fixture', supported: true }; },
-    }, { claimLeaseMs: 3000, claimRenewMs: 400 });
+    }, { claimLeaseMs: Math.min(scaled(3000), 30_000), claimRenewMs: 400 });
     h.runtime.browsers.set('operator', { executor, resolvePeer: async () => ({ _: 'inputPeerChannel', channel_id: '123', access_hash: '456' }) });
     expect((await send(h)).status).toBe(200);
+    expect(renewal).toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledOnce();
-  }, 30_000);
+  }, scaled(30_000));
   it('without renewal the same wait would expire the claim, so a failed renewal is never dispatched', async () => {
     const h = await appHarness();
     vi.spyOn(h.runtime.store, 'renewClaim').mockResolvedValue(false);

@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EvolutionArchive } from '../../src/core/EvolutionArchive.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitFor } from '../helpers/setup.js';
 import { installSyncCallRecorder, timedSync, SyncCallRecorder, SYNC_CALLS_FILE, type SyncCallRecord } from '../../src/monitoring/SyncCallRecorder.js';
 
 describe('timedSync through the real writer', () => {
@@ -18,7 +19,7 @@ describe('timedSync through the real writer', () => {
   // The log has no name for a moment during a rotation.
   const text = () => { try { return fs.readFileSync(file(), 'utf-8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw e; } };
   const rows = (): SyncCallRecord[] => text().split('\n').filter(Boolean).map((l) => JSON.parse(l) as SyncCallRecord);
-  const until = async (ok: () => boolean) => { for (let i = 0; i < 250 && !ok(); i++) await new Promise((r) => setTimeout(r, 20)); expect(ok()).toBe(true); };
+  const until = (ok: () => boolean) => waitFor(ok, 5_000, 20);
   const setting = (over: Record<string, unknown> = {}) => ({ projectDir: tmp(), monitoring: { syncCallRecorder: { thresholdMs: 0, ...over } } });
 
   it('is alive: the install writes its start line, and a real archive write is named with its caller', async () => {
