@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "local-verify-retry-credit-repeat-set",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-11T16:27:34.655Z",
+  "artifactPath": "upgrades/side-effects/local-verify-retry-credit-repeat-set.md",
+  "artifactSha256": "1e76a71a34612906c08c24850bb0367c8140347b2ed114a54aa046d6d1d6f1d1",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-squash-main-credit.eli16.md",
+    "docs/specs/local-verify-squash-main-credit.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/next/local-verify-retry-credit-repeat-set.md",
+    "upgrades/side-effects/local-verify-retry-credit-repeat-set.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
