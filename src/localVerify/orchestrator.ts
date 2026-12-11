@@ -20,7 +20,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { FailureEvidence, FAILURE_EVIDENCE_FILE, keepRawReports } from './failureEvidence.js';
 import type { UnitProcessOutput } from './unitProcessOutput.js';
-import { createRunLoadSampler } from './runLoadSample.js';
+import { createRunLoadSampler, NO_HOST_SAMPLE, type HostNowSample } from './runLoadSample.js';
 
 export interface UnitProcessTranscript {
   step: string;
@@ -194,7 +194,16 @@ export interface OrchestratorSeams {
    * own user only, never this process or its ancestors; SIGCONT then SIGKILL). Absent ⇒ no reap.
    */
   reapLeftovers?(prefixes: LeftoverPrefix[], opts?: ReapOptions): Promise<ReapResult>;
+  /**
+   * One host reading for diagnostics: free memory, swap, the agent server's memory and the
+   * 1-minute load (runLoadSample.sampleHostNow). Never throws; unknown parts are null.
+   * Absent ⇒ no step-load events and the run-load sample keeps those fields null.
+   */
+  sampleHost?(agentHome: string): Promise<StepLoadSample>;
 }
+
+/** A sampleHost reading: the host sample plus the 1-minute load average. */
+export type StepLoadSample = HostNowSample & { cpuLoad1: number | null };
 
 /**
  * The run's own folders as reaper prefixes: its run worktree and every temp folder it made,
@@ -473,7 +482,8 @@ class Requeue extends Error {
 export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
   const d = input.deadlines ?? LOCAL_VERIFY_DEADLINES;
   const p = verifyPaths(input.agentHome, input.headSha);
-  const runLoadSample = createRunLoadSampler(p.verifyRoot, (sample) => seams.log(sample));
+  const sampleHost = seams.sampleHost ? (() => seams.sampleHost!(input.agentHome)) : null;
+  const runLoadSample = createRunLoadSampler(p.verifyRoot, (sample) => seams.log(sample), sampleHost ? { sampleHost } : {});
   const startedAtMs = seams.now();
   // Written at the start, so a set-up failure and a verify with empty first parts stay in their group.
   const firstPartInput = input.kind === 'main' ? undefined : input.likelyFailingFirst;
@@ -564,7 +574,24 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   runEnv.PATH = [binDir, input.baseEnv.PATH ?? ''].filter(Boolean).join(path.delimiter);
 
   /** Run one process step; a deadline is an error naming the step. */
-  const exec = async (command: string, args: string[], step: string, deadline: { ms: number; capped: boolean }, env = runEnv, signal?: AbortSignal, captureUnitOutput = false) => {
+  /** Host load at a lane part's start or end (metadata only). Never awaited by the step; a failed read logs nulls. */
+  const logStepLoad = (step: string, phase: 'start' | 'end'): void => {
+    if (!sampleHost) return;
+    const sampledAt = new Date(seams.now()).toISOString();
+    const write = (h: StepLoadSample): void => {
+      try {
+        seams.log({ event: 'step-load', step, phase, sampledAt, hostMemoryAvailableBytes: h.hostMemoryAvailableBytes,
+          hostSwapUsedBytes: h.hostSwapUsedBytes, serverRssBytes: h.serverRssBytes, cpuLoad1: h.cpuLoad1 });
+      } catch { /* @silent-fallback-ok: diagnostics never change the step */ }
+    };
+    let pending: Promise<StepLoadSample>;
+    try { pending = sampleHost(); } catch { pending = Promise.reject(new Error('sampleHost threw')); } // @silent-fallback-ok: a throwing reader logs nulls below
+    void pending.then(write, () => write({ ...NO_HOST_SAMPLE, cpuLoad1: null })); // @silent-fallback-ok: a failed host read logs nulls
+  };
+
+  /** `sampleLoad`: a lane part (one vitest process) logs step-load at its start and end; short steps do not. */
+  const exec = async (command: string, args: string[], step: string, deadline: { ms: number; capped: boolean }, env = runEnv, signal?: AbortSignal, captureUnitOutput = false, sampleLoad = false) => {
+    if (sampleLoad) logStepLoad(step, 'start');
     const t0 = seams.now();
     const r = await seams.exec(command, args, {
       cwd: p.runDir, env, deadlineMs: deadline.ms,
@@ -574,6 +601,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     });
     // Per-step timing (metadata only): the Acceptance measurement reads these.
     seams.log({ event: 'step', step, ms: seams.now() - t0, status: r.status ?? null, deadlineKilled: r.deadlineKilled, ...(r.aborted ? { stoppedEarly: true } : {}) });
+    if (sampleLoad) logStepLoad(step, 'end');
     if (r.deadlineKilled) throw new RunError(deadline.capped ? 'deadline:total' : `deadline:${step}`, `${command} hit its deadline`);
     return r;
   };
@@ -984,7 +1012,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             path.join(binDir, 'vitest'),
             ['run', '--config', lane.config, '--allowOnly=false', '--reporter=json', ...(reporter ? [`--reporter=${reporter}`] : []), `--outputFile=${reportPath}`,
               ...fileArgs],
-            key, stepBudget(), env, stopLanes.signal, lane.name === 'unit',
+            key, stepBudget(), env, stopLanes.signal, lane.name === 'unit', true,
           );
         } catch (e) {
           if (e instanceof RunError && e.step.startsWith('deadline:')) {

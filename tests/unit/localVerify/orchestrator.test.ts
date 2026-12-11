@@ -411,6 +411,50 @@ describe('runVerify — happy path', () => {
     expect(steps.map((s) => s.step)).toEqual(expect.arrayContaining(['npm-ci', 'build-lint', 'unit', ...Array.from({ length: LOCAL_VERIFY_LIMITS.integrationShards }, (_, k) => `integration-${k + 1}`), ...Array.from({ length: E2E_N }, (_, k) => `e2e-${k + 1}`)]));
   });
 
+  it('logs host load at each lane part start and end only, never for npm-ci or build-lint, without changing the steps', async () => {
+    const plain = fake();
+    await runVerify(input(), plain.seams);
+    expect(plain.logs.some((l) => l.event === 'step-load')).toBe(false);
+
+    const f = fake();
+    const homes: string[] = [];
+    f.seams.sampleHost = async (home) => { homes.push(home); return { hostMemoryAvailableBytes: 1, hostSwapUsedBytes: 2, serverRssBytes: 3, cpuLoad1: 0.5 }; };
+    await runVerify(input(), f.seams);
+    await new Promise((r) => setImmediate(r));
+    const steps = f.logs.filter((l) => l.event === 'step').map((l) => l.step as string);
+    expect(steps).toEqual(plain.logs.filter((l) => l.event === 'step').map((l) => l.step));
+    expect(f.execCalls.map((c) => c.command)).toEqual(plain.execCalls.map((c) => c.command));
+    const loads = f.logs.filter((l) => l.event === 'step-load');
+    expect(loads.some((l) => l.step === 'npm-ci' || l.step === 'build-lint')).toBe(false);
+    const laneParts = ['unit', ...Array.from({ length: LOCAL_VERIFY_LIMITS.integrationShards }, (_, k) => `integration-${k + 1}`), ...Array.from({ length: E2E_N }, (_, k) => `e2e-${k + 1}`)];
+    expect(steps).toEqual(expect.arrayContaining(laneParts));
+    for (const step of laneParts) {
+      for (const phase of ['start', 'end']) {
+        const hits = loads.filter((l) => l.step === step && l.phase === phase);
+        expect(hits).toHaveLength(1);
+        expect(hits[0]).toMatchObject({ hostMemoryAvailableBytes: 1, hostSwapUsedBytes: 2, serverRssBytes: 3, cpuLoad1: 0.5 });
+        expect(new Date(hits[0].sampledAt as string).toISOString()).toBe(hits[0].sampledAt);
+      }
+    }
+    expect(new Set(homes)).toEqual(new Set([HOME]));
+  });
+
+  it('a failing host reader logs null step-load fields and the run verdict is unchanged', async () => {
+    const plain = fake();
+    const expected = await runVerify(input(), plain.seams);
+    const f = fake();
+    f.seams.sampleHost = async () => { throw new Error('reader down'); };
+    const r = await runVerify(input(), f.seams);
+    await new Promise((res) => setImmediate(res));
+    expect(r.kind).toBe(expected.kind);
+    expect(r.kind === 'record' && r.record.outcome).toBe(expected.kind === 'record' && expected.record.outcome);
+    const loads = f.logs.filter((l) => l.event === 'step-load');
+    expect(loads.length).toBeGreaterThan(0);
+    for (const l of loads) {
+      expect(l).toMatchObject({ hostMemoryAvailableBytes: null, hostSwapUsedBytes: null, serverRssBytes: null, cpuLoad1: null });
+    }
+  });
+
   it('gives every step a UTF-8 locale when the base environment has none (CI parity)', async () => {
     const f = fake();
     await runVerify(input(), f.seams);
