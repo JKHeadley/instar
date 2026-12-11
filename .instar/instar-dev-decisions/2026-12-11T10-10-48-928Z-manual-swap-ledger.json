@@ -1,0 +1,112 @@
+{
+  "ts": "2026-12-11T10:10:48.928Z",
+  "slug": "manual-swap-ledger",
+  "headCommit": "ad854d3ecc290b13af93cfe165f8029f2372a080",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 70,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/SwapAntiThrash.ts",
+      "src/core/SwapLedger.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 68,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Adds no action: the manual swap route now appends one ledger row describing a move an operator or agent asked for. The detector matched the words swap and failed in the row fields. The anti-thrash engine skips manual rows, so the record cannot trigger or feed any self-action."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: manual account moves through the swap route left no ledger row, so swap-death audits were a floor (Studio 11 Dec, M5 8 Dec). The route appends one manual row per move via the existing SwapLedger writer; anti-thrash hydration skips manual rows. Unit and integration tests on both sides; non-author review CONCUR 01:20. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T09-50-37-489Z-manual-swap-ledger-8bce6405.json",
+      "hash": "5b28ae6a9461660f4db2954a2cc16ba46348f25c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/manual-swap-ledger.md",
+      "hash": "d8fcf8d3e1bdda5322a809bebbcc3b0080f631e9",
+      "stagedHash": "d8fcf8d3e1bdda5322a809bebbcc3b0080f631e9"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 130
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 653
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 198
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 76
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 5
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 882
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 134
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 81
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 244
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 749
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/SwapAntiThrash.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "8487ad1e256aee829bd0630b76d309911c495fa9",
+        "stagedBlob": "f9795f113725197c776e35e9d6b4f27e89d38373"
+      },
+      {
+        "path": "src/core/SwapLedger.ts",
+        "added": 49,
+        "deleted": 1,
+        "baseBlob": "e72730911e2c4b32934a68e36597117a25f29b0b",
+        "stagedBlob": "145cdbb480ae98aaa2b0c8ce6f1436d1d1dad181"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "d3e20dba6bc266c5cc03a2fc0d82f412fe6e27ff",
+        "stagedBlob": "4f3f06bc2c046fdfe6e5e8a035f3f8917bc27f55"
+      }
+    ]
+  }
+}

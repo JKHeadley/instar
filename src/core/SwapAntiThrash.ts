@@ -347,7 +347,9 @@ export class SwapAntiThrashEngine {
       const tsMs = Date.parse(row.ts);
       if (!Number.isFinite(tsMs)) continue;
       if (row.decision === 'swapped' || row.decision === 'proceeded') {
-        if (row.session && row.from && row.to && row.kind !== 'interactive') {
+        // 'manual' rows are audit-only: a person's move never starts dwell or
+        // counts toward reversal/frequency brakes (it never did before it was logged).
+        if (row.session && row.from && row.to && row.kind !== 'interactive' && row.kind !== 'manual') {
           this.executions.push({ tsMs, session: row.session, from: row.from, to: row.to, kind: row.kind });
           this.lastSwapAtBySession.set(row.session, Math.max(tsMs, this.lastSwapAtBySession.get(row.session) ?? 0));
           // an executed swap resets the session's failure streak
