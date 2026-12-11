@@ -18,6 +18,12 @@ import { authMiddleware } from '../../src/server/middleware.js';
 import { MobilePairingService, createMobilePairingRouter, deviceAuthenticator, type MobilePairingDeps } from '../../src/server/mobilePairingRoutes.js';
 import { buildMobileSlackBridge, createMobileSlackRouter, type SlackAdapterLike } from '../../src/server/mobileSlackRoutes.js';
 import { buildSlackHolderRead } from '../../src/server/mobileSlackHolderProxy.js';
+import { scaled } from '../helpers/loadScale.js';
+
+// The holder read's limit, stretched by INSTAR_TEST_LOAD_SCALE: under test-line load
+// the steps a test runs while it holds a request open (revoke, rewrite a file, release)
+// passed a fixed 1.5 s and the read answered 504 instead of the 403 under test.
+const HOLDER_TIMEOUT_MS = scaled(1_500);
 import { AppConversationService } from '../../src/core/AppConversationService.js';
 import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
@@ -91,7 +97,7 @@ async function machine(id: string, channel: string, text: string, peers: () => P
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
   app.use(createMobileSlackRouter({
     config: config as never, pairing, service: svc, slack: () => bridge, machineId: () => id,
-    holderRead: buildSlackHolderRead({ peers, token: () => 'tok-1', selfMachineId: () => id, timeoutMs: 1_500, maxBytes: 200_000 }),
+    holderRead: buildSlackHolderRead({ peers, token: () => 'tok-1', selfMachineId: () => id, timeoutMs: HOLDER_TIMEOUT_MS, maxBytes: 200_000 }),
   }));
   app.use(createMobilePairingRouter(pairing, deps, { config } as never));
   const server = http.createServer(app);
@@ -300,7 +306,7 @@ describe('owner phone reads a Slack conversation held by another machine', () =>
     const r = await pending;
     expect(r.status).toBe(504);
     expect(r.body.error).toBe('holder-timeout');
-    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(Date.now() - started).toBeLessThan(HOLDER_TIMEOUT_MS + 3_500);
     expect(worst).toBeLessThan(500);
   });
 

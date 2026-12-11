@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "slack-holder-proxy-test-load",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T23:37:11.000Z",
+  "artifactPath": "upgrades/side-effects/slack-holder-proxy-test-load.md",
+  "artifactSha256": "60145d38d7d290bffaed44f5963807d76dc9167cddc9c4d38bda46452343170a",
+  "coveredFiles": [
+    "tests/integration/mobile-slack-holder-proxy.test.ts",
+    "upgrades/next/slack-holder-proxy-test-load.md",
+    "upgrades/side-effects/slack-holder-proxy-test-load.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Scaling the Test Line CONCUR 9dae35a6-1a37-4967-8ecc-563f5a19e3d8",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
