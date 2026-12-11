@@ -304,6 +304,16 @@ These rules can be measured without a person. They are the ones to build automat
 - **Check**: machine. Activate every tile and count; each opens a view that is not empty and is different from the summary.
 - **Source**: dashboard floor F11.
 
+### DS-DATA-12 · Visuals lead; detailed text waits for a tap
+- **Rule**: Every page, dashboard, app or card summary an agent makes for a person leads with visuals. The first view is built from marks that carry the state (bars toward a goal, sparklines, gauges, arrows, one large number per item), with labels of two or three words. Detailed text (explanations, methods, caveats, sources) is collapsed by default and shown only when the person deliberately taps the item it belongs to. A person who looks at the first view for three seconds, reading no sentence, can say what is good, what is stuck and what is getting worse. `DS-DATA-10` still holds: its one headline sentence is allowed and everything else on the first view is visual, its 150 words are a ceiling, not a target, and its limit of 5 large figures counts the headline figures, not the one number each row of a list carries.
+- **Why**: A summary that has to be read is a wall of text, not a glance.
+- **Bad**: A progress page that opens on six paragraphs explaining each goal and how it is measured.
+- **Good**: One headline sentence, then one row per goal: a bar toward its target, an arrow for its direction and one large number. Tapping a row opens its explanation and sources.
+- **Surfaces**: All.
+- **Check**: review. Before the summary is sent, someone who did not make it is shown only its phone-size screenshot (390 x 844) and says what is good, what is stuck and what is getting worse. Do their answers match the data?
+- **Source**: owner request, 2026-12-10: "Detailed text should always be something that the user reveals intentionally. What leads should be an intelligent and functionally aesthetic use of visuals."
+- **Earned from**: DF-0016.
+
 ## 3. Type
 
 ### DS-TYPE-1 · One type scale per surface
@@ -765,3 +775,4 @@ The earlier documents stay in force for the details they hold (for example the d
 | 2026-11-22 | Added the native context actions rule DS-ACTION-8. Implementation and release evidence remain open in its record. | DF-0003 |
 | 2026-11-22 | Added the generated-work provenance rule DS-LAYOUT-13. Implementation and release evidence remain open in its record. | DF-0004 |
 | 2026-11-27 | Added DS-WORDS-7: a document's settings block never renders as its text, with a machine check on the real renderer. The renderer fix is owned by the documents project. | DF-0007 |
+| 2026-12-10 | Added DS-DATA-12: a summary leads with visuals and its detailed text is revealed by a tap, proved by a three-second read of a phone screenshot by someone who did not make it. It is a review check; no machine check exists for it. | DF-0016 |

@@ -1690,6 +1690,7 @@ ${jobTransferGuide(port).proactive}
 ${DOC_DELIVERY_ROW_USER}
 - User asks to **share something publicly** → Use Telegraph publishing. Warn them it's public. **Always include the link.**
 ${DOC_DELIVERY_ROW_PRODUCE_SHORT}
+- I make **a page, dashboard, app or card summary for a person** → visuals lead and detailed text sits behind a tap. In three seconds, reading no sentence, they can tell what is good, stuck and getting worse; a non-author confirms that from a phone screenshot before I send it (Design Standard \`DS-DATA-12\`).
 - User mentions **someone by name** → Check relationships. If they're tracked, use context to personalize. If not, offer to start tracking.
 - User discusses a **new project or workstream** → Create a dedicated Telegram topic for it (\`POST /telegram/topics\`). Project conversations deserve their own space.
 - User has a **recurring task** → Suggest creating a job for it. "I can run this automatically every day/hour/week."
