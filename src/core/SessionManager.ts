@@ -64,6 +64,7 @@ import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, isMcpLauncherShel
 import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, type PaneReadiness } from './claudeReadinessProbe.js';
+import { answerAccountOwnerDialog, paneShowsAccountOwnerDialog } from './accountOwnerDialog.js';
 import { RerouteRefusedError } from './rerouteRefusedError.js';
 import { SessionCapacityRefusedError } from './sessionCapacityRefusedError.js';
 export { RerouteRefusedError } from './rerouteRefusedError.js';
@@ -13221,7 +13222,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * Wait for Claude to be ready in a tmux session by polling output.
    * Looks for Claude Code's prompt character (❯) which appears when ready for input.
    */
-  async waitForClaudeReady(tmuxSession: string, timeoutMs: number = 30000): Promise<boolean> {
+  async waitForClaudeReady(
+    tmuxSession: string,
+    timeoutMs: number = 30000,
+    ownerDialog: { attempted: boolean } = { attempted: false },
+  ): Promise<boolean> {
     const start = Date.now();
     // Wait a minimum startup delay before checking (Claude needs time to load)
     await new Promise(r => setTimeout(r, 3000));
@@ -13238,6 +13243,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
         console.error(`[SessionManager] Session "${tmuxSession}" exited during startup (dead pane)`);
         return false;
       }
+      // A resume under a different login opens the account-owner dialog; answer it (once)
+      // before any readiness read, so the first message waits for the real prompt.
+      await this.answerAccountOwnerDialogIfShown(tmuxSession, ownerDialog);
       if (this.detectClaudePrompt(tmuxSession)) {
         console.log(`[SessionManager] Session ready in "${tmuxSession}" after ${Date.now() - start}ms`);
         // The positive signal the start-failure tracker resets on: this machine
@@ -13272,7 +13280,52 @@ rm()  { "${shimRunner}" rm  "$@"; }
     if (!output) return null;
     const lines = output.split('\n').filter(l => l.trim());
     if (lines.length === 0) return null;
+    // The account-owner dialog is read on the wider capture too: a reworded version may push
+    // its headline above the 6-line tail, and its `❯` row would otherwise read as ready.
+    if (paneShowsAccountOwnerDialog(output)) return 'menu';
     return classifyPaneReadiness(lines.slice(-6).join('\n'));
+  }
+
+  /**
+   * Answer Claude Code's "This session belongs to another account" dialog, shown when a
+   * conversation is resumed under a different login than the one that started it (any
+   * account swap). Without this the first message's Enter selected the default
+   * "Exit Claude Code" and the resumed session quit with no model call.
+   *
+   * The only answer is "Copy to <login> and continue", then "Continue" on the "Copy this
+   * session to <login>?" confirmation it opens; each row is chosen by its words and verified
+   * by re-capture before Enter (accountOwnerDialog.ts). One attempt per readiness wait: an
+   * unrecognised dialog or an unverified focus sends no Enter, is reported loudly, and the
+   * pane is left alone (it then reads as a menu, so nothing is typed into it). Transcripts
+   * and their session-owner records are never touched.
+   */
+  private async answerAccountOwnerDialogIfShown(tmuxSession: string, state: { attempted: boolean }): Promise<void> {
+    if (state.attempted) return;
+    const pane = this.captureOutput(tmuxSession, 20);
+    if (!paneShowsAccountOwnerDialog(pane)) return;
+    // Never press keys into a pane mid-submit (CMT-2537); the next readiness poll retries.
+    if (this.injectionSequencer().isBusy(tmuxSession)) return;
+    state.attempted = true;
+    console.log(`[SessionManager] Account-owner dialog in "${tmuxSession}" (resumed under another login) — selecting "Copy to … and continue"`);
+    const outcome = await answerAccountOwnerDialog({
+      capture: () => this.captureOutput(tmuxSession, 20),
+      sendKey: (key) => this.sendKey(tmuxSession, key),
+      sleep: (ms) => new Promise(r => setTimeout(r, ms)),
+    });
+    if (outcome.kind === 'confirmed') {
+      console.log(`[SessionManager] Account-owner dialog in "${tmuxSession}": Copy and Continue confirmed (${outcome.moves} + ${outcome.confirmMoves} move(s)); waiting for the prompt`);
+      return;
+    }
+    if (outcome.kind === 'not-shown') return;
+    const why = outcome.reason;
+    console.error(`[SessionManager] ACCOUNT-OWNER DIALOG NOT ANSWERED in "${tmuxSession}" (${outcome.kind}): ${why}. No Enter was sent; the session is left at the dialog and no message will be typed into it.`);
+    DegradationReporter.getInstance().report({
+      feature: 'SessionManager.accountOwnerDialog',
+      primary: 'Continue a resumed conversation under the current login by choosing "Copy to <login> and continue"',
+      fallback: `Session "${tmuxSession}" left at the account-owner dialog; no Enter sent`,
+      reason: `${outcome.kind}: ${why}${outcome.kind === 'unrecognised' && outcome.rows.length ? ` (rows: ${outcome.rows.map(r => r.replace(/\S+@\S+/g, '<login>')).join(' | ')})` : ''}`,
+      impact: 'The resumed conversation does not start; its first message is not typed into the dialog (a menu) and is handled by the not-ready path. A Claude Code update may have changed the dialog wording.',
+    });
   }
 
   /**
@@ -13295,6 +13348,10 @@ rm()  { "${shimRunner}" rm  "$@"; }
     // Claude Code shows "1. No, exit / 2. Yes, I accept" on first run or after updates.
     // If we don't accept, any injected text selects "No" and crashes the session.
     const fullText = lines.join('\n');
+    // The account-owner dialog is never ready: its focused row carries the input box's `❯`.
+    // waitForClaudeReady answers it separately (answerAccountOwnerDialogIfShown).
+    if (paneShowsAccountOwnerDialog(fullText)) return false;
+
     if (fullText.includes('Yes, I accept') && fullText.includes('No, exit')) {
       // D3: a confined session's only answerer is its startup driver (exact-match frames); this
       // generic auto-accept never presses a key in one. Readiness stays false; the driver decides.
@@ -13338,7 +13395,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * network latency. The extended phase catches sessions that are "almost ready."
    */
   private async waitForClaudeReadyWithRetry(tmuxSession: string, timeoutMs: number): Promise<boolean> {
-    const ready = await this.waitForClaudeReady(tmuxSession, timeoutMs);
+    // One account-owner dialog answer across both phases.
+    const ownerDialog = { attempted: false };
+    const ready = await this.waitForClaudeReady(tmuxSession, timeoutMs, ownerDialog);
     if (ready) return true;
 
     // Session not ready after primary timeout — check if it's still alive
@@ -13359,6 +13418,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       if (!this.tmuxSessionExists(tmuxSession)) {
         return false;
       }
+      await this.answerAccountOwnerDialogIfShown(tmuxSession, ownerDialog);
       if (this.detectClaudePrompt(tmuxSession)) {
         console.log(`[SessionManager] Session ready in "${tmuxSession}" during extended wait (${Date.now() - extendedStart}ms after primary timeout)`);
         this.emit('sessionStartSucceeded', { tmuxSession });
