@@ -1,0 +1,140 @@
+{
+  "ts": "2026-12-11T11:53:43.224Z",
+  "slug": "cmt-3221-banked-use-by",
+  "headCommit": "491fcc47fda7b858eb6f72f6c4ea20bd5a630bd0",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 7,
+  "loc": 131,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/QuotaPoller.ts",
+      "src/core/SubscriptionAccountMetaReplicatedStore.ts",
+      "src/core/SubscriptionPool.ts",
+      "src/core/windowAwareChoice.ts",
+      "src/providers/adapters/openai-codex/observability/codexLiveRateLimitReader.ts",
+      "src/providers/adapters/openai-codex/observability/codexRateLimitReader.ts"
+    ],
+    "addedLines": 112,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reversible ordering preference among already-eligible Codex accounts plus an opt-in extra read; no gate, no state, no migration, nothing replicated.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T11-51-04-867Z-cmt-3221-banked-use-by-6a58f8f3.json",
+      "hash": "1fb6a7bd343e2a2ac2b5595a0810d4ed11b8353b",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/cmt-3221-banked-use-by.md",
+      "hash": "5ca936e06bbe4fd553995759a04828ed0b8e3aaf",
+      "stagedHash": "5ca936e06bbe4fd553995759a04828ed0b8e3aaf"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 139
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 236
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 191
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 190
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 27
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 532
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 100
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 67
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 125
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 409
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "89ae4f5b6f25e394fb0e2b9433b90b019ec48d9f",
+        "stagedBlob": "a65d880e02108c441797d4bcb4a75c1437243e0c"
+      },
+      {
+        "path": "src/core/QuotaPoller.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "8b3bb56920b794726f439e94a0ab9792fc8243d8",
+        "stagedBlob": "c49f03ea6026569bcf868f8ba13581625d7abbfe"
+      },
+      {
+        "path": "src/core/SubscriptionAccountMetaReplicatedStore.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "c3fd385cde3ddbf932c20fb33f280652ee0b694d",
+        "stagedBlob": "14e29a2b8be1070a807d44773a160ee14ece69ae"
+      },
+      {
+        "path": "src/core/SubscriptionPool.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "1e713e1ff80507c1d724e0b40126e24b8d279186",
+        "stagedBlob": "a252528f384585463064259580260718ff568d55"
+      },
+      {
+        "path": "src/core/windowAwareChoice.ts",
+        "added": 16,
+        "deleted": 5,
+        "baseBlob": "6e11dfaedf8fd0b7e7534fdf5acd902c2063b90e",
+        "stagedBlob": "c43328315b79d5001e6fdda737e5d96373a48d2d"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/observability/codexLiveRateLimitReader.ts",
+        "added": 76,
+        "deleted": 11,
+        "baseBlob": "9cc8e7da7c1dd92eef41739d1066a386f6cdea70",
+        "stagedBlob": "0d7e3352b4158edd5f0ead38ba62d341d3f6e316"
+      },
+      {
+        "path": "src/providers/adapters/openai-codex/observability/codexRateLimitReader.ts",
+        "added": 6,
+        "deleted": 0,
+        "baseBlob": "854c22a41e6cb719e5994178deed4cb2631bbb8d",
+        "stagedBlob": "db7263196ad3333d29d7ee79ce019c985a3820f1"
+      }
+    ]
+  }
+}

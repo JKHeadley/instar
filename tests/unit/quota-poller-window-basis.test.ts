@@ -47,12 +47,13 @@ describe('mapUsageResponse — windowBasis and windowsListed (Claude usage endpo
 });
 
 describe('the replicated projection never carries the step 2 local fields', () => {
-  it('strips windowBasis, resetsAtBeforeRewrite and windowsListed', () => {
+  it('strips windowBasis, resetsAtBeforeRewrite, windowsListed and resetCredits', () => {
     const out = projectAccountToMeta({
       id: 'a', nickname: 'a', provider: 'anthropic', framework: 'claude-code', status: 'active',
       lastQuota: {
         sevenDay: { utilizationPct: 1, resetsAt: '2026-11-20T00:00:00Z' },
         windowBasis: { fiveHour: 'idle-live' }, resetsAtBeforeRewrite: { fiveHour: 'x' }, windowsListed: ['sevenDay'],
+        resetCredits: { available: 1, expiresAt: ['2026-11-19T00:00:00.000Z'] },
       },
     }) as { quota: Record<string, unknown> };
     expect(Object.keys(out.quota)).toEqual(['sevenDay']);
@@ -100,6 +101,17 @@ describe('Codex window rewrite: basis follows the actual source', () => {
     const snap = await poller.pollAccount(pool.get('codex-a')!);
     expect(snap?.windowBasis).toEqual({ sevenDay: 'rolled-history' });
     expect(snap?.windowsListed).toBeUndefined();
+  });
+});
+
+describe('CMT-3221: banked reset credits ride from the live read into the account snapshot', () => {
+  it('the poller writes resetCredits from the live reader, and omits it when the read had none', async () => {
+    const t0 = Date.parse('2026-11-18T08:00:00.000Z');
+    const resetCredits = { available: 2, expiresAt: ['2026-11-19T00:00:00.000Z', '2026-11-20T00:00:00.000Z'] };
+    const withCredits = codexHarness(async () => ({ kind: 'ok', snapshot: { ...liveSnap(t0, t0 + 3_600_000), resetCredits } }));
+    expect((await withCredits.poller.pollAccount(withCredits.pool.get('codex-a')!))?.resetCredits).toEqual(resetCredits);
+    const without = codexHarness(async () => ({ kind: 'ok', snapshot: liveSnap(t0, t0 + 3_600_000) }));
+    expect((await without.poller.pollAccount(without.pool.get('codex-a')!))?.resetCredits).toBeUndefined();
   });
 });
 

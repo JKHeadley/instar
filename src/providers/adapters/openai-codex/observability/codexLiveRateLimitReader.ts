@@ -47,6 +47,11 @@ export interface ReadLiveCodexRateLimitsOptions {
   timeoutMs?: number;
   /** Clock for deriving `resetsInSeconds` + `capturedAt` (defaults to Date.now()). */
   nowMs?: number;
+  /**
+   * CMT-3221: also read banked reset credits (experimentalApi handshake + an id-3 credit read).
+   * Default false: the exchange is exactly today's. Only the quota poller's factory sets it.
+   */
+  withCredits?: boolean;
   /** Injected for tests; defaults to spawning the real `codex` binary. */
   spawnImpl?: (
     cmd: string,
@@ -165,6 +170,7 @@ export async function readLiveCodexRateLimitsDetailed(
         : { ...process.env, ...(opts.codexHome ? { CODEX_HOME: opts.codexHome } : {}) },
     });
   } catch {
+    // @silent-fallback-ok: a codex binary that cannot spawn is reported to the caller as status unavailable, not hidden
     return unavailable();
   }
 
@@ -178,6 +184,14 @@ export async function readLiveCodexRateLimitsDetailed(
   return new Promise<CodexLiveRead>((resolve) => {
     let settled = false;
     let stdoutBuf = '';
+    // CMT-3221: the id-2 weekly reading, held while the optional id-3 credit read runs. Any later
+    // failure (credit error, timeout, exit) finishes with this reading instead of 'unavailable'.
+    let weekly: CodexUsageSnapshot | null = null;
+    // False when credits were not asked for, or the experimentalApi handshake was refused and the
+    // plain one (id 4) took over.
+    let askCredits = opts.withCredits === true;
+    let initRefusal: CodexReadRefusal | null = null;
+    const clientInfo = { name: 'instar-quota-poller', title: 'Instar quota poller', version: '1' };
 
     const finish = (value: CodexLiveRead): void => {
       if (settled) return;
@@ -215,8 +229,10 @@ export async function readLiveCodexRateLimitsDetailed(
 
     const onAbort = () => finish(unavailable());
     opts.signal?.addEventListener('abort', onAbort, { once: true });
+    /** A failure after the weekly reading arrived only drops the credits, never the reading. */
+    const fail = (): void => finish(weekly ? { kind: 'ok', snapshot: weekly } : unavailable(initRefusal ?? undefined));
 
-    const deadline = setTimeout(() => finish(unavailable()), timeoutMs);
+    const deadline = setTimeout(fail, timeoutMs);
     // The exchange must never outlive its caller because the timer forgot to
     // fire (e.g. a fake timer environment): unref so a leaked child cannot pin
     // the event loop either way.
@@ -228,15 +244,15 @@ export async function readLiveCodexRateLimitsDetailed(
       try {
         child.stdin.write(`${JSON.stringify(payload)}\n`);
       } catch {
-        finish(unavailable());
+        fail();
       }
     };
 
     // The try/catch in send() cannot see a closed pipe: that failure arrives later,
     // on the stream. The 'exit' line below still ends the read.
     guardChildStdin(child.stdin, 'codex-rate-limit-reader');
-    child.on('error', () => finish(unavailable()));
-    child.on('exit', () => finish(unavailable()));
+    child.on('error', fail);
+    child.on('exit', fail);
     child.stderr?.on('data', () => {
       // Drained so the child can never block on a full stderr pipe. Content is
       // deliberately ignored and never retained (spec codex-device-limit-tripwire §2):
@@ -256,14 +272,30 @@ export async function readLiveCodexRateLimitsDetailed(
         } catch {
           continue; // non-protocol chatter on stdout — ignore
         }
-        if (msg.id === 1) {
+        if (msg.id === 1 || msg.id === 4) {
           if (msg.error) {
+            if (msg.id === 1 && askCredits) {
+              // CMT-3221: the experimentalApi handshake was refused; retry once with today's plain
+              // handshake so the weekly reading never depends on the credit capability.
+              initRefusal = { stage: 'initialize', text: refusalText(msg.error) };
+              askCredits = false;
+              send({ jsonrpc: '2.0', id: 4, method: 'initialize', params: { clientInfo } });
+              return;
+            }
             // A-init: carried as a trigger only; no new auth detection on the handshake.
-            finish(unavailable({ stage: 'initialize', text: refusalText(msg.error) }));
+            finish(unavailable(initRefusal ?? { stage: 'initialize', text: refusalText(msg.error) }));
             return;
           }
           send({ jsonrpc: '2.0', method: 'initialized' });
           send({ jsonrpc: '2.0', id: 2, method: 'account/rateLimits/read', params: {} });
+        } else if (msg.id === 3) {
+          // CMT-3221: the credit read is optional. Anything but a well-formed credit block leaves
+          // `resetCredits` absent and returns the weekly reading unchanged.
+          const credits = msg.error || !msg.result ? undefined
+            : mapResetCredits(msg.result as Record<string, unknown>);
+          if (weekly && credits) weekly.resetCredits = credits;
+          fail();
+          return;
         } else if (msg.id === 2) {
           if (msg.error) {
             const refusal: CodexReadRefusal = { stage: 'read', text: refusalText(msg.error) };
@@ -275,7 +307,13 @@ export async function readLiveCodexRateLimitsDetailed(
             return;
           }
           const snapshot = mapLiveResponse(msg.result as Record<string, unknown>, nowMs);
-          finish(snapshot ? { kind: 'ok', snapshot } : unavailable());
+          if (!snapshot || !askCredits) {
+            finish(snapshot ? { kind: 'ok', snapshot } : unavailable());
+            return;
+          }
+          weekly = snapshot;
+          send({ jsonrpc: '2.0', id: 3, method: 'account/rateLimits/read',
+            params: { excludeResetCreditDetails: false } });
           return;
         }
       }
@@ -285,9 +323,8 @@ export async function readLiveCodexRateLimitsDetailed(
       jsonrpc: '2.0',
       id: 1,
       method: 'initialize',
-      params: {
-        clientInfo: { name: 'instar-quota-poller', title: 'Instar quota poller', version: '1' },
-      },
+      // experimentalApi lets the id-3 read return banked reset-credit details (CMT-3221).
+      params: askCredits ? { clientInfo, capabilities: { experimentalApi: true } } : { clientInfo },
     });
   });
 }
@@ -318,8 +355,9 @@ export function buildCodexLiveUsageReaderDetailed(
   subscriptionPool?: { codexLiveQuota?: boolean },
 ): ((opts?: { codexHome?: string; nowMs?: number; timeoutMs?: number; subscriptionOnly?: boolean; signal?: AbortSignal }) => Promise<CodexLiveRead>) | null {
   if (subscriptionPool?.codexLiveQuota === false) return null;
+  // CMT-3221: this factory serves only the quota poller, which also reads banked reset credits.
   return (opts) => readLiveCodexRateLimitsDetailed({ codexHome: opts?.codexHome, nowMs: opts?.nowMs,
-    timeoutMs: opts?.timeoutMs, subscriptionOnly: opts?.subscriptionOnly, signal: opts?.signal });
+    timeoutMs: opts?.timeoutMs, subscriptionOnly: opts?.subscriptionOnly, signal: opts?.signal, withCredits: true });
 }
 
 /**
@@ -367,6 +405,33 @@ export function mapLiveResponse(
   };
   if (!primary && !secondary) snapshot.windowsUnavailable = true;
   return snapshot;
+}
+
+/**
+ * CMT-3221: map an `account/rateLimits/read` reply's `rateLimitResetCredits` block into the
+ * banked reset credits a placement can use by. Only `status: "available"` credits with an
+ * integer `expiresAt` (unix seconds) > 0 count; expiries are sorted ascending as ISO strings.
+ * Returns undefined when the block is absent or malformed. Exported for tests; never throws.
+ */
+export function mapResetCredits(
+  result: Record<string, unknown>,
+): { available: number; expiresAt: string[] } | undefined {
+  try {
+    const block = result.rateLimitResetCredits as { credits?: unknown } | null | undefined;
+    if (!block || typeof block !== 'object') return undefined;
+    const credits = block.credits ?? [];
+    if (!Array.isArray(credits)) return undefined;
+    const ends = credits
+      .filter((c): c is { status?: unknown; expiresAt?: unknown } => !!c && typeof c === 'object')
+      .filter((c) => c.status === 'available')
+      .map((c) => c.expiresAt)
+      .filter((t): t is number => Number.isInteger(t) && (t as number) > 0)
+      .sort((x, y) => x - y);
+    const expiresAt = ends.map((t) => new Date(t * 1000).toISOString());
+    return { available: expiresAt.length, expiresAt };
+  } catch {
+    return undefined; // @silent-fallback-ok: an out-of-range expiry leaves credits absent, weekly reading unchanged
+  }
 }
 
 function mapWindow(raw: LiveRateWindow | null | undefined, nowMs: number): CodexRateWindow | null {
