@@ -292,6 +292,27 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         throw new LlmCircuitOpenError(gate.retryAfterMs);
       }
     }
+    // CMT-3286: a caller-named login has its own breaker. While it is open this call is shed
+    // (the router then tries the next position) instead of calling into that login again;
+    // the framework slot goes back unchanged, so other logins keep running.
+    const namedLogin = typeof options?.accountOverride?.accountId === 'string' && options.accountOverride.accountId.length > 0
+      ? options.accountOverride.accountId : null;
+    const namedLoginBreaker = this.loginBreakerFor(namedLogin, true);
+    if (namedLoginBreaker) {
+      let loginGate = namedLoginBreaker.acquire();
+      const waitMs = options?.rateLimitWaitMs;
+      if (!loginGate.allow && typeof waitMs === 'number' && waitMs > 0) {
+        waited = true;
+        loginGate = await namedLoginBreaker.acquireOrWait(waitMs);
+      }
+      if (!loginGate.allow) {
+        this.breaker.release();
+        this.recordMetric(feature, 'shed', Date.now() - startedAt, waited, options?.rateLimitWaitMs, {
+          verdictId: correlationId,
+        }, options?.attribution);
+        throw new LlmCircuitOpenError(loginGate.retryAfterMs);
+      }
+    }
 
     // Capture token usage the underlying provider surfaces, composing with
     // any caller-supplied onUsage so we don't clobber it. This is the only
@@ -330,6 +351,8 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
       delete (innerOptions as Record<PropertyKey, unknown>)[DECISION_MINT_MARKER];
       const result = await this.inner.evaluate(prompt, innerOptions);
       this.breaker.onResolved();
+      // The login that answered is healthy again: close its breaker (frees a half-open probe).
+      this.closeLoginBreakers(resolved?.accountId, namedLogin, namedLoginBreaker);
       // Observable Intelligence: let the caller classify whether the system ACTED
       // on this call (fired) vs took no action (noop). Pure side-channel — a
       // throw here must never change what evaluate() returns.
@@ -383,6 +406,7 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
           errorClass: classifyLlmError(err),
         }, options?.attribution);
         this.breaker.release();
+        namedLoginBreaker?.release();
         throw err;
       }
       // Error rows carry already-burned cost (token-audit-completeness): a
@@ -413,9 +437,21 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         jobSlug: options?.attribution?.jobSlug ?? null, runId: options?.attribution?.runId ?? null,
       });
       if (err instanceof RateLimitError || parsed.isLimit) {
+        // CMT-3286: a limit from a known login opens that login's breaker only, so one bad
+        // login never pauses every call on this framework; the framework slot goes back
+        // unchanged. An unknown login keeps today's per-framework trip.
+        const limitedLogin = this.loginBreakerFor(resolved?.accountId ?? namedLogin, true);
         // Pass the parsed retry-after hint through so the breaker can shorten
         // the open window when the provider told us when it resets.
-        this.breaker.onRateLimited(message, parsed.retryAfterMs);
+        if (limitedLogin) {
+          limitedLogin.onRateLimited(message, parsed.retryAfterMs);
+          this.breaker.release();
+          // A different reported login took the trip: give the named login's probe back, or
+          // that login stays shed until restart.
+          if (namedLoginBreaker && limitedLogin !== namedLoginBreaker) namedLoginBreaker.release();
+        } else {
+          this.breaker.onRateLimited(message, parsed.retryAfterMs);
+        }
         if (err instanceof RateLimitError) throw err;
         throw new RateLimitError(message, err);
       }
@@ -423,8 +459,38 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
       // breaker's concern. Close it so we don't keep all LLM features down on an
       // unrelated error, and surface the original error to the caller's fallback.
       this.breaker.onResolved();
+      this.closeLoginBreakers(resolved?.accountId, namedLogin, namedLoginBreaker);
       throw err;
     }
+  }
+
+  /**
+   * Close the breaker of the login that served the call and, when the provider reported a
+   * different login, the named login's too: otherwise the named login's half-open probe is
+   * never released and that login stays shed until restart.
+   */
+  private closeLoginBreakers(
+    reported: string | null | undefined,
+    namedLogin: string | null,
+    namedLoginBreaker: LlmCircuitBreaker | null,
+  ): void {
+    const served = reported ?? namedLogin;
+    this.loginBreakerFor(served, false)?.onResolved();
+    if (namedLoginBreaker && served !== namedLogin) namedLoginBreaker.onResolved();
+  }
+
+  /**
+   * The breaker of the login that served (or was named for) this call, or null when the
+   * login is unknown. `make` false only reads an existing one, so successes on logins that
+   * never hit a limit add nothing.
+   */
+  private loginBreakerFor(accountId: string | null | undefined, make: boolean): LlmCircuitBreaker | null {
+    if (typeof accountId !== 'string' || accountId.length === 0) return null;
+    // A breaker stand-in without per-login support keeps the per-framework behaviour
+    // instead of throwing on every call.
+    const b = this.breaker as Partial<Pick<LlmCircuitBreaker, 'forLogin' | 'peekLogin'>>;
+    if (typeof b.forLogin !== 'function' || typeof b.peekLogin !== 'function') return null;
+    return (make ? b.forLogin.call(this.breaker, accountId) : b.peekLogin.call(this.breaker, accountId)) ?? null;
   }
 }
 

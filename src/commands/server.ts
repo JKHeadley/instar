@@ -236,7 +236,7 @@ import { sendRespawnCollisionNotice } from '../messaging/ColdStartFallbackReply.
 import { RelationshipManager } from '../core/RelationshipManager.js';
 import { ClaudeCliIntelligenceProvider } from '../core/ClaudeCliIntelligenceProvider.js';
 import { wrapIntelligenceWithCircuitBreaker, getFeatureMetricsRecorder } from '../core/CircuitBreakingIntelligenceProvider.js';
-import { configureLlmCircuitBreaker, llmCircuitAvailable } from '../core/LlmCircuitBreaker.js';
+import { configureLlmCircuitBreaker, isLoginCircuitOpen, llmCircuitAvailable } from '../core/LlmCircuitBreaker.js';
 import { computeSelfQuotaState, computeSignedInUsable } from '../core/selfQuotaState.js';
 import { SessionStartFailureTracker } from '../core/startFailureTracker.js';
 import { isClaudeForbidden } from '../core/claudeForbiddenGuard.js';
@@ -18367,13 +18367,16 @@ export async function startServer(options: StartOptions): Promise<void> {
           framework === 'codex-cli'
             ? process.env['CODEX_HOME'] || path.join(os.homedir(), '.codex')
             : null,
-      // A Codex account a call just found at its usage limit is no sibling (CMT-2876).
-      }).filter((sib) => framework !== CODEX_CLI_FRAMEWORK || !isInternalCodexAccountHeld(sib.accountId));
+      // A Codex account a call just found at its usage limit is no sibling (CMT-2876), nor is
+      // a login whose own breaker a rate limit opened (CMT-3286).
+      }).filter((sib) => framework !== CODEX_CLI_FRAMEWORK || (!isInternalCodexAccountHeld(sib.accountId) && !isLoginCircuitOpen(sib.accountId)));
     // Internal Codex calls run on the Codex account with the most room, not only the ambient
     // login (fb-feb1652a-948). intelligence.codexAccountSelection.enabled=false ⇒ ambient.
     setInternalCodexAccountSource(config.intelligence?.codexAccountSelection?.enabled === false
       // isHeld: an account a call just found at its usage limit sits out the pick (CMT-2876).
-      ? null : (isHeld) => pickInternalCallAccount(subscriptionPool.list().filter((a) => !isHeld(a.id)), CODEX_CLI_FRAMEWORK));
+      // A login whose own breaker is open sits out too, or pooled calls would keep landing on
+      // it now that its limit no longer pauses every Codex call (CMT-3286).
+      ? null : (isHeld) => pickInternalCallAccount(subscriptionPool.list().filter((a) => !isHeld(a.id) && !isLoginCircuitOpen(a.id)), CODEX_CLI_FRAMEWORK));
     // One JSONL row per account per finished hour: which account served the internal calls
     // (/metrics/features counts them per component only). Bounded: ~accounts x 24 rows a day.
     {
