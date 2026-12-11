@@ -26955,7 +26955,14 @@ export async function startServer(options: StartOptions): Promise<void> {
           : undefined,
         refreshFn: async (o) => {
           if (!_sessionRefresh) return false;
-          const r = await _sessionRefresh.refreshSession({
+          // swap-verify-resume: the single restart after a resume that did not come up.
+          const r = o.restore ? await _sessionRefresh.restoreAfterFailedResume({
+            sessionName: o.sessionName,
+            reason: o.reason,
+            configHome: o.configHome,
+            accountId: o.accountId,
+            fresh: o.fresh === true,
+          }) : await _sessionRefresh.refreshSession({
             sessionName: o.sessionName,
             reason: o.reason,
             configHome: o.configHome,
@@ -26971,7 +26978,16 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Round 2: the account the respawn actually landed on (a gated Antigravity re-place may differ).
           const newName = 'newSessionName' in r ? r.newSessionName : undefined;
           const usedId = newName ? state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === newName)?.subscriptionAccountId : undefined;
-          return usedId ? { ok: true, accountId: usedId } : { ok: true };
+          return { ok: true, ...(usedId ? { accountId: usedId } : {}), ...(newName ? { newSessionName: newName } : {}) };
+        },
+        // swap-verify-resume: a swap says "resumed" only once the restarted session
+        // is alive past the settle window and answering or at its ready prompt.
+        checkResumed: async (tmuxSession) => {
+          const { checkResumedSession } = await import('../core/resumedSessionCheck.js');
+          return checkResumedSession({
+            alive: () => sessionManager.isSessionAliveNonBlocking(tmuxSession),
+            pane: () => sessionManager.captureOutput(tmuxSession, 30),
+          });
         },
         onNoAlternate: telegramRef ? (sessionName, exhaustedAccountId) => {
           void telegramRef.createAttentionItem({

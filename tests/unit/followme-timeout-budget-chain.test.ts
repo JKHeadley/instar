@@ -33,6 +33,7 @@ import {
   FOLLOWME_DEFAULT_SCRAPE_TIMEOUT_MS,
   FOLLOWME_SIMPLE_RELAY_FETCH_MS,
   FOLLOWME_SIMPLE_RELAY_ROUTE_MS,
+  SUBSCRIPTION_SWAP_ROUTE_MS,
 } from '../../src/server/middleware.js';
 
 const DEFAULT_MS = 30_000;
@@ -109,9 +110,12 @@ describe('account-follow-me cross-machine budget chain', () => {
   it('leaves unrelated subscription-pool routes on the default budget', () => {
     const overrides = buildRequestTimeoutOverrides();
     // Guards against a too-greedy prefix swallowing the whole namespace.
-    for (const p of ['/subscription-pool', '/subscription-pool/poll', '/subscription-pool/swap']) {
+    for (const p of ['/subscription-pool', '/subscription-pool/poll']) {
       expect(resolveRequestTimeout(p, DEFAULT_MS, overrides)).toBe(DEFAULT_MS);
     }
+    // The move route has its own longer budget (swap-verify-resume): it waits for
+    // the resumed session to prove it came up before answering.
+    expect(resolveRequestTimeout('/subscription-pool/swap', DEFAULT_MS, overrides)).toBe(SUBSCRIPTION_SWAP_ROUTE_MS);
   });
 
   it('widening the operator knob widens every budget above it', () => {
