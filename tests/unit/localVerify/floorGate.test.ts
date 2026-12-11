@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { FloorGate, evaluateFloorSettings, floorSettingsState, type FloorGateSeams } from '../../../src/localVerify/floorGate.js';
+import { FloorGate, evaluateFloorSettings, floorReadErrorText, floorSettingsState, type FloorGateSeams } from '../../../src/localVerify/floorGate.js';
 
 const REPO = 'JKHeadley/instar';
 
@@ -161,5 +161,61 @@ describe('FloorGate', () => {
     await g.refresh();
     expect(g.checkRequired()).toBe(true);
     expect(g.checkRequiredKnown()).toBe(true);
+  });
+});
+
+describe('FloorGate — a settings-unreadable hold says why (2026-12-11, Studio hold 09:02-09:03 PT)', () => {
+  function failing(opts: { rules?: Error | null; branch?: Error | null; bypass?: Error | null }) {
+    const audits: Array<Record<string, unknown>> = [];
+    const st = { ...opts };
+    const seams: FloorGateSeams = {
+      readRulesBranches: async () => { if (st.rules) throw st.rules; return rulesWith([LV]) as unknown; },
+      readBranch: async () => { if (st.branch) throw st.branch; return branchWith([]) as unknown; },
+      readRulesetBypass: async () => { if (st.bypass) throw st.bypass; return 'never'; },
+      now: () => 0,
+      signal: () => {},
+      audit: (row) => { audits.push(row as Record<string, unknown>); },
+    };
+    const g = new FloorGate({ repo: REPO, configFloor: () => 'local', watcherRepo: () => REPO }, seams);
+    return { g, st, audits };
+  }
+
+  it('all three reads failing: the floor-settings row and the summary name each read and its reason', async () => {
+    const { g, audits } = failing({ rules: new Error('net/http: TLS handshake timeout'), branch: new Error('unexpected EOF\nmore detail'), bypass: new Error('HTTP 502') });
+    await g.refresh();
+    expect(g.state()).toBe('settings-unreadable');
+    const row = audits.find((a) => a.event === 'floor-settings');
+    expect(row?.readErrors).toEqual({ rules: 'net/http: TLS handshake timeout', branch: 'unexpected EOF', bypass: 'HTTP 502' });
+    expect(g.readErrorSummary()).toBe('GitHub settings read failed (branch rules: net/http: TLS handshake timeout; branch protection: unexpected EOF; ruleset bypass: HTTP 502)');
+    expect(g.status().readErrors).toEqual({ rules: 'net/http: TLS handshake timeout', branch: 'unexpected EOF', bypass: 'HTTP 502' });
+  });
+
+  it('only the bypass read failing names only that read', async () => {
+    const { g } = failing({ bypass: new Error('HTTP 504') });
+    await g.refresh();
+    expect(g.state()).toBe('settings-unreadable');
+    expect(g.status().readErrors).toEqual({ bypass: 'HTTP 504' });
+    expect(g.readErrorSummary()).toBe('GitHub settings read failed (ruleset bypass: HTTP 504)');
+  });
+
+  it('a later clean read clears the reasons; a clean read carries no readErrors in its row', async () => {
+    const { g, st, audits } = failing({ rules: new Error('HTTP 500') });
+    await g.refresh();
+    expect(g.readErrorSummary()).not.toBeNull();
+    st.rules = null;
+    await g.refresh();
+    expect(g.state()).toBe('effective');
+    expect(g.readErrorSummary()).toBeNull();
+    expect(g.status().readErrors).toEqual({});
+    const effectiveRow = audits.filter((a) => a.event === 'floor-settings').at(-1);
+    expect(effectiveRow?.state).toBe('effective');
+    expect(effectiveRow).not.toHaveProperty('readErrors');
+  });
+
+  it('floorReadErrorText keeps one short line', () => {
+    expect(floorReadErrorText(new Error('first\nsecond'))).toBe('first');
+    expect(floorReadErrorText('plain')).toBe('plain');
+    expect(floorReadErrorText(42)).toBe('unknown error');
+    expect(floorReadErrorText(new Error('x'.repeat(300)))).toHaveLength(200);
   });
 });

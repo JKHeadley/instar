@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "floor-settings-say-why",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T17:16:42.643Z",
+  "artifactPath": "upgrades/side-effects/floor-settings-say-why.md",
+  "artifactSha256": "096b1802d3942d88426be1fc17b1cd767a920d2f427224b0ed97fb751385a78a",
+  "coveredFiles": [
+    "src/localVerify/StatusReconciler.ts",
+    "src/localVerify/floorGate.ts",
+    "src/localVerify/reconcilerSeams.ts",
+    "tests/unit/localVerify/StatusReconciler.test.ts",
+    "tests/unit/localVerify/floorGate.test.ts",
+    "tests/unit/localVerify/reconcilerSeams-floorReadErrors.test.ts",
+    "upgrades/next/floor-settings-say-why.md",
+    "upgrades/side-effects/floor-settings-say-why.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the Studio held the local floor as settings-unreadable (09:02:06-09:03:33 PT 11 Dec; 19 such holds since 7 Dec) and no record said which GitHub settings read failed or why, because the production seams returned null on failure and the gate's catch dropped errors. Seams now throw with the gh reason; FloorGate.refresh still maps every throw to null (decisions identical) and keeps a one-line reason per read in the floor-settings row, status() and a why line on the local-floor-held row and signal. Unit tests including the production seams with a fake gh runner; non-author review HOLD then CONCUR after fix. No credential.",
+  "eli16Path": "upgrades/next/floor-settings-say-why.md",
+  "sideEffectsPath": "upgrades/side-effects/floor-settings-say-why.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Record-only change: a failed settings read now carries its reason into existing audit rows, status and the existing one-per-episode local-floor-held signal. No restart, retry, spawn, notify or re-drive path is added; the refresh cadence and every floor decision are unchanged."
+  }
+}
