@@ -115,7 +115,7 @@ describe('RelayClient: the acquireAllowed predicate', () => {
     client.on('reconnect-withheld', withheld);
     allow = false;
     s.dropFromRelay();
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 60)); // fixed-wait-ok: observe that policy refusal never dials a reconnect during this period
     expect(sockets).toHaveLength(1);
     expect(withheld).toHaveBeenCalled();
   });
@@ -209,7 +209,7 @@ describe('RelayClient: an established socket under a refuse change', () => {
     expect(client.connectionState).toBe('disconnected');
     expect(client.relayHeld).toBe(false);
     expect(events).toEqual(['disconnected:withheld-by-policy', 'policy-withheld']);
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 60)); // fixed-wait-ok: observe that policy refusal never dials a reconnect during this period
     expect(sockets).toHaveLength(1);
   });
 

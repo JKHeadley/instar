@@ -204,7 +204,7 @@ describe('Scenario 1: Two Machines Start Work on Overlapping Files', () => {
     expect(avoided!.reason).toBe('Need exclusive access for config validation update');
 
     // Step 11: Wait for avoidance to expire (500ms duration)
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, 600)); // fixed-wait-ok: allows the avoidance duration to expire
     const expiredAvoidance = coordA.isFileAvoided('src/config.ts');
     expect(expiredAvoidance).toBeUndefined();
   });
@@ -444,7 +444,7 @@ describe('Scenario 3: Leadership Lifecycle', () => {
     expect(coordB.claimLeadership()).toBeNull();
 
     // Wait for lease to expire
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 300)); // fixed-wait-ok: allows the leadership lease to expire
 
     // Now the lease should be expired
     expect(coordA.isLeaseExpired()).toBe(true);
@@ -672,7 +672,7 @@ describe('Scenario 5: Message Bus Full Lifecycle', () => {
     expect(bReplies[0].replyTo).toBe(msg1.id);
 
     // Step 6: Wait for TTL to expire (500ms)
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => setTimeout(resolve, 600)); // fixed-wait-ok: allows message TTLs to expire before cleanup
 
     // Step 7: Clean expired messages from the shared outbox
     // Both A and B write to the same outbox file (4 total: 3 from A + 1 from B)
@@ -718,7 +718,7 @@ describe('Scenario 5: Message Bus Full Lifecycle', () => {
     });
 
     // Wait longer than default TTL
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 100)); // fixed-wait-ok: observes that a non-expiring message remains present
 
     // Clean should not expire it
     const expired = busA.cleanExpired();

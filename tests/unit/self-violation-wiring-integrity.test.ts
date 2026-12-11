@@ -138,7 +138,7 @@ describe('Self-Violation Signal — observe-only wiring integrity', () => {
     expect(built.delivered[0].text).toBe(clean);
 
     // Give the (no-op) observe path a beat, then assert nothing was recorded.
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100)); // fixed-wait-ok: observe that disabled or no-op path records nothing
     const list = await request(built.server.getApp()).get('/corrections').set(auth());
     expect(list.status).toBe(200);
     expect(list.body.records).toHaveLength(0);
@@ -157,7 +157,7 @@ describe('Self-Violation Signal — observe-only wiring integrity', () => {
     expect(res.status).toBe(200);
     expect(built.delivered[0].text).toBe(violating);
 
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100)); // fixed-wait-ok: observe that disabled or no-op path records nothing
     const list = await request(built.server.getApp()).get('/corrections').set(auth());
     // Ledger exists (correctionLearning enabled) but the sub-flag is off → no record.
     expect(list.status).toBe(200);
@@ -177,7 +177,7 @@ describe('Self-Violation Signal — observe-only wiring integrity', () => {
     expect(res.status).toBe(200);
     expect(built.delivered[0].text).toBe(violating);
 
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100)); // fixed-wait-ok: observe that disabled or no-op path records nothing
     const list = await request(built.server.getApp()).get('/corrections').set(auth());
     expect(list.body.records).toHaveLength(0);
   });

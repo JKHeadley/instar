@@ -25,6 +25,7 @@
  *    escalation marker); disclosure rate cap with delta-carrying overflow.
  */
 
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -399,7 +400,7 @@ describe('debounce + coalescing', () => {
     await h.orch.requestProfileChange('7', { model: 'claude-opus-4-8' }, OP);
     await h.orch.requestProfileChange('7', { model: 'claude-fable-5' }, OP);
     await waitUntil(() => h.spawns.length === 1);
-    await sleep(120); // no second respawn after the window
+    await sleep(120); // no second respawn after the window // fixed-wait-ok: observe no second respawn after the debounce window
     expect(h.spawns.length).toBe(1);
     expect(h.spawns[0].model).toBe('claude-fable-5');
     expect(h.kills.length).toBe(1);
@@ -447,7 +448,7 @@ describe('idle re-confirm + deferral', () => {
     liveSession(h);
     await h.orch.requestProfileChange('7', { model: 'claude-opus-4-8' }, OP);
     h.idle.value = 'busy'; // went busy between classify and kill
-    await sleep(120);
+    await waitFor(() => h.orch.pendingFor('7')?.deferred === true, 3000);
     expect(h.kills.length).toBe(0);
     expect(h.orch.pendingFor('7')?.deferred).toBe(true);
     // Goes idle → the periodic tick carries the deferred swap.
@@ -461,7 +462,7 @@ describe('idle re-confirm + deferral', () => {
     liveSession(h);
     h.idle.value = 'unconfirmed';
     await h.orch.requestProfileChange('7', { model: 'claude-opus-4-8' }, OP);
-    await sleep(120);
+    await waitFor(() => h.orch.pendingFor('7')?.deferred === true, 3000);
     expect(h.kills.length).toBe(0);
     expect(h.orch.pendingFor('7')?.deferred).toBe(true);
   });
@@ -471,7 +472,7 @@ describe('idle re-confirm + deferral', () => {
     liveSession(h);
     h.autonomous.active = true; // confirmed-idle pane, active time-boxed run
     await h.orch.requestProfileChange('7', { model: 'claude-opus-4-8' }, OP);
-    await sleep(120);
+    await waitFor(() => h.orch.pendingFor('7')?.deferred === true, 3000);
     expect(h.kills.length).toBe(0);
     h.autonomous.active = false;
     h.orch.tick();
@@ -484,13 +485,13 @@ describe('idle re-confirm + deferral', () => {
     h.idle.value = 'busy';
     // Arm a busy framework switch (this arms the switch-now confirm)...
     await h.orch.requestProfileChange('7', { framework: 'codex-cli' }, OP);
-    await sleep(200);
+    await waitFor(() => h.orch.pendingFor('7')?.deferred === true, 3000);
     expect(h.kills.length).toBe(0);
     // ...then the session becomes protected before the confirm fires.
     h.protectedSet.add('sess-7');
     const fired = await h.orch.handleSwitchNow('7');
     expect(fired.fired).toBe(true); // the confirm fires...
-    await sleep(150);
+    await waitFor(() => h.disclosures.some((d) => d.text.includes('protected')), 3000);
     expect(h.kills.length).toBe(0); // ...but protection holds at the kill slot
     expect(
       h.disclosures.some((d) => d.text.includes('protected')),
@@ -731,7 +732,7 @@ describe('in-flight swap', () => {
     h.inFlightSwap.mockResolvedValueOnce({ status: 'unconfirmed' });
     await h.orch.requestProfileChange('7', { modelTier: 'escalated' }, OP);
     await waitUntil(() => h.inFlightSwap.mock.calls.length === 1);
-    await sleep(50);
+    await waitFor(() => h.orch.pendingFor('7')?.deferred === true, 3000);
     expect(h.kills.length).toBe(0); // deferred, not guessed
     h.orch.tick();
     await waitUntil(() => h.spawns.length === 1);
@@ -781,7 +782,7 @@ describe('circuit breaker (§10.4)', () => {
     for (const cls of ['quota', 'tmux', 'disk', 'unknown', 'resume-id-mismatch'] as const) {
       h.orch.recordSpawnFailure('7', cls);
     }
-    await sleep(50);
+    await sleep(50); // fixed-wait-ok: observe that ambient failures never increment the breaker
     expect(h.store.get('7')?.breakerCount ?? 0).toBe(0);
     expect(h.store.parkedFor('7')).toBeNull();
   });
@@ -867,7 +868,7 @@ describe('circuit breaker (§10.4)', () => {
     expect(r.reply).toContain('next session restart');
     expect(h.store.resolve('7')?.model).toBe('claude-bad-model'); // LIVE, not shadowed
     expect(h.store.get('7')?.intendedProfile).toBeNull();
-    await sleep(120);
+    await sleep(120); // fixed-wait-ok: observe no kill in the gated regime
     expect(h.kills.length).toBe(killsAfterTrip); // no kill in the gated regime
   });
 });
@@ -941,7 +942,7 @@ describe('global respawn stagger', () => {
     h.spawnImpl.fn = async () => {
       concurrent += 1;
       peak = Math.max(peak, concurrent);
-      await sleep(60);
+      await sleep(60); // fixed-wait-ok: simulate a slow spawn to exercise the concurrency cap
       concurrent -= 1;
       return { ok: true };
     };
@@ -968,7 +969,7 @@ describe('boot reconcile sweep', () => {
     let speak = false;
     h.deps.canDiscloseReconciliation = () => speak;
     h.orch.bootReconcileSweep();
-    await sleep(100);
+    await sleep(100); // fixed-wait-ok: observe no disclosure while speaker election is deferred
     h.orch.tick();
     await sleep(30);
     expect(h.disclosures).toEqual([]);
@@ -989,7 +990,7 @@ describe('boot reconcile sweep', () => {
     h.orch.recordSpawnSuccess('7', { ...expected, thinkingMode: null }, { launchExpectation: { baseline, expected } });
     h.idle.value = 'busy';
     h.orch.bootReconcileSweep();
-    await sleep(100);
+    await waitFor(() => h.disclosures.filter((d) => d.text.includes("didn't take effect")).length === 1, 3000);
     expect(h.disclosures.filter((d) => d.text.includes("didn't take effect"))).toHaveLength(1);
   });
 
@@ -1016,7 +1017,7 @@ describe('boot reconcile sweep', () => {
     liveSession(h);
     h.orch.recordSpawnSuccess('7', { framework: 'codex-cli', model: 'gpt-6-sol', modelTier: null, thinkingMode: null, effort: null });
     h.orch.bootReconcileSweep();
-    await sleep(100);
+    await sleep(100); // fixed-wait-ok: observe no reconciliation for the matching profile
     expect(h.disclosures).toEqual([]);
     expect(h.kills).toEqual([]);
   });
@@ -1040,11 +1041,11 @@ describe('boot reconcile sweep', () => {
     await h.store.mutate('7', { model: 'claude-fable-5', updatedBy: OP.updatedBy });
     h.idle.value = 'busy';
     h.orch.bootReconcileSweep();
-    await sleep(100);
+    await waitFor(() => h.disclosures.filter((d) => d.text.includes("didn't take effect")).length === 1, 3000);
     h.orch.recordSpawnSuccess('7', { ...old, model: 'claude-fable-5' });
     h.orch.recordSpawnSuccess('7', old);
     h.orch.bootReconcileSweep();
-    await sleep(100);
+    await waitFor(() => h.disclosures.filter((d) => d.text.includes("didn't take effect")).length === 2, 3000);
     expect(h.disclosures.filter((d) => d.text.includes("didn't take effect"))).toHaveLength(2);
     expect(h.disclosures.some((d) => d.text.includes('mid-task'))).toBe(false);
     expect(h.kills).toEqual([]);
@@ -1076,7 +1077,7 @@ describe('boot reconcile sweep', () => {
     liveSession(h);
     await h.store.mutate('7', { model: 'claude-fable-5', updatedBy: OP.updatedBy }, { shiftPrevious: true });
     h.orch.bootReconcileSweep();
-    await sleep(120);
+    await waitFor(() => h.audits.some((a) => a.type === 'boot-sweep-unknown-applied' && a.topic === '7'), 3000);
     expect(h.disclosures.some((d) => d.text.includes("didn't take effect when I last restarted"))).toBe(false);
     expect(h.spawns.length).toBe(0);
     expect(h.kills.length).toBe(0);
@@ -1096,7 +1097,7 @@ describe('boot reconcile sweep', () => {
       effort: null,
     });
     h.orch.bootReconcileSweep();
-    await sleep(120);
+    await sleep(120); // fixed-wait-ok: observe no respawn for unknown applied state
     expect(h.spawns.length).toBe(0);
     expect(h.audits.some((a) => a.type === 'boot-sweep-armed')).toBe(false);
   });
@@ -1136,7 +1137,7 @@ describe('boot reconcile sweep', () => {
       thinkingMode: null,
     });
     h.orch.bootReconcileSweep();
-    await sleep(120);
+    await sleep(120); // fixed-wait-ok: observe no respawn for the matching launch override
     expect(h.spawns.length).toBe(0);
     expect(h.kills.length).toBe(0);
   });
@@ -1152,7 +1153,7 @@ describe('boot reconcile sweep', () => {
     });
     await h.store.mutate('7', { model: 'claude-fable-5', updatedBy: OP.updatedBy });
     h.orch.bootReconcileSweep();
-    await sleep(120);
+    await waitFor(() => h.audits.some((a) => a.type === 'boot-sweep-divergence-observed'), 3000);
     expect(h.spawns.length).toBe(0);
     expect(h.audits.some((a) => a.type === 'boot-sweep-divergence-observed')).toBe(true);
   });

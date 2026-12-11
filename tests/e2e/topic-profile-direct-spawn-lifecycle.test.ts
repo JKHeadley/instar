@@ -29,7 +29,7 @@ import { TopicProfileWriteSurface } from '../../src/core/topicProfileWriteSurfac
 import { ProfileConfirmSlots } from '../../src/core/topicProfileIngress.js';
 import { TopicProfileOrchestrator } from '../../src/core/TopicProfileOrchestrator.js';
 import { TopicSpawnBriefStore } from '../../src/core/TopicSpawnBriefStore.js';
-import { createMockSessionManager, type MockSessionManager } from '../helpers/setup.js';
+import { waitFor, createMockSessionManager, type MockSessionManager } from '../helpers/setup.js';
 import { drainAndDispose, makeOrchestratorDeps, newRecorder, trackStoreOperations } from '../helpers/topicProfileOrchestratorDeps.js';
 import type { InstarConfig } from '../../src/core/types.js';
 
@@ -149,7 +149,7 @@ describe('Topic profile × direct spawn E2E lifecycle', () => {
       rec,
     }));
     rebooted.bootReconcileSweep();
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100)); // fixed-wait-ok: observes no reconciliation actions for an applied profile
     rebooted.dispose();
     expect(rec.disclosures).toEqual([]);
     expect(rec.kills).toEqual([]);
@@ -167,7 +167,7 @@ describe('Topic profile × direct spawn E2E lifecycle', () => {
       rec,
     }));
     rebooted.bootReconcileSweep();
-    await new Promise((r) => setTimeout(r, 100));
+    await waitFor(() => rec.audits.some((a) => a.type === 'boot-sweep-unknown-applied' && a.topic === '777'), 1000);
     rebooted.dispose();
     expect(rec.kills).toEqual([]);
     expect(rec.audits.some((a) => a.type === 'boot-sweep-unknown-applied' && a.topic === '777')).toBe(true);
@@ -189,7 +189,7 @@ describe('Topic profile × direct spawn E2E lifecycle', () => {
       deps.sessions.readIdle = () => 'busy';
       const rebooted = new TopicProfileOrchestrator(deps);
       rebooted.bootReconcileSweep();
-      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 80)); // fixed-wait-ok: observes no restart disclosure for an explicit launch choice
       rebooted.tick();
       await new Promise((r) => setTimeout(r, 30));
       rebooted.dispose();
@@ -202,7 +202,7 @@ describe('Topic profile × direct spawn E2E lifecycle', () => {
     rec.sessions.set(String(topic), res.body.tmuxSession);
     const changed = new TopicProfileOrchestrator(makeOrchestratorDeps({ store, resolveProfile: (k) => resolver.resolve(k), stateFilePath: orchStatePath, rec }));
     changed.bootReconcileSweep();
-    await new Promise((r) => setTimeout(r, 100));
+    await waitFor(() => rec.disclosures.join(' ').includes("didn't take effect") && rec.spawns.length === 1, 1000);
     changed.dispose();
     expect(rec.disclosures.join(' ')).toContain("didn't take effect");
     expect(rec.spawns).toHaveLength(1);

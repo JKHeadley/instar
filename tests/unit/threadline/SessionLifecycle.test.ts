@@ -444,7 +444,7 @@ describe('SessionLifecycle', () => {
       const lc = createLifecycle({ parkAfterMs: 50 });
       lc.activate('t1', 'a');
 
-      await new Promise(r => setTimeout(r, 60));
+      await new Promise(r => setTimeout(r, 60)); // fixed-wait-ok: real idle age is the maintenance scenario
       const transitions = await lc.runMaintenance();
 
       expect(transitions).toBeGreaterThanOrEqual(1);
@@ -455,11 +455,11 @@ describe('SessionLifecycle', () => {
       const lc = createLifecycle({ parkAfterMs: 50, archiveAfterMs: 100 });
       lc.activate('t1', 'a');
 
-      await new Promise(r => setTimeout(r, 60));
+      await new Promise(r => setTimeout(r, 60)); // fixed-wait-ok: real idle age is the maintenance scenario
       await lc.runMaintenance(); // parks
       expect(lc.get('t1')!.state).toBe('parked');
 
-      await new Promise(r => setTimeout(r, 110));
+      await new Promise(r => setTimeout(r, 110)); // fixed-wait-ok: real idle age is the maintenance scenario
       const transitions = await lc.runMaintenance(); // archives
       expect(transitions).toBeGreaterThanOrEqual(1);
       expect(lc.get('t1')!.state).toBe('archived');
@@ -471,11 +471,11 @@ describe('SessionLifecycle', () => {
 
       await new Promise(r => setTimeout(r, 40));
       await lc.runMaintenance(); // parks
-      await new Promise(r => setTimeout(r, 70));
+      await new Promise(r => setTimeout(r, 70)); // fixed-wait-ok: real idle age is the maintenance scenario
       await lc.runMaintenance(); // archives
       expect(lc.get('t1')!.state).toBe('archived');
 
-      await new Promise(r => setTimeout(r, 130));
+      await new Promise(r => setTimeout(r, 130)); // fixed-wait-ok: real idle age is the maintenance scenario
       const transitions = await lc.runMaintenance(); // evicts
       expect(transitions).toBeGreaterThanOrEqual(1);
       expect(lc.get('t1')!.state).toBe('evicted');
@@ -509,7 +509,7 @@ describe('SessionLifecycle', () => {
       await new Promise(r => setTimeout(r, 40));
       await lc.runMaintenance(); // parks
 
-      await new Promise(r => setTimeout(r, 70));
+      await new Promise(r => setTimeout(r, 70)); // fixed-wait-ok: real idle age is the maintenance scenario
       await lc.runMaintenance(); // archives
 
       expect(onArchive).toHaveBeenCalledTimes(1);
@@ -527,7 +527,7 @@ describe('SessionLifecycle', () => {
 
       await new Promise(r => setTimeout(r, 40));
       await lc.runMaintenance();
-      await new Promise(r => setTimeout(r, 70));
+      await new Promise(r => setTimeout(r, 70)); // fixed-wait-ok: real idle age is the maintenance scenario
       await lc.runMaintenance();
 
       expect(lc.get('t1')!.state).toBe('archived');
@@ -752,7 +752,7 @@ describe('SessionLifecycle', () => {
       await new Promise(r => setTimeout(r, 40));
       await lc.runMaintenance(); // parks
 
-      await new Promise(r => setTimeout(r, 70));
+      await new Promise(r => setTimeout(r, 70)); // fixed-wait-ok: real idle age is the maintenance scenario
       await lc.runMaintenance(); // archives
 
       expect(capturedEntry).not.toBeNull();
@@ -770,7 +770,7 @@ describe('SessionLifecycle', () => {
       lc.activate('t1', 'a');
       await new Promise(r => setTimeout(r, 40));
       await lc.runMaintenance();
-      await new Promise(r => setTimeout(r, 70));
+      await new Promise(r => setTimeout(r, 70)); // fixed-wait-ok: real idle age is the maintenance scenario
       await lc.runMaintenance();
 
       expect(lc.get('t1')!.contextSummary).toBe('Discussed weather and cats');
@@ -786,7 +786,7 @@ describe('SessionLifecycle', () => {
       lc.activate('t1', 'a');
       await new Promise(r => setTimeout(r, 40));
       await lc.runMaintenance();
-      await new Promise(r => setTimeout(r, 70));
+      await new Promise(r => setTimeout(r, 70)); // fixed-wait-ok: real idle age is the maintenance scenario
       await lc.runMaintenance();
 
       expect(lc.get('t1')!.state).toBe('archived');

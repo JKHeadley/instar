@@ -92,7 +92,7 @@ describe('relay follows the serving lease (production bootstrap path)', () => {
       expect(laptop.relayClient?.connectionState).toBe('connected');
       expect(studio.relaySuppressedByStandby).toBe(true);
       expect(studio.isRelayReleasedForStandby?.()).toBe(true);
-      await sleep(400);
+      await sleep(400); // fixed-wait-ok: observes that standby does not displace the holder
       expect(laptop.relayClient?.connectionState).toBe('connected'); // the standby never displaced it
       expect(studio.relayClient?.connectionState).toBe('disconnected');
 
@@ -104,7 +104,7 @@ describe('relay follows the serving lease (production bootstrap path)', () => {
       expect(standbyChanges.laptop).toEqual([true]);
 
       // Past the displacement rearm window: the old holder stays off the relay.
-      await sleep(800);
+      await sleep(800); // fixed-wait-ok: observes no reconnect past the displacement rearm window
       expect(laptop.relayClient?.connectionState).toBe('disconnected');
       expect(studio.relayClient?.connectionState).toBe('connected');
 
@@ -112,7 +112,7 @@ describe('relay follows the serving lease (production bootstrap path)', () => {
       lease.holder = 'laptop';
       await waitFor(() => laptop.relayClient?.connectionState === 'connected');
       await waitFor(() => studio.isRelayReleasedForStandby?.() === true);
-      await sleep(800);
+      await sleep(800); // fixed-wait-ok: observes that the returned holder stays connected
       expect(laptop.relayClient?.connectionState).toBe('connected');
     } finally {
       await laptop.shutdown();

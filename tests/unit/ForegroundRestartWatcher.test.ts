@@ -1,3 +1,4 @@
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -152,7 +153,7 @@ describe('ForegroundRestartWatcher', () => {
       watcher.start();
 
       // Wait a few poll cycles
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await new Promise(resolve => setTimeout(resolve, 200)); // fixed-wait-ok: observe polling period to verify no callback or no duplicate callback
       watcher.stop();
 
       expect(callback).not.toHaveBeenCalled();
@@ -209,7 +210,7 @@ describe('ForegroundRestartWatcher', () => {
       fs.writeFileSync(flagPath, 'not json!!!');
 
       watcher.start();
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await waitFor(() => !flagExists(), 1000);
       watcher.stop();
 
       // Flag should be cleaned up
@@ -238,7 +239,7 @@ describe('ForegroundRestartWatcher', () => {
 
       watcher.start();
       // Wait for multiple poll cycles
-      await new Promise(resolve => setTimeout(resolve, 300));
+      await new Promise(resolve => setTimeout(resolve, 300)); // fixed-wait-ok: observe polling period to verify no callback or no duplicate callback
       watcher.stop();
 
       // Should only fire once — flag is cleared after first detection
@@ -269,7 +270,7 @@ describe('ForegroundRestartWatcher', () => {
         previousVersion: '0.9.71',
       });
 
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await new Promise(resolve => setTimeout(resolve, 200)); // fixed-wait-ok: observe polling period to verify no callback or no duplicate callback
       expect(callback).not.toHaveBeenCalled();
     });
 

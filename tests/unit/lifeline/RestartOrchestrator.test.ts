@@ -198,9 +198,9 @@ describe('RestartOrchestrator — a competing stop request wins over a keep-serv
   it('the stop phase outlives the persist hard-kill timer: a slow stop finishes and the exit is clean (the 2026-10-26 round-2 P1)', async () => {
     const exitFn = vi.fn();
     const order: string[] = [];
-    const stopServer = vi.fn(async () => { await new Promise((r) => setTimeout(r, 120)); order.push('stopped'); });
+    const stopServer = vi.fn(async () => { await new Promise((r) => setTimeout(r, 120)); order.push('stopped'); }); // fixed-wait-ok: slow stop or persistence deliberately outlives the restart budget
     const o = new RestartOrchestrator({
-      quiesce: async () => {}, persistAll: async () => { await new Promise((r) => setTimeout(r, 200)); }, // exhausts its budget
+      quiesce: async () => {}, persistAll: async () => { await new Promise((r) => setTimeout(r, 200)); }, // exhausts its budget // fixed-wait-ok: slow stop or persistence deliberately outlives the restart budget
       exitFn: (code) => { order.push(`exit${code}`); exitFn(code); }, isSupervised: true, stopServer,
       persistBudgetMs: 20, hardKillMs: 60, stopPhaseMs: 2000,
     });
