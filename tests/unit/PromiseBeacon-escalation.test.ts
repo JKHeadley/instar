@@ -61,11 +61,16 @@ interface Harness {
   setRevive: (fn: () => Promise<ReviveResult>) => void;
   setEpoch: (fn: () => string | null) => void;
   setSession: (fn: () => string | null) => void;
+  setAlive: (fn: () => boolean) => void;
 }
 
 function makeHarness(dir: string, esc: EscalationConfig | undefined, opts: {
   quietHours?: { start: string; end: string };
   liveSessionCountForTopic?: () => number;
+  /** CMT-2821: omit getSessionEpoch entirely (no epoch source wired). */
+  noEpochSource?: boolean;
+  /** CMT-2821: the server's setting (false) for the escalation-off epoch rule. */
+  legacyEpochViolation?: boolean;
 } = {}): Harness {
   const tracker = new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir) });
   const sent: Array<{ topicId: number; text: string }> = [];
@@ -75,6 +80,7 @@ function makeHarness(dir: string, esc: EscalationConfig | undefined, opts: {
   const state = { revive: async (): Promise<ReviveResult> => ({ sessionName: 'revived-sess' }),
                   epoch: (): string | null => 'NEW-EPOCH',
                   session: (): string | null => 'sess-1',
+                  alive: (): boolean => true,
                   reviveCalls: 0 };
 
   const beacon = new PromiseBeacon({
@@ -85,8 +91,9 @@ function makeHarness(dir: string, esc: EscalationConfig | undefined, opts: {
     proxyCoordinator: new ProxyCoordinator(),
     captureSessionOutput: () => 'x',
     getSessionForTopic: () => state.session(),
-    isSessionAlive: () => true,
-    getSessionEpoch: () => state.epoch(),
+    isSessionAlive: () => state.alive(),
+    ...(opts.noEpochSource ? {} : { getSessionEpoch: () => state.epoch() }),
+    ...(opts.legacyEpochViolation === undefined ? {} : { legacyEpochViolation: opts.legacyEpochViolation }),
     sendMessage: async (topicId, text) => { sent.push({ topicId, text }); },
     now: () => nowRef.ms,
     quietHours: opts.quietHours ?? neverQuietWindow(nowRef.ms),
@@ -103,6 +110,7 @@ function makeHarness(dir: string, esc: EscalationConfig | undefined, opts: {
     setRevive: (fn) => { state.revive = fn; },
     setEpoch: (fn) => { state.epoch = fn; },
     setSession: (fn) => { state.session = fn; },
+    setAlive: (fn) => { state.alive = fn; },
   } as Harness;
 }
 
@@ -177,6 +185,19 @@ describe('PromiseBeacon escalation ladder', () => {
     const after = h.tracker.get(c.id)!;
     expect(after.status).toBe('violated');
     expect(after.resolution).toBe('session-lost');
+    expect(h.reviveCalls).toBe(0);
+    h.beacon.stop();
+  });
+
+  it('escalation OFF with legacyEpochViolation false (the server setting) → a resumed session does not close the promise', async () => {
+    const h = makeHarness(dir, undefined, { legacyEpochViolation: false });
+    h.beacon.start();
+    const c = newCommitment(h.tracker);
+    await h.beacon.fire(c.id);
+
+    const after = h.tracker.get(c.id)!;
+    expect(after.status).not.toBe('violated');
+    expect(after.resolution).toBeUndefined();
     expect(h.reviveCalls).toBe(0);
     h.beacon.stop();
   });
@@ -340,5 +361,100 @@ describe('PromiseBeacon escalation ladder', () => {
       h.beacon.stop();
       cl();
     }
+  });
+
+  // ── CMT-2821: epoch detection boundary, real revive outcome, re-arm ──
+  describe('CMT-2821 promise escalation fixes', () => {
+    const timersOf = (b: PromiseBeacon) => (b as unknown as { timers: Map<string, unknown> }).timers;
+
+    it('same live epoch as the stamped one → no escalation, no revive (the session that made the promise is still there)', async () => {
+      const h = makeHarness(dir, ESC_LIVE);
+      h.setEpoch(() => 'OLD-EPOCH');
+      h.beacon.start();
+      const c = newCommitment(h.tracker);
+      await h.beacon.fire(c.id);
+      expect(h.reviveCalls).toBe(0);
+      expect(h.tracker.get(c.id)!.escalationInFlight).toBeFalsy();
+      expect(h.tracker.get(c.id)!.status).toBe('pending');
+      h.beacon.stop();
+    });
+
+    it('a spawned revive re-arms the commitment so its outcome is resolved without a restart', async () => {
+      const h = makeHarness(dir, ESC_LIVE);
+      h.beacon.start();
+      const c = newCommitment(h.tracker);
+      h.beacon.stopFor(c.id); // drop the creation-time timer so only the post-escalate re-arm counts
+      await h.beacon.fire(c.id);
+      expect(h.reviveCalls).toBe(1);
+      expect(timersOf(h.beacon).has(c.id)).toBe(true);
+      h.beacon.stop();
+    });
+
+    it('a Rung-3 give-up is terminal and is NOT re-armed', async () => {
+      const h = makeHarness(dir, { enabled: true, dryRun: false, maxEscalationAttempts: 3 });
+      h.beacon.start();
+      const c = newCommitment(h.tracker);
+      await h.tracker.mutate(c.id, prev => ({ ...prev, escalationAttempts: 3 }));
+      h.beacon.stopFor(c.id);
+      await h.beacon.fire(c.id);
+      expect(h.tracker.get(c.id)!.status).toBe('violated');
+      expect(timersOf(h.beacon).has(c.id)).toBe(false);
+      h.beacon.stop();
+    });
+
+    it('full flow: a revive that worked is recorded as confirmed, not failed', async () => {
+      const h = makeHarness(dir, { enabled: true, dryRun: false, reviveSettleMs: 30_000, escalationGraceMs: 10_000 });
+      h.beacon.start();
+      const c = newCommitment(h.tracker);
+      await h.beacon.fire(c.id); // re-epoched → Rung 1 spawn
+      expect(h.tracker.get(c.id)!.escalationInFlight).toBe(true);
+      h.nowRef.ms += 120_000; // the re-arm lands well past settle + grace
+      h.setSession(() => 'revived-sess');
+      h.setEpoch(() => 'REVIVED-EPOCH');
+      await h.beacon.fire(c.id);
+      const after = h.tracker.get(c.id)!;
+      expect(h.audits.some(a => a.decision === 'revive-confirmed')).toBe(true);
+      expect(h.audits.some(a => a.decision === 'revive-failed')).toBe(false);
+      expect(after.sessionEpoch).toBe('REVIVED-EPOCH');
+      expect(after.escalationInFlight).toBeFalsy();
+      h.beacon.stop();
+    });
+
+    it('no epoch source: a live session bound to the topic after settle confirms the revive and keeps the stamp', async () => {
+      const h = makeHarness(dir, { enabled: true, dryRun: false, reviveSettleMs: 30_000 }, { noEpochSource: true });
+      h.beacon.start();
+      const c = newCommitment(h.tracker);
+      await h.tracker.mutate(c.id, prev => ({
+        ...prev, escalationInFlight: true, escalationAttemptId: 'a1',
+        lastEscalationAt: new Date(h.nowRef.ms).toISOString(), revivalMode: 'status-only-until-revalidated',
+      }));
+      h.nowRef.ms += 31_000;
+      h.setSession(() => 'revived-sess');
+      h.setAlive(() => true);
+      await h.beacon.fire(c.id);
+      const after = h.tracker.get(c.id)!;
+      expect(h.audits.some(a => a.decision === 'revive-confirmed')).toBe(true);
+      expect(after.escalationInFlight).toBeFalsy();
+      expect(after.sessionEpoch).toBe('OLD-EPOCH');
+      h.beacon.stop();
+    });
+
+    it('no epoch source: a dead session past settle + grace is still recorded as failed', async () => {
+      const h = makeHarness(dir, { enabled: true, dryRun: false, reviveSettleMs: 30_000, escalationGraceMs: 10_000 }, { noEpochSource: true });
+      h.beacon.start();
+      const c = newCommitment(h.tracker);
+      await h.tracker.mutate(c.id, prev => ({
+        ...prev, escalationInFlight: true, escalationAttemptId: 'a1',
+        lastEscalationAt: new Date(h.nowRef.ms).toISOString(),
+      }));
+      h.nowRef.ms += 41_000;
+      h.setSession(() => 'revived-sess');
+      h.setAlive(() => false);
+      await h.beacon.fire(c.id);
+      expect(h.audits.some(a => a.decision === 'revive-failed')).toBe(true);
+      expect(h.audits.some(a => a.decision === 'revive-confirmed')).toBe(false);
+      expect(h.tracker.get(c.id)!.escalationInFlight).toBeFalsy();
+      h.beacon.stop();
+    });
   });
 });

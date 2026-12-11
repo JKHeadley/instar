@@ -15,7 +15,7 @@ export async function detectorFixture(workers: Awaited<ReturnType<typeof detecto
   migrateSecrets(configPath, stateDir);
   return { stateDir, configPath, config, options: { config: config as never, token: '123:detector-fixture', noticeOwner: true,
     ...workers, holdsLease: () => true, diagnoseUnknown: async () => undefined, onNoticeState: () => undefined },
-    boot: () => bootTelegramOrigin({ config: config as never, token: '123:detector-fixture', noticeOwner: true,
-      ...workers, nativeModelCanary: async () => ({ state: 'unavailable', cleanupVerified: true }), holdsLease: () => true, diagnoseUnknown: async () => undefined, onNoticeState: () => undefined }),
+    boot: (extra: { canaryStartupDelayMs?: number } = {}) => bootTelegramOrigin({ config: config as never, token: '123:detector-fixture', noticeOwner: true,
+      ...workers, nativeModelCanary: async () => ({ state: 'unavailable', cleanupVerified: true }), holdsLease: () => true, diagnoseUnknown: async () => undefined, onNoticeState: () => undefined, ...extra }),
     cleanup: async () => { await SafeFsExecutor.safeRm(stateDir, { recursive: true, force: true, operation: 'origin-detector-fixture-cleanup' }); } };
 }

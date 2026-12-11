@@ -15070,8 +15070,11 @@ export function createRoutes(ctx: RouteContext): Router {
           return false;
         }
       });
-      const text = eligible.length === pending.length && eligible.length
-        ? `Which change do you mean?\n${eligible.map(p => `${p.core.split('\n')[0]} Request ${p.id}.`).join('\n')}`
+      const listed = eligible.length === pending.length && eligible.length > 0;
+      // CMT-2196: with two or more listed, a native "yes to all" reply to THIS message confirms
+      // exactly the requests named here (each checked and applied one by one), never a later one.
+      const text = listed
+        ? `Which change do you mean?\n${eligible.map(p => `${p.core.split('\n')[0]} Request ${p.id}.`).join('\n')}${eligible.length > 1 ? '\nReply yes to all to this message to make every change listed here.' : ''}`
         : 'Which change do you mean? Please name the change you want to make.';
       if (!ctx.topicProfile.confirmSlots.proposals.reserveNotice(gate.key)) {
         res.status(429).json({ ok: false, reason: 'send-budget', message: 'The pending questions are still available. Please wait before sending another clarification.' }); return;
@@ -15080,7 +15083,9 @@ export function createRoutes(ctx: RouteContext): Router {
       ctx.topicProfile.confirmSlots.disarm(gate.key);
       try {
         const sent = await withNotificationEnvelope(stampProfileConfirmation(), async () => (ctx.telegram)!.sendToTopic(Number(gate.key), text));
-        requireTelegramDelivery(sent);
+        const delivered = requireTelegramDelivery(sent);
+        if (listed) ctx.topicProfile.confirmSlots.proposals.recordShownList(gate.key, delivered.messageId,
+          eligible.map(p => ({ id: p.id, summary: p.core.split('\n')[0] })));
         res.json({ ok: true, clarification: true, text, requests: eligible.length === pending.length
           ? eligible.map(p => ({ requestId: p.id, targetTopicId: p.target, summary: p.core.split('\n')[0] })) : [] });
       } catch (err) { res.status(502).json({ ok: false, error: operatorError(err, res.app?.locals?.stateDir) }); }

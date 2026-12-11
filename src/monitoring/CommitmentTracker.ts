@@ -547,6 +547,14 @@ export interface CommitmentTrackerConfig {
    *  commitment (P1.5 §3.1). Absent on single-machine agents pre-mesh; records
    *  created without it are legacy-local by definition. */
   originMachineId?: string;
+  /**
+   * CMT-2821: the live per-session identity (the running session's
+   * claudeSessionId) of the session currently serving `topicId`, or null when
+   * none is known. Stamped as `sessionEpoch` on a NEW commitment when the caller
+   * gave none, so PromiseBeacon can tell a restarted or replaced session from
+   * the one that made the promise. Absent → no stamp (legacy behavior).
+   */
+  resolveSessionEpoch?: (topicId: number) => string | null;
   /** Dark measure-only blocker lifecycle instrumentation. */
   blockerLifecycleEnabled?: boolean;
   /** Check interval in ms. Default: 60_000 (1 minute) */
@@ -1041,7 +1049,7 @@ export class CommitmentTracker extends EventEmitter {
       checkInAt: input.checkInAt,
       softDeadlineAt: input.softDeadlineAt,
       hardDeadlineAt: autoHardDeadlineAt,
-      sessionEpoch: input.sessionEpoch,
+      sessionEpoch: input.sessionEpoch ?? this.creatingSessionEpoch(input.topicId),
       // WS3.2 (MULTI-MACHINE-SEAMLESSNESS-SPEC, closes F19): ownerMachineId is
       // recorded at creation — defaulting to the creating machine, which IS the
       // machine serving the topic when the promise is made. Previously this was
@@ -2871,6 +2879,22 @@ export class CommitmentTracker extends EventEmitter {
    *  tracker at bootstrap). */
   setConversationBinder(binder: ConversationBinder): void {
     this.config.conversationBinder = binder;
+  }
+
+  /**
+   * CMT-2821: the epoch of the session serving `topicId` at creation time, or
+   * undefined when there is no topic, no resolver, or no known session. A
+   * resolver failure never blocks recording the promise.
+   */
+  private creatingSessionEpoch(topicId: number | undefined): string | undefined {
+    if (typeof topicId !== 'number' || !this.config.resolveSessionEpoch) return undefined;
+    try {
+      const epoch = this.config.resolveSessionEpoch(topicId);
+      return typeof epoch === 'string' && epoch.length > 0 ? epoch : undefined;
+    } catch {
+      // @silent-fallback-ok — an unknown epoch only leaves the stamp unset (the pre-fix state).
+      return undefined;
+    }
   }
 
   /**

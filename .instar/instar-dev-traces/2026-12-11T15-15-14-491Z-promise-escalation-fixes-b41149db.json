@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "promise-escalation-fixes",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T15:15:14.491Z",
+  "artifactPath": "upgrades/side-effects/promise-escalation-fixes.md",
+  "artifactSha256": "f7ba7bc290e26013d11990fb818f58f1fdc05beb2573bbbf144a0abea354584d",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/monitoring/PromiseBeacon.ts",
+    "tests/unit/CommitmentTracker.test.ts",
+    "tests/unit/PromiseBeacon-escalation.test.ts",
+    "tests/unit/promise-beacon-external-block-governor.test.ts",
+    "tests/unit/promise-beacon-session-epoch-server-wiring.test.ts",
+    "upgrades/next/promise-escalation-fixes.md",
+    "upgrades/side-effects/promise-escalation-fixes.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: PromiseBeacon session-epoch checks were dead (never wired, never stamped), every revive resolved as failed and was never re-armed, and the external-block sweep had no user-facing cap (CMT-2821). Wires the epoch from the running session's claudeSessionId, stamps it at creation, re-arms after escalate, records a working revive as confirmed, caps user-facing items at 3 per sweep with the rest held for the next sweep. Escalation-off agents keep today's behaviour (legacyEpochViolation false). Unit tests on both sides of each boundary plus a server wiring test; non-author review CONCUR 21:34. No credential.",
+  "eli16Path": "upgrades/next/promise-escalation-fixes.md",
+  "sideEffectsPath": "upgrades/side-effects/promise-escalation-fixes.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "PromiseBeacon re-arm after a revive or escalation is bounded by maxEscalationAttempts (default 3) and maxEscalationSpawnsPerTick (default 1), spaced by max(reviveSettleMs, minEscalationIntervalMs); user-facing external-block items are capped at maxUserOutputPerSweep (default 3) per sweep, the rest held. The beacon's notify and cadence controllers are registered (promise-beacon-notify, promise-beacon-internal-cadence) and ratcheted by the self-action convergence test."
+    }
+  }
+}

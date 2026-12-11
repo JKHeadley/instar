@@ -41,7 +41,9 @@ describe('PromiseBeacon external-block staleness governor (sweepExternalBlocks)'
   let beacon: PromiseBeacon;
   let events: Array<{ name: string; id: string }>;
 
-  function build(opts: { windowMs?: number; ceilingMs?: number } = {}) {
+  let held: Array<{ held: number; cap: number; ids: string[] }>;
+
+  function build(opts: { windowMs?: number; ceilingMs?: number; maxUserOutputPerSweep?: number } = {}) {
     beacon = new PromiseBeacon({
       userOutputEnabled: true,
       stateDir: dir,
@@ -57,7 +59,9 @@ describe('PromiseBeacon external-block staleness governor (sweepExternalBlocks)'
       now: () => clock,
       externalBlockWindowMs: opts.windowMs ?? 1000,
       externalBlockCeilingMs: opts.ceilingMs ?? 10_000_000,
+      ...(opts.maxUserOutputPerSweep !== undefined ? { maxUserOutputPerSweep: opts.maxUserOutputPerSweep } : {}),
     });
+    beacon.on('sweep.output-held', (p: { held: number; cap: number; ids: string[] }) => held.push(p));
     for (const e of ['aoft.deadlettered-external', 'aoft.would-deadletter-external']) {
       beacon.on(e, (p: { id: string }) => events.push({ name: e, id: p.id }));
     }
@@ -68,6 +72,7 @@ describe('PromiseBeacon external-block staleness governor (sweepExternalBlocks)'
     tracker = new CommitmentTracker({ stateDir: dir, liveConfig: new LiveConfig(dir) });
     attention = [];
     events = [];
+    held = [];
     featureState = { enabled: true, dryRun: false };
     clock = Date.now();
   });
@@ -152,4 +157,50 @@ describe('PromiseBeacon external-block staleness governor (sweepExternalBlocks)'
   });
 
   beforeEach(() => build());
+
+  // ── CMT-2821: per-sweep cap on user-facing output ──
+  describe('per-sweep output cap (CMT-2821)', () => {
+    it('default cap 3: five stale items surface three now, hold two, and the held two surface on the next sweep', async () => {
+      const ids = [extBlock(), extBlock(), extBlock(), extBlock(), extBlock()].map(c => c.id);
+      clock = Date.now() + 5000;
+      await beacon.sweepExternalBlocks();
+      expect(attention).toHaveLength(3);
+      expect(held).toHaveLength(1);
+      expect(held[0].held).toBe(2);
+      expect(held[0].cap).toBe(3);
+      // Held, not dropped: no dead-letter stamp on the held items.
+      for (const id of held[0].ids) expect(tracker.get(id)?.externalBlockDeadLetteredAt).toBeUndefined();
+      await beacon.sweepExternalBlocks();
+      expect(attention).toHaveLength(5);
+      expect(new Set(attention.map(a => a.id))).toEqual(new Set(ids));
+      expect(held).toHaveLength(1); // second sweep held nothing
+    });
+
+    it('exactly at the cap: three stale items all surface and nothing is held', async () => {
+      extBlock(); extBlock(); extBlock();
+      clock = Date.now() + 5000;
+      await beacon.sweepExternalBlocks();
+      expect(attention).toHaveLength(3);
+      expect(held).toHaveLength(0);
+    });
+
+    it('the cap is overridable through the beacon config', async () => {
+      build({ maxUserOutputPerSweep: 1 });
+      extBlock(); extBlock();
+      clock = Date.now() + 5000;
+      await beacon.sweepExternalBlocks();
+      expect(attention).toHaveLength(1);
+      expect(held[0]?.held).toBe(1);
+    });
+
+    it('dry-run output is not user-facing and never counts against the cap', async () => {
+      featureState = { enabled: true, dryRun: true };
+      extBlock(); extBlock(); extBlock(); extBlock();
+      clock = Date.now() + 5000;
+      await beacon.sweepExternalBlocks();
+      expect(attention).toHaveLength(0);
+      expect(held).toHaveLength(0);
+      expect(events.filter(e => e.name === 'aoft.would-deadletter-external')).toHaveLength(4);
+    });
+  });
 });

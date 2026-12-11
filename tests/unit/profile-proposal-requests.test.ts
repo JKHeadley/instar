@@ -151,3 +151,113 @@ describe('server-owned question context for nonexact conversational replies', ()
       expect(profileProposalConversationContext({ ...input, ...changed })).toBe('');
   });
 });
+
+describe('CMT-2196: one "yes to all" reply confirms the listed pending changes', () => {
+  // Two delivered questions (receipts 10 and 11) and a delivered "Which change do you mean?" list (20).
+  function listed(opts: { now?: () => number } = {}) {
+    const p = new ProfileProposalRequests(opts); const a = arm(p, 'B'); const b = arm(p, 'C');
+    p.complete('A', a.request.id, a.attemptId, 10); p.complete('A', b.request.id, b.attemptId, 11);
+    p.recordShownList('A', 20, [a, b].map(x => ({ id: x.request.id, summary: x.request.core })));
+    return { p, a, b };
+  }
+  const all = (id: number, to = 20, text = 'yes to all') => ({ text, messageId: id, replyTo: to, forwarded: false });
+  const owner = () => true;
+
+  it.each(['yes to all', 'Yes to all', 'YES ALL', ' yes  to all '])('%j applies every listed pending request one by one', async text => {
+    const { p, a, b } = listed();
+    const apply = vi.fn(async (x: { target: string }) => ({ ok: true, reply: `Saved ${x.target}.` }));
+    const out = await p.replyAll('A', all(21, 20, text), apply, () => true, owner);
+    expect(out.matched).toBe(true); expect(out.result?.ok).toBe(true);
+    expect(apply.mock.calls.map(c => c[0].target)).toEqual(['B', 'C']);
+    expect(out.result?.reply).toContain(`Request ${a.request.id}. Saved B.`);
+    expect(out.result?.reply).toContain(`Request ${b.request.id}. Saved C.`);
+    expect(p.list('A')).toHaveLength(0);
+    // Redelivery of the same inbound message returns the first outcome and writes nothing more.
+    expect(await p.replyAll('A', all(21, 20, text), apply, () => true, owner)).toEqual(out);
+    expect(apply).toHaveBeenCalledTimes(2);
+  });
+
+  it('a plain yes with two pending still matches nothing unless it replies to one question', async () => {
+    const { p } = listed(); const apply = vi.fn(async () => saved);
+    expect((await p.reply('A', reply(21, 20, 'yes'), apply)).matched).toBe(false);
+    expect((await p.replyAll('A', all(22, 20, 'yes'), apply, () => true, owner)).matched).toBe(false);
+    expect(apply).not.toHaveBeenCalled(); expect(p.list('A')).toHaveLength(2);
+  });
+
+  it('never applies a request created after the list was shown', async () => {
+    const { p } = listed(); const late = arm(p, 'D'); p.complete('A', late.request.id, late.attemptId, 30);
+    const apply = vi.fn(async (_x: { target: string }) => saved);
+    const out = await p.replyAll('A', all(31), apply, () => true, owner);
+    expect(apply.mock.calls.map(c => c[0].target)).toEqual(['B', 'C']);
+    expect(out.result?.reply).not.toContain(late.request.id);
+    expect(p.get('A', late.request.id)).not.toBeNull();
+  });
+
+  it('skips and names an expired request while applying the rest', async () => {
+    let now = 0; const p = new ProfileProposalRequests({ now: () => now, ttlMs: () => 100 });
+    const a = arm(p, 'B'); p.complete('A', a.request.id, a.attemptId, 10);
+    now = 60; const b = arm(p, 'C'); p.complete('A', b.request.id, b.attemptId, 11);
+    p.recordShownList('A', 20, [a, b].map(x => ({ id: x.request.id, summary: x.request.core })));
+    now = 120; // a expired at 100; b is still valid until 160
+    const apply = vi.fn(async (_x: { target: string }) => saved);
+    const out = await p.replyAll('A', all(21), apply, () => true, owner);
+    expect(apply).toHaveBeenCalledTimes(1); expect(apply.mock.calls[0][0].target).toBe('C');
+    expect(out.result?.reply).toContain(`Request ${a.request.id}. This question expired`);
+    expect(out.result?.ok).toBe(true);
+  });
+
+  it('a reply from someone other than the verified owner applies nothing', async () => {
+    const { p } = listed(); const apply = vi.fn(async () => saved);
+    const out = await p.replyAll('A', all(21), apply, () => true, () => false);
+    expect(out.matched).toBe(true); expect(out.result?.ok).toBe(false); expect(out.reason).toBe('ineligible-owner');
+    expect(apply).not.toHaveBeenCalled(); expect(p.list('A')).toHaveLength(2);
+  });
+
+  it('only a native reply to the delivered list counts; forwarded, other messages and other conversations do not', async () => {
+    const { p } = listed(); const apply = vi.fn(async () => saved);
+    for (const [source, input] of [['A', { ...all(21), forwarded: true }], ['A', all(21, 10)], ['A', all(21, 19)], ['Z', all(21)]] as const)
+      expect((await p.replyAll(source, input, apply, () => true, owner)).matched).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('one failed or ineligible request is named and does not undo the others', async () => {
+    const { p, a, b } = listed();
+    const apply = vi.fn(async (x: { target: string }) => { if (x.target === 'B') throw new Error('disk'); return saved; });
+    const out = await p.replyAll('A', all(21), apply, x => x.target !== 'Z', owner);
+    expect(out.result?.ok).toBe(true);
+    expect(out.result?.reply).toContain(`Request ${a.request.id}. I could not confirm that this change was saved.`);
+    expect(out.result?.reply).toContain(`Request ${b.request.id}. Settings saved.`);
+    const { p: q, a: a2 } = listed(); const apply2 = vi.fn(async () => saved);
+    const out2 = await q.replyAll('A', all(21), apply2, x => x.target !== 'B', owner);
+    expect(out2.result?.reply).toContain(`Request ${a2.request.id}. I did not make this change because this reply was not authorized for it.`);
+    expect(apply2).toHaveBeenCalledTimes(1); expect(q.get('A', a2.request.id)).not.toBeNull();
+  });
+
+  it('a request already answered by its own yes is not applied twice', async () => {
+    const { p, a } = listed(); const apply = vi.fn(async () => saved);
+    await p.reply('A', reply(21, 10), apply);
+    const out = await p.replyAll('A', all(22), apply, () => true, owner);
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(out.result?.reply).toContain(`Request ${a.request.id}. This change was already answered`);
+  });
+
+  it('a single-item list is not recorded, so "yes to all" is not a control there', async () => {
+    const p = new ProfileProposalRequests(); const a = arm(p); p.complete('A', a.request.id, a.attemptId, 10);
+    p.recordShownList('A', 20, [{ id: a.request.id, summary: a.request.core }]);
+    expect((await p.replyAll('A', all(21), async () => saved, () => true, owner)).matched).toBe(false);
+  });
+
+  it('the production handler routes "yes to all" to the batch and plain yes to the single path', async () => {
+    const { handleAndAcknowledgeProfileProposalReply } = await import('../../src/core/handleProfileProposalReply.js');
+    const { p } = listed(); const applyWrite = vi.fn(async (w: { topicKey: string }) => ({ ok: true, reply: `Saved ${w.topicKey}.` }));
+    const base = { requests: p, surface: { applyWrite } as never, source: 'A', messageId: 21, replyTo: 20, forwarded: false,
+      principal: { kind: 'operator' as const, platform: 'telegram', uid: '1' }, eligible: () => true,
+      placement: () => 'epoch-1', name: (t: string) => t };
+    const plain = await handleAndAcknowledgeProfileProposalReply({ ...base, text: 'yes', authorized: owner }, async () => undefined);
+    expect(plain.matched).toBe(false); expect(applyWrite).not.toHaveBeenCalled();
+    const acks: string[] = [];
+    const batch = await handleAndAcknowledgeProfileProposalReply({ ...base, messageId: 22, text: 'yes to all', authorized: owner }, async t => { acks.push(t); });
+    expect(batch.acknowledgment).toBe('delivered'); expect(applyWrite.mock.calls.map(c => c[0].topicKey)).toEqual(['B', 'C']);
+    expect(acks[0]).toContain('Saved B.'); expect(acks[0]).toContain('Saved C.');
+  });
+});
