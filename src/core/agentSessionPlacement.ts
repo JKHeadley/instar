@@ -28,6 +28,7 @@ import {
   type WorkWeight,
 } from './machineResourceProfile.js';
 import { heavyReservations, type ForwardOutcome } from './heavyWorkPlacement.js';
+import { peerAuthRefusals } from './peerAuthRefusals.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
 import { maybeRotateJsonl } from '../utils/jsonl-rotation.js';
 
@@ -160,6 +161,9 @@ export function decideAgentSessionPlacement(o: {
   };
   const peers = others.map((m) => {
     const room = peerRoom(m, o.workWeight, nowMs);
+    peerAuthRefusals.noteNickname(m.machineId, m.nickname);
+    // A peer refusing this machine's credentials looks live but every start there fails.
+    if (peerAuthRefusals.get(m.machineId)) return { machineId: m.machineId, nickname: m.nickname ?? null, eligible: false, reason: 'refuses-this-machine-calls' };
     return ready(m.machineId) === false
       ? { machineId: m.machineId, nickname: m.nickname ?? null, eligible: false, reason: 'framework-not-ready' }
       : { machineId: m.machineId, nickname: m.nickname ?? null, ...room };
