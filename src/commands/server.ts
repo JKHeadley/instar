@@ -18284,6 +18284,12 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Commitment Tracker — durable promise enforcement for agent commitments.
     // When users ask agents to change settings/behavior, this ensures it sticks.
     const { CommitmentTracker } = await import('../monitoring/CommitmentTracker.js');
+    // CMT-2821: one per-session identity for promises — the running session's
+    // claudeSessionId, the same identity the window runtime registry matches a
+    // commitment's sessionEpoch against. Stamped at creation (below) and read
+    // by PromiseBeacon to detect a restarted/replaced session and confirm a revive.
+    const sessionEpochForName = (sessionName: string): string | null =>
+      sessionManager.listRunningSessions().find(s => s.tmuxSession === sessionName)?.claudeSessionId ?? null;
     const commitmentTracker = new CommitmentTracker({
       stateDir: config.stateDir,
       liveConfig,
@@ -18304,6 +18310,10 @@ export async function startServer(options: StartOptions): Promise<void> {
           { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 });
         const pr = JSON.parse(String(stdout)) as { state?: string; mergedAt?: string | null };
         return { state: String(pr.state ?? ''), mergedAt: pr.mergedAt ?? null };
+      },
+      resolveSessionEpoch: (topicId) => {
+        const name = telegram?.getSessionForTopic(topicId) ?? null;
+        return name ? sessionEpochForName(name) : null;
       },
       onViolation: (commitment, detail) => {
         notify('IMMEDIATE', 'commitment',
@@ -19641,6 +19651,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       turnFinishedCloseoutChecks?: number;
       aggregateByTopic?: boolean;
       userOutputEnabled?: boolean;
+      maxUserOutputPerSweep?: number;
     };
     const sharedLlmQueue = new SharedLlmQueueCls({
       maxConcurrent: 3,
@@ -21320,6 +21331,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             captureSessionOutput: (name, lines) => sessionManager.captureOutput(name, lines),
             getSessionForTopic: (topicId) => telegram?.getSessionForTopic(topicId) ?? null,
             isSessionAlive: (name) => sessionManager.isSessionAlive(name),
+            // CMT-2821: without this the epoch checks were dead code and every
+            // revive resolved as failed.
+            getSessionEpoch: (name) => sessionEpochForName(name),
+            // A resume rotates claudeSessionId while a successor carries the topic;
+            // with escalation off that must not close the promise (CMT-2821).
+            legacyEpochViolation: false,
             // Double-spawn detector input (escalation §6): count live sessions
             // bound to a topic. Same resolution the ResumeQueue drainer uses.
             liveSessionCountForTopic: (topicId) =>
@@ -21370,6 +21387,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             // opted back in. Missing config is OFF, including on existing agents
             // before add-missing migration persists the new default.
             userOutputEnabled: promiseBeaconCfg.userOutputEnabled === true,
+            // CMT-2821: cap on user-facing items per sweep (beacon default 3).
+            maxUserOutputPerSweep: promiseBeaconCfg.maxUserOutputPerSweep,
             // B2 turn-finished detection — "is the session still generating now?"
             looksActivelyWorking: (frame: string, name: string) =>
               _beaconLooksGeneratingNow(frame, sessionManager.frameworkForSession(name)),

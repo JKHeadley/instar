@@ -86,7 +86,29 @@ export interface PromiseBeaconConfig {
    * unset, the detector is inert (single-machine installs that can't observe it).
    */
   liveSessionCountForTopic?: (topicId: number) => number;
+  /**
+   * CMT-2821: with escalation OFF, an epoch mismatch closes the commitment as
+   * violated ('session-lost'). That rule was dead while no epoch was wired. A
+   * routine resume rotates claudeSessionId while a successor session carries the
+   * conversation, so turning the rule on would close live promises. Default true
+   * keeps the class contract; the server passes false so wiring the epoch changes
+   * nothing on agents with escalation off. Turning it on is its own decision.
+   */
+  legacyEpochViolation?: boolean;
+  /**
+   * The live per-session identity (the running session's claudeSessionId) of a
+   * session by name, or null when unknown. Compared against a commitment's
+   * stamped `sessionEpoch` to tell a restarted or replaced session from the one
+   * that made the promise, and to confirm a revive (CMT-2821: this was never
+   * wired, so every revive resolved as failed).
+   */
   getSessionEpoch?: (sessionName: string) => string | null;
+  /**
+   * CMT-2821: the most user-facing items one sweep may surface (the
+   * external-block governor's Attention items). Items past the cap are held,
+   * not dropped: they stay eligible and surface on the next sweep. Default 3.
+   */
+  maxUserOutputPerSweep?: number;
   sendMessage: (
     topicId: number,
     text: string,
@@ -717,7 +739,7 @@ export class PromiseBeacon extends EventEmitter {
   }
 
   /** Schedule (or re-schedule) the next heartbeat for a commitment. */
-  schedule(c: Commitment): void {
+  schedule(c: Commitment, minDelayMs = 1_000): void {
     if (!this.started) return;
     if (!c.topicId) return;
     if (c.status !== 'pending' || c.beaconSuppressed || c.beaconPaused) return;
@@ -736,7 +758,7 @@ export class PromiseBeacon extends EventEmitter {
     }
     const last = hot.lastHeartbeatAt ? new Date(hot.lastHeartbeatAt).getTime() : new Date(c.createdAt).getTime();
     const dueAt = last + cadence;
-    const delay = Math.max(1_000, dueAt - this.now());
+    const delay = Math.max(minDelayMs, dueAt - this.now());
 
     const existing = this.timers.get(c.id);
     if (existing) clearTimeout(existing);
@@ -805,7 +827,7 @@ export class PromiseBeacon extends EventEmitter {
         const verdict = await this.resolveInFlight(c, sessionName, liveEpoch);
         if (verdict !== 'confirmed') {
           // 'pending' (still settling) or 'failed' (cleared) → re-arm, re-evaluate next tick.
-          this.schedule(c);
+          this.schedule(this.config.commitmentTracker.get(c.id) ?? c, this.esc!.reviveSettleMs);
           return;
         }
         // 'confirmed' → epoch re-stamped, fall through to a normal heartbeat below.
@@ -816,12 +838,18 @@ export class PromiseBeacon extends EventEmitter {
         const fullyGone = hadEpoch && !sessionName;
         if (reEpoched || fullyGone) {
           await this.escalate(c);
+          // CMT-2821: escalate()'s hold and spawn paths leave re-arming to the
+          // caller. Without this the in-flight revive was only resolved after a
+          // server restart. Never sooner than the settle window or the
+          // escalation floor, so a dry run or a hold cannot spin.
+          this.schedule(this.config.commitmentTracker.get(c.id) ?? c,
+            Math.max(this.esc!.reviveSettleMs, this.esc!.minEscalationIntervalMs));
           return;
         }
       }
     } else {
       // Legacy behavior (escalation off): immediate terminal on epoch mismatch.
-      if (sessionName && this.config.getSessionEpoch && c.sessionEpoch && liveEpoch && c.sessionEpoch !== liveEpoch) {
+      if (this.config.legacyEpochViolation !== false && sessionName && this.config.getSessionEpoch && c.sessionEpoch && liveEpoch && c.sessionEpoch !== liveEpoch) {
         await this.transitionViolated(c, 'session-lost');
         return;
       }
@@ -1389,13 +1417,20 @@ export class PromiseBeacon extends EventEmitter {
     }
 
     // Confirmed: a live session with a NEW epoch, settled ≥ reviveSettleMs.
-    const isNewLive = !!(sessionName && liveEpoch && liveEpoch !== c.sessionEpoch);
+    // CMT-2821: with no epoch source wired there is no epoch to compare, so a
+    // live session bound to the topic after the settle window is the revive's
+    // real outcome (before this, every revive resolved as failed). The stamped
+    // epoch is then left as it was; the legacy compare needs a live epoch, so
+    // it cannot re-trigger.
+    const isNewLive = this.config.getSessionEpoch
+      ? !!(sessionName && liveEpoch && liveEpoch !== c.sessionEpoch)
+      : !!(sessionName && this.config.isSessionAlive(sessionName));
     if (isNewLive && age >= esc.reviveSettleMs) {
       this.escInFlightGlobal = Math.max(0, this.escInFlightGlobal - 1);
       if (c.escalationAttemptId) this.doubleSpawnCountedAttempts.delete(c.escalationAttemptId);
       await this.config.commitmentTracker.mutate(c.id, prev => ({
         ...prev,
-        sessionEpoch: liveEpoch!,
+        sessionEpoch: liveEpoch ?? prev.sessionEpoch,
         escalationInFlight: false,
         escalationAttemptId: undefined,
         currentRung: null,
@@ -2253,6 +2288,11 @@ export class PromiseBeacon extends EventEmitter {
     const windowMs = this.config.externalBlockWindowMs ?? 24 * 60 * 60_000;
     const ceilingMs = this.config.externalBlockCeilingMs ?? 14 * 24 * 60 * 60_000;
     const now = this.now();
+    // CMT-2821: bound the user-facing output of one sweep. Held items keep
+    // no dead-letter stamp, so the next sweep picks them up; nothing is dropped.
+    const cap = Math.max(0, Math.floor(this.config.maxUserOutputPerSweep ?? 3));
+    let surfacedThisSweep = 0;
+    const held: string[] = [];
     for (const c of this.config.commitmentTracker.getActive()) {
       if (c.owner !== 'agent' || c.blockedOn !== 'external' || c.status !== 'pending') continue;
       if (c.externalBlockDeadLetteredAt) continue; // already surfaced this episode
@@ -2266,6 +2306,10 @@ export class PromiseBeacon extends EventEmitter {
         this.emit('aoft.would-deadletter-external', { id: c.id, reason });
         continue;
       }
+      if (this.userOutputEnabled() && surfacedThisSweep >= cap) {
+        held.push(c.id);
+        continue;
+      }
       const waited = Number.isFinite(createdMs) ? humanizeMs(now - createdMs) : 'a while';
       const detail =
         `I've been waiting on an external dependency for "${(c.agentResponse || c.userRequest).slice(0, 80)}" ` +
@@ -2273,6 +2317,7 @@ export class PromiseBeacon extends EventEmitter {
         `want me to keep waiting or drop it?`;
       const surfaced = this.raiseUserAttention(c.id, detail, 'external-block');
       if (surfaced) {
+        surfacedThisSweep += 1;
         await this.config.commitmentTracker.mutate(c.id, prev => ({
           ...prev,
           externalBlockDeadLetteredAt: new Date(now).toISOString(),
@@ -2283,6 +2328,10 @@ export class PromiseBeacon extends EventEmitter {
         // user-facing dead-letter marker when nothing was shown to a user.
         this.emit('aoft.external-block-recorded-internal', { id: c.id, reason });
       }
+    }
+    if (held.length > 0) {
+      console.log(`[PromiseBeacon] External-block sweep held ${held.length} item(s) for the next sweep (cap=${cap} per sweep)`);
+      this.emit('sweep.output-held', { surface: 'external-block', held: held.length, cap, ids: held });
     }
   }
 
