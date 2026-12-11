@@ -260,6 +260,55 @@ describe('protected main equal-tree verification credit', () => {
     } finally { s.svc.shutdown(); }
   });
 
+  it('credits a queued squash after its full local parent verify turns green and drops that full run', async () => {
+    const parent = sha('8');
+    const priorGreen = sha('7');
+    const head = landed.mergeCommit;
+    const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 1: view({ baseRefOid: head }) } });
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.commitInfo = async (candidate) => candidate === head ? {
+      subject: 'A title without any PR number', parents: [parent], tree: landed.tree, files: [],
+    } : candidate === parent ? {
+      subject: 'parent main verify', parents: [priorGreen], tree: sha('f'), files: [],
+    } : null;
+    seams.squashLanding = async (candidate) => candidate === head
+      ? { pr: landed.pr, headSha: landed.parents[1] } : null;
+    seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === head;
+    seams.baseHead = async () => head;
+    seed(s.svc, beforeLanding({ pr: landed.pr, baseSha: parent, headSha: landed.parents[1], mergeTree: landed.tree }), true);
+
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(priorGreen);
+      await s.svc.settle();
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: priorGreen, baseSha: priorGreen, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+
+      s.svc.noteMainHead(parent);
+      s.advance(10 * 60_000);
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(2);
+      expect(JSON.parse(fs.readFileSync(s.spawned[1].args[s.spawned[1].args.indexOf('--input') + 1], 'utf8')))
+        .toMatchObject({ kind: 'main', headSha: parent });
+
+      s.svc.noteMainHead(head);
+      s.advance(10 * 60_000);
+      s.svc.noteMainHead(head);
+      await s.svc.settle();
+      expect(s.svc.snapshot().queue.filter((entry) => entry.kind === 'main').map((entry) => entry.headSha)).toEqual([head]);
+
+      await s.finish(1, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: head });
+      expect(s.svc.snapshot().queue.filter((entry) => entry.kind === 'main')).toEqual([]);
+      expect(s.spawned).toHaveLength(2);
+      const audits = fs.readFileSync(s.svc.auditPath, 'utf8');
+      expect(audits).toContain('"event":"main-equal-tree-credit"');
+      expect(audits).toContain('"event":"main-equal-tree-queued-verify-dropped"');
+    } finally { s.svc.shutdown(); }
+  });
+
   it.each([true, false])('uses the audit seam and credits the real #4401 squash only when the signed tree matches (%s)', async (matches) => {
     // Public #4401 squash commit, exact first parent and source PR head.
     // The Git tree objects were read from the two commits and the API responses are replayed locally.
