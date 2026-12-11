@@ -29,6 +29,7 @@ import {
 } from '../../src/monitoring/PresenceProxy.js';
 import type { MessageLoggedEvent } from '../../src/messaging/shared/MessagingEventBus.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitDeadlineMs } from '../helpers/loadScale.js';
 
 // ── Helpers ─────────────────────────────────────────────────────────────
 
@@ -133,10 +134,13 @@ async function waitFor(
   fn: () => boolean,
   { timeoutMs = 5000, intervalMs = 50 } = {},
 ): Promise<void> {
+  // Stretched by the shared load scale (never shorter than asked): under a busy
+  // full run a tier that WOULD fire missed a fixed 10 s deadline.
+  const deadlineMs = waitDeadlineMs(timeoutMs);
   const start = Date.now();
   while (!fn()) {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(`waitFor timed out after ${timeoutMs}ms`);
+    if (Date.now() - start > deadlineMs) {
+      throw new Error(`waitFor timed out after ${deadlineMs}ms (asked ${timeoutMs}ms)`);
     }
     await new Promise(r => setTimeout(r, intervalMs));
   }
@@ -435,6 +439,29 @@ describe('PresenceProxy E2E', () => {
       expect(deps.sentMessages[0].metadata?.tier).toBe(1);
       expect(deps.sentMessages[1].metadata?.tier).toBe(2);
       expect(deps.sentMessages[1].text).toContain('2-minute update');
+    });
+
+    it('still fires Tier 2 and Tier 3 when Tier 1 finishes after both marks (a late, busy check)', async () => {
+      // Tier 1's summary takes longer than the Tier 3 mark (3000ms at 0.01), as on a
+      // loaded or just-woken machine. Before the fix the next tier was scheduled only
+      // when its mark was still ahead, so the watch ended silently after Tier 1.
+      deps.llmResponses = ['Reading.', 'Progress.'];
+      const config = createMockConfig(tmpDir, deps);
+      const evaluate = config.intelligence.evaluate.bind(config.intelligence);
+      let slow = true;
+      config.intelligence = {
+        evaluate: async (prompt: string, opts?: any) => {
+          if (slow) { slow = false; await new Promise(r => setTimeout(r, 3500)); } // fixed-wait-ok: the stub plays a slow tier check that must finish after the next tier is due
+          return evaluate(prompt, opts);
+        },
+      } as PresenceProxyConfig['intelligence'];
+      proxy = new PresenceProxy(config);
+      proxy.start();
+
+      proxy.onMessageLogged(makeUserMessage(100, 'build it'));
+
+      await waitFor(() => deps.sentMessages.length >= 3, { timeoutMs: 10000 });
+      expect(deps.sentMessages.map(m => m.metadata?.tier)).toEqual([1, 2, 3]);
     });
   });
 
