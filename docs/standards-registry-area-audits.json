@@ -12,10 +12,10 @@
       }
     },
     "Interaction": {
-      "lastAuditedAt": "2026-12-01T00:02:43.000Z",
-      "auditRef": "docs/audits/ratified-security-articles-family-audit-2026-11-30.json",
-      "auditSha256": "47a8be33fbad85bbac442727aeec2c63f5051171b8064ca886e31f43854b3391",
-      "areaSha256": "fab9636a3967c057c04bdc6a76a1f38a3d10dcb5bb4e242c89e1cbd82cb995cb",
+      "lastAuditedAt": "2026-12-11T08:15:00.000Z",
+      "auditRef": "docs/audits/at-a-glance-interaction-family-audit-2026-12-11.json",
+      "auditSha256": "b2e2ecb6d7d2eeb89c0d99c86619698b92f8d3eeab0135529b4a5af717ac8417",
+      "areaSha256": "314a72415bee1f90633514090a9c3ee7659eff0580c27b335da916207394c3ad",
       "refResolutionFloor": {
         "enforced": 8,
         "total": 13

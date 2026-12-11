@@ -1316,7 +1316,9 @@ describe('standards-coverage ratchet script', () => {
     // 2026-11-29: 103 -> 104. Operator approval [source: telegram 144201 2026-11-29 13:43 PST, "yes"]: *A Design Composes With Instar's Shipped and In-Progress Designs*, a judgment-bound child of *Occam's Razor — Simplest Robust Route* (Building).
     if (!articleCountIsMains(branchRatchetScope())) {
       expect(presentTitles.has("A Design Composes With Instar's Shipped and In-Progress Designs")).toBe(true);
-      expect(report.total).toBe(104 + presentRatifiedAdditions.length);
+      // 2026-12-11: 104 -> 105. Operator approval [source: telegram 141385 2026-12-11 00:03 PT, "1) registry yes"]: *At a Glance — Visuals Lead, Detail Waits for a Tap*, a root article (Interaction).
+      expect(presentTitles.has('At a Glance — Visuals Lead, Detail Waits for a Tap')).toBe(true);
+      expect(report.total).toBe(105 + presentRatifiedAdditions.length);
     }
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([

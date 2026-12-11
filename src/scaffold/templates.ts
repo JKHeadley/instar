@@ -10,6 +10,10 @@ import { failureCalloutAwareness } from '../core/failureCalloutAwareness.js';
  *
  * Used by `instar init <project-name>` when creating a new project.
  * When augmenting an existing project, only missing files are created.
+ *
+ * Governed by: *Agent Awareness* (docs/STANDARDS-REGISTRY.md): this template is how an
+ * agent learns a capability or a rule exists. Its Feature Proactivity list also carries the
+ * one-line form of *At a Glance — Visuals Lead, Detail Waits for a Tap*.
  */
 
 import { signedPoolReadsAwareness } from "../core/poolSignedReads.js";
