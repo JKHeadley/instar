@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { npmPackJson, extractPackJson } from '../helpers/npmPackJson.js';
+import { npmPackJson, extractPackJson, packFailure } from '../helpers/npmPackJson.js';
 
 // A tiny package whose prepare script prints to stdout, the way `husky` prints
 // "HUSKY=0 skip install" when HUSKY=0 is set (5 Dec 2026 Mini/Laptop failures).
@@ -59,5 +59,51 @@ describe('npmPackJson', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'npm-pack-json-bad-')); dirs.push(dir);
     fs.writeFileSync(path.join(dir, 'package.json'), '{ not json');
     expect(() => npmPackJson(dir, ['--dry-run'])).toThrow(/npm pack .*--ignore-scripts --json/);
+    // The failure keeps npm's exit status and its own error code from the output tails.
+    expect(() => npmPackJson(dir, ['--dry-run'])).toThrow(/failed \(exit 1,[\s\S]*EJSONPARSE/);
   }, 60_000);
+});
+
+describe('packFailure', () => {
+  it('names exit, signal and npm\'s error line first, then bounded tails of stderr and stdout', () => {
+    const stderr = 'x'.repeat(9000) + '\nnpm error code E404\nnpm error 404 Not Found\n';
+    const stdout = '{"error":{"code":"E404"}}\n' + 'y'.repeat(9000) + 'STDOUT-END';
+    const text = packFailure(['pack', '--json'], { status: 1, signal: null, stderr, stdout, message: 'Command failed' });
+    expect(text.startsWith('npm pack --json failed (exit 1, signal none, code none): npm error code E404')).toBe(true);
+    expect(text).toContain('npm error 404 Not Found');
+    expect(text).toContain('STDOUT-END');
+    expect(text).toContain('earlier chars cut');
+    expect(text.length).toBeLessThan(2 * 4000 + 600);
+  });
+
+  it('keeps a kill by signal and a spawn error code when npm printed nothing', () => {
+    const text = packFailure(['pack'], { status: null, signal: 'SIGKILL', code: 'ENOBUFS', stdout: '', stderr: '', message: 'spawnSync npm ENOBUFS\nmore' });
+    expect(text).toContain('exit none, signal SIGKILL, code ENOBUFS');
+    expect(text).toContain('spawnSync npm ENOBUFS');
+  });
+
+  it('masks credential-looking values in the kept output', () => {
+    const text = packFailure(['pack'], { status: 1, stderr: 'npm error //registry/:_authToken=npm_SECRETVALUE123\n', stdout: 'password: hunter2' });
+    expect(text).not.toContain('npm_SECRETVALUE123');
+    expect(text).not.toContain('hunter2');
+    expect(text).toContain('[redacted]');
+  });
+
+  it('masks the whole Authorization value, scheme and payload, and any bare Bearer or Basic token', () => {
+    const stderr = 'npm error Authorization: Bearer SENTINEL_BEARER_abc123\nnpm error authorization="Basic SENTINEL_BASIC_dXNlcg=="\n';
+    const stdout = 'retrying with Bearer SENTINEL_BARE_xyz789 after 401';
+    const text = packFailure(['pack'], { status: 1, stderr, stdout });
+    for (const secret of ['SENTINEL_BEARER_abc123', 'SENTINEL_BASIC_dXNlcg==', 'SENTINEL_BASIC_dXNlcg', 'SENTINEL_BARE_xyz789']) {
+      expect(text).not.toContain(secret);
+    }
+    expect(text).toContain('Authorization: [redacted]');
+  });
+
+  it('masks user and password in a URL', () => {
+    const url = ['https:', '', 'SENTINEL_USER:SENTINEL_PASS@registry.test', 'pkg.tgz'].join('/');
+    const text = packFailure(['pack'], { status: 1, stderr: `npm error 401 GET ${url}\n`, stdout: '' });
+    expect(text).not.toContain('SENTINEL_USER');
+    expect(text).not.toContain('SENTINEL_PASS');
+    expect(text).toContain('[redacted]@registry.test');
+  });
 });

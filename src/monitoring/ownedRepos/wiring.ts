@@ -32,6 +32,8 @@ export interface OwnedReposInput {
   machineId: string;
   machineName: () => string;
   userHome?: string;
+  /** Temp roots discovery skips; absent means the system defaults (tests only). */
+  tempRoots?: readonly string[];
   git?: GitReader;
   peers: OwnedRepoRouteDeps['peers'];
   authToken: string | undefined;
@@ -89,6 +91,7 @@ export function createOwnedRepos(input: OwnedReposInput): OwnedReposHandle {
     machineName: input.machineName,
     agentHome,
     userHome,
+    tempRoots: input.tempRoots,
     stateFile: path.join(input.stateDir, 'state', 'owned-repos', `${input.machineId.replace(/[^A-Za-z0-9_.-]/g, '_')}.json`),
     git: input.git ?? readGit,
     roots: () => projectRoots(input.stateDir),

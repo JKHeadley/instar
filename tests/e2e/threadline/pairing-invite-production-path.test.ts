@@ -24,6 +24,7 @@ import {
   type RefuseDowngradeMode,
 } from '../../../src/threadline/refuseDowngrade.js';
 import { useHermeticHome } from '../../setup/hermetic-home.js';
+import { scaled } from '../../helpers/loadScale.js';
 
 // HOME → temp for every test here: bootstrapThreadline() writes the user-scope
 // ~/.claude.json, and this file must never touch the operator's real one.
@@ -99,13 +100,16 @@ describe('invite pairing — production path', () => {
     relayUrl = `ws://127.0.0.1:${relay.address!.port}/v1/connect`;
   }, 60_000);
 
+  // Teardown stops up to 16 real agents (server, trust, relay client) one after another. Under the
+  // default 10 s hook deadline, loaded full runs failed this file with no failed test named (the
+  // shape of a hook timeout) while every isolated re-run passed. The deadline scales with load.
   afterAll(async () => {
     for (const s of sides) {
       await s.server.stop(); s.trust.shutdown(); await s.boot.shutdown(); s.project.cleanup();
     }
     await relay?.stop();
     relayData?.cleanup();
-  });
+  }, scaled(60_000));
 
   it('invite → accept (plaintext over the relay) → finish → ack: both verified; a credential goes both ways', async () => {
     const A = await bootSide('scout', 4071);

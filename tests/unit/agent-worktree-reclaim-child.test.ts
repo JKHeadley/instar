@@ -83,6 +83,11 @@ describe('agent worktree reclaim child', () => {
       g(fixtureHome, ['config', 'user.email', 't@t.l']);
       g(fixtureHome, ['config', 'user.name', 'T']);
       g(fixtureHome, ['config', 'commit.gpgsign', 'false']);
+      // No detached auto-gc/maintenance: one started by the commit below can still be
+      // writing under .git/objects when beforeEach copies this fixture, and that cpSync
+      // failed with ENOENT on .git/objects (Local Verify, 2026-12-01/04/08). Copies inherit it.
+      g(fixtureHome, ['config', 'gc.auto', '0']);
+      g(fixtureHome, ['config', 'maintenance.auto', 'false']);
       fs.writeFileSync(path.join(fixtureHome, '.gitignore'), 'node_modules\n.worktrees/\n');
       fs.writeFileSync(path.join(fixtureHome, 'README.md'), 'home\n');
       g(fixtureHome, ['add', '-A']);
@@ -196,6 +201,8 @@ describe('agent worktree reclaim child', () => {
     g(other, ['init', '-q', '-b', 'main']);
     g(other, ['config', 'user.email', 't@t.l']);
     g(other, ['config', 'user.name', 'T']);
+    g(other, ['config', 'gc.auto', '0']);
+    g(other, ['config', 'maintenance.auto', 'false']);
     fs.writeFileSync(path.join(other, 'f'), 'x');
     g(other, ['add', '-A']);
     g(other, ['commit', '-qm', 'x']);
