@@ -555,7 +555,30 @@ jobs:
           TARBALL: ${{ steps.ready.outputs.tarball }}
         run: |
           test -n "$NODE_AUTH_TOKEN"
-          npm publish --provenance --access public --tag signed-candidate --registry https://registry.npmjs.org --ignore-scripts "$TARBALL"
+          version="$(basename "$TARBALL" .tgz)"
+          version="${version#instar-}"
+          # Up to three tries: an outside signing-log or registry error (TLOG_CREATE_ENTRY_ERROR, run 48787955868)
+          # otherwise needs a hand re-run. Before every retry, read the registry for this exact version: if it is
+          # already there, an earlier try published it, so never publish again; verify-candidate checks its bytes.
+          for attempt in 1 2 3; do
+            if [ "$attempt" -gt 1 ]; then
+              if [[ "$(npm view "instar@$version" version --prefer-online --registry https://registry.npmjs.org 2>/dev/null)" == "$version" ]]; then
+                echo "::warning::instar@$version is already on the registry after attempt $((attempt - 1)); not publishing again."
+                exit 0
+              fi
+            fi
+            if npm publish --provenance --access public --tag signed-candidate --registry https://registry.npmjs.org --ignore-scripts "$TARBALL"; then
+              exit 0
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Candidate publish failed after three attempts."
+              exit "$status"
+            fi
+            echo "::warning::Candidate publish failed (attempt $attempt/3); retrying in $((attempt * 15))s."
+            sleep "$((attempt * 15))"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -602,12 +625,27 @@ jobs:
               [[ "$(node -p 'require(process.argv[1]).version' "$candidate/release.json")" == "$version" ]]; then
               break
             fi
-            [[ "$attempt" != 90 ]] || { echo "Candidate did not appear on npm"; exit 1; }
+            [[ "$attempt" != 90 ]] || { echo "::error::published instar@$version but it was still not readable on npm after 45 minutes; re-run the failed verify-candidate job only (Re-run failed jobs), do not republish."; exit 1; }
             sleep 30
           done
           npm view instar dist-tags --json --prefer-online > "$candidate/tags-after.json"
           node -e 'const dir = process.argv[1]; console.log(JSON.stringify({ tags: require(dir + "/tags-after.json"), release: require(dir + "/release.json"), evidence: require(dir + "/development-release.json") }));' "$candidate" > "$candidate/registry-readback.json"
-          node scripts/signed-candidate-release.mjs registry-evidence "$candidate/tags-before.json" "$candidate/registry-readback.json" | tee "$candidate/registry-evidence.json"
+          # Reads only. The provenance bundle can lag the version on the registry (run 48780601170: version listed
+          # 12:30:34Z, bundle still 404 at 12:30:49Z), so a 404 for the bundle is retried for up to 10 minutes.
+          # Any other evidence failure fails at once, as before.
+          for attempt in $(seq 1 21); do
+            if node scripts/signed-candidate-release.mjs registry-evidence "$candidate/tags-before.json" "$candidate/registry-readback.json" > "$candidate/registry-evidence.json" 2> "$candidate/registry-evidence.err"; then
+              cat "$candidate/registry-evidence.json"
+              break
+            fi
+            cat "$candidate/registry-evidence.err" >&2
+            if ! grep -q "Could not retrieve npm provenance bundle: 404" "$candidate/registry-evidence.err"; then exit 1; fi
+            if [ "$attempt" -eq 21 ]; then
+              echo "::error::published instar@$version but its provenance bundle was still not readable after 10 minutes; re-run the failed verify-candidate job only (Re-run failed jobs), do not republish."
+              exit 1
+            fi
+            sleep 30
+          done
 
           # Fetch exactly the independently verified registry version. Verify the
           # downloaded bytes again before installing or running the package.
