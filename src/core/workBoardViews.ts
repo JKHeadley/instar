@@ -159,6 +159,9 @@ export function cardJson(svc: WorkBoardService, v: CardView, viewer: Viewer, nam
     done: c.done, doneByAgentOwnEvidence: c.doneByAgentOwnEvidence, reopens: c.reopens, holds: c.holds, archives: c.archives,
     // A person's Done / Not important close in force; `unarchive` naming `tapId` reopens the card.
     closeout: c.closeout ? { as: c.closeout.as, note: c.closeout.note, by: byJson(c.closeout.by, name), at: c.closeout.at, tapId: c.closeout.tapId, title: c.closeout.title } : null,
+    // agent-withdraw-own-card: the agent's own withdrawal, never shown as a person's archive or close.
+    agentWithdrawal: c.agentWithdrawal ? { id: c.agentWithdrawal.id, reason: c.agentWithdrawal.reason, at: c.agentWithdrawal.at, words: `Withdrawn by the agent: ${c.agentWithdrawal.reason}` } : null,
+    agentWithdrawals: c.agentWithdrawals.map((w) => ({ id: w.id, state: w.state, reason: w.reason, at: w.at, ...(w.writerBinding ? { claimedBy: w.writerBinding } : {}), ...(w.rejectedBecause ? { rejectedBecause: w.rejectedBecause } : {}), ...(w.restoredAt ? { restoredAt: w.restoredAt } : {}) })),
     conversation: conversationRef(c.conversationKey),
     carrierTrail: c.carrierTrail.map((t) => ({ carrier: principalJson(t.carrier, name), by: byJson(t.by, name), at: t.at })),
     requestedApproval: c.requestApprovedAtCreation && c.requester ? {

@@ -346,12 +346,12 @@ export class LineSteward {
       // Lead-unstable: more than N superseded episodes in the window → one alarm, repairs stop until ack.
       if (this.store.supersededInWindow(peer.machineId, c.flappingWindowMs) > c.flappingEpisodes && row.breaker !== 'lead-unstable' && !this.store.activeAck(peer.machineId)) {
         this.store.setSkewBreaker(peer.machineId, 'lead-unstable');
-        await this.send({ kind: 'lead-unstable', subject: `Lead version unstable: repairs for ${peer.machineId} stopped`, body: `${peer.machineId}: the lead's version changed more than ${c.flappingEpisodes} times in ${minutes(c.flappingWindowMs)} while this machine was out of line. Repairs for it stop until acknowledged (POST /local-verify/out-of-line/${peer.machineId}/ack).` }, [peer.machineId], 'event');
+        await this.send({ kind: 'lead-unstable', subject: `Lead version unstable: repairs for ${peer.machineId} stopped`, body: `${peer.machineId}: the lead's version changed more than ${c.flappingEpisodes} times in ${minutes(c.flappingWindowMs)} while this machine was out of line. Repairs for it stop until acknowledged. A person can acknowledge it on the dashboard's Machines page.` }, [peer.machineId], 'event');
       }
       // Flapping: more than N non-superseded skew episodes in the window.
       if (this.store.skewEpisodesInWindow(peer.machineId, c.flappingWindowMs) > c.flappingEpisodes && row.breaker !== 'flapping' && !this.store.activeAck(peer.machineId)) {
         this.store.setSkewBreaker(peer.machineId, 'flapping');
-        await this.send({ kind: 'flapping', subject: `${peer.machineId} is flapping in and out of the verify line`, body: `${peer.machineId}: more than ${c.flappingEpisodes} repair episodes in ${minutes(c.flappingWindowMs)}. Repairs for it stop until acknowledged (POST /local-verify/out-of-line/${peer.machineId}/ack).` }, [peer.machineId], 'event');
+        await this.send({ kind: 'flapping', subject: `${peer.machineId} is flapping in and out of the verify line`, body: `${peer.machineId}: more than ${c.flappingEpisodes} repair episodes in ${minutes(c.flappingWindowMs)}. Repairs for it stop until acknowledged. A person can acknowledge it on the dashboard's Machines page.` }, [peer.machineId], 'event');
       }
       return;
     }
@@ -518,7 +518,7 @@ export class LineSteward {
       const lastTwo = updated.attempts.filter((a) => a.kind === 'outcome' && a.outcome === 'failed').slice(-2);
       if (lastTwo.length === 2 && lastTwo[0].reason === lastTwo[1].reason && rest.rung === 'daily') {
         this.store.setSkewBreaker(machineId, 'permanent-failure');
-        void this.send({ kind: 'permanent-failure', subject: `Permanent repair failure: ${machineId}`, body: `${machineId}: two consecutive repairs failed with the same reason (${reason}) at the daily rung. Repairs stop until acknowledged (POST /local-verify/out-of-line/${machineId}/ack).` }, [machineId], 'event');
+        void this.send({ kind: 'permanent-failure', subject: `Permanent repair failure: ${machineId}`, body: `${machineId}: two consecutive repairs failed with the same reason (${reason}) at the daily rung. Repairs stop until acknowledged. A person can acknowledge it on the dashboard's Machines page.` }, [machineId], 'event');
       }
     }
     this.store.flush();

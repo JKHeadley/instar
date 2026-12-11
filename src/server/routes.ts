@@ -141,7 +141,7 @@ import { projectAppsLog, projectAppsOpens } from './projectAppsLog.js';
 import { createOwnerNeedsSourceProvider } from './ownerNeedsSources.js';
 import { mountNeedsRoutes, NeedsCanary, NEEDS_READ_TIMEOUT_MS, NEEDS_CANARY_INTERVAL_MS, NEEDS_CANARY_FIRST_DELAY_MS, NEEDS_CANARY_READ_TIMEOUT_MS } from './needsRoutes.js';
 import { workBoardEnabled, requestCardId as requestCardIdFor } from '../core/WorkCardStore.js';
-import { resolveWorkBoardSettings } from '../core/WorkBoardService.js';
+import { resolveWorkBoardSettings, agentArchivePeerReadiness } from '../core/WorkBoardService.js';
 import { mountMobileSessionControlsRoutes, runSessionAction, type RouteAnswer } from './mobileSessionControlsRoutes.js';
 import { mountMobileAttentionChoiceRoutes } from './mobileAttentionChoiceRoutes.js';
 import { redactDeep, redactForDevice } from './mobileSessionTerminalRoutes.js';
@@ -3626,6 +3626,20 @@ export function createRoutes(ctx: RouteContext): Router {
     specApprovalJudge: (text) => judgeSpecApprovalAsk(ctx.intelligence ?? null, text, safeRecentSpecChecks(ctx.config.stateDir)),
     // Project apps part 2 (project-apps-sandbox §3.4): a custom app's version cards are server-owned and phone-only.
     // Fails closed: an unreadable fold keeps the card phone-only (isPhoneOnlyCard).
+    // agent-withdraw-own-card: the writer's gate. Every other active machine must advertise the reader that accepts an
+    // agent archive (`seamlessnessFlags.agentArchiveReader`) in a report this machine received recently (an older
+    // reader rejects the record and stops copying this machine's work-card stream). The report time is the receiver's
+    // own (`seamlessnessFlagsReceivedAt`), so a carried-forward report never reads as fresh. No registry on a machine
+    // with a mesh identity, a throw, or any machine without a fresh flag ⇒ refused `mixed-versions`.
+    agentArchivePeers: () => {
+      const reg = ctx.machinePoolRegistry;
+      if (!reg) return ctx.meshSelfId ? { ok: false, reason: 'peers-unreadable' } : { ok: true };
+      let caps: ReturnType<typeof reg.getCapacities>;
+      try { caps = reg.getCapacities(); } catch { return { ok: false, reason: 'peers-unreadable' }; } // @silent-fallback-ok — fail closed: refused, never written blind
+      const self = ctx.meshSelfId ?? null;
+      const peers = caps.filter((c) => c.machineId !== self).map((c) => ({ machineId: c.machineId, advertised: c.seamlessnessFlags ? c.seamlessnessFlags.agentArchiveReader === true : undefined, reportedAt: c.seamlessnessFlagsReceivedAt }));
+      return agentArchivePeerReadiness(peers, Date.now());
+    },
     phoneOnlyCard: (cardId) => { let src: ReturnType<NonNullable<typeof ctx.projectAppCustom>> | null = null; try { src = ctx.projectAppCustom?.() ?? null; } catch { return true; } return isPhoneOnlyCard(src, cardId); }, // @silent-fallback-ok — fail closed: an unreadable source keeps the card phone-only
   };
   let workBoardReadAs: ((req: import('express').Request, opts?: { full?: boolean }) => { status: number; body: unknown }) | null = null;

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "quoted-time-not-a-promise",
+  "sessionId": "72487c45-0c2f-41c7-b50e-d6a6c8b31ecd",
+  "timestamp": "2026-12-11T13:22:37.281Z",
+  "artifactPath": "upgrades/side-effects/quoted-time-not-a-promise.md",
+  "artifactSha256": "0f454a3151ba75c778dce0e70dba087a543e7d5c9df2f01e86de87c5bef0cfcc",
+  "coveredFiles": [
+    "docs/specs/quoted-time-not-a-promise.eli16.md",
+    "src/monitoring/promisedUpdateDetector.ts",
+    "tests/unit/promised-time-quoted-span.test.ts",
+    "upgrades/next/quoted-time-not-a-promise.md",
+    "upgrades/side-effects/quoted-time-not-a-promise.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Blanks closed double-quoted spans before the shared detector reads a time, so a quoted example is never a promise or a due time; unquoted times unchanged; one file; revert is one commit.",
+  "eli16Path": "docs/specs/quoted-time-not-a-promise.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/quoted-time-not-a-promise.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

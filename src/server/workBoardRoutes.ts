@@ -6,6 +6,8 @@
  *     GET  /work-board/cards/:id
  *     POST /work-board/cards                create (agent)
  *     POST /work-board/cards/:id/records    edited | waiting-on | evidence | claimed-done
+ *                                           | archive (agent withdraws its own untouched outward card; `reason` required)
+ *                                           | unarchive (agent puts back its own withdrawal), bearer agent only
  *     GET  /work-board/lessons              "Not important" reasons, read before raising a card (bearer only)
  *   Team owner from the console (dashboard PIN):
  *     POST /work-board/cards                create (person-written)
@@ -24,7 +26,7 @@
  */
 
 import type { Router, Request, Response } from 'express';
-import type { WorkBoardService, WorkPrincipal, WorkBoardSettings, CardView } from '../core/WorkBoardService.js';
+import type { WorkBoardService, WorkPrincipal, WorkBoardSettings, CardView, PeerReadiness } from '../core/WorkBoardService.js';
 import { validateSettingsPatch, transcriptLineFor, lineIdFor } from '../core/WorkBoardService.js';
 import { cardJson, boardJson, type Viewer, type BehindInfo } from '../core/workBoardViews.js';
 import { sourceCardQuery, sourceCardsJson } from '../core/workSourceCards.js';
@@ -101,6 +103,12 @@ export interface WorkBoardRouteDeps {
    * console (PIN) tap is refused except withdraw-approval, which only stops an app. Absent ⇒ none.
    */
   phoneOnlyCard?: (cardId: string) => boolean;
+  /**
+   * agent-withdraw-own-card: whether every peer runs the reader that accepts an agent archive / unarchive (an older
+   * machine's reader rejects the record and stops copying this machine's work-card stream). Absent ⇒ unreadable, so the
+   * agent withdraw and restore refuse 409 `mixed-versions`: never written blind.
+   */
+  agentArchivePeers?: () => PeerReadiness;
   /**
    * agent-work-cards-default §2: the runtime's note writer (conversation event first, pointer by the holder) and the
    * card's last note. Absent ⇒ the notes route answers 503 `notes-unavailable`.
@@ -246,7 +254,9 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
     const board = boardJson(svc, viewer, (ck) => c.kind === 'device' && c.mayRead(ck), deps.displayName, { softOpenCards: deps.settings().softOpenCards, donePage, extraFor: extraFor(svc), full: opts.full === true, agentCardsOnly: opts.agentCardsOnly === true });
     const ctl = deps.controller();
     // `viewer.canTap`: the team owner (a phone proves each tap with Face ID; the console with the PIN).
-    return { status: 200, body: { ...board, viewer: { isOwner: viewer.isOwner || c.kind === 'bearer', canTap: viewer.isOwner || c.kind === 'bearer' }, ...(viewer.isAgent || viewer.isOwner ? { pickups: ctl?.status(v => isAgentInternalCard(v.card) === (opts.agentCardsOnly === true)) ?? null } : {}), behind: deps.behind(), settings: viewer.isOwner || viewer.isAgent ? deps.settings() : undefined } };
+    // agent-withdraw-own-card: the agent's withdrawals per day, last 14 days (Compass reads it); agent and owner only.
+    const withdrawals = viewer.isAgent || viewer.isOwner ? { agentWithdrawalsByDay: svc.agentWithdrawalsByDay(14) } : {};
+    return { status: 200, body: { ...board, ...withdrawals, viewer: { isOwner: viewer.isOwner || c.kind === 'bearer', canTap: viewer.isOwner || c.kind === 'bearer' }, ...(viewer.isAgent || viewer.isOwner ? { pickups: ctl?.status(v => isAgentInternalCard(v.card) === (opts.agentCardsOnly === true)) ?? null } : {}), behind: deps.behind(), settings: viewer.isOwner || viewer.isAgent ? deps.settings() : undefined } };
   };
   deps.exposeBoardRead?.(boardRead);
   const listBoard = (req: Request, res: Response) => {
@@ -382,7 +392,23 @@ export function registerWorkBoardRoutes(router: Router, deps: WorkBoardRouteDeps
       }
       case 'evidence': send(res, svc.addEvidence(p, id, fields as never)); return;
       case 'claimed-done': send(res, svc.claimDone(p, id)); return;
-      default: res.status(400).json({ error: 'unknown-record-kind', allowed: ['edited', 'waiting-on', 'evidence', 'claimed-done'] });
+      case 'archive': case 'unarchive': {
+        // agent-withdraw-own-card. The caller's own label (body `session` or the X-Instar-Session header) is stored as a
+        // claim: every session holds the same bearer, so it names who says they did it, never who proved it.
+        const hdr = (req.headers as Record<string, unknown> | undefined)?.['x-instar-session'];
+        const claimed = typeof body.session === 'string' ? body.session : typeof hdr === 'string' ? hdr : undefined;
+        const peers = deps.agentArchivePeers ?? ((): PeerReadiness => ({ ok: false, reason: 'peers-unreadable' }));
+        const r = kind === 'archive'
+          ? svc.agentWithdraw(p, id, { reason: fields.reason, writerBinding: claimed }, { phoneOnly: deps.phoneOnlyCard?.(id) === true, peers })
+          : svc.agentRestore(p, id, { names: fields.names, writerBinding: claimed }, { peers });
+        if (r.ok) {
+          const rec = svc.recordsOf(id).find((x) => x.id === r.recordId);
+          if (rec) await writeLine(svc, id, r.recordId, 'tap', rec.d);
+          deps.log?.(kind === 'archive' ? 'agent-withdrew-card' : 'agent-restored-card', { cardId: id, recordId: r.recordId, ...(kind === 'archive' ? { reason: rec?.d.reason ?? null } : { restored: (r as { restored?: string }).restored ?? null }), claimedBy: rec?.d.writerBinding ?? null });
+        }
+        send(res, r); return;
+      }
+      default: res.status(400).json({ error: 'unknown-record-kind', allowed: ['edited', 'waiting-on', 'evidence', 'claimed-done', 'archive', 'unarchive'] });
     }
   });
 

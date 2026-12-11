@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-11T13:36:30.044Z",
+  "slug": "quoted-time-not-a-promise",
+  "headCommit": "e67ead14663dbd3a1bf3fe1b9fbc6cb49695407a",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 17,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/promisedUpdateDetector.ts"
+    ],
+    "addedLines": 15,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Blanks closed double-quoted spans before the shared detector reads a time, so a quoted example is never a promise or a due time; unquoted times unchanged; one file; revert is one commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T13-22-37-281Z-quoted-time-not-a-promise-fddc75f3.json",
+      "hash": "deb9ce3839efb10e2da93adb7d6443933fe8ba19",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/quoted-time-not-a-promise.md",
+      "hash": "e5b22e527b662a87899c83ab4d28025a805c20a8",
+      "stagedHash": "e5b22e527b662a87899c83ab4d28025a805c20a8"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 210
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 314
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 64
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 79
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 77
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 11
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 902
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/promisedUpdateDetector.ts",
+        "added": 15,
+        "deleted": 2,
+        "baseBlob": "42bbf895b37374074d674e348773b5e4fefcf8e2",
+        "stagedBlob": "7a4c71a7ef74b1b015ff83d94e69da566d6100a8"
+      }
+    ]
+  }
+}

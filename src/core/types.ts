@@ -2680,6 +2680,9 @@ export interface MachineCapacity {
   seamlessnessFlags?: {
     /** document-decisions §6: this build reads the decision row kinds (advertised whatever the documents switch says). */
     documentsDecisionRows?: boolean;
+    /** agent-withdraw-own-card: this build's work-card reader accepts an agent archive / unarchive tap (a build
+     *  capability, always advertised). The agent's withdraw writes only when every other machine advertises it. */
+    agentArchiveReader?: boolean;
     /** work-front-doors §3.1: this build verifies Chief of Staff tree import receipts (`cos-tree-import`) in the
      *  conversation graph. A build capability, advertised whatever the import switch says; the importer runs only
      *  when every other graph member advertises it (older builds refuse such receipts). */

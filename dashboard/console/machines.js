@@ -1,9 +1,10 @@
 // Machines page (docs/specs/console-features/capacity.md, "Machines").
-// Reads only; the one frequent write is Rename (bearer). Identity reviews stay in
+// Reads, plus two writes: Rename (bearer) and Acknowledge a stopped test-line repair (PIN session,
+// POST /local-verify/out-of-line/:machineId/ack). Identity reviews stay in
 // the legacy tab until their PIN sheet is rebuilt (the plan's first cut).
 
-import { buildMachinesPage, ropesFor, healthOf, poolUsageOf, machineCarePool, desktopPermissionFixes } from './machines-model.js';
-import { el, setKids, pageHead, sheet, closeSheet, story, note, cantTell, firstPaint, askLink } from './ui.js';
+import { buildMachinesPage, ropesFor, healthOf, poolUsageOf, machineCarePool, desktopPermissionFixes, openBreakers, poolNames, ackResultWords, BREAKER_READ } from './machines-model.js';
+import { el, setKids, pageHead, sheet, closeSheet, story, note, cantTell, firstPaint, askLink, askPin, forgetOperatorSession, markNeed } from './ui.js';
 import { legacyHref } from './nav-model.js';
 
 const STATE_DOT = { ok: 'dot live', attn: 'dot attn', bad: 'dot bad', stale: 'dot unknown', unknown: 'dot unknown' };
@@ -11,7 +12,14 @@ const STATE_DOT = { ok: 'dot live', attn: 'dot attn', bad: 'dot bad', stale: 'do
 export async function renderMachines(main, ctx) {
   const { get } = ctx;
   firstPaint(main, el('section', { class: 'hero page-hero' }, el('div', { class: 'eyebrow', text: 'Capacity · Machines' }), el('h1', { class: 'page-title skeleton', text: 'Loading machines' })));
-  const [pool, health, guards, sessions, care, resources, attention] = await Promise.all([get('/pool'), get('/health'), get('/guards'), get('/sessions?scope=pool', 8000), get('/machine-maintenance?scope=pool', 8000), get('/mobile/resources', 8000), get('/attention?scope=pool&status=OPEN', 8000)]);
+  const [pool, health, guards, sessions, care, resources, attention, skew] = await Promise.all([get('/pool'), get('/health'), get('/guards'), get('/sessions?scope=pool', 8000), get('/machine-maintenance?scope=pool', 8000), get('/mobile/resources', 8000), get('/attention?scope=pool&status=OPEN', 8000), get(BREAKER_READ, 8000)]);
+  // A machine whose automatic test-line repair stopped until someone acknowledges it: first on the page, with its one button.
+  const wantAck = new URLSearchParams((location.hash.split('?')[1] || '')).get('ack');
+  const found = openBreakers(skew, poolNames(pool));
+  const breakers = (found || []).sort((a, b) => Number(b.machineId === wantAck) - Number(a.machineId === wantAck));
+  const breakerCards = breakers.map((b) => breakerCard(b, () => renderMachines(main, ctx)));
+  // Could not be told (failed read, unread lead, missing fields): say so in amber, never show nothing.
+  if (found === null) breakerCards.push(el('p', { class: 'card-note breaker-unknown', role: 'status', text: 'Can’t tell whether automatic repair is stopped on any machine right now.' }));
   const usage = poolUsageOf(resources);
   const live = sessions.ok && Array.isArray(sessions.data && sessions.data.sessions) ? sessions.data.sessions.filter((s) => s.status === 'running' || s.status === 'starting') : [];
   const byMachine = {};
@@ -19,8 +27,8 @@ export async function renderMachines(main, ctx) {
   for (const s of live) { byMachine[s.machineId] = (byMachine[s.machineId] || 0) + 1; if (s.id) names[s.id] = s.name; }
   const gs = guards.ok && guards.data && guards.data.summary;
   const needsLook = gs ? (Number(gs.offDeviant) || 0) + (Array.isArray(gs.loadBearingGapKeys) ? gs.loadBearingGapKeys.length : 0) : 0;
-  const page = buildMachinesPage(pool, health, Date.now(), { sessionsByMachine: sessions.ok ? byMachine : undefined, needsLook });
-  if (!page.ok) { setKids(main, pageHead({ eyebrow: 'Capacity · Machines', headline: 'Machines', tone: 'muted' }), cantTell(page.reason), legacyLink()); return; }
+  const page = buildMachinesPage(pool, health, Date.now(), { sessionsByMachine: sessions.ok ? byMachine : undefined, needsLook, breakers });
+  if (!page.ok) { setKids(main, pageHead({ eyebrow: 'Capacity · Machines', headline: 'Machines', tone: 'muted' }), ...breakerCards, cantTell(page.reason), legacyLink()); return; }
 
   const carePool = machineCarePool(care, { pool });
   const careFor = (m) => (carePool ? (carePool.byMachine[m.id] || (m.isSelf ? carePool.selfLine : null)) : null);
@@ -56,6 +64,7 @@ export async function renderMachines(main, ctx) {
   const wantedGone = wantFix && !fixes.some((f) => f.machineId === wantFix) && attention && attention.ok;
   setKids(main, 
     pageHead({ eyebrow: 'Capacity · Machines', headline: page.headline, sub: page.sub, tone: page.tone, facts: page.facts }),
+    ...breakerCards,
     ...fixCards,
     wantedGone ? note('Remote desktop on that Mac no longer reports a permission problem.') : null,
     wantFix && attention && !attention.ok ? note(`Couldn't check the remote desktop permission: ${attention.reason || 'no answer'}.`) : null,
@@ -68,6 +77,42 @@ export async function renderMachines(main, ctx) {
     legacyLink(),
   );
 }
+
+/** One stopped test-line repair: amber dot and machine name first, one short reason, the one button. */
+function breakerCard(b, refresh) {
+  const status = el('p', { class: 'action-status', role: 'status' });
+  const kids = [
+    el('span', { class: 'breaker-top' }, el('span', { class: 'dot attn' }), el('span', { class: 'need-title', text: b.title })),
+    el('span', { class: 'need-sub', text: [b.why, b.since].filter(Boolean).join(' ') }),
+  ];
+  if (b.ackHere) {
+    const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: b.state === 'armed' ? 'Keep repair running' : 'Restart repair' });
+    go.addEventListener('click', () => acknowledge(b, go, status, refresh));
+    kids.push(el('span', { class: 'need-sub breaker-action', text: b.actionLine }), go, status);
+  } else {
+    // Only the machine that runs the test line can lift it; this server's ack would change nothing.
+    kids.push(el('span', { class: 'need-sub', text: `Do this from ${b.leadName}’s dashboard, the machine that runs the test line.` }));
+  }
+  return markNeed(el('section', { class: 'need-card breaker-card', id: `breaker-${b.machineId}` }, ...kids), 'test-line');
+}
+
+async function acknowledge(b, button, status, refresh) {
+  const auth = await askPin({ title: `Let repair resume on ${b.name}`, explain: `Automatic repair on ${b.name} ${b.state === 'armed' ? 'keeps going' : 'starts again'}. A recent PIN unlock is needed; it is kept in this page only until it expires.`, adapter: 'session' });
+  if (!auth) return;
+  button.disabled = true;
+  status.textContent = 'Acknowledging…';
+  let code = 0;
+  try {
+    const res = await fetch(`/local-verify/out-of-line/${encodeURIComponent(b.machineId)}/ack`, { method: 'POST', headers: { Authorization: `Bearer ${bearer()}`, 'Content-Type': 'application/json', 'X-Instar-Request': '1', 'X-Instar-Operator-Session': auth.session }, body: '{}', cache: 'no-store' });
+    code = res.status;
+  } catch { code = 0; } // @silent-fallback-ok — no answer is shown as plain words by ackResultWords(0)
+  if (code === 401 || code === 403) forgetOperatorSession();
+  status.textContent = ackResultWords(code, b.name);
+  if (code >= 200 && code < 300) setTimeout(refresh, 1200);
+  else button.disabled = false;
+}
+
+function bearer() { try { return localStorage.getItem('instar_token') || ''; } catch { return ''; } }
 
 function legacyLink() {
   return el('p', { class: 'foot-note' }, el('a', { href: legacyHref('machines'), text: 'Identity reviews and SSH pairing are in the legacy Machines tab' }));

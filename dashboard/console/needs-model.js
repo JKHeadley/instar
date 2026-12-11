@@ -16,6 +16,7 @@ import { proposalsNeedingVerdict, buildPending } from './learned-model.js';
 import { contextNeeds } from './context-model.js';
 import { workBoardNeedRows } from './work-model.js';
 import { repoNeedRows, REPOS_READ } from './repos-model.js';
+import { openBreakers, poolNames, BREAKER_READ } from './machines-model.js';
 
 // warning-path: inline
 const row = (key, main, sub, href, refs = []) => ({ key: `need:${key}`, main, sub: sub || '', tone: 'attn', refs, action: { kind: 'href', href } });
@@ -157,6 +158,14 @@ export const NEED_SOURCES = [
   { id: 'repos', page: 'capacity/repos', reads: { repos: REPOS_READ },
     // warning-path: inline
     rows: ({ repos }) => { const rows = repoNeedRows(repos); return rows === null ? UNREADABLE : rows.map((r) => ({ ...row(r.key, r.main, r.sub, r.href, r.refs), ownerAction: false, tone: r.kind === 'unknown' ? 'unknown' : 'bad' })); } },
+  // Automatic test-line repair stopped for a machine, or armed to stop the next time it falls behind the lead's version, until a person
+  // acknowledges it (test-machine-version-self-heal.md B5). One row per machine; the Machines page carries the
+  // Acknowledge button. 503 = the line steward is off here.
+  { id: 'test-line', page: 'capacity/machines', reads: { skew: BREAKER_READ, pool: '/pool' },
+    rows: ({ skew, pool }, now) => {
+      const b = openBreakers(skew, poolNames(pool), now);
+      return b === null ? UNREADABLE : b.map((x) => row(x.key, x.title, [x.why, x.ackHere ? x.actionLine : `Do this from ${x.leadName}’s dashboard, the machine that runs the test line.`].join(' '), `#/capacity/machines?ack=${encodeURIComponent(x.machineId)}`, [x.machineId]));
+    } },
   { id: 'merging', page: 'work/development', reads: { watcher: '/green-pr-automerge' },
     rows: ({ watcher }, now) => {
       if (agentOwnedStop(watcher.data)) return []; // the agent releases this itself; the page still shows it
