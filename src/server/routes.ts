@@ -242,6 +242,7 @@ import {
 } from '../core/hostTestRunnerSemaphore.js';
 import type { TestRunnerHolderRow } from '../core/hostTestRunnerSemaphore.js';
 import { activeSpawnPollers } from '../core/SpawnCapIntelligenceProvider.js';
+import { SwapLedger, manualSwapRow } from '../core/SwapLedger.js';
 import { poolPollerVerdict } from '../core/pollerCount.js';
 import { writeServeProgress } from '../core/serveProgress.js';
 import { readDoorwayRegistry } from '../core/DoorwayRegistryReader.js';
@@ -46952,6 +46953,17 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       exhaustedAccountId: intent.sourceId, manualBalanceTarget: intent.targetId,
       manualBalanceSourceCurrent: intent.sourceCurrent, nowMs: Date.now() }),
   }) : null;
+  // A manual move gets one 'manual' row in state/swap-ledger.jsonl through the same
+  // SwapLedger writer the proactive/reactive/interactive paths use, so a session a
+  // person's move stopped is visible after the fact. Audit-only: the brakes ignore it.
+  const manualSwapLedger = typeof ctx.config.stateDir === 'string'
+    ? new SwapLedger({ filePath: path.join(ctx.config.stateDir, 'state', 'swap-ledger.jsonl'), windowMs: () => 0,
+      logger: { log: (m) => console.log(m), warn: (m) => console.warn(m) } })
+    : null;
+  const recordManualSwap = (session: string, from: string, result: Parameters<typeof manualSwapRow>[0]['result']): void => {
+    try { manualSwapLedger?.append(manualSwapRow({ nowMs: Date.now(), session, from, result, machineId: ctx.meshSelfId ?? null })); }
+    catch { /* @silent-fallback-ok — the audit row never changes the swap's answer; SwapLedger warns on its own failure */ }
+  };
   router.post('/subscription-pool/swap', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/swap'), async (req, res) => {
     if (!ctx.quotaAwareScheduler) {
       res.json({ enabled: false, swapped: false, reason: 'scheduler not configured' });
@@ -46996,6 +47008,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       if (balanceUnusedQuota === true) {
         const result = manualQuotaBalance ? await manualQuotaBalance.balance(sessionName, exhaustedAccountId)
           : { swapped: false, toAccountId: null, reason: 'manual-balance-unavailable' };
+        recordManualSwap(sessionName, exhaustedAccountId, result);
         res.json({ enabled: true, ...result }); return;
       }
       const result = await ctx.quotaAwareScheduler.onQuotaPressure({
@@ -47005,8 +47018,11 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         ...(sessionFramework ? { framework: sessionFramework } : {}),
         ...(typeof targetAccountId === 'string' ? { repairTargetAccountId: targetAccountId } : {}),
       });
+      recordManualSwap(sessionName, exhaustedAccountId, result);
       res.json({ enabled: true, ...result });
     } catch (err) {
+      // Only the error's class name — never its message text.
+      recordManualSwap(sessionName, exhaustedAccountId, { thrown: err instanceof Error ? err.constructor.name : 'Error' });
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'swap failed' });
     }
   });

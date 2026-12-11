@@ -264,7 +264,10 @@ export type RefreshFailureCode =
   // swap-continuity-antithrash §4.5 — one spelling everywhere: the wire code
   // and the ledger reason are BOTH the hyphenated `session-busy`.
   | 'session-busy'
-  | 'refresh_intent_changed';
+  | 'refresh_intent_changed'
+  // swap-verify-resume: a live session took over the name or conversation
+  // before a restore; it was left alone and nothing was restarted.
+  | 'superseded';
 
 export interface RefreshOptions {
   /** Internal consistency veto only; never accepted from request JSON and never skips work/rate gates. */
@@ -322,6 +325,10 @@ export class SessionRefresh {
    *  fires before the first's kill+spawn completes, which would spawn
    *  two parallel sessions for the same topic. */
   private readonly inFlight: Set<string> = new Set();
+  /** swap-verify-resume: the conversation id each account move resumed, keyed by
+   *  the new tmux name, so a restore after a failed resume can resume the same
+   *  conversation even when the failed session's record is already closed. */
+  private readonly movedConversation: Map<string, { conversationId: string; recordId?: string }> = new Map();
 
   constructor(deps: SessionRefreshDeps) {
     this.deps = deps;
@@ -832,6 +839,7 @@ export class SessionRefresh {
       // by the slack_respawner_unwired refusal in detect.
       if (topicId === null && slackRoutingKey !== null) {
         const newSessionName = await this.deps.slackRespawner!(sessionName, slackRoutingKey, followUpWithMitigations, accountSwap);
+        this.rememberMove(newSessionName, accountSwap, fresh, stateSession.claudeSessionId);
         const conversationKey = slackConversationKey(slackRoutingKey);
         // ── verify + finalize (Slack) ──────────────────────────────────
         console.log(`[SessionRefresh] Refreshed "${sessionName}" → "${newSessionName}" (${conversationKey})${reason ? ` reason="${reason}"` : ''}`);
@@ -858,15 +866,150 @@ export class SessionRefresh {
           console.error(`[SessionRefresh] Unbound "${sessionName}" was stopped for an account move and its restart failed (${err instanceof Error ? err.message : String(err)}). Its conversation ${stateSession.claudeSessionId} is in ${accountSwap!.configHome}; start it again by resuming that conversation.`);
           throw err;
         }
+        this.rememberMove(newSessionName, accountSwap, fresh, stateSession.claudeSessionId);
         console.log(`[SessionRefresh] Moved unbound "${sessionName}" → "${newSessionName}" (no conversation; resume ${stateSession.claudeSessionId})${reason ? ` reason="${reason}"` : ''}`);
         return { ok: true, newSessionName, topicId: 0, unbound: true, ...(proceededOverBusy ? { proceededOverBusy: true } : {}) };
       }
 
       const newSessionName = await this.deps.respawner(sessionName, topicId!, followUpWithMitigations, accountSwap);
+      this.rememberMove(newSessionName, accountSwap, fresh, stateSession.claudeSessionId);
 
       // ── verify + finalize ────────────────────────────────────────────
       console.log(`[SessionRefresh] Refreshed "${sessionName}" → "${newSessionName}" (topic ${topicId})${reason ? ` reason="${reason}"` : ''}`);
       return { ok: true, newSessionName, topicId: topicId!, ...(proceededOverBusy ? { proceededOverBusy: true } : {}) };
+    } finally {
+      this.inFlight.delete(sessionName);
+    }
+  }
+
+  private rememberMove(newSessionName: string, accountSwap: { configHome?: string } | undefined, fresh: boolean | undefined, conversationId: string | undefined): void {
+    if (!accountSwap?.configHome || fresh || !conversationId || !newSessionName) return;
+    this.movedConversation.delete(newSessionName);
+    // The moved session's own record id, so a restore can tell it apart from a
+    // successor started under the same name.
+    const recordId = this.deps.state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === newSessionName)?.id;
+    this.movedConversation.set(newSessionName, { conversationId, ...(recordId ? { recordId } : {}) });
+    // Bounded: only the most recent moves matter (a restore follows within ~90 s).
+    while (this.movedConversation.size > 50) {
+      const oldest = this.movedConversation.keys().next().value;
+      if (oldest === undefined) break;
+      this.movedConversation.delete(oldest);
+    }
+  }
+
+  /**
+   * swap-verify-resume: restart a session whose account-move resume did not come
+   * up (it exited during startup, or never drew its prompt). Called once per
+   * failed swap by QuotaAwareScheduler, never in a loop.
+   *
+   * Unlike refreshSession it does not need a running record (the failed session
+   * has usually exited and been closed already) and skips the work gate (there
+   * is no live work to protect) and the rate guard (the swap that led here was
+   * already counted; this is its single follow-up, bounded by that swap). Any
+   * remnant pane under the name is stopped first. With `fresh`, the
+   * conversation's resume entry is dropped so the session starts new; without
+   * it, the conversation the move resumed is resumed again under `configHome`.
+   * An unbound session cannot start fresh (it has no conversation to rebuild
+   * from) and is refused.
+   */
+  async restoreAfterFailedResume(opts: {
+    sessionName: string;
+    configHome: string;
+    accountId: string;
+    fresh?: boolean;
+    reason?: string;
+  }): Promise<RefreshResult> {
+    const { sessionName, fresh } = opts;
+    if (this.inFlight.has(sessionName)) {
+      return { ok: false, code: 'refresh_in_progress', message: `A refresh is already in progress for "${sessionName}".` };
+    }
+    this.inFlight.add(sessionName);
+    try {
+      const sm = this.deps.sessionManager;
+      const records = this.deps.state.listSessions().filter((s) => s.tmuxSession === sessionName);
+      const running = records.find((s) => s.status === 'running');
+      // The record to restart from: the running one, else the most recent one.
+      const prior = running ?? records.slice().sort((x, y) => Date.parse(y.startedAt ?? '') - Date.parse(x.startedAt ?? ''))[0];
+      const moved = this.movedConversation.get(sessionName);
+      const conversationId = moved?.conversationId ?? prior?.claudeSessionId ?? undefined;
+
+      let topicId: number | null = null;
+      if (this.deps.telegram) {
+        topicId = this.deps.telegram.getTopicForSession(sessionName)
+          ?? this.deps.telegram.resolveTopicForSessionFromDisk?.(sessionName) ?? null;
+      }
+      let slackRoutingKey: string | null = null;
+      if (topicId === null && this.deps.slack) {
+        slackRoutingKey = this.deps.slack.getChannelForSession(sessionName)
+          ?? this.deps.slack.resolveChannelForSessionFromDisk?.(sessionName) ?? null;
+      }
+
+      // Superseded: between the failed check and now, something else (an inbound
+      // message, another recovery) may have started a live session for this name
+      // or this topic. Stopping it would kill the conversation's working new home,
+      // so leave it and restart nothing. A running record under the name counts as
+      // a successor unless it is the moved session itself (known by record id);
+      // with no recorded id it counts as one too (never stop what cannot be told apart).
+      const isAlive = async (name: string): Promise<boolean> => {
+        try {
+          // Optional on narrow test stubs of SessionManager; the sync probe is the fallback.
+          const nonBlocking = (sm as { isSessionAliveNonBlocking?: (n: string) => Promise<boolean | 'indeterminate'> }).isSessionAliveNonBlocking;
+          const v = nonBlocking ? await nonBlocking.call(sm, name) : sm.isSessionAlive(name);
+          return v === true;
+        } catch { return false; } // @silent-fallback-ok: an unreadable probe is not a live successor; the kill below re-checks
+      };
+      let successor: string | null = null;
+      if (running && running.id !== moved?.recordId && await isAlive(sessionName)) successor = sessionName;
+      const topicHolder = topicId !== null ? this.deps.telegram?.getSessionForTopic?.(topicId) ?? null : null;
+      if (!successor && topicHolder && topicHolder !== sessionName && await isAlive(topicHolder)) successor = topicHolder;
+      if (successor) {
+        console.warn(`[SessionRefresh] resume-failed restore of "${sessionName}" skipped: live session "${successor}" already serves it; nothing stopped, nothing restarted`);
+        return { ok: false, code: 'superseded', message: `A live session ("${successor}") took over "${sessionName}" before the restore; it was left running and nothing was restarted.` };
+      }
+
+      // Stop any remnant (a wedged pane, or a dead pane kept on exit): a spawn
+      // under a name that still exists would reuse it and start nothing.
+      const remnant = running ?? (sm.tmuxSessionExists?.(sessionName) ? prior : undefined);
+      if (remnant) {
+        const killed = sm.killSession(remnant.id);
+        if (killed === false && sm.isSessionAlive(sessionName)) {
+          return { ok: false, code: 'refresh_in_progress', message: `Session "${sessionName}" could not be stopped; it was not restarted.` };
+        }
+      }
+      const accountSwap = { configHome: opts.configHome, accountId: opts.accountId };
+
+      // Resuming on the old login: make sure the freshest copy of the
+      // conversation is there (the failed attempt may have written to its copy).
+      if (!fresh && conversationId) {
+        const placed = await placeResumeTranscript(conversationId, opts.configHome);
+        console.log(`[SessionRefresh] resume-failed restore: transcript ${placed} in ${opts.configHome} (uuid=${conversationId}, sessionName=${sessionName})`);
+      }
+
+      let newSessionName: string;
+      if (topicId !== null) {
+        if (fresh) this.deps.topicResumeMap?.remove(topicId);
+        else if (conversationId) this.deps.topicResumeMap?.save(topicId, conversationId, sessionName);
+        newSessionName = await this.deps.respawner(sessionName, topicId, undefined, accountSwap);
+      } else if (slackRoutingKey !== null) {
+        if (!this.deps.slackRespawner) {
+          return { ok: false, code: 'slack_respawner_unwired', message: `Session "${sessionName}" is Slack-bound but no Slack respawner is wired; it was not restarted.` };
+        }
+        if (fresh) this.deps.slack!.removeChannelResume(slackRoutingKey);
+        else if (conversationId) this.deps.slack!.saveChannelResume?.(slackRoutingKey, conversationId, sessionName);
+        newSessionName = await this.deps.slackRespawner(sessionName, slackRoutingKey, undefined, accountSwap);
+      } else {
+        if (fresh || !conversationId || !prior || !this.deps.unboundRespawner) {
+          return {
+            ok: false,
+            code: 'not_telegram_bound',
+            message: `Session "${sessionName}" is bound to no conversation, so it can only be restarted by resuming its own conversation${fresh ? ', and a fresh start would be empty' : ''}; it was not restarted.`,
+          };
+        }
+        newSessionName = await this.deps.unboundRespawner(prior, conversationId, undefined, accountSwap);
+      }
+      this.movedConversation.delete(sessionName);
+      console.log(`[SessionRefresh] resume-failed restore of "${sessionName}" → "${newSessionName}" on ${opts.accountId}${fresh ? ' (fresh, no resume)' : ''}${opts.reason ? ` reason="${opts.reason}"` : ''}`);
+      return { ok: true, newSessionName, topicId: topicId ?? (slackRoutingKey !== null ? slackRoutingKeySyntheticId(slackRoutingKey) : 0) };
     } finally {
       this.inFlight.delete(sessionName);
     }

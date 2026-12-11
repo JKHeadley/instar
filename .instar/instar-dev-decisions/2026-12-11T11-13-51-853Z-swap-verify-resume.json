@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-11T11:13:51.853Z",
+  "slug": "swap-verify-resume",
+  "headCommit": "9fcadfda4c657e20a00a9e2a52ac604a0ef5f7b7",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 6,
+  "loc": 409,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/SessionRefresh.ts",
+      "src/core/resumedSessionCheck.ts",
+      "src/core/slackRefreshBinding.ts",
+      "src/server/middleware.ts"
+    ],
+    "addedLines": 401,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "Adds no new trigger: the check runs only inside an account move already made by the registered swap controllers (usage-wall-rescue, interactive-login-expired-swap, proactive-swap-monitor), which keep their anti-thrash dwell, reversal and frequency brakes. Steady state per failed resume: exactly one bounded check (90 s cap) and at most one restore (old account, or fresh if walled), never retried; a live successor session is never stopped (superseded). The restore is recorded as a failed swap row, which feeds the existing failure-streak breaker."
+    }
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: an account move reported swapped-and-resumed while the resumed session died 20 s later (Studio 11 Dec). Claude moves now prove the resumed session alive and ready (bounded 90 s) before success; on failure restore on the old account, or fresh if walled, with honest reasons; a live successor is never stopped; the move route timeout covers the check. Review: one harm (route timeout) fixed as written, re-check CONCUR 01:13; type fix CONCUR 01:22. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T10-53-06-324Z-swap-verify-resume-ab7c1947.json",
+      "hash": "777f74e9f6c930854f0f9e8b2cfb25868b315f04",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/swap-verify-resume.md",
+      "hash": "c60f890d09a8cc10e6ee958df21f75a448ce580a",
+      "stagedHash": "c60f890d09a8cc10e6ee958df21f75a448ce580a"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 679
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 1405
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 219
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 375
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 90
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 860
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 260
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 121
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 109
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 57
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1083
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 18,
+        "deleted": 2,
+        "baseBlob": "21c7e1a14ffa3ced15968aa2eabd86bb1db4e7bf",
+        "stagedBlob": "e9f4d7e93947a5d5da511423c939ce1484c92ac7"
+      },
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 138,
+        "deleted": 5,
+        "baseBlob": "fe95cb3cdab88e55f123ed17b520a14f82f0608f",
+        "stagedBlob": "89ae4f5b6f25e394fb0e2b9433b90b019ec48d9f"
+      },
+      {
+        "path": "src/core/SessionRefresh.ts",
+        "added": 144,
+        "deleted": 1,
+        "baseBlob": "ae970de9413b9a900d3139e44e6c2bb955a8c854",
+        "stagedBlob": "0192b1b1cd27cfd1e4a6bcac5620ccdefc3f4539"
+      },
+      {
+        "path": "src/core/resumedSessionCheck.ts",
+        "added": 90,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3fa563d3785298cfed097fa5616f49387f0c3ac2"
+      },
+      {
+        "path": "src/core/slackRefreshBinding.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "caa9b718ec36c6212a354709ec3d4ca9ebacd257",
+        "stagedBlob": "462e12d053a9c2d646681db499d5f21942f39470"
+      },
+      {
+        "path": "src/server/middleware.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "687b87038622b6267b891b91ded91d34903fbe9d",
+        "stagedBlob": "a805d95189b821c50a0f467e1f5387de7a767565"
+      }
+    ]
+  }
+}

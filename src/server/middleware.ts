@@ -14,6 +14,10 @@ import { PROJECT_APP_API_PATH, isProjectAppPublicRoute, isWrapperPagePath, wrapp
 import type { Request, Response, NextFunction } from 'express';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { arrivalOf, isSameNetworkPublicRoute, mayBeLocalArrival } from '../core/requestArrival.js';
+import { RESUME_CHECK_MAX_WAIT_MS } from '../core/resumedSessionCheck.js';
+
+/** Two resume checks (move, then one restore) plus respawn time. */
+export const SUBSCRIPTION_SWAP_ROUTE_MS = 2 * RESUME_CHECK_MAX_WAIT_MS + 60_000;
 
 const guardedResponses = new WeakSet<Response>();
 const GUARDED_RESPONSE_METHODS = ['json', 'send', 'sendStatus', 'redirect', 'download', 'sendFile'] as const;
@@ -1007,6 +1011,10 @@ export function buildRequestTimeoutOverrides(opts?: {
     // answers by 320 s; the generic 30 s cut-off 408'd every wait past it.
     '/threadline/relay-send': THREADLINE_MCP_DEADLINES.middlewareMs,
     '/mcp/threadline': THREADLINE_MCP_DEADLINES.middlewareMs,
+    // A Claude account move now answers only after the resumed session is proven
+    // alive (up to 90 s), and a failed resume is restored and checked once more;
+    // the generic 30 s cut-off would 408 every move and hide the honest outcome.
+    '/subscription-pool/swap': SUBSCRIPTION_SWAP_ROUTE_MS,
   };
 }
 

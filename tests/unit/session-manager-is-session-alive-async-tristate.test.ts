@@ -369,6 +369,43 @@ describe('monitorTick — a session that ended on its own leaves a reason and an
     expect(exited[0].lastTail).toContain('Update now'); // the evidence the dead pane took with it
   });
 
+  it('samples the startup tail inside the 15 s grace period, so a death at 15-20 s still carries evidence', async () => {
+    // Studio, 11 Dec 2026: a session died 20 s after starting and the record
+    // said "No startup tail sample was available" — the only sample was taken
+    // after the grace period, too late for this death.
+    const s = startupSession('swap-resume', 5_000); // inside the 15 s grace
+    const SCREEN = 'Resuming conversation…\n  Session ended: unexpected exit';
+    opHandlers = {
+      'has-session': () => ({ ok: '' }),
+      'display-message': () => ({ ok: 'claude||claude' }),
+      'capture-pane': () => ({ ok: SCREEN }),
+    };
+    const exited: Array<{ reason: string; lastTail?: string }> = [];
+    manager.on('sessionExited', (e) => exited.push(e));
+    await maintenanceTicks.get(manager)!();
+    // The grace period still guards liveness: nothing is judged yet.
+    expect(exited).toHaveLength(0);
+    expect(state.getSession('swap-resume')!.status).toBe('running');
+
+    // Next tick: past the grace, the pane is gone and its capture is empty.
+    state.saveSession({ ...s, startedAt: new Date(Date.now() - 20_000).toISOString() });
+    opHandlers = { 'has-session': () => ({ reject: absentErr() }), 'capture-pane': () => ({ ok: '' }) };
+    await maintenanceTicks.get(manager)!();
+    expect(exited).toHaveLength(1);
+    expect(exited[0].reason).toBe('process-exited-during-startup');
+    expect(exited[0].lastTail).toContain('unexpected exit');
+  });
+
+  it('inside the grace period a session whose pane is not visible yet is neither sampled nor judged dead', async () => {
+    startupSession('just-spawned', 3_000);
+    opHandlers = { 'has-session': () => ({ reject: absentErr() }), 'capture-pane': () => ({ ok: '' }) };
+    const exited: unknown[] = [];
+    manager.on('sessionExited', (e) => exited.push(e));
+    await maintenanceTicks.get(manager)!();
+    expect(exited).toHaveLength(0);
+    expect(state.getSession('just-spawned')!.status).toBe('running');
+  });
+
   it("a vanish past the startup window is 'process-exited' (not during-startup), still emits, and carries no tail sample", async () => {
     startupSession('old-one', 10 * 60_000);
     opHandlers = { 'has-session': () => ({ reject: absentErr() }), 'capture-pane': () => ({ ok: '' }) };

@@ -43,6 +43,9 @@ export interface SlackRefreshBinding {
    *  respawner spawn a brand-new conversation instead of `--resume`-ing a
    *  poisoned transcript. */
   removeChannelResume(routingKey: string): void;
+  /** Optional (swap-verify-resume): re-save a routing key's resume entry so a
+   *  restore after a failed resume resumes the same conversation. */
+  saveChannelResume?(routingKey: string, uuid: string, sessionName: string): void;
 }
 
 /**

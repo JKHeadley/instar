@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "slug": "swap-verify-resume",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T10:53:06.324Z",
+  "artifactPath": "upgrades/side-effects/swap-verify-resume.md",
+  "artifactSha256": "a1d7d562820603f52ece6818c2451c555014d3ef3443698e3ad237f6fbdae648",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/SessionRefresh.ts",
+    "src/core/resumedSessionCheck.ts",
+    "src/core/slackRefreshBinding.ts",
+    "src/server/middleware.ts",
+    "tests/unit/followme-timeout-budget-chain.test.ts",
+    "tests/unit/swap-verify-resume.test.ts",
+    "upgrades/next/swap-verify-resume.md",
+    "upgrades/side-effects/swap-verify-resume.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: an account move reported swapped-and-resumed while the resumed session died 20 s later (Studio 11 Dec). Claude moves now prove the resumed session alive and ready (bounded 90 s) before success; on failure restore on the old account, or fresh if walled, with honest reasons; a live successor is never stopped; the move route timeout covers the check. Review: one harm (route timeout) fixed as written, re-check CONCUR 01:13; type fix CONCUR 01:22. No credential.",
+  "eli16Path": "upgrades/next/swap-verify-resume.md",
+  "sideEffectsPath": "upgrades/side-effects/swap-verify-resume.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "Adds no new trigger: the check runs only inside an account move already made by the registered swap controllers (usage-wall-rescue, interactive-login-expired-swap, proactive-swap-monitor), which keep their anti-thrash dwell, reversal and frequency brakes. Steady state per failed resume: exactly one bounded check (90 s cap) and at most one restore (old account, or fresh if walled), never retried; a live successor session is never stopped (superseded). The restore is recorded as a failed swap row, which feeds the existing failure-streak breaker."
+    }
+  }
+}
