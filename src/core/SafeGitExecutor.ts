@@ -1991,7 +1991,10 @@ function isLocalVerifyCloneInvocation(
   let allowed: boolean;
   if (verb === 'worktree') {
     const sub = verbArgs.find((a) => !a.startsWith('-'));
-    if (sub !== 'add' && sub !== 'remove' && sub !== 'prune') return false;
+    // `list` is a pure read: the orphan sweep needs it to see which run checkouts its own
+    // clone registered. Missing here, every sweep on an agent home that is itself a checkout
+    // was refused and run checkouts cut short were never removed (Studio, 2026-12-10).
+    if (sub !== 'add' && sub !== 'remove' && sub !== 'prune' && sub !== 'list') return false;
     // `remove --force` is denied: the verifier falls back to a scoped directory delete +
     // `worktree prune` instead, so there is no case that needs git to discard a dirty tree.
     if (sub === 'remove' && verbArgs.some((a) => /^--force(=|$)/.test(a) || /^-f/.test(a))) return false;

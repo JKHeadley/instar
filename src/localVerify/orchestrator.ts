@@ -120,6 +120,12 @@ export interface OrchestratorFs {
    * the orphan sweep is skipped.
    */
   inUse?(dir: string): boolean | null;
+  /** The folder `mkdtemp` creates run temp folders in. Absent seam ⇒ leftover `lv-tmp-` folders are not swept. */
+  tempRoot?(): string;
+  /** Modification time (ms) of a real directory, never following a symlink; null for anything else or when unreadable. */
+  dirMtimeMs?(p: string): number | null;
+  /** True only when the lane temp folder's owner marker names this agent's verifier; false when absent, foreign or unreadable. */
+  ownsTemp?(dir: string): boolean;
   /** Bytes under `dir` (every file, recursively); null when that cannot be read. Absent seam ⇒ kept entries are listed without a size. */
   treeSize?(dir: string): number | null;
   /**
@@ -2083,6 +2089,7 @@ export function readKeptList(seams: OrchestratorSeams, p: VerifyPaths): { ok: tr
 export async function sweepOrphanVerifyRuns(seams: OrchestratorSeams, p: VerifyPaths): Promise<{ removed: string[]; kept: string[]; skipped?: string }> {
   const removed: string[] = [];
   const kept: string[] = [];
+  await sweepOrphanTempDirs(seams);
   try {
     if (!seams.fs.list || !seams.fs.inUse) return { removed, kept, skipped: 'no-list-seam' };
     const kl = readKeptList(seams, p);
@@ -2138,6 +2145,47 @@ export async function sweepOrphanVerifyRuns(seams: OrchestratorSeams, p: VerifyP
     seams.log({ event: 'orphan-sweep', removed: removed.length, kept: kept.length, keptEntries });
   } catch (e) {
     seams.log({ event: 'orphan-sweep-failed', detail: e instanceof Error ? e.message : String(e) });
+  }
+  return { removed, kept };
+}
+
+/**
+ * A lane temp folder older than this is no live run's: a run ends (or is ended) within its
+ * total active deadline, and the doubling covers slot waits that deadline does not count.
+ */
+export const ORPHAN_TMP_MIN_AGE_MS = 2 * LOCAL_VERIFY_DEADLINES.totalActiveMs;
+
+/**
+ * Remove `lv-tmp-*` folders directly in the run temp root that this agent's verifier made
+ * (owner marker names it; the root is shared by every agent on the machine) and no live run
+ * owns: older than ORPHAN_TMP_MIN_AGE_MS by modification time and used by no running process. A run cut by a
+ * server restart never reaches its own cleanup, so its lane temp stayed behind (Studio,
+ * 2026-12-10: 13 folders, 1.55 GiB). Real directories only, never through a symlink; removal
+ * goes through the same scoped seam as the run-end cleanup. Never throws.
+ */
+export async function sweepOrphanTempDirs(seams: OrchestratorSeams): Promise<{ removed: string[]; kept: string[] }> {
+  const removed: string[] = [];
+  const kept: string[] = [];
+  try {
+    const fsx = seams.fs;
+    if (!fsx.tempRoot || !fsx.list || !fsx.dirMtimeMs || !fsx.inUse || !fsx.ownsTemp) return { removed, kept };
+    const root = fsx.tempRoot();
+    const now = seams.now();
+    for (const name of fsx.list(root) ?? []) {
+      if (!/^lv-tmp-/.test(name)) continue;
+      const dir = path.join(root, name);
+      const mtime = fsx.dirMtimeMs(dir);
+      // Another agent's folder (foreign or no marker) is not ours to judge: skipped, not counted.
+      if (!fsx.ownsTemp(dir)) continue;
+      if (mtime === null || now - mtime < ORPHAN_TMP_MIN_AGE_MS || fsx.inUse(dir) !== false) { kept.push(dir); continue; }
+      try { await fsx.removeTree(dir); } catch { /* still present: listed as kept below */ }
+      if (fsx.exists(dir)) kept.push(dir);
+      else removed.push(dir);
+    }
+    seams.log({ event: 'orphan-tmp-sweep', removed: removed.length, kept: kept.length });
+  } catch (e) {
+    // @silent-fallback-ok: a failed sweep only leaves old temp folders for the next run; it is logged.
+    seams.log({ event: 'orphan-tmp-sweep-failed', detail: e instanceof Error ? e.message : String(e) });
   }
   return { removed, kept };
 }

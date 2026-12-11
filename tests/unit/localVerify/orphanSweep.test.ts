@@ -5,13 +5,13 @@
  */
 import { describe, it, expect } from 'vitest';
 import path from 'node:path';
-import { keepFailed, sweepOrphanVerifyRuns, verifyPaths, type OrchestratorSeams } from '../../../src/localVerify/orchestrator.js';
+import { keepFailed, ORPHAN_TMP_MIN_AGE_MS, sweepOrphanVerifyRuns, verifyPaths, type OrchestratorSeams } from '../../../src/localVerify/orchestrator.js';
 import { runCheckoutInUse } from '../../../src/localVerify/orchestratorSeams.js';
 
 const HOME = '/agent';
 const p = verifyPaths(HOME, 'aaaaaaaaaaaa0000000000000000000000000000');
 
-function fake(o: { entries: string[]; kept?: string | null; refuse?: string[]; realpath?: (x: string) => string | null; noList?: boolean; unregistered?: string[]; busy?: string[]; inUseUnknown?: boolean; listFails?: boolean; sizes?: Record<string, number | null> }) {
+function fake(o: { tmp?: Record<string, number | null>; foreignTmp?: string[]; entries: string[]; kept?: string | null; refuse?: string[]; realpath?: (x: string) => string | null; noList?: boolean; unregistered?: string[]; busy?: string[]; inUseUnknown?: boolean; listFails?: boolean; sizes?: Record<string, number | null> }) {
   const present = new Set(o.entries.map((n) => path.join(p.runsDir, n)));
   const calls: string[][] = [];
   const logs: Array<Record<string, unknown>> = [];
@@ -20,9 +20,16 @@ function fake(o: { entries: string[]; kept?: string | null; refuse?: string[]; r
   const removeTreeCalls: string[] = [];
   const files = new Map<string, string>();
   if (o.kept !== undefined && o.kept !== null) files.set(p.keptListFile, o.kept);
+  const TMP = '/private/tmp';
+  const NOW = 1_000_000_000_000;
+  // name → age in ms (null: not a real directory, e.g. a symlink)
+  const tmpLeft = new Map(Object.entries(o.tmp ?? {}));
+  const gitOpts: Array<Record<string, unknown>> = [];
   const seams = {
-    git: async (args: string[]) => {
+    now: () => NOW,
+    git: async (args: string[], opts: Record<string, unknown>) => {
       calls.push(args);
+      gitOpts.push(opts);
       if (args[0] === 'worktree' && args[1] === 'list') {
         if (o.listFails) return { status: 128, stdout: '', stderr: 'fatal: not a git repository' };
         const rows = [...present].filter((d) => !o.unregistered?.includes(path.basename(d))).map((d) => `worktree ${d}\nHEAD abc\ndetached\n`);
@@ -36,11 +43,17 @@ function fake(o: { entries: string[]; kept?: string | null; refuse?: string[]; r
       return { status: 0, stdout: '', stderr: '' };
     },
     fs: {
-      exists: (x: string) => present.has(x) || files.has(x),
+      exists: (x: string) => present.has(x) || files.has(x) || (path.dirname(x) === TMP && tmpLeft.has(path.basename(x))),
       mkdirp: () => {}, writeFile: (x: string, data: string) => { writes.push([x, data]); },
       readFile: (x: string) => files.get(x) ?? null,
-      mkdtemp: () => '/tmp/x', removeTree: async (dir: string) => { removeTreeCalls.push(dir); present.delete(dir); },
-      ...(o.noList ? {} : { list: (x: string) => (x === p.runsDir ? [...present].map((d) => path.basename(d)) : null) }),
+      mkdtemp: () => '/tmp/x', removeTree: async (dir: string) => { removeTreeCalls.push(dir); present.delete(dir); if (path.dirname(dir) === TMP) tmpLeft.delete(path.basename(dir)); },
+      ...(o.noList ? {} : { list: (x: string) => (x === p.runsDir ? [...present].map((d) => path.basename(d)) : x === TMP ? [...tmpLeft.keys()] : null) }),
+      ...(o.tmp ? {
+        tempRoot: () => TMP,
+        dirMtimeMs: (d: string) => { const age = tmpLeft.get(path.basename(d)); return age === null || age === undefined ? null : NOW - age; },
+        // Names in foreignTmp carry another agent's marker or none: not ours.
+        ownsTemp: (d: string) => !o.foreignTmp?.includes(path.basename(d)),
+      } : {}),
       realpath: o.realpath ?? ((x: string) => x),
       inUse: (d: string) => (o.inUseUnknown ? null : !!o.busy?.includes(path.basename(d))),
       ...(o.sizes ? { treeSize: (d: string) => o.sizes?.[path.basename(d)] ?? null } : {}),
@@ -48,7 +61,7 @@ function fake(o: { entries: string[]; kept?: string | null; refuse?: string[]; r
     log: (e: Record<string, unknown>) => { logs.push(e); },
     degrade: (e: Record<string, unknown>) => { degrades.push(e); },
   } as unknown as OrchestratorSeams;
-  return { seams, calls, logs, degrades, writes, present, removeTreeCalls };
+  return { seams, calls, logs, degrades, writes, present, removeTreeCalls, gitOpts, tmpLeft, TMP };
 }
 
 describe('sweepOrphanVerifyRuns', () => {
@@ -154,6 +167,55 @@ describe('sweepOrphanVerifyRuns', () => {
     expect(done.kept).toBe(2);
     const byName = Object.fromEntries(done.keptEntries.map((e) => [path.basename(e.dir), e.bytes]));
     expect(byName).toEqual({ eeeeeeeeeeee: 4096, 'hand-made-copy': null });
+  });
+});
+
+describe('sweepOrphanVerifyRuns: the git calls go through the local-verify clone form', () => {
+  it('lists and prunes in its own bare clone (cwd = verifyRoot, gitDir = the bare clone), the form the SafeGitExecutor carve-out admits', async () => {
+    const f = fake({ entries: ['cccccccccccc'], kept: '[]' });
+    await sweepOrphanVerifyRuns(f.seams, p);
+    const listAt = f.calls.findIndex((c) => c[0] === 'worktree' && c[1] === 'list');
+    expect(f.calls[listAt]).toEqual(['worktree', 'list', '--porcelain']);
+    expect(f.gitOpts[listAt]).toMatchObject({ cwd: p.verifyRoot, gitDir: p.bare, operation: 'local-verify:worktree-list' });
+    const pruneAt = f.calls.findIndex((c) => c[0] === 'worktree' && c[1] === 'prune');
+    expect(f.gitOpts[pruneAt]).toMatchObject({ cwd: p.verifyRoot, gitDir: p.bare });
+  });
+});
+
+describe('sweepOrphanVerifyRuns: leftover lane temp folders', () => {
+  it('removes an old lv-tmp- folder; keeps a young one, other names, and anything that is not a real directory', async () => {
+    const old = ORPHAN_TMP_MIN_AGE_MS + 60_000;
+    const f = fake({ entries: [], kept: '[]', tmp: { 'lv-tmp-old': old, 'lv-tmp-young': 60_000, 'lv-tmux-old': old, 'other-old': old, 'lv-tmp-link': null } });
+    await sweepOrphanVerifyRuns(f.seams, p);
+    expect(f.removeTreeCalls).toEqual([path.join(f.TMP, 'lv-tmp-old')]);
+    expect([...f.tmpLeft.keys()].sort()).toEqual(['lv-tmp-link', 'lv-tmp-young', 'lv-tmux-old', 'other-old']);
+    expect(f.logs.find((l) => l.event === 'orphan-tmp-sweep')).toMatchObject({ removed: 1, kept: 2 });
+  });
+
+  it("leaves another agent's folder and an unmarked one alone, however old", async () => {
+    const old = ORPHAN_TMP_MIN_AGE_MS + 60_000;
+    const f = fake({ entries: [], kept: '[]', tmp: { 'lv-tmp-own-old': old, 'lv-tmp-own-young': 60_000, 'lv-tmp-other-agent': old, 'lv-tmp-unmarked': old }, foreignTmp: ['lv-tmp-other-agent', 'lv-tmp-unmarked'] });
+    await sweepOrphanVerifyRuns(f.seams, p);
+    expect(f.removeTreeCalls).toEqual([path.join(f.TMP, 'lv-tmp-own-old')]);
+    expect([...f.tmpLeft.keys()].sort()).toEqual(['lv-tmp-other-agent', 'lv-tmp-own-young', 'lv-tmp-unmarked']);
+  });
+
+  it('keeps an old folder a running process uses, and all of them when that cannot be read', async () => {
+    const old = ORPHAN_TMP_MIN_AGE_MS + 60_000;
+    const busy = fake({ entries: [], kept: '[]', tmp: { 'lv-tmp-busy': old }, busy: ['lv-tmp-busy'] });
+    await sweepOrphanVerifyRuns(busy.seams, p);
+    expect(busy.removeTreeCalls).toEqual([]);
+    const unknown = fake({ entries: [], kept: '[]', tmp: { 'lv-tmp-x': old }, inUseUnknown: true });
+    await sweepOrphanVerifyRuns(unknown.seams, p);
+    expect(unknown.removeTreeCalls).toEqual([]);
+  });
+
+  it('still sweeps temp while kept-failed.json is unreadable, and never throws when removal fails', async () => {
+    const old = ORPHAN_TMP_MIN_AGE_MS + 60_000;
+    const f = fake({ entries: [], kept: '{ broken', tmp: { 'lv-tmp-old': old } });
+    (f.seams.fs as unknown as { removeTree: () => Promise<never> }).removeTree = async () => { throw new Error('refused'); };
+    await expect(sweepOrphanVerifyRuns(f.seams, p)).resolves.toBeTruthy();
+    expect(f.logs.find((l) => l.event === 'orphan-tmp-sweep')).toMatchObject({ removed: 0, kept: 1 });
   });
 });
 
