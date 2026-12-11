@@ -17,6 +17,8 @@ import path from 'node:path';
 import { armSessionCreateArgv } from '../../src/core/codexHookArm.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { unixSocketPath, ensureUnixSocketDir } from '../../src/core/unixSocketPath.js';
+import { waitFor } from '../helpers/setup.js';
+import { scaled } from '../helpers/loadScale.js';
 
 function which(bin: string): string | null {
   try { return execFileSync('/bin/sh', ['-c', `command -v ${bin}`], { encoding: 'utf-8' }).trim() || null; } catch { return null; }
@@ -82,14 +84,15 @@ d('codex-arm self-destruct — real tmux reproduction (parent dies, session stil
     tmux(armSessionCreateArgv(wrapper, session, { projectDir: dir, codexHome: dir, ttlMs: 3_000 })!);
     // The happy path: the driver's finally kills the arm session right away.
     tmux(['kill-session', '-t', `=${session}`]);
-    // Let the timer fire on the now-missing target.
-    await new Promise((r) => setTimeout(r, 5_000));
+    // Let the timer fire on the now-missing target. Kept as a fixed wait (it proves
+    // something did NOT happen to the sibling), stretched by the test load scale.
+    await new Promise((r) => setTimeout(r, scaled(5_000)));
     const mode = tmux(['display-message', '-p', '-t', `=${other}:`, '#{pane_in_mode}']).trim();
     expect(mode).toBe('0');
     // And keystrokes still reach the sibling's shell.
     const marker = `ok-${Date.now()}`;
     tmux(['send-keys', '-t', `=${other}:`, `echo ${marker}`, 'Enter']);
-    await new Promise((r) => setTimeout(r, 800));
+    await waitFor(() => tmux(['capture-pane', '-p', '-t', `=${other}:`]).split('\n').some((l) => l.trim() === marker), 10_000);
     const pane = tmux(['capture-pane', '-p', '-t', `=${other}:`]);
     expect(pane.split('\n').filter((l) => l.trim() === marker).length).toBeGreaterThanOrEqual(1);
     tmux(['kill-session', '-t', `=${other}`]);

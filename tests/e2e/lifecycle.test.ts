@@ -261,7 +261,10 @@ describeMaybe('E2E: Instar lifecycle', () => {
     expect(res.body.status).toBe('running');
 
     // Verify session appears in list
-    await new Promise(r => setTimeout(r, 500));
+    await waitFor(async () => {
+      const r = await request(app).get('/status').set('Authorization', `Bearer ${AUTH_TOKEN}`);
+      return r.body?.sessions?.running >= 1;
+    }, 10_000);
     const statusRes = await request(app)
       .get('/status')
       .set('Authorization', `Bearer ${AUTH_TOKEN}`);
