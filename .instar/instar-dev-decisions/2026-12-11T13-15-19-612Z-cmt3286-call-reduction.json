@@ -1,0 +1,101 @@
+{
+  "ts": "2026-12-11T13:15:19.612Z",
+  "slug": "cmt3286-call-reduction",
+  "headCommit": "e5a25e50a34a639b61961f7b742b5c5488f02ed8",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": true,
+  "files": 3,
+  "loc": 154,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/delivery-failure-sentinel.ts",
+      "src/server/routes.ts",
+      "src/server/stopGateShadowReplay.ts"
+    ],
+    "addedLines": 146,
+    "deletedLines": 8
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Reuses an identical shadow-mode stop verdict and skips one repeat local tone check on identical already-passed retries; enforce paths and the route gate unchanged; in-memory only; revert is one commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T13-12-20-624Z-cmt3286-call-reduction-e44a8b71.json",
+      "hash": "459f27a8b6021e1df9ed1e6407d905d9cc554c53",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/cmt3286-call-reduction.md",
+      "hash": "d134b5a0221e2f02a8e84fc6c3019a0ffe4aa6b7",
+      "stagedHash": "d134b5a0221e2f02a8e84fc6c3019a0ffe4aa6b7"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 29
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 426
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 197
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 71
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 138
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 62
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 941
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/delivery-failure-sentinel.ts",
+        "added": 42,
+        "deleted": 5,
+        "baseBlob": "bd1b4e002994404c95023ff0bff4bbeaafbfeccd",
+        "stagedBlob": "f49407f5e1d2a5071abd6e2f541e3e6dd06ec739"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 18,
+        "deleted": 3,
+        "baseBlob": "1d6c0d3f7cacbcdb8b9f057a0a7473f6af1610d3",
+        "stagedBlob": "2a69706415d3b43eadbb7d3484ea7e2de5ce96c8"
+      },
+      {
+        "path": "src/server/stopGateShadowReplay.ts",
+        "added": 86,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "fa0fb9fc49eeae32ee674b57d4c75a0ef4b593a6"
+      }
+    ]
+  }
+}

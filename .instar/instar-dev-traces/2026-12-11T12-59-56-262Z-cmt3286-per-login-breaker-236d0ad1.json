@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "cmt3286-per-login-breaker",
+  "sessionId": "72487c45-0c2f-41c7-b50e-d6a6c8b31ecd",
+  "timestamp": "2026-12-11T12:59:56.262Z",
+  "artifactPath": "upgrades/side-effects/cmt3286-per-login-breaker.md",
+  "artifactSha256": "3b06abfd4862d5d36fc20fc6f8dc79e3a718b7b45ec4a135bff27dc18bf3728f",
+  "coveredFiles": [
+    "docs/specs/cmt3286-per-login-breaker.eli16.md",
+    "src/commands/server.ts",
+    "src/core/CircuitBreakingIntelligenceProvider.ts",
+    "src/core/LlmCircuitBreaker.ts",
+    "tests/unit/internal-codex-account-room.test.ts",
+    "tests/unit/llm-circuit-breaker-per-login.test.ts",
+    "upgrades/next/cmt3286-per-login-breaker.md",
+    "upgrades/side-effects/cmt3286-per-login-breaker.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Keys the internal LLM circuit breaker per login with per-framework fallback; touches no config, account or session swap; in-memory only; revert is one commit.",
+  "eli16Path": "docs/specs/cmt3286-per-login-breaker.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cmt3286-per-login-breaker.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

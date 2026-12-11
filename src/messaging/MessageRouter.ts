@@ -71,6 +71,16 @@ export function assertMessageDestinationMachine(machine: unknown): void {
   }
 }
 
+/**
+ * rung 6: only this server's /messages/send sets `from.senderUnverified`. A message
+ * relayed in from another agent drops any marker it carries, so a planted marker or
+ * hint is never shown to a session. Runs after the envelope's signature check.
+ */
+export function dropRelayedSenderMarker(envelope: { message?: { from?: unknown } } | null | undefined): void {
+  const from = envelope?.message?.from;
+  if (from && typeof from === 'object') delete (from as { senderUnverified?: unknown }).senderUnverified;
+}
+
 export interface MessageRouterConfig {
   localAgent: string;
   localMachine: string;
@@ -909,6 +919,44 @@ export class MessageRouter implements IMessageRouter {
     }
     return `Sent, but replies cannot reach you: no running session here is named "${session}". `
       + 'Set from.session to your own session name (the INSTAR_SESSION_NAME variable in your shell).';
+  }
+
+  /**
+   * `from.session` is hand-written by the caller, and /messages/send has no independent
+   * evidence of who the caller is. A Codex session once signed a reply with its account
+   * name ("codex-amrch"), and the receiver could not tell (rung 6, 11 Dec 2026). When the
+   * name is no running session of this agent here, the message keeps that name exactly and
+   * gains `from.senderUnverified`, which the receiver's header shows. When the message
+   * replies to one stored here and goes back to that message's sender, the hint names the
+   * session that message was delivered to. Never refuses or relabels; any error returns
+   * `from` unmarked.
+   */
+  async markUnverifiedSender(from: AgentMessage['from'], to: AgentMessage['to'], inReplyTo?: string): Promise<AgentMessage['from']> {
+    // Only the server sets the marker: a caller-written one (a forged hint) is dropped.
+    const { senderUnverified: _callerWritten, ...clean } = (from ?? {}) as AgentMessage['from'];
+    from = clean as AgentMessage['from'];
+    const own = this.config.isOwnSession;
+    if (!own) return from;
+    try {
+      const session = typeof from?.session === 'string' ? from.session.trim() : '';
+      if (session && own(session)) return from;
+      const marker: { reason: string; repliesToSession?: string } = {
+        reason: `no running session is named "${session}"`,
+      };
+      if (typeof inReplyTo === 'string' && inReplyTo) {
+        const original = await this.store.get(inReplyTo);
+        const recipient = original ? (original.delivery?.resolvedSession ?? original.message.to.session) : undefined;
+        if (original && original.message.to.agent === this.config.localAgent
+          && to?.agent === original.message.from.agent && to?.session === original.message.from.session
+          && typeof recipient === 'string' && recipient) {
+          marker.repliesToSession = recipient;
+        }
+      }
+      return { ...from, senderUnverified: marker };
+    } catch {
+      // @silent-fallback-ok — a marker only; on any error the message goes out as today, unmarked.
+      return from;
+    }
   }
 
   forceLocalSender(from: AgentMessage['from']): AgentMessage['from'] {

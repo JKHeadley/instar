@@ -565,12 +565,14 @@ import {
   type StopGateFailOpenKind,
   type EvaluateInput,
   type AuthorityOutcome,
+  type AuthorityResult,
   type EvidenceMetadata,
   type EvidencePointer,
 } from '../core/UnjustifiedStopGate.js';
 import { observeStopCheckShadow } from '../core/JevFirstStopCheck.js';
 import { StopGateDb, dayKeyFor, type EvalMode } from '../core/StopGateDb.js';
 import { StopGateShortCircuitCoalescer } from './stopGateFailOpen.js';
+import { StopGateShadowReplay } from './stopGateShadowReplay.js';
 import { summarizeJobFailures, JOB_FAILURE_WINDOW_MS } from './jobFailureCurrency.js';
 import { randomUUID as cryptoRandomUUID } from 'node:crypto';
 import { execFile as execFileCb } from 'node:child_process';
@@ -907,7 +909,7 @@ import {
   downgradeRefusals,
   resolveRefuseDowngradeMode,
 } from '../threadline/refuseDowngrade.js';
-import { assertMessageDestinationMachine, isRelayChainLoop } from '../messaging/MessageRouter.js';
+import { assertMessageDestinationMachine, dropRelayedSenderMarker, isRelayChainLoop } from '../messaging/MessageRouter.js';
 import { buildResentNotice, isValidMessageId } from '../threadline/InboundIdLedger.js';
 import { recordDuplicateAck, projectInboundRow } from '../threadline/inboundIdLedgerWiring.js';
 import { ScopeCoherenceTracker } from '../core/ScopeCoherenceTracker.js';
@@ -8098,6 +8100,9 @@ export function createRoutes(ctx: RouteContext): Router {
   const STOP_GATE_SHADOW_MAX_IN_FLIGHT = 4;
   let stopGateShadowInFlight = 0;
   let stopGateShadowSkipped = 0;
+  // CMT-3286: shadow-only replay of a verdict for an unchanged judged input, so a
+  // repeated identical stop does not pay a second model call on the shared login.
+  const stopGateShadowReplay = new StopGateShadowReplay<AuthorityResult>();
   // Every fail-open writes a row (CMT-2817), but a breaker short-circuit (no
   // provider call) writes at most one row per breaker cooldown; the rest are
   // counted here and in the breaker's own suppressedCount.
@@ -8276,8 +8281,13 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
 
+    // CMT-3286: null unless mode is shadow; a hit makes no provider call below.
+    const replayKey = stopGateShadowReplay.keyFor(mode, sessionId, body as { evidenceMetadata: unknown; untrustedContent: unknown });
+    const replayedResult = stopGateShadowReplay.get(replayKey);
+
     if (deferShadow) {
-      if (stopGateShadowInFlight >= STOP_GATE_SHADOW_MAX_IN_FLIGHT) {
+      // A replay uses no provider slot, so the capacity cap does not apply to it.
+      if (!replayedResult && stopGateShadowInFlight >= STOP_GATE_SHADOW_MAX_IN_FLIGHT) {
         stopGateShadowSkipped += 1;
         res.json({ eventId, decision: 'allow', rule: null, reminder: '', shortCircuit: 'shadow-capacity' });
         return;
@@ -8290,7 +8300,10 @@ export function createRoutes(ctx: RouteContext): Router {
     };
 
     let outcome: AuthorityOutcome | null = null;
-    if (authority) {
+    if (replayedResult) {
+      // Same verdict, no call: the rest of this flow (post-verify, row, response) runs unchanged.
+      outcome = { ok: true, result: { ...replayedResult, latencyMs: 0 } };
+    } else if (authority) {
       if (deferShadow) stopGateShadowInFlight += 1;
       try {
         const evaluation = authority.evaluate({
@@ -8325,6 +8338,8 @@ export function createRoutes(ctx: RouteContext): Router {
           }),
         });
         outcome = await evaluation;
+        // Only a real verdict is remembered (never a fail-open); no-op outside shadow.
+        if (outcome.ok) stopGateShadowReplay.set(replayKey, outcome.result);
       } catch (err) {
         outcome = {
           ok: false,
@@ -8587,7 +8602,7 @@ export function createRoutes(ctx: RouteContext): Router {
       return;
     }
     const events = db.recentEvents(limit);
-    res.json({ events, shadow: { inFlight: stopGateShadowInFlight, skippedAtCapacity: stopGateShadowSkipped } });
+    res.json({ events, shadow: { inFlight: stopGateShadowInFlight, skippedAtCapacity: stopGateShadowSkipped }, shadowReplays: stopGateShadowReplay.replayed() });
   });
 
   router.post('/internal/stop-gate/annotations', (req, res) => {
@@ -48492,8 +48507,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(400).json({ error: 'type "delivery-notice" is created by the server only' });
         return;
       }
+      // rung 6: a sender name that is no running session here is stored as given, marked
+      // unverified so the receiver sees it. Never refused; the send only.
+      const forcedFrom = ctx.messageRouter.forceLocalSender(from);
+      const sender = (await ctx.messageRouter.markUnverifiedSender?.(forcedFrom, to, options?.inReplyTo)) ?? forcedFrom;
       const result = await ctx.messageRouter.send(
-        ctx.messageRouter.forceLocalSender(from),
+        sender,
         to,
         type as MessageType,
         priority as MessagePriority,
@@ -48882,6 +48901,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return;
       }
 
+      dropRelayedSenderMarker(envelope); // rung 6: a marker planted by another agent is never shown
       const accepted = await ctx.messageRouter.relay(envelope, 'agent');
       if (accepted) {
         // MessageRouter has now admitted the envelope to its inbox. Keep the

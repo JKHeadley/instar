@@ -1,0 +1,107 @@
+{
+  "ts": "2026-12-11T13:02:44.000Z",
+  "slug": "reply-sender-label",
+  "headCommit": "c5b30640be7ad149d40eebe1eec399715fe85205",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 79,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/MessageFormatter.ts",
+      "src/messaging/MessageRouter.ts",
+      "src/messaging/types.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 77,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Marks an agent message whose sender name is no running session as unverified in the receiver's header; never renames, refuses or delays; revert is one commit.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T12-59-54-637Z-reply-sender-label-8acbe1a0.json",
+      "hash": "5baff038e7eb512f482bba6d9d9f708688be8b98",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/reply-sender-label.md",
+      "hash": "8d096a4fef9520a50914d65711bcfe58ba3f8f29",
+      "stagedHash": "8d096a4fef9520a50914d65711bcfe58ba3f8f29"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 25
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 431
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 239
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 122
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 145
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 125
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1401
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/MessageFormatter.ts",
+        "added": 15,
+        "deleted": 0,
+        "baseBlob": "283b759901c4671df8ac0c01efabab708f5b7f01",
+        "stagedBlob": "4e2a3ab30688ea6170d0eea6e257f0ca029f27d0"
+      },
+      {
+        "path": "src/messaging/MessageRouter.ts",
+        "added": 48,
+        "deleted": 0,
+        "baseBlob": "03288d120ab9f7d23e8bbe067a17e0fe9e5653db",
+        "stagedBlob": "c405f605bb95e7c02111d639fecbc619297567c6"
+      },
+      {
+        "path": "src/messaging/types.ts",
+        "added": 7,
+        "deleted": 0,
+        "baseBlob": "18441a90585837b9a5ad37b03e0f75a9d3a0ee58",
+        "stagedBlob": "cb384885205bc8b5db7c6cb794da1d910a929a02"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 7,
+        "deleted": 2,
+        "baseBlob": "4f3f06bc2c046fdfe6e5e8a035f3f8917bc27f55",
+        "stagedBlob": "1d6c0d3f7cacbcdb8b9f057a0a7473f6af1610d3"
+      }
+    ]
+  }
+}
