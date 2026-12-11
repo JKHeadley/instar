@@ -27,7 +27,7 @@ export const OPEN_PR_LIST_MAX_PAGES = 40;
 export const OPEN_PR_LIST_LIMIT = 100;
 
 const OPEN_PR_NODE_FIELDS = `
-        number title isDraft headRefName headRefOid baseRefName mergeable reviewDecision createdAt isCrossRepository
+        number title isDraft headRefName headRefOid baseRefName baseRefOid mergeable reviewDecision createdAt isCrossRepository
         labels(first: 50) { nodes { name } }
         author { __typename login }
         autoMergeRequest { enabledAt }
@@ -74,7 +74,7 @@ interface GqlContext {
 export interface GqlOpenPrListNode {
   number: number;
   title?: string | null; isDraft?: boolean | null; headRefName?: string | null; headRefOid?: string | null;
-  baseRefName?: string | null; mergeable?: string | null; reviewDecision?: string | null; createdAt?: string | null;
+  baseRefName?: string | null; baseRefOid?: string | null; mergeable?: string | null; reviewDecision?: string | null; createdAt?: string | null;
   isCrossRepository?: boolean | null;
   labels?: { nodes?: Array<{ name?: string | null } | null> | null } | null;
   author?: { __typename?: string; login?: string | null } | null;
@@ -112,6 +112,7 @@ export function ghRowFromGraphqlPr(n: GqlOpenPrListNode): Record<string, unknown
     headRefName: n.headRefName ?? '',
     headRefOid: n.headRefOid ?? '',
     baseRefName: n.baseRefName ?? '',
+    ...(typeof n.baseRefOid === 'string' && n.baseRefOid ? { baseRefOid: n.baseRefOid } : {}),
     mergeable: n.mergeable ?? 'UNKNOWN',
     statusCheckRollup,
     autoMergeRequest: n.autoMergeRequest ?? null,
