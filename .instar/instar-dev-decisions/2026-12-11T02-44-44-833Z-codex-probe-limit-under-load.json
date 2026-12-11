@@ -1,0 +1,47 @@
+{
+  "ts": "2026-12-11T02:44:44.833Z",
+  "slug": "codex-probe-limit-under-load",
+  "headCommit": "722d64f4363ad94b832f2f2c9bc2ad0627ce4fe1",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 12,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/codexCapabilities.ts"
+    ],
+    "addedLines": 11,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-increasing-throughput CONCUR 1cd46d48-9d48-4838-858f-f176110da930 Group union trace for car 20 (codex probe limit, CONCUR Throughput 1cd46d48) and car 22 (load-scaled test waits, CONCUR Scaling 23bf5011), restacked together as tree a3e88a29 on main a018661b.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T02-33-25-000Z-codex-probe-limit-under-load-group-a3e88a29.json",
+      "hash": "bd549ad058baac428859cce51e845bbbd2c1d729",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/codexCapabilities.ts",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "3d215ff23c0bf99e740a2a9c16c0b9fd315377aa",
+        "stagedBlob": "d57ab7ebb31b262b2abe4d3a51267947c9612707"
+      }
+    ]
+  }
+}

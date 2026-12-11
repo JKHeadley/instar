@@ -27,8 +27,9 @@ function fakeCodex(helpText: string): string {
 
 beforeEach(() => {
   __resetCodexCapabilityCache();
-  // Responding fixtures get scheduling headroom on a shared verifier.
-  vi.stubEnv('INSTAR_CODEX_VERSION_PROBE_SCALE', '5');
+  // Responding fixtures get scheduling headroom on a shared verifier
+  // (30 s per --version probe, 75 s per --help probe; scale 5 still failed under load).
+  vi.stubEnv('INSTAR_CODEX_VERSION_PROBE_SCALE', '15');
 });
 afterEach(() => vi.unstubAllEnvs());
 afterAll(() => { for (const d of made) SafeFsExecutor.safeRmSync(d, { recursive: true, force: true, operation: 'tests/unit/codexCapabilities.test.ts:cleanup' }); });

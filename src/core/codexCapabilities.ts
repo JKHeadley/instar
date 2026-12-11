@@ -59,6 +59,16 @@ export function versionProbeTimeoutMs(): number {
   const scale = raw !== undefined && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : 1;
   return VERSION_PROBE_BASE_TIMEOUT_MS * (scale >= 1 && scale <= 20 ? scale : scale > 20 ? 20 : 1);
 }
+const HOOK_TRUST_PROBE_BASE_TIMEOUT_MS = 5000;
+
+/**
+ * The `codex --help` probe deadline: 5 s times the same scale as the version
+ * probe (unset = 5 s, the production case), so a test's shell-script fake gets
+ * the same busy-machine headroom instead of being read as an older CLI.
+ */
+function hookTrustProbeTimeoutMs(): number {
+  return HOOK_TRUST_PROBE_BASE_TIMEOUT_MS * (versionProbeTimeoutMs() / VERSION_PROBE_BASE_TIMEOUT_MS);
+}
 const inflight = new Map<string, Promise<CodexCliVersion | null>>();
 
 function parseVersion(out: string): CodexCliVersion | null {
@@ -252,7 +262,7 @@ export function codexSupportsHookTrustBypass(binaryPath: string): boolean {
   try {
     const help = execFileSync(binaryPath, ['--help'], {
       encoding: 'utf-8',
-      timeout: 5000,
+      timeout: hookTrustProbeTimeoutMs(),
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     supported = help.includes('--dangerously-bypass-hook-trust');
