@@ -28,6 +28,7 @@ export const OWNER_NEEDS_SOURCE_DISPOSITIONS: Readonly<Record<string, 'hidden' |
   promises: 'legacy',
   health: 'mixed', // hidden when ownerAction === false
   repos: 'hidden',
+  'test-line': 'legacy', // a stopped test-line repair: the owner's Acknowledge, behind the PIN, on the Machines page
   // E2E-PAIRING: EXEMPT — one disposition value in an existing provider; no route added; GET /needs stays covered by
   // tests/e2e/needs-read-alive.test.ts and the composed read is tested in tests/unit/needs-owner-source-adapters.test.ts.
   // Legacy, not hidden (Design Standards ruling 2026-11-30, correcting the spec's §2 row): agent-only stops are already

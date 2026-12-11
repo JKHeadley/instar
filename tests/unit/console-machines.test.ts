@@ -6,7 +6,8 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { buildMachinesPage, stateOf, loadVerdict, ropesFor, healthOf, usageOf, poolUsageOf } from '../../dashboard/console/machines-model.js';
+import { buildMachinesPage, stateOf, loadVerdict, ropesFor, healthOf, usageOf, poolUsageOf, openBreakers, poolNames, ackResultWords, BREAKER_READ } from '../../dashboard/console/machines-model.js';
+import { NEED_SOURCES } from '../../dashboard/console/needs-model.js';
 
 const NOW = Date.parse('2026-10-25T23:30:00Z');
 const ok = (data: unknown) => ({ ok: true, data });
@@ -188,5 +189,131 @@ describe('machineCareLine', () => {
     const line = machineCareLine({ ok: true, data: { uptimeDays: 9, safetyHolds: [{ active: true, label: 'A person using the machine now' }, { active: false, label: 'x' }], lastRehearsal: { outcome: 'would-roll' } } });
     expect(line).toContain('would have waited a night');
     expect(line).toContain('Holding now: A person using the machine now');
+  });
+});
+
+describe('stopped or armed test-line repair (breaker): Machines row and Needs-you item', () => {
+  const H = 3600_000;
+  const skewFile = (open: Record<string, unknown>, closed: Record<string, unknown[]> = {}, lead = 'm1') => ({ version: 1, open, closed, leadMachineId: lead, updatedAt: minsAgo(1) });
+  const flapping = { episodeId: 'e1', machineId: 'm5', openedAt: minsAgo(180), breaker: 'flapping', failures: 0, attempts: [] };
+  const closedFlap = (mins: number) => ({ episodeId: `c${mins}`, machineId: 'm5', openedAt: minsAgo(mins), closedAt: minsAgo(mins - 20), breaker: 'flapping', outcome: 'cleared-externally', failures: 0, attempts: [] });
+  const read = (over: Record<string, unknown> = {}) => ok({ scope: 'pool', machineId: 'm1', leadMachineId: 'm1', holdsLease: true, leaseHolder: 'm1', flappingWindowMs: 24 * H, flappingEpisodes: 3, ackExpiryMs: 24 * H, acks: {}, skew: skewFile({ m5: flapping }), machines: [{ machineId: 'm5', ok: true, skew: skewFile({}, {}, 'm5'), acks: {} }], ...over });
+  const pool = ok({ machines: [{ machineId: 'm1', nickname: 'Mac Studio' }, { machineId: 'm5', nickname: 'M5' }] });
+  const three = () => [closedFlap(60 * 9), closedFlap(60 * 5), closedFlap(60 * 2)];
+  const ackInForce = { m5: { by: 'person', expiresAt: new Date(NOW + 20 * H).toISOString() } };
+  const source = NEED_SOURCES.find((s: { id: string }) => s.id === 'test-line')!;
+
+  it('reads the pooled skew route', () => {
+    expect(BREAKER_READ).toBe('/local-verify/skew?scope=pool');
+    expect(source.reads).toEqual({ skew: BREAKER_READ, pool: '/pool' });
+    expect(source.page).toBe('capacity/machines');
+  });
+
+  it('open breaker, no ack: a "stopped" card with display name, plain reason, how long, Acknowledge here', () => {
+    const rows = openBreakers(read(), poolNames(pool), NOW)!;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ machineId: 'm5', name: 'M5', state: 'stopped', title: 'Automatic repair is stopped on M5', since: 'Behind Mac Studio’s version for 3 h.', actionLine: 'Tap to let automatic repair start again on M5 for the next 24 hours.', ackHere: true, leadName: 'Mac Studio' });
+    expect(rows[0].why).toMatch(/dropped out of the test line too many times/);
+    expect(rows[0].why).not.toMatch(/flapping|breaker/);
+  });
+
+  it('armed (closed flapping episodes in the window, nothing open), no ack: an "armed" card since the first one', () => {
+    const r = read({ skew: skewFile({}, { m5: [closedFlap(60 * 9), closedFlap(60 * 5), closedFlap(60 * 2)] }) });
+    const rows = openBreakers(r, poolNames(pool), NOW)!;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ state: 'armed', title: 'Automatic repair will stop on M5 the next time it falls behind Mac Studio’s version', why: 'It fell behind Mac Studio’s version several times today.', since: 'First fell behind 9 h ago.', actionLine: 'Tap to let automatic repair keep running on M5 for the next 24 hours.' });
+    // An older server that does not say how long an ack lasts: the action line names no length.
+    expect(openBreakers(ok({ ...r.data, ackExpiryMs: undefined }), poolNames(pool), NOW)![0].actionLine).toBe('Tap to let automatic repair keep running on M5.');
+  });
+
+  it('armed matches the trip check: breaker rows with too few episodes left in the window show no card', () => {
+    // One flapping episode in the window, two aged out: with the next one that is 2, not more than 3.
+    expect(openBreakers(read({ skew: skewFile({}, { m5: [closedFlap(60 * 30), closedFlap(60 * 28), closedFlap(60 * 2)] }) }), {}, NOW)).toEqual([]);
+    // Two in the window plus the next one is 3, still not more than 3.
+    expect(openBreakers(read({ skew: skewFile({}, { m5: [closedFlap(60 * 5), closedFlap(60 * 2)] }) }), {}, NOW)).toEqual([]);
+    // Superseded closures do not count toward flapping; enough of them arm the lead-unstable check instead.
+    const sup = (m: number) => ({ ...closedFlap(m), outcome: 'superseded', breaker: undefined });
+    expect(openBreakers(read({ skew: skewFile({}, { m5: [closedFlap(60 * 6), sup(300), sup(200), sup(100)] }) }), {}, NOW)).toEqual([]);
+    expect(openBreakers(read({ skew: skewFile({}, { m5: [closedFlap(60 * 6), sup(300), sup(200), sup(100), sup(50)] }) }), {}, NOW)![0].state).toBe('armed');
+    // Enough episodes but none carried a breaker: no card.
+    expect(openBreakers(read({ skew: skewFile({}, { m5: three().map((r) => ({ ...r, breaker: undefined })) }) }), {}, NOW)).toEqual([]);
+  });
+
+  it('armed with an ack in force: nothing; open breaker with an ack in force: nothing', () => {
+    expect(openBreakers(read({ acks: ackInForce, skew: skewFile({}, { m5: three() }) }), {}, NOW)).toEqual([]);
+    expect(openBreakers(read({ acks: ackInForce }), {}, NOW)).toEqual([]);
+  });
+
+  it('nothing in the window: nothing (old breakers, superseded-only rows without a breaker, closed open row, steward off)', () => {
+    expect(openBreakers(read({ skew: skewFile({}, { m5: [closedFlap(60 * 30)] }) }), {}, NOW)).toEqual([]);
+    expect(openBreakers(read({ skew: skewFile({}, { m5: [{ ...closedFlap(60), breaker: undefined }] }) }), {}, NOW)).toEqual([]);
+    expect(openBreakers(read({ skew: skewFile({ m5: { ...flapping, closedAt: minsAgo(1), openedAt: minsAgo(60 * 30) } }) }), {}, NOW)).toEqual([]);
+    expect(openBreakers({ ok: false, status: 503, reason: 'switched off on this agent' } as never, {}, NOW)).toEqual([]);
+  });
+
+  it('can\'t tell (null), never "nothing stopped": failed read, misshapen read, acks or window length not sent', () => {
+    expect(openBreakers({ ok: false, status: 500, reason: 'the server answered 500' } as never, {}, NOW)).toBeNull();
+    expect(openBreakers(ok({ nope: 1 }), {}, NOW)).toBeNull();
+    expect(openBreakers(read({ acks: undefined }), {}, NOW)).toBeNull();
+    expect(openBreakers(read({ flappingWindowMs: undefined, skew: skewFile({}) }), {}, NOW)).toBeNull();
+    expect(openBreakers(read({ flappingEpisodes: undefined, skew: skewFile({}) }), {}, NOW)).toBeNull();
+  });
+
+  it('on a non-lead it uses the lease holder\'s file and acks, ignores a former lead\'s stale copy, and names where to acknowledge', () => {
+    const r = ok({ scope: 'pool', machineId: 'm1', leadMachineId: 'm1', holdsLease: false, leaseHolder: 'm2', flappingWindowMs: 24 * H, flappingEpisodes: 3, acks: {}, skew: skewFile({ m5: flapping }), machines: [{ machineId: 'm2', ok: true, acks: {}, skew: skewFile({ m5: { ...flapping, breaker: 'permanent-failure' } }, {}, 'm2') }] });
+    const rows = openBreakers(r, { m2: 'Mac Mini', m5: 'M5' }, NOW)!;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: 'permanent-failure', ackHere: false, leadName: 'Mac Mini' });
+    expect(openBreakers(ok({ ...r.data, machines: [{ machineId: 'm2', ok: true, acks: {}, skew: skewFile({}, {}, 'm2') }] }), {}, NOW)).toEqual([]);
+    expect(openBreakers(ok({ ...r.data, machines: [{ machineId: 'm2', ok: true, acks: ackInForce, skew: skewFile({ m5: flapping }, {}, 'm2') }] }), {}, NOW)).toEqual([]);
+    expect(openBreakers(ok({ ...r.data, machines: [{ machineId: 'm2', ok: false, skew: null }] }), {}, NOW)).toBeNull();
+  });
+
+  it('the Needs-you source: one item per machine that opens the Machines page at it; none when none', () => {
+    const rows = source.rows({ skew: read(), pool }, NOW);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ key: 'need:test-line:m5', main: 'Automatic repair is stopped on M5', tone: 'attn', action: { kind: 'href', href: '#/capacity/machines?ack=m5' } });
+    expect(rows[0].sub).toContain('Tap to let automatic repair start again on M5 for the next 24 hours.');
+    const armed = source.rows({ skew: read({ skew: skewFile({}, { m5: three() }) }), pool }, NOW);
+    expect(armed[0].sub).toContain('Tap to let automatic repair keep running on M5 for the next 24 hours.');
+    expect(source.rows({ skew: read({ skew: skewFile({}) }), pool }, NOW)).toEqual([]);
+    expect(source.rows({ skew: read({ acks: ackInForce }), pool }, NOW)).toEqual([]);
+    expect(source.rows({ skew: { ok: false, status: 500, reason: 'x' }, pool }, NOW)).toBeNull();
+  });
+
+  it('the Machines page shows one amber "can\'t tell" note when the breaker read cannot be told, and none when it can', async () => {
+    const render = async (skew: unknown) => {
+      const dom = new JSDOM('<!doctype html><html><body><main></main></body></html>', { url: 'http://localhost:4040/dashboard/console/#/capacity/machines' });
+      Object.assign(globalThis, { window: dom.window, document: dom.window.document, location: dom.window.location, requestAnimationFrame: (f: () => void) => setTimeout(f, 0) });
+      const { renderMachines } = await import('../../dashboard/console/machines.js');
+      const get = async (url: string) => url === '/pool' ? pool : url === BREAKER_READ ? skew : { ok: false, reason: 'off' };
+      await renderMachines(dom.window.document.querySelector('main'), { get });
+      const out = { notes: [...dom.window.document.querySelectorAll('.breaker-unknown')].map((n) => n.textContent), cards: dom.window.document.querySelectorAll('[data-operator-need="test-line"]').length };
+      dom.window.close();
+      return out;
+    };
+    const cantTell = 'Can’t tell whether automatic repair is stopped on any machine right now.';
+    expect(await render({ ok: false, status: 500, reason: 'the server answered 500' })).toEqual({ notes: [cantTell], cards: 0 });
+    expect(await render(read({ acks: undefined }))).toEqual({ notes: [cantTell], cards: 0 });
+    expect(await render(read())).toEqual({ notes: [], cards: 1 });
+    expect(await render(read({ skew: skewFile({}) }))).toEqual({ notes: [], cards: 0 });
+    expect(await render({ ok: false, status: 503, reason: 'switched off on this agent' })).toEqual({ notes: [], cards: 0 });
+  });
+
+  it('the page headline says a machine needs one tap, and its mark turns amber, whenever a card shows', () => {
+    const p = ok({ selfMachineId: 'm1', machines: [mach({}), mach({ machineId: 'm5', nickname: 'M5' })] });
+    const calm = buildMachinesPage(p, null, NOW);
+    expect(calm).toMatchObject({ headline: 'Both machines are answering.', tone: 'ok' });
+    const one = buildMachinesPage(p, null, NOW, { breakers: openBreakers(read(), poolNames(pool), NOW)! });
+    expect(one).toMatchObject({ headline: 'Both machines are answering. M5 needs one tap.', tone: 'attn' });
+    const two = buildMachinesPage(p, null, NOW, { breakers: [{ name: 'M5' }, { name: 'Laptop' }] as never });
+    expect(two.headline).toBe('Both machines are answering. 2 machines need one tap each.');
+  });
+
+  it('the Acknowledge result is always plain words', () => {
+    expect(ackResultWords(200, 'M5')).toBe('Done. Automatic repair on M5 can go ahead.');
+    expect(ackResultWords(403, 'M5')).toMatch(/PIN unlock ended/);
+    expect(ackResultWords(0, 'M5')).toMatch(/could not be reached/);
+    expect(ackResultWords(500, 'M5')).toBe('That did not go through. Try again in a moment.');
   });
 });
