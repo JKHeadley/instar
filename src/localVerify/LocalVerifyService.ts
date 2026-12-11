@@ -980,6 +980,8 @@ export function restartHoldUntil(
 interface JournalLine {
   v: 1;
   writtenAt: string;
+  /** Where this coordinator obtained the record. Older lines have no source and never qualify as local proof. */
+  source?: 'run' | 'derived' | 'peer';
   record: LocalVerifyRecord;
 }
 
@@ -2055,8 +2057,6 @@ export class LocalVerifyService {
     };
     if (this.cfg.peerOnly) return decline('peer-only-service');
     if (!this.health.isHealthy()) return decline('main-not-healthy');
-    const baselineReason = freshParentGreen ? null : this.mainBaselineRequiredReason();
-    if (baselineReason) return decline(baselineReason);
     if (this.mainSupersededAt.has(sha)) return decline('head-superseded');
     if (!info) return decline('commit-info-unavailable');
     if (!this.seams.baseHead) return decline('main-head-reader-unavailable');
@@ -2080,16 +2080,32 @@ export class LocalVerifyService {
     }
     if (!landing) return decline('landing-association-unavailable');
     if (!isValidPr(landing.pr) || !isValidSha(landing.headSha)) return decline('landing-association-invalid');
+    // A lease can change during the landing lookup; stop this proof attempt before
+    // baseline checks so the next observation owns scheduling.
+    if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-proof', landing.pr);
     const { pr, headSha } = landing;
     const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
-    if (!signed) return decline('signed-import-proof-missing', pr);
-    if (!signed.verdict.qualifies) return decline('signed-import-proof-unqualified', pr);
-    const { record } = signed;
-    const proofAttemptId = signed.verdict.proof.attemptId;
+    const localRun = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
+    const useSigned = !!signed?.verdict.qualifies;
+    if (!useSigned && !localRun) {
+      return decline(signed ? 'signed-import-proof-unqualified' : 'signed-import-proof-missing', pr);
+    }
+    const record = useSigned ? signed!.record : localRun!;
+    const proofAttemptId = signed?.verdict.qualifies ? signed.verdict.proof.attemptId : undefined;
     if (record.outcome !== 'success' || record.mergeTree !== info.tree
       || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
       || record.nodeVersion !== this.cfg.nodeVersion || record.borrowed || record.flakyRetried?.length
-      || !hasCompleteGreenGatingLanes(record)) return decline('signed-record-does-not-match-landing', pr);
+      || !hasCompleteGreenGatingLanes(record)) return decline(useSigned ? 'signed-record-does-not-match-landing' : 'local-run-record-does-not-match-landing', pr);
+
+    const localRunFinishedAt = localRun && !useSigned ? Date.parse(record.finishedAt) : null;
+    const localRunStillFresh = (): boolean => localRunFinishedAt === null
+      || (Number.isFinite(localRunFinishedAt) && localRunFinishedAt <= this.now()
+        && this.now() - localRunFinishedAt < MAIN_VERIFY_LIMITS.independentBaselineMs);
+    if (!localRunStillFresh()) {
+      return decline('local-run-baseline-expired', pr);
+    }
+    const baselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
+    if (baselineReason) return decline(baselineReason, pr);
 
     if (info.parents.length === 1 && !await this.seams.squashAuditInputsUnchanged?.(baseSha, sha).catch(() => false)) {
       this.audit({ event: 'main-equal-tree-audit-inputs-unproved', headSha: sha, pr });
@@ -2106,7 +2122,7 @@ export class LocalVerifyService {
     if (live.holder !== lease.holder) return decline('lease-holder-changed', pr);
     if (!this.health.isHealthy()) return decline('main-not-healthy-after-proof', pr);
     if (this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-no-longer-last-green', pr);
-    const finalBaselineReason = freshParentGreen ? null : this.mainBaselineRequiredReason();
+    const finalBaselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
     if (finalBaselineReason) return decline(finalBaselineReason, pr);
     // A competing observation may have completed the same proof while this one awaited GitHub.
     // The pending-write map below shares its health write so one head consumes only one credit.
@@ -2120,14 +2136,21 @@ export class LocalVerifyService {
 
     // Share an in-progress health write with competing observations, but reserve no
     // credited head or budget until that durable write succeeds.
+    let localRunExpiredAtCommit = false;
     const creditWrite = (async (): Promise<boolean> => {
       const healthAction = await this.health.onVerify(sha, 'success', undefined, { oldestUnverifiedAt: null }, () => {
         const beforeWriteLease = this.leaseState();
+        if (!localRunStillFresh()) {
+          localRunExpiredAtCommit = true;
+          return false;
+        }
         return !this.stopped && this.mainObs.head === sha && generation === this.mainCreditGeneration
           && beforeWriteLease.holds && beforeWriteLease.epoch === lease.epoch && beforeWriteLease.holder === lease.holder
           && this.health.isHealthy() && this.health.snapshot().lastGreenHead === baseSha;
       });
-      if (healthAction === 'stale') return decline('health-write-guard-rejected', pr);
+      if (healthAction === 'stale') {
+        return decline(localRunExpiredAtCommit ? 'local-run-baseline-expired-before-health-commit' : 'health-write-guard-rejected', pr);
+      }
       if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-health-write', pr);
       if (this.mainObs.head !== sha) return decline('main-head-changed-during-health-write', pr);
       const writtenLease = this.leaseState();
@@ -2135,20 +2158,29 @@ export class LocalVerifyService {
       if (writtenLease.epoch !== lease.epoch) return decline('lease-epoch-changed-during-health-write', pr);
       if (writtenLease.holder !== lease.holder) return decline('lease-holder-changed-during-health-write', pr);
       if (this.equalTreeMainCreditedHeads.has(sha)) return true;
-      // A just-completed full parent green establishes the baseline for this exact child
-      // only after the signed proof and credited health record both succeed.
-      if (freshParentGreen) {
+      // A direct local run tests this exact landed tree, so the run itself is an independent
+      // baseline. Its finish time bounds freshness; a partial or old run never gets here.
+      if (localRunFinishedAt !== null) {
+        this.localMainBaselineAt = localRunFinishedAt;
+        this.baselinePriorityUsed = false;
+        this.lastMainBaselineRequestAt = null;
+        this.equalTreeMainCredits = 0;
+        this.equalTreeMainCreditedHeads.clear();
+      } else if (freshParentGreen) {
+        // A just-completed full parent green establishes the baseline for this exact child
+        // only after the signed proof and credited health record both succeed.
         this.localMainBaselineAt = this.now();
         this.baselinePriorityUsed = false;
         this.lastMainBaselineRequestAt = null;
         this.equalTreeMainCredits = 0;
         this.equalTreeMainCreditedHeads.clear();
       }
-      this.equalTreeMainCredits++;
+      if (localRunFinishedAt === null) this.equalTreeMainCredits++;
       this.equalTreeMainCreditedHeads.add(sha);
       // Equal-tree credit does not advance the existing trust clock.
       if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
-      this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree, attemptId: proofAttemptId,
+      this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree,
+        ...(proofAttemptId ? { attemptId: proofAttemptId, evidenceSource: 'signed-import' } : { evidenceSource: 'local-run' }),
         creditsSinceLocalBaseline: this.equalTreeMainCredits });
       return true;
     })();
@@ -2450,6 +2482,17 @@ export class LocalVerifyService {
   retainedSignedImport(q: { repo: string; pr: number; headSha: string; baseSha: string; baseRefName: string }): { record: LocalVerifyRecord; verdict: SignedImportVerdict } | null {
     const record = this.retainedRecord(q);
     return record ? { record, verdict: this.signedImportProvenance(record) } : null;
+  }
+
+  /** Exact record from this machine's own completed run; imports and derived aliases are not local evidence. */
+  retainedLocalRun(q: { repo: string; pr: number; headSha: string; baseSha: string; baseRefName: string }): LocalVerifyRecord | null {
+    let found: JournalLine | null = null;
+    for (const line of this.readJournal()) {
+      const r = line.record;
+      if (r.repo === q.repo && r.pr === q.pr && r.headSha === q.headSha && r.baseSha === q.baseSha
+        && r.baseRefName === q.baseRefName) found = line;
+    }
+    return found?.source === 'run' && found.record.machineId === this.cfg.machineId ? found.record : null;
   }
 
   get signedImportProofsPath(): string { return this.signedImportProofs.path; }
@@ -6411,7 +6454,7 @@ export class LocalVerifyService {
         record = { ...record, outcome: 'error', errorStep: 'preflight-replay-persist', preflight: undefined };
       }
     }
-    const line: JournalLine = { v: 1, writtenAt: new Date(this.now()).toISOString(), record };
+    const line: JournalLine = { v: 1, writtenAt: new Date(this.now()).toISOString(), source, record };
     fs.mkdirSync(path.dirname(this.journalPath), { recursive: true });
     fs.appendFileSync(this.journalPath, JSON.stringify(line) + '\n'); /* state-registry: local-verify-journal */
     const key = recordKey(record.repo, record.pr, record.headSha, record.baseRefName);
@@ -7388,7 +7431,9 @@ export class LocalVerifyService {
       if (!raw.trim()) continue;
       try {
         const l = JSON.parse(raw) as JournalLine;
-        if (l && l.v === 1 && typeof l.writtenAt === 'string' && validateRecord(l.record).ok) out.push(l);
+        if (l && l.v === 1 && typeof l.writtenAt === 'string'
+          && (l.source === undefined || l.source === 'run' || l.source === 'derived' || l.source === 'peer')
+          && validateRecord(l.record).ok) out.push(l);
       } catch { /* @silent-fallback-ok: a torn last line is skipped */ }
     }
     return out;

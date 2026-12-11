@@ -155,8 +155,8 @@ describe('protected main equal-tree verification credit', () => {
     ...over,
   });
 
-  function seed(svc: LocalVerifyService, retained: LocalVerifyRecord, withProof: boolean): void {
-    fs.appendFileSync(svc.journalPath, JSON.stringify({ v: 1, writtenAt: '2026-10-21T12:00:00.000Z', record: retained }) + '\n');
+  function seed(svc: LocalVerifyService, retained: LocalVerifyRecord, withProof: boolean, source: 'run' | 'derived' | 'peer' = 'peer'): void {
+    fs.appendFileSync(svc.journalPath, JSON.stringify({ v: 1, writtenAt: '2026-10-21T12:00:00.000Z', source, record: retained }) + '\n');
     if (!withProof) return;
     // Reproduce the durable shape written by a successfully authenticated peer import.
     // The signature-validation path itself is covered by peerVerifier.test.ts.
@@ -174,6 +174,7 @@ describe('protected main equal-tree verification credit', () => {
   async function observe({
     retained = beforeLanding(),
     withProof = true,
+    source = 'peer',
     linked = true,
     landing = landed,
     current = landing.mergeCommit,
@@ -188,6 +189,7 @@ describe('protected main equal-tree verification credit', () => {
   }: {
     retained?: LocalVerifyRecord;
     withProof?: boolean;
+    source?: 'run' | 'derived' | 'peer';
     linked?: boolean;
     landing?: typeof landed;
     current?: string | null;
@@ -221,7 +223,7 @@ describe('protected main equal-tree verification credit', () => {
     };
     seams.squashAuditInputsUnchanged = auditInputCheck ??
       (async (base, head) => unchangedAuditInputs && base === landing.parents[0] && head === landing.mergeCommit);
-    seed(s.svc, retained, withProof);
+    seed(s.svc, retained, withProof, source);
     await s.svc.boot();
     if (initialBaseline) {
       const head = landing.parents[0];
@@ -318,7 +320,7 @@ describe('protected main equal-tree verification credit', () => {
       const auditRows = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
         .map((line) => JSON.parse(line) as { event?: string; headSha?: string; outcome?: string; reason?: string });
       const initialDecline = auditRows.findIndex((entry) => entry.event === 'main-equal-tree-credit-declined'
-        && entry.headSha === child && entry.reason === 'independent-baseline-missing');
+        && entry.headSha === child && entry.reason === 'landing-parent-not-last-green');
       const parentGreen = auditRows.findIndex((entry) => entry.event === 'main-record' && entry.headSha === parent && entry.outcome === 'success');
       expect(initialDecline).toBeGreaterThanOrEqual(0);
       expect(initialDecline).toBeLessThan(parentGreen);
@@ -327,7 +329,110 @@ describe('protected main equal-tree verification credit', () => {
     } finally { s.svc.shutdown(); }
   });
 
-  it.each(['rejects', 'lease changes during the pending write'] as const)('keeps the full check when the health write %s', async (mode) => {
+  it('replays #4563: a Studio-run PR record credits its exact squash after the local parent turns green', async () => {
+    const parent = '91c08f7f6bce1942ff86a431f1e3c918920f828a';
+    const priorGreen = '9422fb051dea52b34d60809da9da5493a3cfbc71';
+    const child = '4dc0b2f02905759a8c526f0af347356cb958934a';
+    const prHead = '7ae7720fabcd4a0efdc10471a349836df32d32b7';
+    const tree = '3db12762fa2c872159dd6d271f12e90122fffe3a';
+    const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 4563: view({ baseRefOid: parent, headRefOid: prHead }) } });
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.commitInfo = async (candidate) => candidate === child ? {
+      subject: 'PR #4563 squash', parents: [parent], tree, files: [],
+    } : candidate === parent ? {
+      subject: 'parent main verify', parents: [priorGreen], tree: sha('f'), files: [],
+    } : null;
+    seams.squashLanding = async (candidate) => candidate === child ? { pr: 4563, headSha: prHead } : null;
+    seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === child;
+    seams.baseHead = async () => child;
+    seed(s.svc, beforeLanding({ pr: 4563, headSha: prHead, baseSha: parent, mergeTree: tree, machineId: 'm1',
+      startedAt: '2026-10-21T11:00:00.000Z', finishedAt: '2026-10-21T11:50:00.000Z' }), false, 'run');
+
+    try {
+      await s.svc.boot();
+      expect(s.svc.retainedLocalRun({ repo: REPO, pr: 4563, headSha: prHead, baseSha: parent, baseRefName: 'main' })).not.toBeNull();
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(1);
+      s.svc.noteMainHead(child);
+      s.advance(2 * 60_000);
+      s.svc.noteMainHead(child);
+      await s.svc.settle();
+      expect(s.svc.snapshot().queue.filter((entry) => entry.kind === 'main').map((entry) => entry.headSha)).toEqual([child]);
+
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: child });
+      expect(s.svc.snapshot().queue.filter((entry) => entry.kind === 'main')).toEqual([]);
+      expect(s.spawned).toHaveLength(1);
+      const auditRows = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(auditRows).toContainEqual(expect.objectContaining({
+        event: 'main-equal-tree-credit', headSha: child, pr: 4563, evidenceSource: 'local-run',
+      }));
+      expect(auditRows).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-queued-verify-dropped', headSha: child }));
+      expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: Date.parse('2026-10-21T11:50:00.000Z'), credits: 0 });
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('replays #4558: an exact Studio-run squash can establish the baseline without a signed peer import', async () => {
+    const parent = '9422fb051dea52b34d60809da9da5493a3cfbc71';
+    const child = 'ccbe7dbc541b72a3d1c46ec55c7afc4acfa2a45c';
+    const prHead = '58b9b6fa5784504c5f0118ca5ef5b40aa5d93eb8';
+    const tree = '5988c19ef68326ca2c0573a16ebf0b91a8cc5f97';
+    const s = setup({ watermark: { lastGreenHead: parent }, views: { 4558: view({ baseRefOid: parent, headRefOid: prHead }) } });
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.commitInfo = async (candidate) => candidate === child ? {
+      subject: 'PR #4558 squash', parents: [parent], tree, files: [],
+    } : null;
+    seams.squashLanding = async (candidate) => candidate === child ? { pr: 4558, headSha: prHead } : null;
+    seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === child;
+    seams.baseHead = async () => child;
+    seed(s.svc, beforeLanding({ pr: 4558, headSha: prHead, baseSha: parent, mergeTree: tree, machineId: 'm1',
+      startedAt: '2026-10-21T11:00:00.000Z', finishedAt: '2026-10-21T11:50:00.000Z' }), false, 'run');
+
+    try {
+      await s.svc.boot();
+      expect(s.svc.retainedLocalRun({ repo: REPO, pr: 4558, headSha: prHead, baseSha: parent, baseRefName: 'main' })).not.toBeNull();
+      s.svc.noteMainHead(child);
+      await s.svc.settle();
+      const replayAudits = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(replayAudits.filter((entry) => entry.event === 'main-equal-tree-credit-declined' && entry.headSha === child)).toEqual([]);
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: child });
+      expect(s.spawned).toHaveLength(0);
+      expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: Date.parse('2026-10-21T11:50:00.000Z'), credits: 0 });
+      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"evidenceSource":"local-run"');
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('does not treat a stopped 715-test local run with missing gating lanes as proof', async () => {
+    const partial = beforeLanding({
+      machineId: 'm1',
+      lanes: [{ name: 'unit', gating: true, files: 2300, tests: 715, passed: 715, failed: 0, skipped: 0, todo: 0, seconds: 100 }],
+    });
+    const s = await observe({ retained: partial, withProof: false, source: 'run' });
+    try {
+      expect(s.landingRuns).toHaveLength(1);
+      expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
+      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"reason":"local-run-record-does-not-match-landing"');
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each([
+    ['from another machine', { machineId: 'm2' }],
+    ['older than the independent baseline window', { finishedAt: '2026-10-20T11:50:00.000Z' }],
+    ['with a future completion time', { finishedAt: '2026-10-22T11:50:00.000Z' }],
+  ])('keeps the full main check for local-run evidence %s', async (_reason, over) => {
+    const s = await observe({
+      source: 'run', withProof: false,
+      retained: beforeLanding({ machineId: 'm1', ...over }),
+    });
+    try {
+      expect(s.landingRuns).toHaveLength(1);
+      expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each(['rejects', 'lease changes during the pending write', 'local run expires during the pending write'] as const)('keeps the full check when the health write %s', async (mode) => {
     const parent = 'ccbe7dbc541b72a3d1c46ec55c7afc4acfa2a45c';
     const priorGreen = '9422fb051dea52b34d60809da9da5493a3cfbc71';
     const child = 'fe3bf8988bc5ae8df6e3941b47ba5b8a20d00c5f';
@@ -343,7 +448,10 @@ describe('protected main equal-tree verification credit', () => {
     seams.squashLanding = async (candidate) => candidate === child ? { pr: 4560, headSha: prHead } : null;
     seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === child;
     seams.baseHead = async () => child;
-    seed(s.svc, beforeLanding({ pr: 4560, headSha: prHead, baseSha: parent, mergeTree: tree }), true);
+    const localRunExpires = mode === 'local run expires during the pending write';
+    seed(s.svc, beforeLanding({ pr: 4560, headSha: prHead, baseSha: parent, mergeTree: tree,
+      ...(localRunExpires ? { machineId: 'm1', startedAt: '2026-10-21T11:00:00.000Z', finishedAt: '2026-10-21T11:50:00.000Z' } : {}) }), !localRunExpires,
+    localRunExpires ? 'run' : 'peer');
     const health = (s.svc as unknown as { health: { onVerify: (...args: never[]) => Promise<unknown> } }).health;
     const originalOnVerify = health.onVerify.bind(health);
     let releaseChildWrite!: () => void;
@@ -371,6 +479,10 @@ describe('protected main equal-tree verification credit', () => {
       if (mode === 'lease changes during the pending write') {
         await childWriteStarted;
         s.svc.onLeaseAcquired({ foreignHolder: false, epoch: 2 });
+        releaseChildWrite();
+      } else if (localRunExpires) {
+        await childWriteStarted;
+        s.advance(24 * 60 * 60_000);
         releaseChildWrite();
       }
       await s.svc.settle();
@@ -686,7 +798,12 @@ esac
   });
 
   it('abandons a pending lookup when lease acquisition changes the generation', async () => {
-    const s = await observe({ squash: true, duringLookup: (svc) => svc.onLeaseAcquired({ foreignHolder: false, epoch: 2 }) });
+    let changed = false;
+    const s = await observe({ squash: true, duringLookup: (svc) => {
+      if (changed) return;
+      changed = true;
+      svc.onLeaseAcquired({ foreignHolder: false, epoch: 2 });
+    } });
     try {
       expect(s.svc.mainHealth().lastGreenHead).toBe(landed.parents[0]);
       expect(s.landingRuns).toHaveLength(0);
@@ -1581,6 +1698,7 @@ describe('journal and boot rebuild', () => {
     await s.finish(0, ok(record()));
     const lines = fs.readFileSync(s.svc.journalPath, 'utf-8').trim().split('\n');
     expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]).source).toBe('run');
     // Append foreign-version, foreign-policy, closed-PR and open-PR entries.
     const extra = [
       record({ pr: 2, verifierVersion: '0.9.0' }),
@@ -1600,8 +1718,10 @@ describe('journal and boot rebuild', () => {
     expect(svc2.getRecord(3, sha('a'), 'main')).toBeNull();
     expect(svc2.getRecord(4, sha('a'), 'main')).toBeNull();
     // The torn line was dropped by compaction; closed PR 4 is kept (within 14 days).
-    const after = fs.readFileSync(svc2.journalPath, 'utf-8').trim().split('\n').map((l) => JSON.parse(l).record.pr);
+    const compacted = fs.readFileSync(svc2.journalPath, 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+    const after = compacted.map((line) => line.record.pr);
     expect(after.sort()).toEqual([1, 2, 3, 4, 5]);
+    expect(compacted.find((line) => line.record.pr === 1).source).toBe('run');
   });
 
   it('a closed PR record is dropped from the journal 14 days after it was first seen closed; cap 500', async () => {
