@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "candidate-npm-retry",
+  "sessionId": "e46f958c-5e5b-4427-b75f-91d7ce213b1b",
+  "timestamp": "2026-12-11T11:01:58.032Z",
+  "artifactPath": "upgrades/side-effects/candidate-npm-retry.md",
+  "artifactSha256": "d461e5a0c2e8caf64b92268786b67632d7ca76254d434ab413c4924e3b7bad16",
+  "coveredFiles": [
+    ".github/workflows/publish.yml",
+    "docs/specs/candidate-npm-retry.eli16.md",
+    "upgrades/next/candidate-npm-retry.md",
+    "upgrades/side-effects/candidate-npm-retry.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One workflow file; wraps two dependency-install commands in the stable job's existing three-try loop; no source, config or permission change; a revert fully undoes it.",
+  "eli16Path": "docs/specs/candidate-npm-retry.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/candidate-npm-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

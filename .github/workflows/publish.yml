@@ -454,7 +454,17 @@ jobs:
           [[ "$(node -p 'require("./package.json").version')" == "$STABLE_BASE" ]]
           export STABLE_BASE
           version="$(node ../control/scripts/signed-candidate-release.mjs version)"
-          npm ci
+          # Up to three tries, like the stable publish job: a registry or binary-host timeout (onnxruntime-node
+          # ETIMEDOUT, run 48758654996 on 11 Dec) otherwise needs a hand re-run of the whole job.
+          for attempt in 1 2 3; do
+            if npm ci; then break; else status=$?; fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Candidate dependency installation failed after three attempts."
+              exit "$status"
+            fi
+            echo "::warning::Candidate dependency installation failed (attempt $attempt/3); retrying in $((attempt * 15))s."
+            sleep "$((attempt * 15))"
+          done
           npm version "$version" --no-git-tag-version --ignore-scripts
           INSTAR_RELEASE_BUILD=1 npm run build
           printf 'stable-base=%s\n' "$STABLE_BASE" >> "$GITHUB_OUTPUT"
@@ -605,7 +615,15 @@ jobs:
           expected_sha="$(node -p 'require(process.argv[1]).sha512' "$candidate/registry-evidence.json")"
           node scripts/signed-candidate-release.mjs verify "$candidate" "$expected_sha"
           smoke="$(mktemp -d)"
-          npm install --ignore-scripts --prefix "$smoke" "$candidate/instar-$version.tgz"
+          for attempt in 1 2 3; do
+            if npm install --ignore-scripts --prefix "$smoke" "$candidate/instar-$version.tgz"; then break; else status=$?; fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Candidate smoke install failed after three attempts."
+              exit "$status"
+            fi
+            echo "::warning::Candidate smoke install failed (attempt $attempt/3); retrying in $((attempt * 15))s."
+            sleep "$((attempt * 15))"
+          done
           [[ "$(node "$smoke/node_modules/instar/dist/cli.js" --version)" == "$version" ]]
       - uses: actions/upload-artifact@v4
         if: always()
