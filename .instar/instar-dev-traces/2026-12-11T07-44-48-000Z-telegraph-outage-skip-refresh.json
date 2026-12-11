@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "telegraph-outage-skip",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T07:44:47.000Z",
+  "artifactPath": "upgrades/side-effects/telegraph-outage-skip.md",
+  "artifactSha256": "1e31bdec80874af59c52c9d93bddb38ce24580e25d0f0d4c5d8aeb62616f38f7",
+  "coveredFiles": [
+    "src/publishing/TelegraphService.ts",
+    "tests/e2e/telegraph-publish.test.ts",
+    "tests/helpers/externalOutage.ts",
+    "tests/unit/externalOutage.test.ts",
+    "upgrades/next/telegraph-outage-skip.md",
+    "upgrades/side-effects/telegraph-outage-skip.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-increasing-throughput CONCUR be4683df-f6ab-424b-9995-5885e4afbc96 Refreshed 11 Dec 07:44Z on main 4dc0b2f0 (group commit 62fd87a3 on origin-timeout), records only: the group patch is byte-identical to #4564 (empty patch diff), so Throughput CONCUR be4683df carries under Chief ac7e7261.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

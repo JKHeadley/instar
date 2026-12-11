@@ -399,7 +399,12 @@ export class CircuitBreakingIntelligenceProvider implements IntelligenceProvider
         accountId: resolved?.accountId,
         verdictId: correlationId,
         // CMT-2289: WHY it failed, as a fixed label — the message itself is never stored.
-        errorClass: classifyLlmError(err),
+        // A call the caller cancelled through its signal (a deadline such as the Telegram
+        // origin diagnosis's 30 s cap) is a timeout, whatever words the provider's abort
+        // error happens to use: Codex rejects with "Codex exec-json aborted", which the
+        // message classifier read as 'parse' (the word JSON). Label only; the thrown
+        // error and every decision are unchanged.
+        errorClass: options?.signal?.aborted === true ? 'timeout' : classifyLlmError(err),
       }, options?.attribution);
       emitUsageInvocation({
         feature, framework: resolved?.framework ?? this.inner.frameworkId ?? null, model: resolved?.model ?? null,
