@@ -1,0 +1,34 @@
+{
+  "version": 3,
+  "slug": "main-verification-chain-heals-after-parent-green",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-11T02:52:15.408Z",
+  "artifactPath": "upgrades/side-effects/main-verification-chain-heals-after-parent-green.md",
+  "artifactSha256": "664a9a4c24181b4999c047ea8496da08d325d014f0f29e373880814c6b191beb",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "upgrades/main-verification-chain-heals-after-parent-green.eli16.md",
+    "upgrades/side-effects/main-verification-chain-heals-after-parent-green.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A comment-only ratchet annotation on a small reversible scheduling correction; runtime behavior is unchanged.",
+  "eli16Path": "upgrades/main-verification-chain-heals-after-parent-green.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/main-verification-chain-heals-after-parent-green.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "toolchain": {
+    "buildSkill": {
+      "name": "instar-dev",
+      "version": "370389ce13f1",
+      "verified": true
+    },
+    "reviewSkills": [
+      {
+        "name": "Scaling the Test Line",
+        "outcome": "CONCUR",
+        "verified": false
+      }
+    ]
+  }
+}

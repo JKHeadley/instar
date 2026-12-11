@@ -1,0 +1,74 @@
+{
+  "ts": "2026-12-11T02:52:27.861Z",
+  "slug": "main-verification-chain-heals-after-parent-green",
+  "headCommit": "57eecc13328eef96da72dc029df066eb8839f004",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 1,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A comment-only ratchet annotation on a small reversible scheduling correction; runtime behavior is unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T02-52-15-408Z-main-verification-chain-heals-after-parent-green-088f10e7.json",
+      "hash": "76de724acc108af3d7de1fe859bd3ff5eed2d828",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/main-verification-chain-heals-after-parent-green.md",
+      "hash": "bfe51766c73e139b8f9a40d2dd743dafd6f26e8b",
+      "stagedHash": "bfe51766c73e139b8f9a40d2dd743dafd6f26e8b"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 355
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 364
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": {
+        "present": true,
+        "chars": 208
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 524
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "44b6a0665876ce3b16f522fc3520d88f4ed09430",
+        "stagedBlob": "3d3140da1d30e31f6ac593c55329e637bb1eebd0"
+      }
+    ]
+  }
+}
