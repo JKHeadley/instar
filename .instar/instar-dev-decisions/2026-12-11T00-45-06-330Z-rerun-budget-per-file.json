@@ -1,0 +1,71 @@
+{
+  "ts": "2026-12-11T00:45:06.330Z",
+  "slug": "rerun-budget-per-file",
+  "headCommit": "3b36529793966372d435984f34b3df7b20feea20",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 34,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/policy.ts",
+      "src/localVerify/record.ts",
+      "src/testing/selfActionRegistry.ts"
+    ],
+    "addedLines": 24,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-scaling-the-test-line CONCUR 91a2e973-b095-4751-9538-c151ed5df4d6",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T00-31-42-000Z-rerun-budget-per-file-0754ed1f.json",
+      "hash": "5daf61b788a33609c065143d7f9a75e02fc00f64",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 8,
+        "deleted": 3,
+        "baseBlob": "fe9bc58e6f02c4ac56bfc24d3753299c1bd6f941",
+        "stagedBlob": "ebeb953cd10b49cc6fb9479f43c21c4a5fe6de05"
+      },
+      {
+        "path": "src/localVerify/policy.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "7d192f0108e3da33315129f04582852a97d36003",
+        "stagedBlob": "c9ab614fde97d06dad8193d4384e526afb37e92b"
+      },
+      {
+        "path": "src/localVerify/record.ts",
+        "added": 3,
+        "deleted": 1,
+        "baseBlob": "ea3639adabb5c187d1a143d942edb986827f87e1",
+        "stagedBlob": "7e2a2ad7905a69f912f97db0771afb4e79a81ac2"
+      },
+      {
+        "path": "src/testing/selfActionRegistry.ts",
+        "added": 5,
+        "deleted": 5,
+        "baseBlob": "c6998a11373c472b609219139c4a4c207f41d58f",
+        "stagedBlob": "967b73b3df9803b8a201af2aeebb9d443537a189"
+      }
+    ]
+  }
+}
