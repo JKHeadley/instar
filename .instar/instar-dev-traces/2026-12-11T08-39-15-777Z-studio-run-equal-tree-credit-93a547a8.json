@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "studio-run-equal-tree-credit",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-11T08:39:15.777Z",
+  "artifactPath": "upgrades/side-effects/studio-run-equal-tree-credit.md",
+  "artifactSha256": "f15c232779bd5388f8884659804d063cbb31f3ee6d4467ddfa290335ab5b6363",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/next/studio-run-equal-tree-credit.md",
+    "upgrades/side-effects/studio-run-equal-tree-credit.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Local Verify credit eligibility and durable proof provenance require complete fail-closed evidence and independent review.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
