@@ -1,0 +1,90 @@
+{
+  "ts": "2026-12-11T22:32:25.288Z",
+  "slug": "url-check-honours-resolve",
+  "headCommit": "0fe536145be4281f1eb49c41f577fe6086339c4e",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 19,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/templates/scripts/convergence-check.sh"
+    ],
+    "addedLines": 19,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Adds one bounded read-only probe (max 3 GETs, 4 s each) inside an existing pre-send check; no restart, retry loop, spawn or notify path."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1, a note behind ladder work (Chief 07e5e0fe, via Ladder Compass): the pre-send link check refused the ladder progress page, a public github.io link that answered 200, three times on 11 Dec (11:29 twice, 13:19), because URL_PROVENANCE is a fixed host list and nothing tests the 'confirm it resolves' its own refusal advises. Change: one bounded curl probe per unlisted URL (http/https only incl. redirects, -q, 4 s, max 3 per message, never IP literals or private names, off under VITEST or INSTAR_URL_PROBE=0); 200-399 passes, anything else refused as before. Loosens one direction only; a made-up domain still refused. Deployed copy is always overwritten on update, so existing agents get it with no new migration. Unit tests with a fake curl, no network. Non-author CONCUR. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T22-30-35-032Z-url-check-honours-resolve-26442313.json",
+      "hash": "cf141b4424e81da842f444ce23819e28f36a5381",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/url-check-honours-resolve.md",
+      "hash": "748552d3c6f768aca27b82c523a720cc30283404",
+      "stagedHash": "748552d3c6f768aca27b82c523a720cc30283404"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 110
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 511
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 172
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 226
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 920
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 50
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 128
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 850
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/templates/scripts/convergence-check.sh",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "7dbc04d57a684e263e0dc3751f7949ff0dc02020",
+        "stagedBlob": "f01528796637b78c314b0f1024dabfbd54dc8e66"
+      }
+    ]
+  }
+}

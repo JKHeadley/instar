@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "url-check-honours-resolve",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T22:30:35.032Z",
+  "artifactPath": "upgrades/side-effects/url-check-honours-resolve.md",
+  "artifactSha256": "77007d6ba0f7fa881224f5723903614547f6a201f92901d98f26a66574176b72",
+  "coveredFiles": [
+    "src/templates/scripts/convergence-check.sh",
+    "tests/unit/convergence-check-url-resolves.test.ts",
+    "upgrades/next/url-check-honours-resolve.md",
+    "upgrades/side-effects/url-check-honours-resolve.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1, a note behind ladder work (Chief 07e5e0fe, via Ladder Compass): the pre-send link check refused the ladder progress page, a public github.io link that answered 200, three times on 11 Dec (11:29 twice, 13:19), because URL_PROVENANCE is a fixed host list and nothing tests the 'confirm it resolves' its own refusal advises. Change: one bounded curl probe per unlisted URL (http/https only incl. redirects, -q, 4 s, max 3 per message, never IP literals or private names, off under VITEST or INSTAR_URL_PROBE=0); 200-399 passes, anything else refused as before. Loosens one direction only; a made-up domain still refused. Deployed copy is always overwritten on update, so existing agents get it with no new migration. Unit tests with a fake curl, no network. Non-author CONCUR. No credential.",
+  "eli16Path": "upgrades/next/url-check-honours-resolve.md",
+  "sideEffectsPath": "upgrades/side-effects/url-check-honours-resolve.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Adds one bounded read-only probe (max 3 GETs, 4 s each) inside an existing pre-send check; no restart, retry loop, spawn or notify path."
+  }
+}

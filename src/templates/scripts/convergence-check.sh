@@ -146,6 +146,25 @@ PY
     if echo "$url" | grep -qE '(github\.com|vercel\.app|vercel\.com|netlify\.app|netlify\.com|npmjs\.com|npmjs\.org|cloudflare\.com|google\.com|twitter\.com|x\.com|youtube\.com|reddit\.com|discord\.com|discord\.gg|telegram\.org|t\.me|localhost|127\.0\.0\.1|stackoverflow\.com|developer\.mozilla\.org|docs\.anthropic\.com|anthropic\.com|openai\.com|grok\.com|x\.ai|claude\.ai|claude\.com|notion\.so|linear\.app|fly\.io|render\.com|railway\.app|heroku\.com|amazonaws\.com|azure\.com|gitlab\.com|bitbucket\.org|docker\.com|hub\.docker\.com|pypi\.org|crates\.io|rubygems\.org|pkg\.go\.dev|wikipedia\.org|medium\.com|substack\.com|circle\.so|ghost\.io|telegraph\.ph)'; then
       continue
     fi
+    # Honour the advice in the refusal below: a link that actually opens is not a
+    # confabulated domain. Probe it once (HTTP status 200-399, redirects followed,
+    # 4 s cap, at most 3 probes per message). Added after the ladder progress page,
+    # a public GitHub Pages link that answered 200, was refused three times on
+    # 11 Dec 2026 (topic 155884) because github.io is not on the fixed list and
+    # nothing here tested "confirm it resolves". A made-up domain does not resolve,
+    # so it is still refused. Skipped under the test runner (VITEST set) so tests
+    # never reach the network; INSTAR_URL_PROBE=0 turns the probe off. An IP literal
+    # or a private-network name (.local, .internal, .lan, .home) is never probed: the
+    # probe is a GET from this machine and must not become a way into the local network.
+    if [ -z "${VITEST:-}" ] && [ "${INSTAR_URL_PROBE:-1}" != "0" ] && [ "${URL_PROBES:-0}" -lt 3 ] \
+       && command -v curl >/dev/null 2>&1 && echo "$url" | grep -qE '^https?://' \
+       && ! echo "$URL_HOST" | grep -qiE '^(0x[0-9a-f]+|[0-9.]+)$|:|(^|\.)(local|internal|lan|home|localdomain)$'; then
+      URL_PROBES=$(( ${URL_PROBES:-0} + 1 ))
+      PROBE_CODE=$(curl -q -s -o /dev/null --proto '=http,https' --proto-redir '=http,https' -L --max-redirs 3 -m 4 -w '%{http_code}' -- "$url" 2>/dev/null || true)
+      case "$PROBE_CODE" in
+        2??|3??) continue ;;
+      esac
+    fi
     UNFAMILIAR_URLS="$UNFAMILIAR_URLS  $url\n"
   done <<< "$URLS_IN_MSG"
 
