@@ -312,6 +312,30 @@ export function raiseLaunchdProcessCeilings(plistXml: string, floor: number): st
   });
 }
 
+/** `<key>ProcessType</key>` followed by its `<string>` value, whitespace-tolerant. */
+const LAUNCHD_PROCESS_TYPE_RE = /<key>\s*ProcessType\s*<\/key>\s*<string>\s*([^<]*?)\s*<\/string>/;
+
+/** The plist's declared launchd ProcessType, or null when it declares none. */
+export function readLaunchdProcessType(plistXml: string): string | null {
+  const m = LAUNCHD_PROCESS_TYPE_RE.exec(plistXml);
+  return m ? m[1] : null;
+}
+
+/**
+ * Add `ProcessType Interactive` to a launchd plist that declares no ProcessType, leaving
+ * every other byte alone. A plist that already names ANY ProcessType (or mentions the key
+ * at all) is returned untouched, so an operator's choice wins and a re-run is a no-op.
+ * A plist without the closing `</dict></plist>` shape is not ours and is returned untouched.
+ */
+export function addLaunchdInteractiveProcessType(plistXml: string): string {
+  if (/<key>\s*ProcessType\s*<\/key>/.test(plistXml)) return plistXml;
+  const m = /([ \t]*)<\/dict>(\s*)<\/plist>\s*$/.exec(plistXml);
+  if (!m) return plistXml;
+  const indent = '    ';
+  const insert = `${indent}<key>ProcessType</key>\n${indent}<string>Interactive</string>\n`;
+  return `${plistXml.slice(0, m.index)}${insert}${plistXml.slice(m.index)}`;
+}
+
 // The compact hook collects identity and recovery context before printing.
 // Its local HTTP reads can spend up to 36 seconds in sequence.
 export const COMPACT_SESSION_START_TIMEOUT_SECONDS = 45;
@@ -3494,6 +3518,7 @@ export class PostUpdateMigrator {
     this.migrateAgentDataSpotlightExclusion(result);
     this.migrateBootWrapperToCjs(result);
     this.migrateLaunchdProcessCeiling(result);
+    this.migrateLaunchdProcessType(result);
     this.migrateSystemdKillMode(result);
     this.migrateSystemdSupervised(result);
     this.migrateSystemdStableStart(result);
@@ -6375,6 +6400,57 @@ export class PostUpdateMigrator {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       result.errors.push(`launchd process ceiling: ${msg}`);
+    }
+  }
+
+  /**
+   * Give the agent's launchd job `ProcessType Interactive` (Migration Parity: the setup
+   * template carries it for new agents; only this reaches deployed ones). Without it the
+   * agent and everything it starts run at priority 20 on the efficiency cores, while each
+   * local-verify run is its own Interactive job on the performance cores, so a lead
+   * stalled behind its own run (11 Dec 2026). Add-only: a plist that already names any
+   * ProcessType is left alone. launchd is NOT reloaded here (that would restart the running
+   * agent mid-update); the key takes effect when launchd next loads the job.
+   */
+  private migrateLaunchdProcessType(result: MigrationResult): void {
+    if (process.platform !== 'darwin') {
+      result.skipped.push('launchd process type: non-darwin, no plist');
+      return;
+    }
+    const plistPath = path.join(
+      process.env.HOME ?? '',
+      'Library',
+      'LaunchAgents',
+      `ai.instar.${this.config.projectName}.plist`,
+    );
+    let content: string;
+    try {
+      content = fs.readFileSync(plistPath, 'utf-8');
+    } catch {
+      result.skipped.push('launchd process type: no launchd plist present');
+      return;
+    }
+    const current = readLaunchdProcessType(content);
+    if (current !== null) {
+      result.skipped.push(`launchd process type: already ${current}`);
+      return;
+    }
+    const next = addLaunchdInteractiveProcessType(content);
+    if (next === content) {
+      result.skipped.push('launchd process type: plist shape not recognised, left alone');
+      return;
+    }
+    try {
+      const recoveryUpdate = beginRecoveryAutostartUpdate(this.config.projectDir, plistPath, next);
+      try {
+        fs.writeFileSync(`${plistPath}.bak-${Date.now()}`, content, 'utf-8');
+        fs.writeFileSync(plistPath, next, 'utf-8');
+        recoveryUpdate?.commit();
+      } catch (error) { recoveryUpdate?.rollback(); throw error; }
+      result.upgraded.push('launchd process type: added ProcessType Interactive (applies when launchd next loads the job)');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      result.errors.push(`launchd process type: ${msg}`);
     }
   }
 

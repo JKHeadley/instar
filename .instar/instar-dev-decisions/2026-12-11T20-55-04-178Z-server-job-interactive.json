@@ -1,0 +1,86 @@
+{
+  "ts": "2026-12-11T20:55:04.178Z",
+  "slug": "server-job-interactive",
+  "headCommit": "9de6c1af3119ec6955543f14f477e3e3a37db02e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": true,
+  "files": 2,
+  "loc": 85,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/setup.ts",
+      "src/core/PostUpdateMigrator.ts"
+    ],
+    "addedLines": 85,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Adds a launchd plist key and a one-shot, add-only, idempotent migration step. No restart, retry, spawn, notify or re-drive path is added, and launchd is never reloaded."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1 (ladder rung 2, Chief 75009148): the Studio server stalled 8-34 s per request from 10:56 PT 11 Dec while a main verify ran as an Interactive launchd job; the agent job ai.instar.echo had no ProcessType. Harm check the Chief asked for: the 10 Nov measurement (launchdSpawn.ts) shows the 4 efficiency cores pinned while the 12 performance cores sat ~30% busy, a fixed loop 12.6 s vs 1.2 s; the server is one node process (~1 core), so the run keeps most of the performance cores and does not starve in turn. Template key plus an add-only, idempotent migration that never reloads launchd, mirroring migrateLaunchdProcessCeiling. Limits stated: takes effect at the next job load, and a shared tmux server takes the class of whichever job started it. Unit tests with HOME/homedir redirected and launchctl mocked. Non-author review CONCUR. No credential. (b2), held by the Chief, sized for the choice if (b1) plus a Studio reboot measures short: 1) the lifeline starts the agent server as its own ProcessType Interactive launchd job through localVerify/launchdSpawn.ts, the path #3066 built for verify runs, instead of inside the shared tmux; 2) it then fixes the class per agent at every server start, with no reboot and no dependence on which agent started tmux; 3) size: about a day with review, mostly src/lifeline/ServerSupervisor.ts (about 10 sites that find, stop, health-check and respawn the server through the <agent>-server tmux session); 4) the dashboard terminal stream of the server session needs a log-tail replacement; 5) risk: the restart path is the server's lifeline, so a defect there can leave an agent down with no supervisor restart, which is the costliest failure class; 6) risk: launchd job bootstrap and bootout under the supervisor races KeepAlive and the planned-restart marker; 7) risk: a launchd-started server loses the tmux pane that today captures its crash output (the 'Crash output from tmux' lines); 8) risk: the mesh, lease and duplicate-session checks that look for the <agent>-server session would need the new identity; 9) it needs its own throwaway-agent live test of restart, crash and update paths before any install; 10) recommend only if b1 plus one reboot still shows the lead starving behind its own run.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T20-46-02-811Z-server-job-interactive-950cb9ee.json",
+      "hash": "409ab46f5c1981402790029e9ff5ad1334ecd11d",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/server-job-interactive.md",
+      "hash": "d7e9aacad378fcacba88a968a7005f44da0e4ab4",
+      "stagedHash": "d7e9aacad378fcacba88a968a7005f44da0e4ab4"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 34
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 5
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 770
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/setup.ts",
+        "added": 9,
+        "deleted": 0,
+        "baseBlob": "6b7a2449edf85921862833842fc72870621338c0",
+        "stagedBlob": "741e4272272d48fb27b3320ef0e2568aaa40b9ad"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 76,
+        "deleted": 0,
+        "baseBlob": "01011df17f582f5ebc6c282172588139ed41a2bc",
+        "stagedBlob": "2236d8c9557db28e07efda709cd2efe7e073bf0c"
+      }
+    ]
+  }
+}
