@@ -63,6 +63,26 @@ export function isLocalVerifyTempPath(target: string, tmpRoot = localVerifyTempR
   return rel.split(path.sep)[0].startsWith(TEMP_PREFIX);
 }
 
+/**
+ * Owner marker inside every lane temp folder (`lv-tmp-…`): the temp root is shared by every
+ * agent on the machine, so the orphan sweep removes only folders whose marker names THIS
+ * agent's verifyRoot. A failed write leaves the folder unmarked, which the sweep keeps.
+ */
+export const TEMP_OWNER_FILE = '.lv-owner';
+
+export function markTempOwner(dir: string, verifyRoot: string): void {
+  try {
+    fs.writeFileSync(path.join(dir, TEMP_OWNER_FILE), path.resolve(verifyRoot), { mode: 0o600, flag: 'wx' });
+  } catch { /* @silent-fallback-ok — unmarked ⇒ the sweep never removes it */ }
+}
+
+/** True only when the marker is a regular file (never through a symlink) naming `verifyRoot`. */
+export function tempOwnedBy(dir: string, verifyRoot: string): boolean {
+  const r = readRegularBounded(path.join(dir, TEMP_OWNER_FILE), 4096);
+  if (!('data' in r)) return false;
+  return Buffer.from(r.data).toString('utf-8') === path.resolve(verifyRoot);
+}
+
 /** Recursive delete, refused outside THIS agent's verifyRoot and the run's own temp dirs. */
 export async function removeScopedTree(target: string, verifyRoot: string): Promise<void> {
   const inRoot = isLocalVerifyClonePath(target, verifyRoot);
@@ -345,12 +365,20 @@ export function realSeams(log: (event: Record<string, unknown>) => void, verifyR
       writeFile: (p, data, options) => { fs.writeFileSync(p, data, options); },
       readFile: (p) => { try { return fs.readFileSync(p, 'utf-8'); } catch { return null; } },
       size: (p) => { try { const st = fs.statSync(p); return st.isFile() ? st.size : null; } catch { return null; } }, // @silent-fallback-ok: absent or unreadable ⇒ no history
-      mkdtemp: (prefix) => fs.mkdtempSync(path.join(localVerifyTempRoot(), prefix.startsWith(TEMP_PREFIX) ? prefix : TEMP_PREFIX + prefix)),
+      mkdtemp: (prefix) => {
+        const full = prefix.startsWith(TEMP_PREFIX) ? prefix : TEMP_PREFIX + prefix;
+        const dir = fs.mkdtempSync(path.join(localVerifyTempRoot(), full));
+        if (full.startsWith('lv-tmp-')) markTempOwner(dir, verifyRoot);
+        return dir;
+      },
       readRegularBounded: (p, maxBytes) => readRegularBounded(p, maxBytes),
       removeTree: (p) => removeScopedTree(p, verifyRoot),
       // Directories only: a stray file in runs/ (a .DS_Store) is not a checkout to keep and list.
       list: (p) => { try { return fs.readdirSync(p, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch { return null; } }, // @silent-fallback-ok: unreadable ⇒ nothing to sweep
       realpath: (p) => { try { return fs.realpathSync(p); } catch { return null; } }, // @silent-fallback-ok: unresolvable ⇒ compare the literal path
+      tempRoot: () => localVerifyTempRoot(),
+      ownsTemp: (dir) => tempOwnedBy(dir, verifyRoot),
+      dirMtimeMs: (p) => { try { const st = fs.lstatSync(p); return st.isDirectory() ? st.mtimeMs : null; } catch { return null; } }, // @silent-fallback-ok: unreadable ⇒ kept
       // One process view for the whole sweep: the scans (lsof, ps) are taken once and reused
       // for every candidate within the next 10 s, not once per candidate.
       inUse: (dir) => runCheckoutInUse(dir, processView()),
