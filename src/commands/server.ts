@@ -18242,6 +18242,14 @@ export async function startServer(options: StartOptions): Promise<void> {
       // P1.5 §3.1: the creator stamp — (originMachineId, id) is the
       // cross-machine identity (ids are per-machine sequential counters).
       ...(cjOwnMachineId ? { originMachineId: cjOwnMachineId } : {}),
+      // A pr-merged promise closes when its PR merges (CommitmentTracker.closeMergedPrPromises).
+      readPrState: async (ref) => {
+        const [repo, num] = ref.split('#');
+        const { stdout } = await execFileAsync('gh', ['pr', 'view', num, '--repo', repo, '--json', 'state,mergedAt'],
+          { encoding: 'utf8', timeout: 15_000, maxBuffer: 64 * 1024 });
+        const pr = JSON.parse(String(stdout)) as { state?: string; mergedAt?: string | null };
+        return { state: String(pr.state ?? ''), mergedAt: pr.mergedAt ?? null };
+      },
       onViolation: (commitment, detail) => {
         notify('IMMEDIATE', 'commitment',
           `You asked me to "${commitment.userRequest}" but it looks like that setting reverted. ${detail}`

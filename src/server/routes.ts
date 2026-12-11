@@ -99,6 +99,7 @@ import { createMobileTrustPort } from './mobileTrustApproval.js';
 import { registerWorkBoardRoutes, performOwnerTap, type WorkBoardRouteDeps } from './workBoardRoutes.js';
 import { registerOrderRoutes } from './orderRoutes.js';
 import { buildOrderRuntime, buildPeerOrderReader, buildPeerLedgerReader, locateFromPoolListing, type PeerOrderReaderDeps } from '../orders/orderWiring.js';
+import { captureRetryId, normalizeConversationKey } from '../orders/orderModel.js';
 import { projectQuestionRoute, projectQuestionReadRoute } from './chiefOfStaffQuestionRoute.js';
 import { answerPhoneCardCreate, phoneCardPrecheck } from './phoneWorkCards.js';
 import { telegramTopicKnown } from '../messaging/telegramTopicKnown.js';
@@ -43178,8 +43179,14 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
             assignee = typeof row?.conversationRef === 'string' ? row.conversationRef : null;
           }
           if (!assignee) return null;
+          // A message to the Chief of Staff is a report up, not an order the Chief owes. Harm it
+          // prevents: status reports ("Rung 1: ...", "done 23:33") were a quarter of open orders
+          // and buried the owed work in the Chief's list.
+          const cos = ftCfg<string | null>('chiefOfStaffConversation', null);
+          if (cos && normalizeConversationKey(cos) === normalizeConversationKey(assignee)) return null;
+          const dueAt = new Date(found.dueAtMs).toISOString();
           const out = await runtime.service.create(
-            { assignee, softDeadlineAt: new Date(found.dueAtMs).toISOString(), expectedResult: m.subject, kind: 'routine', retryId: m.messageId, body: found.sentence },
+            { assignee, softDeadlineAt: dueAt, expectedResult: m.subject, kind: 'routine', retryId: captureRetryId(m.subject, found.sentence, dueAt), body: found.sentence },
             { session: m.fromSession, conversationKey: issuer, verified: false },
             { unconfirmed: true, sourceMessageId: m.messageId, localOnly: true },
           );
@@ -43464,7 +43471,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
       return;
     }
     if (!CommitmentTracker.supportsVerificationMethod(verificationMethod)) {
-      res.status(400).json({ error: 'verificationMethod must be manual, config-value, file-exists, or threadline-reply' });
+      res.status(400).json({ error: 'verificationMethod must be manual, config-value, file-exists, threadline-reply, or pr-merged' });
       return;
     }
     const correctionDerived = origin === 'correction' || typeof correctionId === 'string' || typeof classReviewRef === 'string';
