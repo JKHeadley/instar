@@ -41,6 +41,7 @@ export class MessageFormatter {
       DELIMITER,
       `[AGENT MESSAGE] ${headerParts.join(' | ')}`,
       metaParts.join(' | '),
+      ...this.unverifiedSenderLine(message),
       DELIMITER,
     ];
 
@@ -89,6 +90,7 @@ export class MessageFormatter {
       DELIMITER,
       `[AGENT MESSAGE] from: ${sender} | priority: ${message.priority}`,
       `type: ${message.type} | id: ${message.id}`,
+      ...this.unverifiedSenderLine(message),
       DELIMITER,
       'Message available (context-limited delivery):',
       `  Subject: ${subject}`,
@@ -98,6 +100,19 @@ export class MessageFormatter {
     ];
 
     return lines.join('\n');
+  }
+
+  /**
+   * rung 6: the reader sees when the sender's name named no running session at send time.
+   * A hint only; the label above is shown exactly as the sender wrote it.
+   */
+  private unverifiedSenderLine(message: AgentMessage): string[] {
+    const mark = message.from.senderUnverified;
+    if (!mark || typeof mark.reason !== 'string') return [];
+    const hint = typeof mark.repliesToSession === 'string' && mark.repliesToSession
+      ? `; it replies to a message delivered to ${mark.repliesToSession}`
+      : '';
+    return [this.sanitize(`sender unverified: ${mark.reason}${hint}`)];
   }
 
   /**

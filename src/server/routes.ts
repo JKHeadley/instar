@@ -907,7 +907,7 @@ import {
   downgradeRefusals,
   resolveRefuseDowngradeMode,
 } from '../threadline/refuseDowngrade.js';
-import { assertMessageDestinationMachine, isRelayChainLoop } from '../messaging/MessageRouter.js';
+import { assertMessageDestinationMachine, dropRelayedSenderMarker, isRelayChainLoop } from '../messaging/MessageRouter.js';
 import { buildResentNotice, isValidMessageId } from '../threadline/InboundIdLedger.js';
 import { recordDuplicateAck, projectInboundRow } from '../threadline/inboundIdLedgerWiring.js';
 import { ScopeCoherenceTracker } from '../core/ScopeCoherenceTracker.js';
@@ -48492,8 +48492,12 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         res.status(400).json({ error: 'type "delivery-notice" is created by the server only' });
         return;
       }
+      // rung 6: a sender name that is no running session here is stored as given, marked
+      // unverified so the receiver sees it. Never refused; the send only.
+      const forcedFrom = ctx.messageRouter.forceLocalSender(from);
+      const sender = (await ctx.messageRouter.markUnverifiedSender?.(forcedFrom, to, options?.inReplyTo)) ?? forcedFrom;
       const result = await ctx.messageRouter.send(
-        ctx.messageRouter.forceLocalSender(from),
+        sender,
         to,
         type as MessageType,
         priority as MessagePriority,
@@ -48882,6 +48886,7 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         return;
       }
 
+      dropRelayedSenderMarker(envelope); // rung 6: a marker planted by another agent is never shown
       const accepted = await ctx.messageRouter.relay(envelope, 'agent');
       if (accepted) {
         // MessageRouter has now admitted the envelope to its inbox. Keep the
