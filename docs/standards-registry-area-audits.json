@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "areas": {
     "Building": {
-      "lastAuditedAt": "2026-11-29T22:00:00.000Z",
-      "auditRef": "docs/audits/design-composes-with-in-progress-designs-building-2026-11-29.json",
-      "auditSha256": "cdb1602a91ab1faf8318e711241c6668eaaed32593ae980ffa67db4a2dfdcc72",
-      "areaSha256": "1de1977aedd7772beacff609e63268bd75984e53566733edfbd80152409f27ac",
+      "lastAuditedAt": "2026-12-11T16:43:00.000Z",
+      "auditRef": "docs/audits/standards-countdown-redate-family-audit-2026-12-11.json",
+      "auditSha256": "a29903f652286850ea9af052c1c38bf501388bb3b156d44640a808240eb8b055",
+      "areaSha256": "0cb98bc00245fbb29647dc87839a139f9c7e23233717b460709c70275a049b32",
       "refResolutionFloor": {
         "enforced": 34,
         "total": 40
@@ -22,10 +22,10 @@
       }
     },
     "Shipping": {
-      "lastAuditedAt": "2026-11-14T08:19:56.000Z",
-      "auditRef": "docs/audits/maturation-dated-owner-shipping-family-2026-11-14.json",
-      "auditSha256": "ecc6c0ae128fffd82094fcdea86b590c0638fd129837d41621ce7f8ebc55ee5e",
-      "areaSha256": "1fb87921b71fb3f94a795d35c5d8bc1cf3ba909efa31a7ba999bee53e993c424",
+      "lastAuditedAt": "2026-12-11T16:43:00.000Z",
+      "auditRef": "docs/audits/standards-countdown-redate-family-audit-2026-12-11.json",
+      "auditSha256": "a29903f652286850ea9af052c1c38bf501388bb3b156d44640a808240eb8b055",
+      "areaSha256": "a58b0d04789ce6ed35dbd71d32466d4ea2df2fc7aa88d9df9c15186ead4bc22c",
       "refResolutionFloor": {
         "enforced": 5,
         "total": 7
@@ -52,10 +52,10 @@
       }
     },
     "The Substrate": {
-      "lastAuditedAt": "2026-12-06T04:15:02.717Z",
-      "auditRef": "docs/audits/project-outcomes-substrate-family-audit-2026-12-05.json",
-      "auditSha256": "05c0e2193eb243b2be45cabb33b58fc5dc5ec8c58459acb3d3b7621f1eb62b5b",
-      "areaSha256": "d01c257ef8da07d6c6d9bc6e8f0d35979f5ce5644a3d20c6fc652fe1e30a6e62",
+      "lastAuditedAt": "2026-12-11T16:43:00.000Z",
+      "auditRef": "docs/audits/standards-countdown-redate-family-audit-2026-12-11.json",
+      "auditSha256": "a29903f652286850ea9af052c1c38bf501388bb3b156d44640a808240eb8b055",
+      "areaSha256": "46db8d629bc4b3e610c495ff7b273ebcfa200e2e1ba3efa2893f8316daa9832a",
       "refResolutionFloor": {
         "enforced": 16,
         "total": 26
