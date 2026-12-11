@@ -1012,6 +1012,7 @@ export class LocalVerifyService {
   private equalTreeMainCredits = 0;
   /** Heads already credited in this process, so a late noteMainHead lookup cannot re-queue them. */
   private equalTreeMainCreditedHeads = new Set<string>();
+  private readonly equalTreeMainCreditPending = new Map<string, Promise<boolean>>();
   /** Hold only this queued main head while its completed local parent is checked for equal-tree credit. */
   private mainParentCreditPendingHead: string | null = null;
   private mainCreditGeneration = 0;
@@ -2033,21 +2034,39 @@ export class LocalVerifyService {
   }
 
   private mainBaselineRequired(): boolean {
-    return this.localMainBaselineAt === null
-      || this.now() < this.localMainBaselineAt
-      || this.now() - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs
-      || this.equalTreeMainCredits >= MAIN_VERIFY_LIMITS.maxEqualTreeCredits;
+    return this.mainBaselineRequiredReason() !== null;
   }
 
-  private async maybeCreditEqualTreeMain(sha: string, info: CommitInfo | null): Promise<boolean> {
+  private mainBaselineRequiredReason(): string | null {
+    if (this.localMainBaselineAt === null) return 'independent-baseline-missing';
+    if (this.now() < this.localMainBaselineAt) return 'independent-baseline-in-future';
+    if (this.now() - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs) return 'independent-baseline-expired';
+    if (this.equalTreeMainCredits >= MAIN_VERIFY_LIMITS.maxEqualTreeCredits) return 'equal-tree-credit-cap-reached';
+    return null;
+  }
+
+  private async maybeCreditEqualTreeMain(sha: string, info: CommitInfo | null, freshParentGreen = false): Promise<boolean> {
     if (this.equalTreeMainCreditedHeads.has(sha)) return true;
-    if (this.cfg.peerOnly || !this.health.isHealthy() || this.mainBaselineRequired()
-      || this.mainSupersededAt.has(sha) || !info || !this.seams.baseHead || !isValidSha(info.tree)) return false;
+    const pendingCredit = this.equalTreeMainCreditPending.get(sha);
+    if (pendingCredit) return pendingCredit;
+    const decline = (reason: string, pr?: number): false => {
+      this.audit({ event: 'main-equal-tree-credit-declined', headSha: sha, reason, ...(pr ? { pr } : {}) });
+      return false;
+    };
+    if (this.cfg.peerOnly) return decline('peer-only-service');
+    if (!this.health.isHealthy()) return decline('main-not-healthy');
+    const baselineReason = freshParentGreen ? null : this.mainBaselineRequiredReason();
+    if (baselineReason) return decline(baselineReason);
+    if (this.mainSupersededAt.has(sha)) return decline('head-superseded');
+    if (!info) return decline('commit-info-unavailable');
+    if (!this.seams.baseHead) return decline('main-head-reader-unavailable');
+    if (!isValidSha(info.tree)) return decline('invalid-landing-tree');
     const lease = this.leaseState();
-    if (!lease.holds) return false;
+    if (!lease.holds) return decline('lease-not-held');
     const generation = this.mainCreditGeneration;
     const [baseSha, mergeParentHead] = info.parents;
-    if (!isValidSha(baseSha) || this.health.snapshot().lastGreenHead !== baseSha) return false;
+    if (!isValidSha(baseSha)) return decline('invalid-landing-parent');
+    if (this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-not-last-green');
 
     let landing: { pr: number; headSha: string } | null;
     if (info.parents.length === 1 && this.seams.squashLanding) {
@@ -2057,45 +2076,85 @@ export class LocalVerifyService {
       landing = isValidPr(pr) && await this.seams.mergedPr(pr, sha, mergeParentHead).catch(() => false)
         ? { pr, headSha: mergeParentHead } : null;
     } else {
-      return false;
+      return decline('landing-not-squash-or-merge');
     }
-    if (!landing || !isValidPr(landing.pr) || !isValidSha(landing.headSha)) return false;
+    if (!landing) return decline('landing-association-unavailable');
+    if (!isValidPr(landing.pr) || !isValidSha(landing.headSha)) return decline('landing-association-invalid');
     const { pr, headSha } = landing;
     const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
-    if (!signed?.verdict.qualifies) return false;
+    if (!signed) return decline('signed-import-proof-missing', pr);
+    if (!signed.verdict.qualifies) return decline('signed-import-proof-unqualified', pr);
     const { record } = signed;
+    const proofAttemptId = signed.verdict.proof.attemptId;
     if (record.outcome !== 'success' || record.mergeTree !== info.tree
       || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
       || record.nodeVersion !== this.cfg.nodeVersion || record.borrowed || record.flakyRetried?.length
-      || !hasCompleteGreenGatingLanes(record)) return false;
+      || !hasCompleteGreenGatingLanes(record)) return decline('signed-record-does-not-match-landing', pr);
 
     if (info.parents.length === 1 && !await this.seams.squashAuditInputsUnchanged?.(baseSha, sha).catch(() => false)) {
       this.audit({ event: 'main-equal-tree-audit-inputs-unproved', headSha: sha, pr });
-      return false;
+      return decline('squash-audit-inputs-unproved', pr);
     }
     const current = await this.seams.baseHead('main').catch(() => null);
     const live = this.leaseState();
-    if (this.stopped || this.mainObs.head !== sha || this.mainSupersededAt.has(sha) || generation !== this.mainCreditGeneration
-      || !live.holds || live.epoch !== lease.epoch || live.holder !== lease.holder
-      || !this.health.isHealthy() || this.health.snapshot().lastGreenHead !== baseSha || this.mainBaselineRequired()) return false;
+    if (this.stopped) return decline('service-stopped', pr);
+    if (this.mainObs.head !== sha) return decline('main-head-changed-during-proof', pr);
+    if (this.mainSupersededAt.has(sha)) return decline('head-superseded-during-proof', pr);
+    if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed', pr);
+    if (!live.holds) return decline('lease-not-held-after-proof', pr);
+    if (live.epoch !== lease.epoch) return decline('lease-epoch-changed', pr);
+    if (live.holder !== lease.holder) return decline('lease-holder-changed', pr);
+    if (!this.health.isHealthy()) return decline('main-not-healthy-after-proof', pr);
+    if (this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-no-longer-last-green', pr);
+    const finalBaselineReason = freshParentGreen ? null : this.mainBaselineRequiredReason();
+    if (finalBaselineReason) return decline(finalBaselineReason, pr);
     // A competing observation may have completed the same proof while this one awaited GitHub.
-    // The first continuation reserves the head synchronously below, so it can consume only one credit.
+    // The pending-write map below shares its health write so one head consumes only one credit.
     if (this.equalTreeMainCreditedHeads.has(sha)) return true;
     if (current !== sha) {
       // Invalidate the pending observation. The next protected read owns dispatch.
       this.mainObs.handled = null;
       this.noteMainHead(current);
-      return false;
+      return decline('protected-main-head-moved-during-proof', pr);
     }
 
-    // Equal-tree credit does not advance the independent local baseline or trust clock.
-    this.equalTreeMainCredits++;
-    this.equalTreeMainCreditedHeads.add(sha);
-    await this.health.onVerify(sha, 'success', undefined, { oldestUnverifiedAt: null });
-    if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
-    this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree, attemptId: signed.verdict.proof.attemptId,
-      creditsSinceLocalBaseline: this.equalTreeMainCredits });
-    return true;
+    // Share an in-progress health write with competing observations, but reserve no
+    // credited head or budget until that durable write succeeds.
+    const creditWrite = (async (): Promise<boolean> => {
+      const healthAction = await this.health.onVerify(sha, 'success', undefined, { oldestUnverifiedAt: null }, () => {
+        const beforeWriteLease = this.leaseState();
+        return !this.stopped && this.mainObs.head === sha && generation === this.mainCreditGeneration
+          && beforeWriteLease.holds && beforeWriteLease.epoch === lease.epoch && beforeWriteLease.holder === lease.holder
+          && this.health.isHealthy() && this.health.snapshot().lastGreenHead === baseSha;
+      });
+      if (healthAction === 'stale') return decline('health-write-guard-rejected', pr);
+      if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-health-write', pr);
+      if (this.mainObs.head !== sha) return decline('main-head-changed-during-health-write', pr);
+      const writtenLease = this.leaseState();
+      if (!writtenLease.holds) return decline('lease-not-held-after-health-write', pr);
+      if (writtenLease.epoch !== lease.epoch) return decline('lease-epoch-changed-during-health-write', pr);
+      if (writtenLease.holder !== lease.holder) return decline('lease-holder-changed-during-health-write', pr);
+      if (this.equalTreeMainCreditedHeads.has(sha)) return true;
+      // A just-completed full parent green establishes the baseline for this exact child
+      // only after the signed proof and credited health record both succeed.
+      if (freshParentGreen) {
+        this.localMainBaselineAt = this.now();
+        this.baselinePriorityUsed = false;
+        this.lastMainBaselineRequestAt = null;
+        this.equalTreeMainCredits = 0;
+        this.equalTreeMainCreditedHeads.clear();
+      }
+      this.equalTreeMainCredits++;
+      this.equalTreeMainCreditedHeads.add(sha);
+      // Equal-tree credit does not advance the existing trust clock.
+      if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
+      this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree, attemptId: proofAttemptId,
+        creditsSinceLocalBaseline: this.equalTreeMainCredits });
+      return true;
+    })();
+    this.equalTreeMainCreditPending.set(sha, creditWrite);
+    try { return await creditWrite; }
+    finally { if (this.equalTreeMainCreditPending.get(sha) === creditWrite) this.equalTreeMainCreditPending.delete(sha); }
   }
 
   /**
@@ -2104,12 +2163,22 @@ export class LocalVerifyService {
    * result is recorded, and remove only the matching queued full verify if the proof fits.
    */
   private async creditCurrentSquashAfterParentGreen(parentHead: string): Promise<void> {
-    if (this.cfg.peerOnly || !this.health.isHealthy() || this.health.snapshot().lastGreenHead !== parentHead) return;
+    const decline = (reason: string, headSha?: string): void => {
+      this.audit({ event: 'main-equal-tree-credit-declined', parentHead, ...(headSha ? { headSha } : {}), reason });
+    };
+    if (this.cfg.peerOnly) { decline('peer-only-service'); return; }
+    if (!this.health.isHealthy()) { decline('main-not-healthy-after-parent'); return; }
+    if (this.health.snapshot().lastGreenHead !== parentHead) { decline('parent-not-last-green'); return; }
     const head = this.mainObs.head;
-    if (!head || head === parentHead || !isValidSha(head) || this.mainSupersededAt.has(head)) return;
+    if (!head || head === parentHead) return;
+    if (!isValidSha(head)) { decline('invalid-current-main-head', head); return; }
+    if (this.mainSupersededAt.has(head)) { decline('child-head-superseded', head); return; }
     const info = this.seams.commitInfo ? await this.seams.commitInfo(head).catch(() => null) : null;
-    if (!info || info.parents.length !== 1 || info.parents[0] !== parentHead || this.mainObs.head !== head) return;
-    if (!await this.maybeCreditEqualTreeMain(head, info)) return;
+    if (!info) { decline('child-commit-info-unavailable', head); return; }
+    if (info.parents.length !== 1) { decline('child-not-squash-merge', head); return; }
+    if (info.parents[0] !== parentHead) { decline('child-parent-does-not-match-verified-parent', head); return; }
+    if (this.mainObs.head !== head) { decline('main-head-changed-during-child-read', head); return; }
+    if (!await this.maybeCreditEqualTreeMain(head, info, true)) return;
 
     const index = this.queue.findIndex((entry) => entry.kind === 'main' && !entry.remote && entry.headSha === head);
     if (index >= 0) {
@@ -6079,16 +6148,29 @@ export class LocalVerifyService {
     }
     const parentRunLease = this.localMainRunLease;
     const currentLease = this.leaseState();
-    const localParentFullEvidence = source === 'local' && record.outcome === 'success' && !this.cfg.peerOnly
-      && this.mainRunOnCurrentHead === head
-      && !record.borrowed && record.machineId === this.cfg.machineId
-      && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
-      && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record)
-      && !record.flakyRetried?.length
-      && parentRunLease?.generation === this.mainCreditGeneration
-      && currentLease.holds
-      && parentRunLease.epoch === currentLease.epoch
-      && parentRunLease.holder === currentLease.holder;
+    let parentEvidenceDeclineReason: string | null = null;
+    if (source !== 'local') parentEvidenceDeclineReason = 'parent-result-not-local';
+    else if (record.outcome !== 'success') parentEvidenceDeclineReason = 'parent-result-not-green';
+    else if (this.cfg.peerOnly) parentEvidenceDeclineReason = 'peer-only-service';
+    else if (this.mainRunOnCurrentHead !== head) parentEvidenceDeclineReason = 'parent-run-not-started-on-observed-head';
+    else if (record.borrowed) parentEvidenceDeclineReason = 'parent-result-borrowed';
+    else if (record.machineId !== this.cfg.machineId) parentEvidenceDeclineReason = 'parent-machine-mismatch';
+    else if (record.verifierVersion !== this.cfg.verifierVersion) parentEvidenceDeclineReason = 'parent-verifier-mismatch';
+    else if (record.nodeVersion !== this.cfg.nodeVersion) parentEvidenceDeclineReason = 'parent-node-version-mismatch';
+    else if (record.policyHash !== this.policyHash) parentEvidenceDeclineReason = 'parent-policy-mismatch';
+    else if (!hasCompleteGreenGatingLanes(record)) parentEvidenceDeclineReason = 'parent-gating-lanes-incomplete';
+    else if (record.flakyRetried?.length) parentEvidenceDeclineReason = 'parent-had-flaky-retry';
+    else if (parentRunLease?.generation !== this.mainCreditGeneration) parentEvidenceDeclineReason = 'parent-credit-generation-mismatch';
+    else if (!currentLease.holds) parentEvidenceDeclineReason = 'lease-not-held-at-parent-completion';
+    else if (parentRunLease.epoch !== currentLease.epoch) parentEvidenceDeclineReason = 'parent-lease-epoch-mismatch';
+    else if (parentRunLease.holder !== currentLease.holder) parentEvidenceDeclineReason = 'parent-lease-holder-mismatch';
+    const localParentFullEvidence = parentEvidenceDeclineReason === null;
+    const pendingChildHead = this.mainObs.head;
+    if (pendingChildHead && pendingChildHead !== head && isValidSha(pendingChildHead) && !localParentFullEvidence) {
+      this.audit({ event: 'main-equal-tree-credit-declined', parentHead: head, headSha: pendingChildHead, reason: parentEvidenceDeclineReason ?? 'parent-full-evidence-unavailable' });
+    }
+    // A moved main head does not refresh the ordinary baseline unless the exact child is
+    // credited below; otherwise SEC-113 still schedules a full check of the current head.
     const pendingCreditHead = localParentFullEvidence && this.mainObs.head !== head ? this.mainObs.head : null;
     if (pendingCreditHead && isValidSha(pendingCreditHead)) this.mainParentCreditPendingHead = pendingCreditHead;
     this.mainRunOnCurrentHead = null;
@@ -6141,7 +6223,7 @@ export class LocalVerifyService {
       }
       if (action === 'rerun') this.enqueueMain(head, 'rerun');
       else if (action === 'cleared') { this.recoveryLift = null; if (redBefore) await this.rerunFailures(redBefore); }
-      if (localParentFullEvidence) {
+      if (localParentFullEvidence && pendingCreditHead) {
         try { await this.creditCurrentSquashAfterParentGreen(head); }
         finally {
           if (this.mainParentCreditPendingHead === pendingCreditHead) this.mainParentCreditPendingHead = null;
@@ -6149,10 +6231,11 @@ export class LocalVerifyService {
       }
       this.pump(); // a hold that just lifted (or just engaged) changes what may start
     }).catch((e) => {
-      if (localParentFullEvidence) {
+      if (localParentFullEvidence && pendingCreditHead) {
         // @silent-fallback-ok: clears only the pending parent credit so the queued full check still runs; the error is audited.
         if (this.mainParentCreditPendingHead === pendingCreditHead) this.mainParentCreditPendingHead = null;
         this.pump();
+        this.audit({ event: 'main-equal-tree-credit-declined', parentHead: head, headSha: pendingCreditHead, reason: 'parent-health-processing-error' });
       }
       this.audit({ event: 'main-health-error', detail: e instanceof Error ? e.message : String(e) });
     });

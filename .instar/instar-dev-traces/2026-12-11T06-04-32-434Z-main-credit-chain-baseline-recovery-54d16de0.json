@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "main-credit-chain-baseline-recovery",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-11T06:04:32.434Z",
+  "artifactPath": "upgrades/side-effects/main-credit-chain-baseline-recovery.md",
+  "artifactSha256": "0803c184553d764d5ab3187c8ea98298db98a070164791b0faacc6d9e314dd38",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/mainHealth.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/eli16/main-credit-chain-baseline-recovery.eli16.md",
+    "upgrades/next/main-credit-chain-baseline-recovery.md",
+    "upgrades/side-effects/main-credit-chain-baseline-recovery.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This reversible correction binds equal-tree credit to successful health persistence at the health-store write boundary, preserves due-baseline behavior on refusal, and audits declined proof.",
+  "eli16Path": "upgrades/eli16/main-credit-chain-baseline-recovery.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/main-credit-chain-baseline-recovery.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "gateInstallationOverridden": true,
+  "gateInstallationReason": "core.hooksPath is \".husky/_\" but that directory does not exist — husky is not installed in this worktree (run `npm ci` then `npx husky`)"
+}

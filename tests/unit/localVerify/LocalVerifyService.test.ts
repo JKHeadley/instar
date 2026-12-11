@@ -47,7 +47,7 @@ function record(over: Partial<LocalVerifyRecord> = {}): LocalVerifyRecord {
   };
 }
 
-interface Spawned { pid: number; args: string[]; resultPath: string; token: string; resolve: (x: { status: number | null; signal: string | null }) => void; intentAtSpawn: InFlightIntent | null }
+interface Spawned { pid: number; args: string[]; resultPath: string; token: string; resolve: (x: { status: number | null; signal: string | null }) => void; intentAtSpawn: InFlightIntent | null; inputAtSpawn: Record<string, unknown> | null }
 
 function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; views?: Record<number, PrView>; open?: Record<number, boolean | null>; stateDir?: string; verifierVersion?: string; suiteCap?: number; liveOperatorGhLogin?: () => string | null; watermark?: Record<string, unknown> } = {}) {
   const stateDir = opts.stateDir ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lvsvc-')));
@@ -87,11 +87,13 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
       alive.add(p);
       let intentAtSpawn: InFlightIntent | null = null;
       try { intentAtSpawn = JSON.parse(fs.readFileSync(intentPath, 'utf-8')); } catch { /* none */ }
+      let inputAtSpawn: Record<string, unknown> | null = null;
+      try { inputAtSpawn = JSON.parse(fs.readFileSync(a.args[a.args.indexOf('--input') + 1], 'utf-8')); } catch { /* no run input */ }
       let resolve!: Spawned['resolve'];
       const exited = new Promise<{ status: number | null; signal: string | null }>((r) => { resolve = r; });
       const resultPath = a.args[a.args.indexOf('--result') + 1];
       const token = a.args[a.args.indexOf('--attempt-token') + 1];
-      spawned.push({ pid: p, args: [a.command, ...a.args], resultPath, token, resolve, intentAtSpawn });
+      spawned.push({ pid: p, args: [a.command, ...a.args], resultPath, token, resolve, intentAtSpawn, inputAtSpawn });
       return { pid: p, exited };
     },
     isGroupAlive: (g) => alive.has(g),
@@ -258,6 +260,135 @@ describe('protected main equal-tree verification credit', () => {
       expect(s.svc.mainHealth().lastGreenHead).toBe(landed.mergeCommit);
       expect(s.landingRuns).toHaveLength(0);
     } finally { s.svc.shutdown(); }
+  });
+
+  it('audits a declined credit by condition and leaves the full main verify queued', async () => {
+    const s = await observe({ withProof: false });
+    try {
+      expect(s.landingRuns).toHaveLength(1);
+      const declines = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+        .map((line) => JSON.parse(line) as { event?: string; reason?: string })
+        .filter((entry) => entry.event === 'main-equal-tree-credit-declined');
+      expect(declines).toContainEqual(expect.objectContaining({ reason: 'signed-import-proof-unqualified' }));
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('replays #4560: first local parent baseline credits the signed child merged before the parent turns green', async () => {
+    const parent = 'ccbe7dbc541b72a3d1c46ec55c7afc4acfa2a45c';
+    const priorGreen = '9422fb051dea52b34d60809da9da5493a3cfbc71';
+    const child = 'fe3bf8988bc5ae8df6e3941b47ba5b8a20d00c5f';
+    const prHead = '46374998c5bb7d5404579b1c8308e664a50efae5';
+    const tree = '69644ae9806e1201a00a239e3f6335f8f17c14bf';
+    const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 4560: view({ baseRefOid: parent, headRefOid: prHead }) } });
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.commitInfo = async (candidate) => candidate === child ? {
+      subject: 'PR #4560 squash', parents: [parent], tree, files: [],
+    } : candidate === parent ? {
+      subject: 'parent main verify', parents: [priorGreen], tree: sha('f'), files: [],
+    } : null;
+    seams.squashLanding = async (candidate) => candidate === child ? { pr: 4560, headSha: prHead } : null;
+    seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === child;
+    seams.baseHead = async () => child;
+    const retained = beforeLanding({
+      pr: 4560, headSha: prHead, baseSha: parent, mergeTree: tree, machineId: 'm2',
+      verifierVersion: '1.0.0', policyHash: computePolicyHash(), nodeVersion: 'v24',
+      attempt: { ...fixture.records[1].attempt!, coordinatorMachineId: 'm1' },
+    });
+    seed(s.svc, retained, true);
+
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(1);
+      expect(JSON.parse(fs.readFileSync(s.spawned[0].args[s.spawned[0].args.indexOf('--input') + 1], 'utf8')))
+        .toMatchObject({ kind: 'main', headSha: parent });
+
+      s.svc.noteMainHead(child);
+      s.advance(2 * 60_000);
+      s.svc.noteMainHead(child);
+      await s.svc.settle();
+      expect(s.svc.snapshot().queue.filter((entry) => entry.kind === 'main').map((entry) => entry.headSha)).toEqual([child]);
+
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: child });
+      expect(s.svc.snapshot().queue.filter((entry) => entry.kind === 'main')).toEqual([]);
+      expect(s.spawned).toHaveLength(1);
+      const auditRows = fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+        .map((line) => JSON.parse(line) as { event?: string; headSha?: string; outcome?: string; reason?: string });
+      const initialDecline = auditRows.findIndex((entry) => entry.event === 'main-equal-tree-credit-declined'
+        && entry.headSha === child && entry.reason === 'independent-baseline-missing');
+      const parentGreen = auditRows.findIndex((entry) => entry.event === 'main-record' && entry.headSha === parent && entry.outcome === 'success');
+      expect(initialDecline).toBeGreaterThanOrEqual(0);
+      expect(initialDecline).toBeLessThan(parentGreen);
+      expect(auditRows).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit', headSha: child }));
+      expect(auditRows).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-queued-verify-dropped', headSha: child }));
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each(['rejects', 'lease changes during the pending write'] as const)('keeps the full check when the health write %s', async (mode) => {
+    const parent = 'ccbe7dbc541b72a3d1c46ec55c7afc4acfa2a45c';
+    const priorGreen = '9422fb051dea52b34d60809da9da5493a3cfbc71';
+    const child = 'fe3bf8988bc5ae8df6e3941b47ba5b8a20d00c5f';
+    const prHead = '46374998c5bb7d5404579b1c8308e664a50efae5';
+    const tree = '69644ae9806e1201a00a239e3f6335f8f17c14bf';
+    const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 4560: view({ baseRefOid: parent, headRefOid: prHead }) } });
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.commitInfo = async (candidate) => candidate === child ? {
+      subject: 'PR #4560 squash', parents: [parent], tree, files: [],
+    } : candidate === parent ? {
+      subject: 'parent main verify', parents: [priorGreen], tree: sha('f'), files: [],
+    } : null;
+    seams.squashLanding = async (candidate) => candidate === child ? { pr: 4560, headSha: prHead } : null;
+    seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === child;
+    seams.baseHead = async () => child;
+    seed(s.svc, beforeLanding({ pr: 4560, headSha: prHead, baseSha: parent, mergeTree: tree }), true);
+    const health = (s.svc as unknown as { health: { onVerify: (...args: never[]) => Promise<unknown> } }).health;
+    const originalOnVerify = health.onVerify.bind(health);
+    let releaseChildWrite!: () => void;
+    let childWriteEntered!: () => void;
+    const childWriteGate = new Promise<void>((resolve) => { releaseChildWrite = resolve; });
+    const childWriteStarted = new Promise<void>((resolve) => { childWriteEntered = resolve; });
+    const onVerify = vi.spyOn(health, 'onVerify').mockImplementation(async (...args) => {
+      if (args[0] === child) {
+        if (mode === 'rejects') throw new Error('simulated health write failure');
+        childWriteEntered();
+        await childWriteGate;
+      }
+      return originalOnVerify(...args);
+    });
+
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      s.svc.noteMainHead(child);
+      s.advance(2 * 60_000);
+      s.svc.noteMainHead(child);
+      await s.svc.settle();
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, lanes: fixture.records[1].lanes })));
+      if (mode === 'lease changes during the pending write') {
+        await childWriteStarted;
+        s.svc.onLeaseAcquired({ foreignHolder: false, epoch: 2 });
+        releaseChildWrite();
+      }
+      await s.svc.settle();
+      await s.flush();
+
+      expect(s.spawned).toHaveLength(2);
+      expect(s.spawned[1].inputAtSpawn).toMatchObject({ kind: 'main', headSha: child });
+      expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: parent, localBaseline: { due: true, credits: 0 } });
+      const creditState = s.svc as unknown as { equalTreeMainCredits: number; equalTreeMainCreditedHeads: Set<string> };
+      expect(creditState.equalTreeMainCredits).toBe(0);
+      expect(creditState.equalTreeMainCreditedHeads.has(child)).toBe(false);
+      const info = { subject: 'PR #4560 squash', parents: [parent], tree, files: [] } as never;
+      expect(await (s.svc as unknown as { maybeCreditEqualTreeMain: (head: string, commit: never) => Promise<boolean> })
+        .maybeCreditEqualTreeMain(child, info)).toBe(false);
+      expect(s.svc.snapshot().queue.some((entry) => entry.kind === 'main' && entry.headSha === child)
+        || s.spawned.some((run) => run.inputAtSpawn?.headSha === child)).toBe(true);
+      expect(fs.readFileSync(s.svc.auditPath, 'utf8')).not.toContain('"event":"main-equal-tree-credit","headSha":"fe3bf898');
+    } finally { onVerify.mockRestore(); s.svc.shutdown(); }
   });
 
   it('credits a queued squash after its full local parent verify turns green and drops that full run', async () => {
