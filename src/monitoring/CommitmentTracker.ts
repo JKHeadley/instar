@@ -243,8 +243,11 @@ export interface Commitment {
   expiresAt?: string;
 
   /** For one-time-action: verification method */
-  verificationMethod?: 'config-value' | 'file-exists' | 'manual' | 'threadline-reply';
-  /** For one-time-action with file-exists: the path to check */
+  verificationMethod?: 'config-value' | 'file-exists' | 'manual' | 'threadline-reply' | 'pr-merged';
+  /**
+   * For file-exists: the path to check. For pr-merged: the pull request whose
+   * merge delivers this promise, as `owner/repo#N`.
+   */
   verificationPath?: string;
 
   /**
@@ -548,6 +551,11 @@ export interface CommitmentTrackerConfig {
   blockerLifecycleEnabled?: boolean;
   /** Check interval in ms. Default: 60_000 (1 minute) */
   checkIntervalMs?: number;
+  /**
+   * Reads a pull request's state (`owner/repo#N`). null = could not read.
+   * Absent = pr-merged promises are never closed automatically.
+   */
+  readPrState?: (ref: string) => Promise<{ state: string; mergedAt: string | null } | null>;
   /** Auto-expire old agent-owned open commitments. Defaults: enabled, 21d, 6h, dry-run. */
   autoExpiry?: CommitmentAutoExpiryConfig;
   /**
@@ -622,6 +630,7 @@ export class CommitmentTracker extends EventEmitter {
   private storePath: string;
   private rulesPath: string;
   private interval: ReturnType<typeof setInterval> | null = null;
+  private prMergeInterval: ReturnType<typeof setInterval> | null = null;
   private autoExpiryInterval: ReturnType<typeof setInterval> | null = null;
   private autoExpiryInitialTimeout: ReturnType<typeof setTimeout> | null = null;
   /** CMT-1118: durable per-sweep record of would-expire / expired ids. */
@@ -739,6 +748,12 @@ export class CommitmentTracker extends EventEmitter {
     this.interval = setInterval(() => this.verify(), intervalMs);
     this.interval.unref();
 
+    // A merged PR closes the promise it delivers (else done work stays "owed").
+    if (this.config.readPrState) {
+      this.prMergeInterval = setInterval(() => { void this.closeMergedPrPromises(); }, 10 * 60_000);
+      this.prMergeInterval.unref();
+    }
+
     if (autoExpiry.enabled) {
       this.autoExpiryInitialTimeout = setTimeout(() => {
         this.autoExpiryInitialTimeout = null;
@@ -763,6 +778,10 @@ export class CommitmentTracker extends EventEmitter {
     if (this.interval) {
       clearInterval(this.interval);
       this.interval = null;
+    }
+    if (this.prMergeInterval) {
+      clearInterval(this.prMergeInterval);
+      this.prMergeInterval = null;
     }
     if (this.autoExpiryInitialTimeout) {
       clearTimeout(this.autoExpiryInitialTimeout);
@@ -789,7 +808,7 @@ export class CommitmentTracker extends EventEmitter {
     configExpectedValue?: unknown;
     behavioralRule?: string;
     expiresAt?: string;
-    verificationMethod?: 'config-value' | 'file-exists' | 'manual' | 'threadline-reply';
+    verificationMethod?: 'config-value' | 'file-exists' | 'manual' | 'threadline-reply' | 'pr-merged';
     verificationPath?: string;
     relatedThreadId?: string;
     relatedAgent?: string;
@@ -892,7 +911,11 @@ export class CommitmentTracker extends EventEmitter {
       throw new Error('an order must not carry topicId');
     }
     if (!CommitmentTracker.supportsVerificationMethod(input.verificationMethod)) {
-      throw new Error('verificationMethod must be manual, config-value, file-exists, or threadline-reply');
+      throw new Error('verificationMethod must be manual, config-value, file-exists, threadline-reply, or pr-merged');
+    }
+    if (input.verificationMethod === 'pr-merged'
+      && (input.type !== 'one-time-action' || !CommitmentTracker.PR_REF_RE.test(input.verificationPath ?? ''))) {
+      throw new Error('verificationMethod must be paired with type one-time-action and verificationPath owner/repo#N for pr-merged');
     }
     if (input.type === 'config-change' && (!input.configPath || input.configExpectedValue === undefined)) {
       throw new Error('config-change requires configPath and configExpectedValue');
@@ -1231,6 +1254,35 @@ export class CommitmentTracker extends EventEmitter {
     console.log(`[CommitmentTracker] Delivered ${id}`);
     this.emit('delivered', updated);
     return updated;
+  }
+
+  static readonly PR_REF_RE = /^[\w.-]+\/[\w.-]+#\d{1,7}$/;
+  private prMergeCheckBusy = false;
+
+  /**
+   * Deliver every open pr-merged promise whose pull request has MERGED, with the
+   * PR as the evidence. An open, closed-unmerged or unreadable PR leaves the
+   * promise open (the safe direction). Returns the ids delivered.
+   */
+  async closeMergedPrPromises(): Promise<string[]> {
+    const read = this.config.readPrState;
+    if (!read || this.prMergeCheckBusy) return [];
+    this.prMergeCheckBusy = true;
+    const out: string[] = [];
+    try {
+      const rows = this.getActive().filter(c => c.type === 'one-time-action'
+        && c.verificationMethod === 'pr-merged' && CommitmentTracker.PR_REF_RE.test(c.verificationPath ?? '')
+        && !(this.config.originMachineId && c.originMachineId && c.originMachineId !== this.config.originMachineId));
+      for (const c of rows) {
+        const pr = await read(c.verificationPath!).catch(() => null);
+        // @silent-fallback-ok: an unreadable PR leaves the promise open; the next 10-minute sweep retries.
+        if (pr?.state !== 'MERGED' || !pr.mergedAt) continue;
+        if (this.deliver(c.id, undefined, `PR ${c.verificationPath} merged ${pr.mergedAt}`)) out.push(c.id);
+      }
+    } finally {
+      this.prMergeCheckBusy = false;
+    }
+    return out;
   }
 
   /**
@@ -1730,13 +1782,14 @@ export class CommitmentTracker extends EventEmitter {
     const m = c.verificationMethod;
     // Old HTTP callers could persist arbitrary prose here. An unsupported
     // method is not evidence of a broken promise; do not add a violation on
-    // every sweep. Preserve the raw value for diagnosis.
+    // every sweep. Preserve the raw value for diagnosis. pr-merged lands here
+    // too: closeMergedPrPromises() resolves it, never the synchronous sweep.
     return m !== 'config-value' && m !== 'file-exists' && m !== 'threadline-reply';
   }
 
   static supportsVerificationMethod(value: unknown): boolean {
     return value === undefined || value === null || value === 'manual' ||
-      value === 'config-value' || value === 'file-exists' || value === 'threadline-reply';
+      value === 'config-value' || value === 'file-exists' || value === 'threadline-reply' || value === 'pr-merged';
   }
 
   /**

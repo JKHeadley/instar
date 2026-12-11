@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "junk-promise-rows",
+  "sessionId": "297eff05-d687-43b5-878d-fbc9f231c42b",
+  "timestamp": "2026-12-11T05:56:18.315Z",
+  "artifactPath": "upgrades/side-effects/junk-promise-rows.md",
+  "artifactSha256": "1822d4e4756b2d149dde00721cf81f8c6842533f5e5ba82f3db9f74350a4db6d",
+  "coveredFiles": [
+    "docs/specs/junk-promise-rows.eli16.md",
+    "src/commands/server.ts",
+    "src/memory/MemoryExporter.ts",
+    "src/monitoring/CommitmentTracker.ts",
+    "src/orders/orderModel.ts",
+    "src/scaffold/templates.ts",
+    "src/scaffold/templates/jobs/instar/failure-callout-investigator.md",
+    "src/server/routes.ts",
+    "tests/unit/CommitmentTracker-pr-merged.test.ts",
+    "tests/unit/MemoryExporter-session-digests.test.ts",
+    "tests/unit/orders-capture-one-per-instruction.test.ts",
+    "upgrades/next/junk-promise-rows.md",
+    "upgrades/side-effects/junk-promise-rows.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Four small generator corrections to promise and order bookkeeping; nothing is deleted, the Chief-of-Staff capture skip is inert while its setting stays unset, and revert is one commit.",
+  "eli16Path": "docs/specs/junk-promise-rows.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/junk-promise-rows.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
