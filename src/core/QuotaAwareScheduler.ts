@@ -30,7 +30,7 @@ import type {
   SubscriptionFramework,
 } from './SubscriptionPool.js';
 import { isLocallyExecutable, requiresOwnerRelogin } from './SubscriptionPool.js';
-import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework } from './windowAwareChoice.js';
+import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework, firstCreditExpiryMs } from './windowAwareChoice.js';
 import {
   AGY_POOL_FRAMEWORK,
   placeAntigravityWork,
@@ -136,7 +136,8 @@ function soonestResetMs(snap: AccountQuotaSnapshot | null | undefined): number {
 export function scoreAccount(a: SubscriptionAccount, nowMs: number): number {
   const util = bindingUtilization(a.lastQuota);
   const unusedHeadroom = Math.max(0, 100 - util);
-  const resetMs = soonestResetMs(a.lastQuota);
+  // CMT-3221: a banked reset credit expiring first is the earlier use-by date.
+  const resetMs = Math.min(soonestResetMs(a.lastQuota), firstCreditExpiryMs(a.lastQuota, nowMs));
   let urgency = 0.0001; // far/unknown reset → low urgency, headroom dominates
   if (Number.isFinite(resetMs)) {
     const hours = Math.max(0.25, (resetMs - nowMs) / 3_600_000);

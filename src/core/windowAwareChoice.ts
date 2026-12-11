@@ -296,12 +296,23 @@ export interface RankResult {
  * orders accounts that are already usable. */
 export function compareWeeklyReset(a: SubscriptionAccount, b: SubscriptionAccount, nowMs: number): number {
   if (a.framework !== b.framework) return 0;
-  const deadline = (account: SubscriptionAccount): number => {
-    const week = windowNow(account.lastQuota, 'sevenDay', nowMs, { provider: account.provider });
-    return isValidState(week.state) && week.resetsAtMs !== null ? week.resetsAtMs : Number.POSITIVE_INFINITY;
-  };
-  const first = deadline(a), second = deadline(b);
+  const first = useByMs(a, nowMs), second = useByMs(b, nowMs);
   return first === second ? 0 : first < second ? -1 : 1;
+}
+
+/** The first banked reset credit expiry still in the future (ms epoch), or +Infinity (CMT-3221). */
+export function firstCreditExpiryMs(snap: AccountQuotaSnapshot | null | undefined, nowMs: number): number {
+  const future = (snap?.resetCredits?.expiresAt ?? []).map((t) => Date.parse(t)).filter((t) => Number.isFinite(t) && t > nowMs);
+  return future.length ? Math.min(...future) : Number.POSITIVE_INFINITY;
+}
+
+/** An account's use-by date (CMT-3221): its valid weekly reset, or the first future banked reset
+ * credit expiry when that comes earlier (or the weekly window is unknown), since a credit unused by
+ * its expiry is lost. +Infinity when neither is known. Shared by placement order and scoring. */
+export function useByMs(account: SubscriptionAccount, nowMs: number): number {
+  const week = windowNow(account.lastQuota, 'sevenDay', nowMs, { provider: account.provider });
+  const weekly = isValidState(week.state) && week.resetsAtMs !== null ? week.resetsAtMs : Number.POSITIVE_INFINITY;
+  return Math.min(weekly, firstCreditExpiryMs(account.lastQuota, nowMs));
 }
 
 /** Codex-only form, kept for the Codex wall-rescue path: 0 unless both accounts are Codex. */

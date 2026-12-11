@@ -13,6 +13,7 @@ import {
   WEEKLY_WINDOW_MS,
   compareWeeklyReset,
   compareCodexWeeklyReset,
+  useByMs,
 } from '../../src/core/windowAwareChoice.js';
 import { selectAccount, poolHeadroom, bindingUtilization } from '../../src/core/QuotaAwareScheduler.js';
 import type { AccountQuotaSnapshot, SubscriptionAccount } from '../../src/core/SubscriptionPool.js';
@@ -281,5 +282,42 @@ describe('weekly reset first for Claude accounts', () => {
     expect(compareWeeklyReset(codexSoon, late, NOW)).toBe(0);
     expect(compareWeeklyReset(soon, late, NOW)).toBe(-1);
     expect(compareCodexWeeklyReset(soon, late, NOW)).toBe(0);
+  });
+});
+
+// CMT-3221: a banked reset credit unused by its expiry is lost, so its expiry is an earlier use-by date.
+describe('banked reset credit expiry as the use-by date', () => {
+  const codex = (id: string, q: Partial<AccountQuotaSnapshot>) =>
+    acct(id, { source: 'codex-app-server', windowsListed: ['sevenDay'], ...q } as Partial<AccountQuotaSnapshot>, 'codex-cli');
+  const credits = (...inH: number[]) => ({ available: inH.length, expiresAt: inH.map((h) => iso(NOW + h * H)) });
+  const B = codex('b', { sevenDay: win(11, 3 * 24) });
+
+  it('(a) A resets in 5 days with a credit expiring in 2 days; B resets in 3 days, no credits: A ranks first', () => {
+    const A = codex('a', { sevenDay: win(0, 5 * 24), resetCredits: credits(2 * 24) });
+    expect(useByMs(A, NOW)).toBe(NOW + 2 * 24 * H);
+    expect(compareWeeklyReset(A, B, NOW)).toBe(-1);
+    expect(selectAccount([B, A], { nowMs: NOW, windowAware: true, framework: 'codex-cli' })?.id).toBe('a');
+    expect(selectAccount([B, A], { nowMs: NOW, framework: 'codex-cli' })?.id).toBe('a');
+  });
+
+  it('(b) a credit expiring after the weekly reset leaves the order unchanged', () => {
+    const A = codex('a', { sevenDay: win(0, 5 * 24), resetCredits: credits(6 * 24) });
+    expect(useByMs(A, NOW)).toBe(NOW + 5 * 24 * H);
+    expect(compareWeeklyReset(A, B, NOW)).toBe(1);
+    expect(selectAccount([A, B], { nowMs: NOW, windowAware: true, framework: 'codex-cli' })?.id).toBe('b');
+  });
+
+  it('(c) an expired credit leaves the order unchanged', () => {
+    const A = codex('a', { sevenDay: win(0, 5 * 24), resetCredits: credits(-1) });
+    expect(useByMs(A, NOW)).toBe(NOW + 5 * 24 * H);
+    expect(compareWeeklyReset(A, B, NOW)).toBe(1);
+    expect(selectAccount([A, B], { nowMs: NOW, windowAware: true, framework: 'codex-cli' })?.id).toBe('b');
+  });
+
+  it('(d) an unknown weekly window with a known credit expiry uses the expiry', () => {
+    const A = codex('a', { sevenDay: { utilizationPct: 5, resetsAt: '' }, resetCredits: credits(4 * 24, 2 * 24) });
+    expect(useByMs(A, NOW)).toBe(NOW + 2 * 24 * H);
+    expect(useByMs(codex('n', { sevenDay: { utilizationPct: 5, resetsAt: '' } }), NOW)).toBe(Number.POSITIVE_INFINITY);
+    expect(compareWeeklyReset(A, B, NOW)).toBe(-1);
   });
 });

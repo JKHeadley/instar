@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "cmt-3221-banked-use-by",
+  "sessionId": "unknown",
+  "timestamp": "2026-12-11T11:51:04.867Z",
+  "artifactPath": "upgrades/side-effects/cmt-3221-banked-use-by.md",
+  "artifactSha256": "03e0108019346edc00c9f535cd1d841eff66ce14307ae71848da76d666696ade",
+  "coveredFiles": [
+    "docs/specs/cmt-3221-banked-use-by.eli16.md",
+    "src/core/QuotaAwareScheduler.ts",
+    "src/core/QuotaPoller.ts",
+    "src/core/SubscriptionAccountMetaReplicatedStore.ts",
+    "src/core/SubscriptionPool.ts",
+    "src/core/windowAwareChoice.ts",
+    "src/providers/adapters/openai-codex/observability/codexLiveRateLimitReader.ts",
+    "src/providers/adapters/openai-codex/observability/codexRateLimitReader.ts",
+    "tests/unit/codexLiveRateLimitReader.test.ts",
+    "tests/unit/quota-aware-scheduler.test.ts",
+    "tests/unit/quota-poller-window-basis.test.ts",
+    "tests/unit/window-aware-choice.test.ts",
+    "upgrades/next/cmt-3221-banked-use-by.md",
+    "upgrades/side-effects/cmt-3221-banked-use-by.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Reversible ordering preference among already-eligible Codex accounts plus an opt-in extra read; no gate, no state, no migration, nothing replicated.",
+  "eli16Path": "docs/specs/cmt-3221-banked-use-by.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cmt-3221-banked-use-by.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

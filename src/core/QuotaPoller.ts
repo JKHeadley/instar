@@ -943,6 +943,8 @@ export class QuotaPoller {
       // only). Carry that through so the dashboard can say so plainly rather
       // than show "No quota reading yet", which reads as a pending poll.
       if (!fiveHour && !sevenDay && usage.windowsUnavailable) snap.noQuotaWindow = true;
+      // CMT-3221: banked reset credits ride along, local only (stripped from the replicated projection).
+      if (usage.resetCredits) snap.resetCredits = usage.resetCredits;
       if (emptyKeys.length > 0) {
         // Codex idle premise unverified (spec §1 state 4 judgment-candidate, test-agent rung could
         // not exercise an idle account): every Codex post-reset rewrite reads as rolled — even from
