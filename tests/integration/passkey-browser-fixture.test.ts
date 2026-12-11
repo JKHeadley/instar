@@ -6,7 +6,7 @@ import { ChromeCdpReloginBrowser, resolveChromeExecutable, type WebAuthnCredenti
 import { startPasskeyFixture, type PasskeyFixture } from '../../src/core/PasskeyWebAuthnFixture.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { scaled } from '../helpers/loadScale.js';
-import { useBrowserLane } from '../setup/browserLane.js';
+import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
 
@@ -19,7 +19,7 @@ useBrowserLane();
 // re-injection (portability).
 
 const HAS_CHROME = resolveChromeExecutable() !== null;
-const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: scaled(20_000) } as const;
+const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: scaled(20_000), extraChromeArgs: TEST_CHROME_ARGS } as const;
 
 describe.skipIf(!HAS_CHROME)('ChromeCdpReloginBrowser — passkey mode against the local WebAuthn fixture', () => {
   let fixture: PasskeyFixture;

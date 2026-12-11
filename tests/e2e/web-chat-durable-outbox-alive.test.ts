@@ -16,7 +16,7 @@ import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createMockSessionManager } from '../helpers/setup.js';
 import type { InstarConfig } from '../../src/core/types.js';
 import { useHermeticMediaDisk } from '../helpers/hermeticMediaDisk.js';
-import { useBrowserLane } from '../setup/browserLane.js';
+import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
 
@@ -101,7 +101,7 @@ async function open(fixture: Fixture, profile?: string, noLocks = false) {
   const dir = profile || fs.mkdtempSync(path.join(os.tmpdir(), 'instar-outbox-chrome-'));
   if (!profile) dirs.push(dir);
   const browser = new ChromeCdpReloginBrowser({ userDataDir: dir, headless: true, passkeyMode: true,
-    launchTimeoutMs: 30_000, operationTimeoutMs: 30_000,
+    launchTimeoutMs: 30_000, operationTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS,
     originPolicy: { holderOrigin: fixture.origin, apexHost: 'localhost', allowInsecure: true } });
   browsers.push(browser);
   await browser.open(`${fixture.origin}/dashboard/console/`);

@@ -60,6 +60,13 @@ export interface ChromeCdpReloginBrowserOptions {
   passkeyMode?: boolean;
   /** Where the credential may be present. Production: the Google policy (default). */
   originPolicy?: OriginPolicy;
+  /**
+   * Tests only: extra switches added to every Chrome launch. Production passes none, so a
+   * real profile keeps using the real keychain for its saved sign-ins. Test files pass
+   * TEST_CHROME_ARGS (tests/setup/browserLane.ts) so a test Chrome never opens the macOS
+   * keychain (10 Dec 2026: a "Keychain Not Found" dialog with "Reset To Defaults").
+   */
+  extraChromeArgs?: readonly string[];
 }
 
 /** Closed structural floor for OpenAI's device confirmation; consent prose can never enter this class. */
@@ -187,6 +194,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
   protected readonly operationTimeoutMs: number;
   private readonly passkeyMode: boolean;
   private readonly policy: OriginPolicy;
+  protected readonly extraChromeArgs: readonly string[];
   private child: ChildProcess | null = null;
   private transport: CdpTransport | null = null;
   /** TCP mode: the debugging port, the main page target, the targets present at open, and the target the socket is on now. */
@@ -226,6 +234,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     this.operationTimeoutMs = Math.max(1_000, Math.min(30_000, options.operationTimeoutMs ?? 10_000));
     this.passkeyMode = options.passkeyMode ?? false;
     this.policy = options.originPolicy ?? GOOGLE_ORIGIN_POLICY;
+    this.extraChromeArgs = options.extraChromeArgs ?? [];
   }
 
   // ── Lifecycle ────────────────────────────────────────────────────────
@@ -251,7 +260,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
     const target = new URL(url);
     if (target.protocol !== 'https:') throw new Error('relogin-warm-up-url-refused');
     const args = [`--user-data-dir=${this.userDataDir}`, '--no-first-run', '--no-default-browser-check',
-      '--disable-sync', '--disable-component-update', target.toString()];
+      '--disable-sync', '--disable-component-update', ...this.extraChromeArgs, target.toString()];
     if (this.headless) args.unshift('--headless=new');
     const child = spawn(this.chromePath, args, { stdio: 'ignore' });
     try {
@@ -282,6 +291,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
       '--no-default-browser-check',
       '--disable-sync',
       '--disable-component-update',
+      ...this.extraChromeArgs,
       'about:blank',
     ];
     if (this.headless) args.unshift('--headless=new');
@@ -320,6 +330,7 @@ export class ChromeCdpReloginBrowser implements ReloginBrowserPort {
       '--no-default-browser-check',
       '--disable-sync',
       '--disable-component-update',
+      ...this.extraChromeArgs,
       'about:blank',
     ];
     if (this.headless) args.unshift('--headless=new');
