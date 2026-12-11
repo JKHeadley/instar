@@ -14,6 +14,7 @@ import { inspectOriginInstallation } from '../../src/messaging/telegram-origin/O
 import { parseOriginHookMarker, captureOriginHookSettings } from '../../src/messaging/telegram-origin/OriginNativeHookProof.js';
 import { compileOriginWorker, temporaryState } from '../helpers/telegramOriginStore.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
+import { waitFor } from '../helpers/setup.js';
 
 let worker: URL;
 const runtimes: TelegramOriginRuntime[] = [], servers: Server[] = [], roots: string[] = [];
@@ -70,6 +71,10 @@ describe('native origin guard execution enrollment', () => {
     const state = async () => (await inspectOriginInstallation({ runtime, projectDir, stateDir, automationOnly: false,
       storageHealthy: true, sessions: [{ sessionId: 'session', harnessId }] })).observations
       .find(item => item.subject === `${harnessId}:native-enforcement`)!.state;
+    // The runtime's background poll marks the cached proof unavailable while each
+    // of its reads is in flight, so a single read can land in that window on a
+    // loaded machine. Positive states are waited for; a never-proved one still fails.
+    const becomesReady = () => waitFor(async () => (await state()) === 'ready', 5000, 20);
     const endpoint = '/telegram/origins/native-hook/challenge';
     const body = { nativeSessionId, guardDigest: originToolGuardDigest() };
     expect((await request(app).post(endpoint).send(body)).status).toBe(401);
@@ -90,29 +95,30 @@ describe('native origin guard execution enrollment', () => {
     expect(structured.hookSpecificOutput).toEqual({ hookEventName: 'PreToolUse', additionalContext: output.stderr.trim() });
     expect(await state()).toBe('unknown');
     await appendFile(nativeFile, JSON.stringify({ type: 'user', sessionId: nativeSessionId, message: { content: [{ type: 'tool_result', tool_use_id: 'native-tool', content: output.stderr }] } }) + '\n');
-    await runtime.observer.refresh('session'); expect(await state()).toBe('unknown');
+    await runtime.observer.refresh('session', { catchUp: true }); expect(await state()).toBe('unknown');
     const codexPayload = { type: 'message', role: 'developer', content: [{ type: 'input_text', text: structured.hookSpecificOutput.additionalContext }],
       internal_chat_message_metadata_passthrough: { content_item_kinds: ['hooks.additional_context'] } };
     if (harnessId === 'codex-cli') {
       for (const payload of [{ ...codexPayload, role: 'user' }, { ...codexPayload, internal_chat_message_metadata_passthrough: undefined },
         { ...codexPayload, internal_chat_message_metadata_passthrough: { content_item_kinds: ['agents_md.instructions'] } }]) {
         await appendFile(nativeFile, JSON.stringify({ type: 'response_item', timestamp: new Date().toISOString(), payload }) + '\n');
-        await runtime.observer.refresh('session'); expect(await state()).toBe('unknown');
+        await runtime.observer.refresh('session', { catchUp: true }); expect(await state()).toBe('unknown');
       }
     }
     await appendFile(nativeFile, JSON.stringify(harnessId === 'claude-code' ? { type: 'attachment', sessionId: nativeSessionId, timestamp: new Date().toISOString(),
       attachment: { type: 'hook_success', hookEvent: 'PreToolUse', command: `node ${script}`, toolUseID: 'native-tool', exitCode: 0, stderr: output.stderr, stdout: '' } }
       : { type: 'response_item', timestamp: new Date().toISOString(), payload: codexPayload }) + '\n');
-    await runtime.observer.refresh('session'); expect(await state()).toBe('ready');
-    expect((await request(app).post(endpoint).set('Authorization', 'Bearer fixture').set('X-Instar-Origin-Session', token).send(body)).status).toBe(204);
+    await runtime.observer.refresh('session', { catchUp: true }); await becomesReady();
+    // A 200 here re-issues the same unexpired challenge (no new nonce), so asking again changes nothing.
+    await waitFor(async () => (await request(app).post(endpoint).set('Authorization', 'Bearer fixture').set('X-Instar-Origin-Session', token).send(body)).status === 204, 5000, 20);
     const settingsFile = path.join(projectDir, harnessId === 'claude-code' ? '.claude/settings.json' : '.codex/hooks.json');
     const settings = await readFile(settingsFile, 'utf8');
     // Fresh guard execution does not prove an already-running CLI reloaded
     // changed registration bytes. Credential re-enrollment cannot certify it.
     await writeFile(settingsFile, settings + '\n'); expect(await state()).toBe('unknown');
-    await writeFile(settingsFile, settings); expect(await state()).toBe('ready');
+    await writeFile(settingsFile, settings); await becomesReady();
     await writeFile(script, originToolGuardHook() + '// changed\n'); expect(await state()).toBe('held');
-    await writeFile(script, originToolGuardHook()); expect(await state()).toBe('ready');
+    await writeFile(script, originToolGuardHook()); await becomesReady();
     await lifecycle!.issue({ ...launch, launchHookSettingsDigest: undefined }); expect(await state()).toBe('unknown');
   });
 });
