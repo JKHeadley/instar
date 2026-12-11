@@ -4815,18 +4815,16 @@ rm()  { "${shimRunner}" rm  "$@"; }
         }
       }
       for (const session of running) {
-        // Grace period: don't check sessions that started less than 15 seconds ago.
-        // Claude Code takes several seconds to start — the process might not be
-        // visible in tmux yet when the monitor runs its first check.
         let ageMs: number | undefined;
-        if (session.startedAt) {
-          ageMs = Date.now() - new Date(session.startedAt).getTime();
-          if (ageMs < 15_000) continue;
-        }
+        if (session.startedAt) ageMs = Date.now() - new Date(session.startedAt).getTime();
 
         // Startup-window evidence sample (see `startupTails`). Taken BEFORE the
         // liveness probe: if the pane is already gone the capture is empty and
         // the previous sample is kept — which is exactly the evidence we want.
+        // Taken from the FIRST tick, before the grace period below: a session
+        // that died between 15 and 20 s after starting used to leave no sample
+        // at all (Studio, 11 Dec 2026: "No startup tail sample was available").
+        // An empty capture of a pane not yet visible stores nothing.
         if (ageMs !== undefined && ageMs < STARTUP_TAIL_WINDOW_MS) {
           try {
             const tail = await this.captureOutputMaybeAsync(session.tmuxSession, STARTUP_TAIL_LINES);
@@ -4835,6 +4833,11 @@ rm()  { "${shimRunner}" rm  "$@"; }
             }
           } catch { /* @silent-fallback-ok — evidence sampling must never affect the tick */ }
         }
+
+        // Grace period: don't check sessions that started less than 15 seconds ago.
+        // Claude Code takes several seconds to start — the process might not be
+        // visible in tmux yet when the monitor runs its first check.
+        if (ageMs !== undefined && ageMs < 15_000) continue;
 
         const alive = await this.isSessionAliveAsync(session.tmuxSession);
         // (A) tri-state: ONLY a definitive `false` (dead) marks the session

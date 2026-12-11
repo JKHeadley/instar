@@ -418,6 +418,7 @@ import { resolveTelegramStartupTopology, wireTelegramSendSide } from '../messagi
 import { MessageStore } from '../messaging/MessageStore.js';
 import { attributeEarlierSessionCloseout, earlierSessionCloseoutNotice, recordCloseoutNoticesSent, replayEarlierSessionCloseouts } from '../messaging/earlierSessionCloseout.js';
 import { wireCodexNeverStartedRestart } from '../core/codexNeverStartedPolicy.js';
+import { wireStartupDeathRestart } from '../core/startupDeathRestart.js';
 import { MessageFormatter } from '../messaging/MessageFormatter.js';
 import { MessageDelivery } from '../messaging/MessageDelivery.js';
 import type { TmuxOperations } from '../messaging/MessageDelivery.js';
@@ -1744,6 +1745,9 @@ export type AgyServerLate = typeof agyServerLate;
  *  funnel is constructed BEFORE the registry (which needs the session manager),
  *  so the funnel closes over this getter rather than the value. */
 let _standDownRegistryRef: () => import('../core/StandDownRegistry.js').StandDownRegistry | null = () => null;
+// Startup-death restart (startup-death-restart.md): disposed at shutdown so no
+// pending restart fires while the server is going down.
+let _startupDeathRestart: import('../core/startupDeathRestart.js').StartupDeathRestartHandle | null = null;
 // U4.4 offer transport (assigned where the MeshRpcClient exists). Null = no
 // mesh client yet → sendOffer reports 'timeout' and the holder keeps holding.
 // U4.4 — used consent-token keys on the RECEIVING side (single-use; the token
@@ -14437,6 +14441,45 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
         } catch { /* a placement signal must never disturb the monitor loop */ }
       }
+    });
+    // A topic-bound session that stopped on its own while starting up is
+    // restarted, at most twice (30 s, then 120 s), through the same topic
+    // respawn the recovery paths use; a third startup death raises ONE
+    // attention item. Nothing else restarts it: the revival queue only hears
+    // reaper kills, and the dropped-message restart needs a waiting message
+    // (Studio, 11 Dec 2026: "Disk Steward" sat dead 43 minutes after an
+    // account-swap resume). Skips an operator stop, a stand-down, and a topic
+    // that already has a running session.
+    /* @self-action-controller: startup-death-restart */
+    _startupDeathRestart = wireStartupDeathRestart(sessionManager, {
+      topicForSession: (tmuxSession) => telegram?.getTopicForSession(tmuxSession) ?? null,
+      hasLiveSessionForTopic: (topicId) => sessionManager.listRunningSessions()
+        .some((s) => s.telegramTopicId === topicId || telegram?.getTopicForSession(s.tmuxSession) === topicId),
+      // Unknown (the stop record is not built yet) reads as stopped: never restart against a stop we cannot see.
+      operatorStoppedSince: (topicId, sinceIso) => (_sharedOperatorStopSince ? _sharedOperatorStopSince(topicId, sinceIso) : true),
+      isStandingDown: (topicId) => {
+        const reg = _standDownRegistryRef();
+        return reg ? reg.isEnforcing(reg.getByTopic(topicId)) : false;
+      },
+      respawn: async (tmuxSession, topicId) => {
+        if (!telegram) throw new Error('no Telegram adapter to restart a topic session');
+        await respawnSessionForTopic(sessionManager, telegram, tmuxSession, topicId, undefined, topicMemory, undefined,
+          'Your previous session stopped on its own while it was starting up, so it was restarted.', { silent: true });
+      },
+      raiseExhausted: ({ topicId, sessionName }) => {
+        void telegram?.createAttentionItem({
+          id: `startup-death-restart-${topicId}`,
+          title: `${sessionName} keeps stopping while it starts`,
+          summary: `${sessionName} keeps stopping while it starts; I tried twice`,
+          description:
+            `The session for this conversation stopped on its own while starting up, and both automatic `
+            + 'restarts stopped the same way, so I have stopped restarting it. A new message in the '
+            + 'conversation will try again.',
+          category: 'session',
+          priority: 'HIGH',
+          sourceContext: 'startup-death-restart',
+        }).catch((err: unknown) => console.warn('[startup-death-restart] attention item failed:', err instanceof Error ? err.message : String(err)));
+      },
     });
     // A Codex CLI 429 can terminate the process outright. The normal throttle
     // sentinel only sees live prompts, so report this terminal failure at the
@@ -40542,6 +40585,8 @@ export async function startServer(options: StartOptions): Promise<void> {
         process.exit(1);
       }
       _shuttingDown = true;
+      // No startup-death restart may fire during teardown.
+      try { _startupDeathRestart?.dispose(); } catch { /* @silent-fallback-ok — teardown continues */ }
       // D3: mark the revival queue's late build closing first, so a step whose
       // import settles during teardown starts nothing and registers nothing.
       try { resumeQueueLateInit?.close(); } catch { /* @silent-fallback-ok — teardown continues */ }

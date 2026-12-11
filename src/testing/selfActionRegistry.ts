@@ -113,6 +113,7 @@ import { CANARY_BACKOFF_START_MS, CANARY_MAX_RUNS_PER_DAY, canaryRunDecision } f
 import type { PrDescriptionCanaryRecord } from '../core/trustJourney/TrustJourneyStore.js';
 import { AGY_SWAP_GATES_NOT_READY, AGY_SWAP_TARGET_NOT_ADMITTED, agySwapSelectable } from '../core/QuotaAwareScheduler.js';
 import { codexNeverStartedDecision } from '../core/codexNeverStartedPolicy.js';
+import { StartupDeathRetryBudget } from '../core/startupDeathRestart.js';
 
 /** A deterministic virtual clock — no real time, no randomness (a fixed adversary). */
 export interface VirtualClock {
@@ -6124,6 +6125,33 @@ const codexNeverStartedRestart: SelfActionController = {
   },
 };
 
+/** startup-death-restart: a topic-bound session that stops on its own while starting up is
+ * restarted through respawnSessionForTopic. Pressure: the topic's session dies during startup on
+ * every tick for three days. The budget restarts twice, then raises one attention item and stops;
+ * a death streak is never reset while deaths keep arriving. */
+const startupDeathRestart: SelfActionController = {
+  id: 'startup-death-restart',
+  actionVerb: 'respawnSessionForTopic',
+  models: 'src/core/startupDeathRestart.ts StartupDeathRetryBudget; acted on by wireStartupDeathRestart in src/commands/server.ts',
+  modelsPath: 'src/commands/server.ts',
+  restartPosture: { pressureSurvives: false, resetSafeReason: 'The budget is in memory: a server restart allows at most two more restarts per topic, and a server restart is itself rare and operator- or update-driven, so the bound per server lifetime holds.' },
+  boundK: 3,
+  perTargetBoundK: 2,
+  ticks: 2 * 60 * 24 * 3,
+  tickMs: 30_000,
+  makeUnderPressure(f, sink) {
+    const budget = new StartupDeathRetryBudget();
+    return {
+      tick() {
+        sink.considered += 1;
+        const decision = budget.recordStartupDeath(1, f.clock.nowMs());
+        if (decision.kind === 'retry') sink.emit({ verb: 'respawnSessionForTopic', target: 'topic:1' });
+        else if (decision.firstTime) sink.emit({ verb: 'createAttentionItem', target: 'startup-death-alert:1' });
+      },
+    };
+  },
+};
+
 /** held-debt-loss-notice (§9): a held reply owed by a machine the owner marked as gone is
  * reported as a loss once. Pressure: the closure runs on every status read while the machine
  * stays gone. The real closure deletes each entry as it reports it, so nothing is reported twice. */
@@ -7592,6 +7620,7 @@ export const SELF_ACTION_CONTROLLERS: SelfActionController[] = [
   agyHeldConversationReplay,
   agySwapTargetScreening,
   codexNeverStartedRestart,
+  startupDeathRestart,
   autoUpdaterPolicyRefusal,
   resumeQueueLockRetry,
   prDescriptionReadback,
