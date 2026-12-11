@@ -297,6 +297,14 @@ export class ServerSupervisor extends EventEmitter {
   // signal SleepWakeDetector uses (see core/cpuStarvation).
   private readonly maxLoadRatio = DEFAULT_MAX_LOAD_RATIO; // loadavg[0]/cpuCount above this = starved
   private readonly starvationRestartThreshold = 30; // ~5min at 10s checks — force a restart even if starved if unresponsiveness persists this long
+  // Starved AND a local-verify run in flight on this machine: the cap is longer than one
+  // full run (a main verify takes ~30-33 min). On 11 Dec 2026 the Studio lead was starved
+  // by its own main verify; the 30-check cap restarted the server every ~17 min, which
+  // cancelled the run each time, so the run that caused the starvation never finished and
+  // the loop fed itself. Cost: a truly hung server on a starved box with a run in flight
+  // restarts up to 40 min later than before. Not starved, or no run in flight: 30, unchanged.
+  private readonly starvedRunRestartThreshold = 270; // ~45min at 10s checks
+  private readonly localVerifyRunInFlight: () => boolean;
   private readonly loadRatioProvider: () => number; // injectable for tests; default cpuLoadRatio
   // Sustained-starvation window. The starvation guard must judge load over the
   // unresponsive window, NOT a single instant: the 1-min loadavg oscillates
@@ -414,6 +422,11 @@ export class ServerSupervisor extends EventEmitter {
       'ready' | 'wait' | 'not-applicable' | Promise<'ready' | 'wait' | 'not-applicable'>;
     /** How often a pairing-policy hold re-checks whether a capable build is now in place. Default 60s. */
     policyHoldRecheckMs?: number;
+    /**
+     * Whether a local-verify run is in flight on this machine. Injectable for tests; defaults to
+     * `defaultLocalVerifyRunInFlight(stateDir)`. Any error reads as false (the 30-check cap).
+     */
+    localVerifyRunInFlight?: () => boolean;
   }) {
     super();
     const missLimit = options.liveServerMissLimit;
@@ -439,6 +452,7 @@ export class ServerSupervisor extends EventEmitter {
     // has projectConfig; the supervisor is config-less) and passed as a plain boolean.
     this.inflightMarkerProvider = options.inflightMarkerProvider ?? defaultInflightMarkerReader(this.stateDir);
     this.inflightDeferEnabled = options.inflightDeferEnabled ?? false;
+    this.localVerifyRunInFlight = options.localVerifyRunInFlight ?? defaultLocalVerifyRunInFlight(this.stateDir);
     this.plannedLeaseAdmission = options.plannedLeaseAdmission;
     this.sentinelEscalation = new SlowRetrySentinelEscalation({
       escalateAfterMs: options.slowRetryEscalateAfterMs,
@@ -2414,7 +2428,7 @@ export class ServerSupervisor extends EventEmitter {
       // threshold (the genuine CPU-starved cause); when the defer was instead due to the
       // in-flight marker, deferRestartForInflightSyncOp() already emitted its own log line.
       if (this.consecutiveFailures === effectiveThreshold && this.lastSustainedLoadRatio > this.maxLoadRatio) {
-        console.log(`[Supervisor] Server alive but unresponsive (${this.consecutiveFailures} checks) AND the box is CPU-starved (sustained load ratio ${this.lastSustainedLoadRatio.toFixed(2)} > ${this.maxLoadRatio} over the last ~${this.loadSampleWindow * 10}s) — DEFERRING restart; restarting a starved server only drops in-flight messages. Will force-restart at ${this.starvationRestartThreshold} checks (~${this.starvationRestartThreshold * 10}s) if it persists.`);
+        console.log(`[Supervisor] Server alive but unresponsive (${this.consecutiveFailures} checks) AND the box is CPU-starved (sustained load ratio ${this.lastSustainedLoadRatio.toFixed(2)} > ${this.maxLoadRatio} over the last ~${this.loadSampleWindow * 10}s) — DEFERRING restart; restarting a starved server only drops in-flight messages. Will force-restart at ${this.starvedRestartCap()} checks (~${this.starvedRestartCap() * 10}s) if it persists.`);
       }
     } else {
       console.log(`[Supervisor] Server process alive but unresponsive for ${this.consecutiveFailures} checks (~${this.consecutiveFailures * 10}s) — restarting`);
@@ -2455,8 +2469,15 @@ export class ServerSupervisor extends EventEmitter {
     }
     this.lastSustainedLoadRatio = Math.max(...this.recentLoadRatios);
 
-    if (this.consecutiveFailures >= this.starvationRestartThreshold) return false; // hard cap — restart even if starved
-    return this.lastSustainedLoadRatio > this.maxLoadRatio;
+    if (!(this.lastSustainedLoadRatio > this.maxLoadRatio)) return false;
+    return this.consecutiveFailures < this.starvedRestartCap(); // hard cap — restart even if starved
+  }
+
+  /** The force-restart cap while starved: longer than one run when a local-verify run is in flight here. */
+  private starvedRestartCap(): number {
+    let running = false;
+    try { running = this.localVerifyRunInFlight() === true; } catch { running = false; } // @silent-fallback-ok: an unreadable run marker keeps today's 30-check cap
+    return running ? this.starvedRunRestartThreshold : this.starvationRestartThreshold;
   }
 
   /**
@@ -3029,4 +3050,24 @@ export function canonicalRestartRequestedBody(payload: RestartRequestedPayload):
     writeStr(payload.runbookId),
     writeStr(payload.attemptId),
   ]);
+}
+
+/**
+ * True when a local-verify run is in flight on this machine: the service's
+ * `<stateDir>/state/local-verify/inflight.json` exists and names a live pid. Absent,
+ * unparseable, no pid or a dead pid all read false (the supervisor keeps its 30-check cap).
+ */
+export function defaultLocalVerifyRunInFlight(stateDir: string | null): () => boolean {
+  return () => {
+    if (!stateDir) return false;
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(stateDir, 'state', 'local-verify', 'inflight.json'), 'utf-8')) as { pid?: unknown };
+      const pid = raw?.pid;
+      if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 1) return false;
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false; // @silent-fallback-ok: no readable live run marker means no run in flight
+    }
+  };
 }
