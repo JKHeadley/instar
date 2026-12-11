@@ -1,0 +1,47 @@
+{
+  "ts": "2026-12-11T01:37:04.611Z",
+  "slug": "quarantined-flake-not-a-red-main",
+  "headCommit": "ae87f8a24e1f5087203dfb237fd41fae9db3f470",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 8,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-scaling-the-test-line CONCUR d2a1ab0a-a407-4684-837b-fa62eafe9016",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T00-55-54-000Z-quarantined-flake-not-a-red-main-a7a6c1a7.json",
+      "hash": "be5efda446dbb30b5281ed0480a550c8d698f8cc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 4,
+        "deleted": 4,
+        "baseBlob": "ebeb953cd10b49cc6fb9479f43c21c4a5fe6de05",
+        "stagedBlob": "e2d7d9c7fb8de4c479814797b61db00b110ba157"
+      }
+    ]
+  }
+}
