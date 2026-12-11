@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "origin-recovery-timeout-class",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T05:19:35.162Z",
+  "artifactPath": "upgrades/side-effects/origin-recovery-timeout-class.md",
+  "artifactSha256": "01baac768c0b0b00439a9eae2e435a9a47e9d1243086fc1849b3b9bb4c124fe7",
+  "coveredFiles": [
+    "src/core/CircuitBreakingIntelligenceProvider.ts",
+    "tests/unit/CircuitBreaking-feature-metrics-tap.test.ts",
+    "upgrades/next/origin-recovery-timeout-class.md",
+    "upgrades/side-effects/origin-recovery-timeout-class.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: Telegram origin-recovery diagnoses cut off by their 30 s cap were recorded in feature metrics as parse errors, because Codex rejects an aborted call with 'Codex exec-json aborted' and the classifier matches the word JSON. The metric row now records timeout when the caller's signal was aborted. Label only: thrown error, breaker, PromptGate backoff and the cap unchanged; no consumer acts on this label. Unit tests on both sides (aborted signal records timeout; live signal empty completion still records parse) and non-author review b1b87c5f. No credential.",
+  "eli16Path": "upgrades/next/origin-recovery-timeout-class.md",
+  "sideEffectsPath": "upgrades/side-effects/origin-recovery-timeout-class.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
