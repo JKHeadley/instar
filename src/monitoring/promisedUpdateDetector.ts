@@ -142,6 +142,18 @@ export function resolveTimeZone(tz?: string | null): string {
   }
 }
 
+/**
+ * The sentence with every double-quoted span blanked: a time inside quotation marks is an
+ * example or a quotation, never a promise or a due time. Harm it prevents: a quoted
+ * "I will send it by 05:00" in a status message raised a false "promised update late"
+ * notice in a topic a person reads (2026-12-11 05:18 PT). Straight " and curly “ ” only;
+ * single quotes are left alone, since an apostrophe would open a false span. An unclosed
+ * quote blanks nothing (the span must close on the same line).
+ */
+export function withoutQuotedSpans(sentence: string): string {
+  return sentence.replace(/"[^"\n]*"|\u201C[^\u201D\n]*\u201D/g, (m) => ' '.repeat(m.length));
+}
+
 function resolveClock(sentence: string, nowMs: number, timeZone: string): { dueAtMs: number; phrase: string; maxHorizon: number } | null {
   let hour: number;
   let minute = 0;
@@ -219,7 +231,8 @@ export function detectPromisedUpdate(text: string, nowMs: number, timeZone?: str
   for (const sentence of splitSentences(text)) {
     if (!CUE.test(sentence)) continue;
     if (NEGATION.test(sentence)) continue;
-    const resolved = resolveClock(sentence, nowMs, zone) ?? resolveRelative(sentence, nowMs);
+    const unquoted = withoutQuotedSpans(sentence);
+    const resolved = resolveClock(unquoted, nowMs, zone) ?? resolveRelative(unquoted, nowMs);
     if (!resolved) continue;
     const lead = resolved.dueAtMs - nowMs;
     if (lead < MIN_LEAD_MS || lead > resolved.maxHorizon) continue;
@@ -254,7 +267,7 @@ export function detectPromisedTime(text: string, nowMs: number, timeZone?: strin
   const zone = resolveTimeZone(timeZone);
   for (const sentence of splitSentences(text)) {
     if (NEGATION.test(sentence)) continue;
-    const resolved = resolveClock(sentence, nowMs, zone);
+    const resolved = resolveClock(withoutQuotedSpans(sentence), nowMs, zone);
     if (!resolved) continue;
     if (!/^(by|before)\b/i.test(resolved.phrase)) continue;
     const lead = resolved.dueAtMs - nowMs;
