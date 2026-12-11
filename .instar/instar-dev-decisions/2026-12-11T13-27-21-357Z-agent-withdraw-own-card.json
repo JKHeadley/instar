@@ -1,0 +1,139 @@
+{
+  "ts": "2026-12-11T13:27:21.357Z",
+  "slug": "agent-withdraw-own-card",
+  "headCommit": "c5b30640be7ad149d40eebe1eec399715fe85205",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 8,
+  "loc": 329,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/WorkBoardService.ts",
+      "src/core/WorkCardStore.ts",
+      "src/core/types.ts",
+      "src/core/workBoardViews.ts",
+      "src/data/awareness/agent-withdraw-own-card.md",
+      "src/server/routes.ts",
+      "src/server/workBoardRoutes.ts"
+    ],
+    "addedLines": 314,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Lets an agent withdraw and restore its own Work Board card that no person has acted on; the reader keeps agent records separate and person writes override them; writes wait for every peer to advertise the reader; revert after restoring standing withdrawals.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T13-24-06-240Z-agent-withdraw-own-card-e340fb64.json",
+      "hash": "8c962f2763e9b89ae172ccb89d7b2a333c87049c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/agent-withdraw-own-card.md",
+      "hash": "8837220fa1625b108b84e644eddcbfa98c74a205",
+      "stagedHash": "8837220fa1625b108b84e644eddcbfa98c74a205"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 159
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 461
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 311
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 108
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 176
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 197
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1094
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "e9f4d7e93947a5d5da511423c939ce1484c92ac7",
+        "stagedBlob": "27dea057d19a473c6a0601fdbd85c0114a277a4b"
+      },
+      {
+        "path": "src/core/WorkBoardService.ts",
+        "added": 170,
+        "deleted": 6,
+        "baseBlob": "6a14756bafd920e295afb092dabbb1b9545bdd19",
+        "stagedBlob": "180a374246805674bc64a3d4be94552748ec2033"
+      },
+      {
+        "path": "src/core/WorkCardStore.ts",
+        "added": 86,
+        "deleted": 4,
+        "baseBlob": "bb29fd12aaef99ddce87a02470c28f0ce321e5d7",
+        "stagedBlob": "c83c8a9dbf5ae9687c44f93f2c64a21382c81a5b"
+      },
+      {
+        "path": "src/core/types.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "37748edfe76841b802f40957f2830c1de55f83fb",
+        "stagedBlob": "e5fed043379adc21687c566d73ab2ad448e74f31"
+      },
+      {
+        "path": "src/core/workBoardViews.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "193eb886268d3d77c6e83d7d52084c3520dff946",
+        "stagedBlob": "0beab1a9c513c4f909cb7096fcab09e647be035c"
+      },
+      {
+        "path": "src/data/awareness/agent-withdraw-own-card.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "0e85330b4e011beed36749fb09673fa40cb7a622"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 15,
+        "deleted": 1,
+        "baseBlob": "4f3f06bc2c046fdfe6e5e8a035f3f8917bc27f55",
+        "stagedBlob": "235cc12c1086216d404b53033021215b117d0714"
+      },
+      {
+        "path": "src/server/workBoardRoutes.ts",
+        "added": 29,
+        "deleted": 3,
+        "baseBlob": "c3e7bdd99f1dfb9fe3ba744560952b8c95cce01f",
+        "stagedBlob": "0f61b6bfd32a6be9225d1c68b04e9026fe21d9eb"
+      }
+    ]
+  }
+}

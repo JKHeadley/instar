@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "agent-withdraw-own-card",
+  "sessionId": "72487c45-0c2f-41c7-b50e-d6a6c8b31ecd",
+  "timestamp": "2026-12-11T13:24:06.240Z",
+  "artifactPath": "upgrades/side-effects/agent-withdraw-own-card.md",
+  "artifactSha256": "606c763644c498c09a19ff24d0c72f7d1fd2ba59ad041035652106a5b6903e88",
+  "coveredFiles": [
+    "docs/specs/agent-withdraw-own-card.eli16.md",
+    "src/commands/server.ts",
+    "src/core/WorkBoardService.ts",
+    "src/core/WorkCardStore.ts",
+    "src/core/types.ts",
+    "src/core/workBoardViews.ts",
+    "src/data/awareness/agent-withdraw-own-card.md",
+    "src/server/routes.ts",
+    "src/server/workBoardRoutes.ts",
+    "tests/unit/work-card-agent-withdraw.test.ts",
+    "upgrades/next/agent-withdraw-own-card.md",
+    "upgrades/side-effects/agent-withdraw-own-card.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Lets an agent withdraw and restore its own Work Board card that no person has acted on; the reader keeps agent records separate and person writes override them; writes wait for every peer to advertise the reader; revert after restoring standing withdrawals.",
+  "eli16Path": "docs/specs/agent-withdraw-own-card.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/agent-withdraw-own-card.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

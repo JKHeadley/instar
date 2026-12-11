@@ -497,6 +497,48 @@ export function boundReleases(b: BoundInForce, cardId: string, f: Pick<CardFold,
   return f.seenPolicy === b.key;
 }
 
+/**
+ * agent-withdraw-own-card: the ONLY two taps an agent may write, in exactly this shape. An agent `archive` withdraws a
+ * card the agent itself opened and no person has touched; it carries a required non-empty `reason` and, optionally, the
+ * caller's own label (`writerBinding`, a claim, never proof: every session holds the same bearer). An agent `unarchive`
+ * names the archive it puts back. Every other agent tap, and an agent archive without a reason, is rejected here as
+ * before. WHETHER an accepted shape takes effect (agent-opened, outward, no person write before or after, not
+ * server-owned, not phone-only, and for an unarchive: the named archive is the agent's own) is the fold's rule
+ * (`agentArchiveBar`), because only the fold sees the card. An older machine rejects this record (its tap check takes
+ * only a person), so the writer refuses `mixed-versions` until every other machine advertises this reader
+ * (`seamlessnessFlags.agentArchiveReader`, see agentArchivePeerReadiness).
+ */
+export const AGENT_WRITER_BINDING_MAX = 200;
+function vAgentTap(r: Record<string, unknown>, base: Record<string, unknown>): Record<string, unknown> | null {
+  if (r.writerBinding !== undefined && !isStr(r.writerBinding, AGENT_WRITER_BINDING_MAX)) return null;
+  const label = r.writerBinding !== undefined ? { writerBinding: r.writerBinding } : {};
+  if (r.closeAs !== undefined || r.note !== undefined) return null; // a person's close is never the agent's
+  if (r.action === 'archive') {
+    if (!isStr(r.reason, SCHEMA_MAX.reason) || !(r.reason as string).trim()) return null;
+    return { ...base, action: 'archive', reason: r.reason, ...label };
+  }
+  if (r.action === 'unarchive') {
+    if (!isRecordId(r.names)) return null;
+    return { ...base, action: 'unarchive', names: r.names, ...label };
+  }
+  return null;
+}
+
+/** agent-withdraw-own-card: why an agent archive does not take effect. It is then inert: it hides nothing. */
+export type AgentArchiveBar = 'not-agent-opened' | 'person-acted' | 'not-withdrawable';
+
+/**
+ * The one rule for an agent archive, shared by the fold (on every machine) and the writer (before it writes).
+ * `personActed`: any valid person-written record on the card (a tap of any kind, an edit, a question, evidence). The
+ * cos: test is `isServerOwnedCard`'s (WorkBoardService), inlined to keep this module free of the service.
+ */
+export function agentArchiveBar(f: Pick<CardFold, 'created' | 'createdBy' | 'requester' | 'outward' | 'covers' | 'redacted'>, personActed: boolean, phoneOnly: boolean): AgentArchiveBar | null {
+  if (!f.created || f.createdBy?.kind !== 'agent' || f.requester) return 'not-agent-opened';
+  if (personActed) return 'person-acted';
+  if (!f.outward || phoneOnly || f.redacted || f.covers.some((k) => k.startsWith('cos:'))) return 'not-withdrawable';
+  return null;
+}
+
 // ── schema ──────────────────────────────────────────────────────────────────
 
 const KNOWN_FIELDS = [
@@ -623,6 +665,7 @@ export const workCardRecordStoreSchema: StoreFieldSchema = {
         return { ...base, principal: p, ...(question ? { question } : {}), ...(r.supersedes !== undefined ? { supersedes: r.supersedes, reason: r.reason } : {}), ...(writer ? { writer } : {}), ...(r.waitRef !== undefined ? { waitRef: r.waitRef } : {}), ...(r.leaseEpoch !== undefined ? { leaseEpoch: r.leaseEpoch } : {}), ...(decision ? { decision } : {}) };
       }
       case 'tap': {
+        if (by.kind === 'agent') return vAgentTap(r, base);
         if (by.kind !== 'person') return null;
         if (typeof r.action !== 'string' || !(TAP_ACTIONS as ReadonlyArray<string>).includes(r.action)) return null;
         const out: Record<string, unknown> = { ...base, action: r.action };
@@ -788,6 +831,14 @@ export interface TapState { id: string; action: TapAction; by: By; at: string; h
  * `titleUnconfirmed`: the tap carried no hash, or one that matches no title the card has had, so the
  * title shown is the fold's and may not be what the person saw.
  */
+/**
+ * agent-withdraw-own-card: one agent archive on the card, kept apart from every person tap (never in `taps`, never a
+ * `closeout`, never counted as a person's decision). `standing`: it takes the card off the lists, as an archive does.
+ * `restored`: the agent's own unarchive put it back. `overridden`: a person wrote on the card (before or after), or
+ * the card stopped qualifying; the person's decision is what the card follows. `rejected`: it never qualified.
+ */
+export interface AgentWithdrawalState { id: string; at: string; reason: string; writerBinding?: string; state: 'standing' | 'restored' | 'overridden' | 'rejected'; rejectedBecause?: AgentArchiveBar; restoredBy?: string; restoredAt?: string }
+
 export interface CloseoutState { as: CloseAs; note: string; by: By; at: string; tapId: string; title: string; titleUnconfirmed?: true }
 
 export interface CardFold {
@@ -820,7 +871,14 @@ export interface CardFold {
   taps: TapState[];
   reopens: string[];
   holds: string[];
+  /** Standing archives: every person archive not released, plus the standing agent withdrawal's id (if any). */
   archives: string[];
+  /** agent-withdraw-own-card: any valid person-written record on this card. */
+  personActed: boolean;
+  /** agent-withdraw-own-card: every agent archive on this card, in fold order, with its state. */
+  agentWithdrawals: AgentWithdrawalState[];
+  /** The standing agent withdrawal (it is also in `archives`), or null. */
+  agentWithdrawal: AgentWithdrawalState | null;
   /** The newest standing archive when it was a person's Done or Not important close; null otherwise. */
   closeout: CloseoutState | null;
   redacted: { by: By; at: string } | null;
@@ -927,13 +985,14 @@ function standingDecision(questions: QuestionState[]): CardDecision | undefined 
  * Fold one card from its records (fold order) and the board's policy records.
  * `records` may include records past which a caller wants a prefix — pass a slice.
  */
-export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRecord[], opts?: { policyOverride?: ApprovalPolicy }): CardFold {
+/** `phoneOnly`: the card is a server-owned phone-only card (a project app's version card); an agent archive never takes effect on it. */
+export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRecord[], opts?: { policyOverride?: ApprovalPolicy; phoneOnly?: boolean }): CardFold {
   const f: CardFold = {
     cardId, conversationKey: cardConversationKey(cardId), created: false, createdBy: null, createdAt: null,
     title: '', need: '', doneWhen: [], carrier: 'agent', outward: true, links: [], recommendation: null, due: null, projectKey: null, source: null,
     whyYou: null, covers: [], mirror: null, brief: null,
     waitingOn: 'agent', materialHash: '', lastWriter: EMPTY_LAST_WRITER(), carrierTrail: [], questions: [], openQuestion: null,
-    evidence: [], claims: [], taps: [], reopens: [], holds: [], archives: [], closeout: null, redacted: null,
+    evidence: [], claims: [], taps: [], reopens: [], holds: [], archives: [], personActed: false, agentWithdrawals: [], agentWithdrawal: null, closeout: null, redacted: null,
     approvalRequired: true, approvalValid: false, approvedBy: null, withdrawn: false, currentClaim: null, needsConfirm: false, done: false, doneByAgentOwnEvidence: false,
     unknown: [], newestRecordAt: 0, newestAgentRecordAt: 0, newestAgentRecordId: null, newestHlc: null, lastMaterialChangeFields: [], lastMaterialIdx: -1, workable: false, policy: 'every-agent-card',
     refs: [], requester: null, requestTextHash: null, recordedAsHash: null, pickupHold: null, pickupHeld: false, needLockedToRequest: false, requestApproved: false, requestApprovedAtCreation: false,
@@ -952,6 +1011,7 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
   const titlesSeen: string[] = [];
   const evidenceIdx = new Map<string, number>(); const claimIdx = new Map<string, number>();
   const confirms: Array<{ tap: TapState; idx: number; reopens: string[] }> = [];
+  let personActed = false;
   let idx = -1;
   // A card's `created` record is folded first whatever its clock: a fixed-id card's `created` written
   // again in a lease race (before the first replicated) takes the newer clock under its one key, and must
@@ -969,6 +1029,9 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
     const by = v.by as By;
     const at = v.at as string;
     const type = v.recordType as WorkRecordType;
+    // An agent archive is weighed against the person writes BEFORE it (this flag), and overridden by any after (below the loop).
+    const personActedBefore = personActed;
+    if (by.kind === 'person') personActed = true;
     // The quiet clock reads the AGENT's activity (agent-work-cards-default §3): its own records, the holder's note
     // pointers (presence in the card's conversation), the card's creation (the baseline: a new card is never quiet at
     // birth) and a delivered hand-over (the agent was just given the card). A person's tap does not reset it.
@@ -1089,6 +1152,18 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
         break;
       }
       case 'tap': {
+        if (by.kind === 'agent') {
+          // agent-withdraw-own-card: kept apart from person taps; it never enters `taps`, so nothing reads it as a person's.
+          if (v.action === 'archive') {
+            const bar = agentArchiveBar(f, personActedBefore, opts?.phoneOnly === true);
+            f.agentWithdrawals.push({ id: rec.id, at, reason: v.reason as string, ...(typeof v.writerBinding === 'string' ? { writerBinding: v.writerBinding } : {}), state: bar ? 'rejected' : 'standing', ...(bar ? { rejectedBecause: bar } : {}) });
+          } else if (v.action === 'unarchive') {
+            // Only an agent archive can be put back this way; an unarchive naming anything else (a person's archive) does nothing.
+            const w = f.agentWithdrawals.find((x) => x.id === v.names && x.state === 'standing');
+            if (w) { w.state = 'restored'; w.restoredBy = rec.id; w.restoredAt = at; }
+          }
+          break;
+        }
         const t: TapState = { id: rec.id, action: v.action as TapAction, by, at, hlc: rec.hlc,
           ...(v.materialHash ? { materialHash: v.materialHash as string } : {}), ...(v.questionId ? { questionId: v.questionId as string } : {}),
           ...(v.answer ? { answer: v.answer as string } : {}), ...(v.claimId ? { claimId: v.claimId as string } : {}),
@@ -1152,6 +1227,13 @@ export function foldCard(cardId: string, records: FoldRecord[], policies: FoldRe
   const standing = f.archives.length ? f.taps.find((t) => t.id === f.archives[f.archives.length - 1]) : undefined;
   const closedTitle = standing ? titleAtArchive.get(standing.id) : undefined;
   f.closeout = standing?.closeAs && standing.note ? { as: standing.closeAs, note: standing.note, by: standing.by, at: standing.at, tapId: standing.id, title: closedTitle?.title ?? f.title, ...(closedTitle?.unconfirmed ? { titleUnconfirmed: true as const } : {}) } : null;
+  // agent-withdraw-own-card: a person's write anywhere on the card (before: rejected above; after: here) wins, and so does
+  // the card no longer qualifying as it stands now. Only then does the agent's withdrawal take the card off the lists.
+  f.personActed = personActed;
+  const finalBar = agentArchiveBar(f, personActed, opts?.phoneOnly === true);
+  for (const w of f.agentWithdrawals) if (w.state === 'standing' && finalBar) w.state = 'overridden';
+  f.agentWithdrawal = [...f.agentWithdrawals].reverse().find((w) => w.state === 'standing') ?? null;
+  if (f.agentWithdrawal) f.archives = [...f.archives, f.agentWithdrawal.id];
   f.materialHash = f.created ? materialHashOf(f) : '';
   // The caller passes the policy records that apply (all of them for a read; the prefix seen so far when deriving causes).
   f.policy = opts?.policyOverride ?? policyAt(policies);
@@ -1315,7 +1397,7 @@ export interface PickupCause { id: string; cardId: string; kind: CauseKind; agen
  * a quiet card is a `retry` cause. Board policy records interleave by HLC. O(n²) in the card's
  * record count, which is small (≈12).
  */
-export function derivePickupCauses(cardId: string, records: FoldRecord[], policies: FoldRecord[]): PickupCause[] {
+export function derivePickupCauses(cardId: string, records: FoldRecord[], policies: FoldRecord[], foldOpts?: { phoneOnly?: boolean }): PickupCause[] {
   const card = records.filter((r) => r.d.cardId === cardId);
   const timeline = [...card, ...policies].sort(foldOrder);
   // The card's `created` record first, as foldCard folds it (work-board-cards-appear §1 Create).
@@ -1336,7 +1418,7 @@ export function derivePickupCauses(cardId: string, records: FoldRecord[], polici
     // claim, an answer is a tap), so no fold is needed at them: the walk is quadratic only in taps, edits
     // and claims, not in a long run of evidence or notes (agent-work-cards-default §2 excludes `note`).
     if (type === 'evidence' || type === 'waiting-on' || type === 'note') continue;
-    const f = foldCard(cardId, seenCard, seenPol);
+    const f = foldCard(cardId, seenCard, seenPol, foldOpts);
     const by = (rec.d.by as By) ?? { kind: 'system' };
     const at = String(rec.d.at ?? '');
     // The holder's one automatic re-pickup (§3 "Quiet"): a work cause on a card that is already workable,
