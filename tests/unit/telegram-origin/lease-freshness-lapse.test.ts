@@ -62,15 +62,23 @@ describe('a send refused at the boundary for the lease', () => {
     const h = await harness();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     h.lease.held = false;
+    const sendStarted = Date.now();
     await expect(h.send()).rejects.toMatchObject({ reason: 'lease-freshness-lapsed', outcome: 'held' });
+    const sendEnded = Date.now();
     expect(h.network).not.toHaveBeenCalled();
     const id = await h.operationId();
     const row = (await h.runtime.store.getOperation(id))!;
     expect(row.attempts.at(-1)).toMatchObject({ outcome: 'known-failed', reason: 'lease-freshness-lapsed' });
     expect((await h.runtime.store.listOrigins()).records[0].children[0].attempts).toBe(0); // the transport budget was not charged
+    // The next attempt is the 2 s lease step taken at the refusal, which falls inside the send: measured
+    // against the send's own start and end, not the attempt row's createdAt (the claim, which comes
+    // before the authorize and dispatch work a loaded host stretches past a second).
     const nextAttemptAt = row.attempts.at(-1)!.nextAttemptAt!;
-    expect(nextAttemptAt - row.attempts.at(-1)!.createdAt).toBeGreaterThan(1_000);
-    expect(nextAttemptAt - row.attempts.at(-1)!.createdAt).toBeLessThanOrEqual(2_500);
+    expect(nextAttemptAt - sendStarted).toBeGreaterThan(1_000);
+    expect(nextAttemptAt - sendEnded).toBeLessThanOrEqual(2_500);
+    // Anchored at the send's start too, so a slow send can never let the 30 s rung pass: the step must
+    // land well under halfway to 30 s from before the refusal (a send slower than 12 s fails here, loudly).
+    expect(nextAttemptAt - sendStarted).toBeLessThan(15_000);
     const lines = warn.mock.calls.map(call => String(call[0])).filter(line => line.includes('lease-freshness-lapsed: held'));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain(`held ${id} at the network boundary`);
@@ -157,12 +165,14 @@ describe('a send refused at the boundary for the lease', () => {
     await delay(2_200);
     h.lease.held = true;
     h.lease.boundaryRefusals = 1; // the pass sees the lease held; the boundary read, one call later, sees it lapsed again
-    const before = Date.now();
+    const passStarted = Date.now();
     expect(await h.runtime.recoverHeld()).toMatchObject({ processed: 1, recovered: 0 });
+    const passEnded = Date.now(); // the refusal's 2 s step is taken inside the pass, which a loaded host stretches
     expect(h.network).not.toHaveBeenCalled();
     const row = (await h.runtime.store.getOperation(id))!;
     expect(row.recovery).toMatchObject({ attempts: 1 });
-    expect(row.recovery!.nextAttemptAt - before).toBeLessThanOrEqual(2_500); // the 30 s rung was moved to the 2 s step
+    expect(row.recovery!.nextAttemptAt - passEnded).toBeLessThanOrEqual(2_500); // the 30 s rung was moved to the 2 s step
+    expect(row.recovery!.nextAttemptAt - passStarted).toBeLessThan(15_000); // a slow pass cannot hide the 30 s rung
     expect(row.attempts.filter(a => a.reason === 'lease-freshness-lapsed')).toHaveLength(2);
     await delay(2_200);
     expect(await h.runtime.recoverHeld()).toMatchObject({ recovered: 1 });
