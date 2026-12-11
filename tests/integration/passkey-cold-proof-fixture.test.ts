@@ -19,12 +19,12 @@ import { PlaywrightSeatLease } from '../../src/core/PlaywrightSeatLease.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { createRoutes } from '../../src/server/routes.js';
 import { authMiddleware } from '../../src/server/middleware.js';
-import { useBrowserLane } from '../setup/browserLane.js';
+import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
 
 const HAS_CHROME = resolveChromeExecutable() !== null;
-const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000 } as const;
+const LAUNCH = { headless: true, launchTimeoutMs: 30_000, operationTimeoutMs: 20_000, extraChromeArgs: TEST_CHROME_ARGS } as const;
 const EMAIL = 'agent@example.com';
 
 describe.skipIf(!HAS_CHROME)('cold proof against the WebAuthn fixture (real Chrome)', () => {

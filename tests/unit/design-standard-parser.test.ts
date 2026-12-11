@@ -23,7 +23,7 @@ describe('design standard parser', () => {
   it('reads the approved standard unchanged, including all accessibility and inline earned references', () => {
     const parsed = parseDesignStandard(standard);
     expect(parsed.errors).toEqual([]);
-    expect(parsed.rules).toHaveLength(69);
+    expect(parsed.rules).toHaveLength(70);
     expect(parsed.rules.filter(r => r.checkKind === 'machine')).toHaveLength(29);
     expect(parsed.rules.find(r => r.id === 'DS-A11Y-1')).toBeDefined();
     expect(parsed.rules.find(r => r.id === 'DS-DELIGHT-6')?.earnedFrom).toContain('DF-0001');

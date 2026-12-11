@@ -1,0 +1,47 @@
+{
+  "ts": "2026-12-11T03:42:50.076Z",
+  "slug": "test-chrome-mock-keychain",
+  "headCommit": "5871c1dbe2038af6af9291cae18be0f5a036d7c1",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 1,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/scaffold/templates.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group union trace for tree 647115ae on main 9422fb05: car 20 codex probe limit (CONCUR Throughput 1cd46d48), car 22 load-scaled test waits (CONCUR Scaling 23bf5011), car 23 test Chrome mock keychain (CONCUR Scaling 70c6f0a4), and the at-a-glance docs car (non-author helper concur, Compass trace d83df524). Restacked together by Turns; all four screened GREEN (run-500, run-501, run-502). No content change beyond the restack.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T03-35-07-000Z-test-chrome-mock-keychain-group-647115ae.json",
+      "hash": "c34d5daa52b70824d299ceb109ea7f4dca47855f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/scaffold/templates.ts",
+        "added": 1,
+        "deleted": 0,
+        "baseBlob": "65b85599798ee3e566f9df517f40e6fdd02b7e05",
+        "stagedBlob": "3334533abf3e2cabda6ff3a2d42cb075133ecc32"
+      }
+    ]
+  }
+}

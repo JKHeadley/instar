@@ -8,7 +8,7 @@ import {
   resolveChromeExecutable,
 } from '../../src/core/ChromeCdpReloginBrowser.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { useBrowserLane } from '../setup/browserLane.js';
+import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
 
 useBrowserLane();
 
@@ -49,7 +49,7 @@ describe('ChromeCdpReloginBrowser real process', () => {
   it.skipIf(resolveChromeExecutable() === null)('a visible hCaptcha frame reads as captcha; a hidden one does not', async () => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'relogin-chrome-profile-'));
     dirs.push(profile);
-    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000 });
+    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
     try {
       const page = (visible: boolean) => `<!doctype html><html><head><title>Sign in</title></head><body><button>Continue</button>
         <iframe src="https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html" width="${visible ? 400 : 0}" height="${visible ? 500 : 0}" style="${visible ? '' : 'display:none'}"></iframe></body></html>`;
@@ -58,7 +58,7 @@ describe('ChromeCdpReloginBrowser real process', () => {
     } finally {
       await browser.close();
     }
-    const browser2 = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000 });
+    const browser2 = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
     try {
       const hidden = `<!doctype html><html><head><title>Sign in</title></head><body><button>Continue</button>
         <iframe src="https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html" style="display:none"></iframe></body></html>`;
@@ -71,7 +71,7 @@ describe('ChromeCdpReloginBrowser real process', () => {
   it.skipIf(resolveChromeExecutable() === null)('plain warm-up runs Chrome with no debugging connection, quits it, and refuses while the automated browser is open', async () => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'relogin-chrome-profile-'));
     dirs.push(profile);
-    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000 });
+    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
     await browser.open('data:text/html,<title>x</title>');
     await expect(browser.warmUpPlain('https://example.com/', 5_000)).rejects.toThrow('relogin-browser-still-open');
     await browser.close();
@@ -88,7 +88,7 @@ describe('ChromeCdpReloginBrowser real process', () => {
     // the numbered visible controls (never an input value) and the click re-checks the text.
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'relogin-chrome-profile-'));
     dirs.push(profile);
-    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000 });
+    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
     try {
       const html = `<!doctype html><html><head><title>Review our updated terms</title></head><body>
         <input type="password" value="hunter-2-secret"><input type="text" value="typed-value">
@@ -124,7 +124,7 @@ describe('ChromeCdpReloginBrowser real process', () => {
   it.skipIf(resolveChromeExecutable() === null)('classifies a Cloudflare "Just a moment" bot-check hold as interstitial, not captcha or unknown', async () => {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'relogin-chrome-profile-'));
     dirs.push(profile);
-    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000 });
+    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
     try {
       const html = `<!doctype html><html><head><title>Just a moment...</title></head><body>
         <h1>claude.ai</h1><p>Verifying you are human. This may take a few seconds.</p>
@@ -141,7 +141,7 @@ describe('ChromeCdpReloginBrowser real process', () => {
     // and timed out three times while the popup sat open.
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'relogin-chrome-profile-'));
     dirs.push(profile);
-    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000 });
+    const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
     try {
       // No <script> tag in the popup document: it is written from inside the main page's script,
       // where a literal </script> would end that script early.
@@ -185,6 +185,7 @@ describe('ChromeCdpReloginBrowser real process', () => {
       // up eight simultaneous real-Chrome shards. Keep this integration bound
       // explicit so runner contention is not mistaken for a browser defect.
       launchTimeoutMs: 30_000,
+      extraChromeArgs: TEST_CHROME_ARGS,
     });
     try {
       const html = `<!doctype html><html><body>
@@ -215,7 +216,7 @@ describe('ChromeCdpReloginBrowser real process', () => {
     const withPage = async (html: string, run: (browser: ChromeCdpReloginBrowser) => Promise<void>) => {
       const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'relogin-chooser-profile-'));
       dirs.push(profile);
-      const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000 });
+      const browser = new ChromeCdpReloginBrowser({ userDataDir: profile, headless: true, launchTimeoutMs: 30_000, extraChromeArgs: TEST_CHROME_ARGS });
       try { await browser.open(`data:text/html,${encodeURIComponent(html)}`); await run(browser); }
       finally { await browser.close(); }
     };

@@ -108,7 +108,7 @@ export class PlainChromeReloginBrowser extends ChromeCdpReloginBrowser {
     this.launchBudgetMs = Math.max(this.seamed ? 1_000 : 30_000, Math.min(120_000, options.launchTimeoutMs ?? 30_000));
     this.allowFixtureUrls = options.allowFixtureUrls === true;
     this.runAppleEvent = options.runAppleEvent ?? runOsascript;
-    this.launchChrome = options.launch ?? ((dir, url) => launchWithLaunchServices(dir, url, this.chromePath, this.launchBudgetMs));
+    this.launchChrome = options.launch ?? ((dir, url) => launchWithLaunchServices(dir, url, this.chromePath, this.launchBudgetMs, this.extraChromeArgs));
   }
 
   override async open(url: string): Promise<void> {
@@ -279,12 +279,12 @@ async function findProfilePid(chromePath: string, userDataDir: string): Promise<
  * would hand the URL to that live Chrome (possibly a person finishing a sign-in by hand), and
  * the repair must never drive or close a window it did not start.
  */
-async function launchWithLaunchServices(userDataDir: string, url: string, chromePath: string, timeoutMs: number): Promise<number> {
+async function launchWithLaunchServices(userDataDir: string, url: string, chromePath: string, timeoutMs: number, extraArgs: readonly string[]): Promise<number> {
   if (await findProfilePid(chromePath, userDataDir) !== null) throw new Error('relogin-profile-in-use');
   const appPath = chromePath.replace(/\/Contents\/MacOS\/[^/]+$/, '');
   await new Promise<void>((resolve, reject) => {
     const child = spawn('/usr/bin/open', ['-na', appPath, '--args', `--user-data-dir=${userDataDir}`,
-      '--no-first-run', '--no-default-browser-check', '--disable-sync', url], { stdio: 'ignore' });
+      '--no-first-run', '--no-default-browser-check', '--disable-sync', ...extraArgs, url], { stdio: 'ignore' });
     child.on('error', () => reject(new Error('chrome-launch-failed')));
     child.on('exit', (code) => code === 0 ? resolve() : reject(new Error('chrome-launch-failed')));
   });

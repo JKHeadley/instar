@@ -24,8 +24,10 @@
  * JOIN. A new test file that launches a real Chrome (ChromeCdpReloginBrowser,
  * PlainChromeReloginBrowser, or any Chrome binary) adds, right after its imports:
  *
- *   import { useBrowserLane } from '../setup/browserLane.js';
+ *   import { TEST_CHROME_ARGS, useBrowserLane } from '../setup/browserLane.js';
  *   useBrowserLane();
+ *
+ * and passes `extraChromeArgs: TEST_CHROME_ARGS` to every browser it constructs.
  *
  * Files that only script a fake CDP `send` (no Chrome process) do not join.
  */
@@ -36,6 +38,14 @@ import { afterAll, beforeAll } from 'vitest';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const OP = 'tests/setup/browserLane.ts';
+
+/**
+ * Switches every test-launched Chrome gets, so it never touches the macOS system keychain.
+ * On 10 Dec 2026 a headless test Chrome found no keychain under the run's temporary home and
+ * macOS put a "Keychain Not Found" dialog (with "Reset To Defaults") in front of the person
+ * at the Laptop. The same pair puppeteer and playwright pass by default.
+ */
+export const TEST_CHROME_ARGS: readonly string[] = Object.freeze(['--use-mock-keychain', '--password-store=basic']);
 
 /** How long a file waits for another file's Chrome to finish before failing. */
 export const BROWSER_LANE_WAIT_MS = 15 * 60_000;
