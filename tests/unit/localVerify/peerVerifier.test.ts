@@ -2954,3 +2954,110 @@ describe('protected-main read immediately before dispatch', () => {
     expect(c.peer.runs()).toEqual([expect.objectContaining({ kind: 'main', headSha: newHead, baseSha: newHead })]);
   });
 });
+
+// ── lead view of a busy or draining peer (upgrades/next/lead-peer-status-fresh.md) ──
+
+describe('coordinator — the lead view of a peer running its attempt stays fresh', () => {
+  type PeerRow = { machineId: string; status: PeerStatus | null; statusAgeMs: number | null; outstandingAttemptId: string | null; consecutiveFailures: number };
+  const row = (c: ReturnType<typeof coordinator>): PeerRow => c.svc.snapshot().peers.configured.find((p) => p.machineId === 'peer1') as PeerRow;
+  const statusCalls = (c: ReturnType<typeof coordinator>) => c.peer.calls.filter((x) => x.kind === 'status').length;
+  const DRAIN = { until: null, reason: 'owner needs the machine', setAt: '2026-10-21T12:00:30.000Z', setBy: 'owner' };
+
+  /** PR 1 handed to peer1 (the local slot is held by another suite); returns the attempt id. */
+  async function busyPeer() {
+    const c = coordinator();
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([1]);
+    return { c, attemptId: c.peer.runs()[0].attemptId };
+  }
+
+  it('re-reads the busy peer after statusMs and shows its inFlight and drain; no read within statusMs', async () => {
+    const { c, attemptId } = await busyPeer();
+    const before = statusCalls(c);
+    // The peer now runs our attempt and its owner drained it.
+    c.peer.setStatus({ inFlight: { attemptId, pr: 1 }, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: true, signerKeyHash: PEER_KEY_HASH, draining: DRAIN });
+    c.advance(PEER_LIMITS.statusMs - 1);
+    await c.svc.tick();
+    await c.runTimers();
+    expect(statusCalls(c)).toBe(before); // still within the throttle: no extra read
+    expect(row(c).status?.inFlight).toBeNull(); // the pre-dispatch snapshot, with its age shown
+    expect(row(c).statusAgeMs).toBe(PEER_LIMITS.statusMs - 1);
+    c.advance(1);
+    await c.svc.tick();
+    await c.runTimers();
+    expect(statusCalls(c)).toBe(before + 1);
+    const r = row(c);
+    expect(r.status?.inFlight).toEqual({ attemptId, pr: 1 });
+    expect(r.status?.slotBusy).toBe(true);
+    expect(r.status?.draining).toMatchObject({ reason: 'owner needs the machine', setBy: 'owner' });
+    expect(r.statusAgeMs).toBe(0);
+    expect(r.outstandingAttemptId).toBe(attemptId);
+  });
+
+  it('never dispatches to the busy peer, even when its fresh status reads idle', async () => {
+    const { c, attemptId } = await busyPeer();
+    await c.svc.request(2);
+    for (let i = 0; i < 4; i++) { c.advance(PEER_LIMITS.statusMs); await c.svc.tick(); await c.runTimers(); }
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([1]); // one outstanding attempt per peer, as before
+    expect(c.svc.snapshot().peers.reserved).toEqual([expect.objectContaining({ pr: 1, peer: 'peer1', attemptId })]);
+    expect(c.svc.snapshot().queue.find((e) => e.pr === 2)?.remote).toBeUndefined();
+  });
+
+  it('a failed status read on the busy peer counts nothing and leaves its attempt alone', async () => {
+    const { c, attemptId } = await busyPeer();
+    c.peer.setStatus(null); // the status endpoint stops answering; the result poll still answers "running"
+    for (let i = 0; i < PEER_LIMITS.breakerFailures + 2; i++) { c.advance(PEER_LIMITS.statusMs); await c.svc.tick(); await c.runTimers(); }
+    expect(c.signals.filter((s) => s.startsWith('local-verify:peer-breaker'))).toEqual([]);
+    expect(c.peer.calls.filter((x) => x.kind === 'cancel')).toEqual([]);
+    expect(c.peer.runs()).toHaveLength(1);
+    expect(c.svc.snapshot().peers.reserved).toEqual([expect.objectContaining({ pr: 1, attemptId })]);
+    const r = row(c);
+    expect(r.status).toBeNull(); // shown as unread, with its age, never as idle
+    expect(r.statusAgeMs).toBe(0);
+    expect(r.consecutiveFailures).toBe(0);
+    expect(r.outstandingAttemptId).toBe(attemptId);
+  });
+
+  it('a never-read peer shows a null age; a peer with no attempt of ours shows no attempt marker', async () => {
+    const fresh = coordinator();
+    expect(row(fresh)).toMatchObject({ status: null, statusAgeMs: null, outstandingAttemptId: null });
+    const c = coordinator({ peerIds: ['peer1', 'peer2'] });
+    c.setForeignHolders([9001]);
+    await c.svc.request(1);
+    await c.runTimers();
+    const rows = c.svc.snapshot().peers.configured as PeerRow[];
+    expect(rows.find((p) => p.machineId === 'peer1')).toMatchObject({ outstandingAttemptId: c.peer.runs()[0].attemptId, statusAgeMs: 0 });
+    expect(rows.find((p) => p.machineId === 'peer2')).toMatchObject({ outstandingAttemptId: null });
+  });
+
+  it('a status read taken while busy is re-read before the peer is offered work again, and the next PR then goes to it', async () => {
+    const { c, attemptId } = await busyPeer();
+    const req = c.peer.runs()[0];
+    // Time T: a pump (no tick, so no result poll) runs the dispatch; its busy-time read sees our attempt running.
+    c.advance(PEER_LIMITS.statusMs);
+    c.peer.setStatus({ inFlight: { attemptId, pr: 1 }, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: true, signerKeyHash: PEER_KEY_HASH });
+    const beforeBusy = statusCalls(c);
+    await c.svc.request(2); // stays queued: the local slot is held by another suite and peer1 holds PR 1
+    await c.runTimers();
+    expect(statusCalls(c)).toBe(beforeBusy + 1);
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([1]);
+    // Before T + statusMs: the attempt finishes while the cached status still shows it in flight.
+    c.advance(1);
+    expect(row(c).status?.inFlight).toEqual({ attemptId, pr: 1 });
+    c.peer.setStatus({ inFlight: null, verifierVersion: '1.0.0', policyHash: POLICY, slotBusy: false, signerKeyHash: PEER_KEY_HASH });
+    c.peer.setResult(() => ({ state: 'done', record: record({
+      pr: req.pr, headSha: req.headSha, baseSha: req.baseSha, machineId: 'peer1', startedAt: new Date(Date.parse('2026-10-21T12:00:00.000Z') + 60_000).toISOString(),
+      attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 },
+    }) }));
+    const beforeEnd = statusCalls(c);
+    await c.svc.tick(); // the result poll imports PR 1; the dispatch that follows re-reads peer1 although its read is 1 ms old
+    await c.runTimers();
+    expect(c.svc.snapshot().queue.some((e) => e.pr === 1)).toBe(false);
+    expect(statusCalls(c)).toBe(beforeEnd + 1);
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([1, 2]);
+    expect(c.svc.snapshot().peers.reserved).toEqual([expect.objectContaining({ pr: 2, peer: 'peer1' })]);
+    expect(row(c).status?.inFlight).toBeNull();
+  });
+});

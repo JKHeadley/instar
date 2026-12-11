@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "lead-peer-status-fresh",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T16:50:04.013Z",
+  "artifactPath": "upgrades/side-effects/lead-peer-status-fresh.md",
+  "artifactSha256": "1abbca626d729f21ca92f32986a5933d2ed08806c138cce604f7666a4cab8365",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peer.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "upgrades/next/lead-peer-status-fresh.md",
+    "upgrades/side-effects/lead-peer-status-fresh.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the verify lead showed a busy or draining peer as free (M5 ran attempt a7605ff0 for #4577 while the lead's peers block showed inFlight null, slotBusy false, no drain; 11 Dec). The lead refreshed peer status only in its dispatch pass and skipped peers holding its attempts. Now it re-reads status of peers holding its attempts at the top of dispatchOnce on the existing statusMs throttle, without touching the breaker or dispatch decisions, and peersInfo rows show statusAgeMs and outstandingAttemptId. Unit tests on both sides of each boundary; non-author review CONCUR. No credential.",
+  "eli16Path": "upgrades/next/lead-peer-status-fresh.md",
+  "sideEffectsPath": "upgrades/side-effects/lead-peer-status-fresh.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -3907,6 +3907,13 @@ export class LocalVerifyService {
   /* @self-action-controller: local-verify-peer-dispatch */
   private async dispatchOnce(): Promise<void> {
     if (this.dispatchRunning) return;
+    // Lead view only: a peer running an attempt of ours is re-read before any early return below
+    // (upgrades/next/lead-peer-status-fresh.md). Decides nothing; no peer is offered work here.
+    const leadClient = this.peerClient;
+    if (leadClient && !this.stopped && this.queue.some((e) => e.remote)) {
+      this.dispatchRunning = true;
+      try { await this.refreshOutstandingPeerStatus(leadClient); } finally { this.dispatchRunning = false; }
+    }
     const peers = this.fitPeers(this.configuredPeers());
     const client = this.peerClient;
     if (!client || peers.length === 0) return;
@@ -3937,10 +3944,13 @@ export class LocalVerifyService {
         this.peerHealth.set(peer.machineId, h);
         if (!peerHealthy(h, now)) continue;
         if (this.queue.some((e) => e.remote?.machineId === peer.machineId)) continue; // one outstanding attempt per peer
-        if (now - h.statusAt >= PEER_LIMITS.statusMs || !h.status) {
+        // `statusReadWhileBusy`: a status read for the lead view while our attempt ran there never stands
+        // in for the read that offers this peer work, so the dispatch reads exactly as it did before.
+        if (now - h.statusAt >= PEER_LIMITS.statusMs || !h.status || h.statusReadWhileBusy) {
           const st = await client.status(peer).catch(() => null);
           h.statusAt = this.now();
           h.status = st;
+          h.statusReadWhileBusy = false;
           if (!st) { this.peerFailure(peer, h, 'status-unreachable'); continue; }
           // A disabled peer answered: reachable, so it clears the breaker; it takes no work (below).
           if (st.enabled === false) { noteSuccess(h); continue; }
@@ -4209,6 +4219,28 @@ export class LocalVerifyService {
     if (!this.peerResultTampered.delete(machineId) && this.peerResultTamperedCleared.has(machineId)) return;
     this.peerResultTamperedCleared.add(machineId);
     try { this.seams.clearSignal?.(`local-verify:peer-result-unverified:${machineId}`, 'the peer sent a verified result again'); } catch { /* @silent-fallback-ok: the attention item's own lifecycle still closes it */ }
+  }
+
+  /**
+   * Lead view (`GET /local-verify` peers): a peer holding an attempt of this lead is skipped by dispatch
+   * (one outstanding attempt per peer), and is often left out by the fit filter because the run itself
+   * loads it, so its cached status stayed the idle pre-dispatch snapshot for the whole run, with no
+   * drain shown. Re-read each such peer on the same PEER_LIMITS.statusMs throttle. This decides nothing:
+   * a failed read is not counted toward the breaker (the result poll already judges this peer's health,
+   * and the breaker never ends an outstanding attempt), no helper notice is passed on, and the read is
+   * marked so the dispatch path still re-reads before it offers this peer work again.
+   */
+  private async refreshOutstandingPeerStatus(client: PeerClient): Promise<void> {
+    for (const peer of this.configuredPeers()) {
+      if (!this.queue.some((e) => e.remote?.machineId === peer.machineId)) continue;
+      const h = this.peerHealth.get(peer.machineId) ?? { consecutiveFailures: 0, openUntil: null, status: null, statusAt: 0 };
+      this.peerHealth.set(peer.machineId, h);
+      if (this.now() - h.statusAt < PEER_LIMITS.statusMs) continue;
+      const st = await client.status(peer).catch(() => null); // @silent-fallback-ok: an unread status shows as null with its age; dispatch re-reads it
+      h.status = st;
+      h.statusAt = this.now();
+      h.statusReadWhileBusy = true;
+    }
   }
 
   private peerFailure(peer: PeerTarget, h: PeerHealth, why: string): void {
@@ -4509,7 +4541,7 @@ export class LocalVerifyService {
   }
 
   /** Coordinator view of the peers for `GET /local-verify`. */
-  peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; consecutiveFailures: number; openUntil: string | null; deadlineScale: number; busyLoadPerCore: number | null }>;
+  peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; statusAgeMs: number | null; outstandingAttemptId: string | null; consecutiveFailures: number; openUntil: string | null; deadlineScale: number; busyLoadPerCore: number | null }>;
     reserved: Array<{ pr: number; peer: string; attemptId: string; state: string; sentAt: string; sentDuringPause: string | null; adoptedEpoch: number | null; deadlineScale: number }>;
     trust: ReturnType<LocalVerifyService['peerTrustInfo']>;
     worksThroughRestart: boolean; restartEpisode: { id: string; startedAt: string } | null } {
@@ -4517,7 +4549,11 @@ export class LocalVerifyService {
     return {
       configured: this.configuredPeers().map((p) => {
         const h = this.peerHealth.get(p.machineId);
-        return { machineId: p.machineId, healthy: peerHealthy(h, now), status: h?.status ?? null, consecutiveFailures: h?.consecutiveFailures ?? 0, openUntil: h?.openUntil ? new Date(h.openUntil).toISOString() : null,
+        const outstanding = this.queue.find((e) => e.remote?.machineId === p.machineId)?.remote;
+        return { machineId: p.machineId, healthy: peerHealthy(h, now), status: h?.status ?? null,
+          // How old `status` is (null = never read), and this lead's own attempt running there (known here, no read).
+          statusAgeMs: h && h.statusAt > 0 ? Math.max(0, now - h.statusAt) : null, outstandingAttemptId: outstanding?.attemptId ?? null,
+          consecutiveFailures: h?.consecutiveFailures ?? 0, openUntil: h?.openUntil ? new Date(h.openUntil).toISOString() : null,
           // CMT-2085: the peer's configured time-limit scale (1 = normal) and its load-average fallback threshold.
           deadlineScale: carrierScale(p), busyLoadPerCore: p.busyLoadPerCore ?? null };
       }),

@@ -560,6 +560,8 @@ export interface PeerHealth {
   openUntil: number | null;
   status: PeerStatus | null;
   statusAt: number;
+  /** `status` was read for the lead view while this lead's attempt ran on the peer; dispatch re-reads before offering work. */
+  statusReadWhileBusy?: boolean;
 }
 
 export function peerHealthy(h: PeerHealth | undefined, now: number): boolean {
