@@ -44,14 +44,17 @@ vi.mock('node:child_process',async(importOriginal)=>{
 // Execute the real slot builder in an owned protected interpreter. Only this
 // call boundary adapts the fixture's tool-cache permissions; slot verification,
 // copied native storage and all existing launchd IO assertions remain real.
+// Test-line load can stretch the slot's cold smoke start past production's 15 s;
+// these tests run outside any server, so they allow 90 s (see RUNTIME_SLOT_SMOKE_TIMEOUT_MS).
+const SLOT_SMOKE_TEST_TIMEOUT_MS=90_000;
 vi.mock('../../src/recovery/RecoveryRuntimeSlot.js',async importOriginal=>{
  const actual=await importOriginal<typeof import('../../src/recovery/RecoveryRuntimeSlot.js')>();
  const {execFileSync}=await import('node:child_process');
  return{...actual,prepareRecoveryRuntimeSlot:(entrypoint:string,stateDir:string)=>{
   if(!host.ownedNode)throw new Error('protected fixture interpreter missing');
-  const code=`const {prepareRecoveryRuntimeSlot}=await import(process.argv[1]);process.stdout.write(JSON.stringify(prepareRecoveryRuntimeSlot(process.argv[2],process.argv[3])));`;
-  return JSON.parse(execFileSync(host.ownedNode,['--input-type=module','-e',code,pathToFileURL(path.resolve('dist/recovery/RecoveryRuntimeSlot.js')).href,entrypoint,stateDir],{
-   encoding:'utf8',timeout:60000,maxBuffer:16384,stdio:['ignore','pipe','pipe'],cwd:host.home,env:{HOME:host.home,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
+  const code=`const {prepareRecoveryRuntimeSlot}=await import(process.argv[1]);process.stdout.write(JSON.stringify(prepareRecoveryRuntimeSlot(process.argv[2],process.argv[3],{smokeTimeoutMs:Number(process.argv[4])})));`;
+  return JSON.parse(execFileSync(host.ownedNode,['--input-type=module','-e',code,pathToFileURL(path.resolve('dist/recovery/RecoveryRuntimeSlot.js')).href,entrypoint,stateDir,String(SLOT_SMOKE_TEST_TIMEOUT_MS)],{
+   encoding:'utf8',timeout:180_000,maxBuffer:16384,stdio:['ignore','pipe','pipe'],cwd:host.home,env:{HOME:host.home,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
  }};
 });
 
@@ -69,7 +72,9 @@ import {installBootWrapper} from '../../src/commands/setup.js';
 function sshPublicKey():string{
  const key=crypto.generateKeyPairSync('ed25519').publicKey.export({type:'spki',format:'der'}).subarray(-32),type=Buffer.from('ssh-ed25519'),wire=Buffer.alloc(4+type.length+4+32);wire.writeUInt32BE(type.length);type.copy(wire,4);wire.writeUInt32BE(32,4+type.length);key.copy(wire,8+type.length);return 'ssh-ed25519 '+wire.toString('base64');
 }
-describe('production recovery enrollment and persistent installation lifecycle',()=>{
+// Each test may prepare a runtime slot (copy, hash and a cold smoke start, up to 90 s)
+// inside the 180 s wrapper above, so the per-test limit sits above both.
+describe('production recovery enrollment and persistent installation lifecycle',{timeout:300_000},()=>{
  let directory:string,enrollment:RecoveryEnrollment,configFile:string,entrypoint:string,operatorLine:string,config:RecoveryHostConfig;
  let certificate:ReturnType<typeof signRecovery<RecoveryCertificate>>,checkpoint:ReturnType<typeof signRecovery<RecoveryCheckpoint>>,advert:ReturnType<typeof signRecovery<RecoveryEnrollmentAdvert>>;
  const platformDescriptor=Object.getOwnPropertyDescriptor(process,'platform')!;
