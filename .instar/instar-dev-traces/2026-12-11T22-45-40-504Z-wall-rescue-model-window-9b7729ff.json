@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "wall-rescue-model-window",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T22:45:40.504Z",
+  "artifactPath": "upgrades/side-effects/wall-rescue-model-window.md",
+  "artifactSha256": "9fb18f6580183898fccf58c72fd98ddfac0225d25adb008e3f546753503a753b",
+  "coveredFiles": [
+    "src/core/UsageWallRescue.ts",
+    "tests/unit/usage-wall-rescue-model-window.test.ts",
+    "upgrades/next/wall-rescue-model-window.md",
+    "upgrades/side-effects/wall-rescue-model-window.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1, rung 4 ladder car (Chief GO 3c7b2ff1): on 11 Dec the Chief of Staff's Fable session stopped at its Fable limit 14:21-14:39; the wall rescue saw it at 14:25:58 and 14:37:56 and refused both as source-not-walled because corroborate() counted only the 5-hour and weekly windows (weekly 82%, fable 100%); it was moved by hand and would otherwise have waited about 22 h. Change: corroborate and its reset helper count the measured Fable window only for a session whose model classifies as Fable; every other input gives the old answer, so a Sonnet or Opus session is never moved for a Fable wall (the Chief's rule). Adds a reason to move, never a reason to hold. Known gap kept as a follow-up: target selection still ignores the Fable window (bounded by the 10-min check interval and 12 moves/hour cap). Unit tests on both sides. Non-author CONCUR. No credential.",
+  "eli16Path": "upgrades/next/wall-rescue-model-window.md",
+  "sideEffectsPath": "upgrades/side-effects/wall-rescue-model-window.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Corrects the input to an existing bounded move (10-min per-session interval, 12 moves/hour cap); no new restart, retry, spawn or notify path."
+  }
+}

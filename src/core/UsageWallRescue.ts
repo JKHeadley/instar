@@ -41,7 +41,7 @@ import {
   type WindowAwareDeps,
 } from './windowAwarePlacement.js';
 import { selectRoutineCodexAccount, type RoutineCodexPlacementConfig, type RoutineCodexPlacementContext, type RoutineCodexPlacement } from './routineCodexPlacement.js';
-import { FRESH_READING_MS, compareCodexWeeklyReset, compareWeeklyReset } from './windowAwareChoice.js';
+import { FRESH_READING_MS, classifyLaunchModel, compareCodexWeeklyReset, compareWeeklyReset } from './windowAwareChoice.js';
 
 /** The part of `config.subscriptionPool` this module reads (read LIVE). */
 export interface WallRescueConfigView {
@@ -83,6 +83,30 @@ export function wallRescueEffective(
   return wallRescueSwitchOn(cfg) && usableAccounts(accounts, framework).length >= 2;
 }
 
+/**
+ * The Fable model window, counted only for a session that runs a Fable model and
+ * only when the reading actually measured it. A Fable session stops at "You've hit
+ * your Fable limit" while the account's 5-hour and weekly windows still have room
+ * (11 Dec 2026: sagemind-adriana read weekly 82%, fable 100%), so a check over
+ * those two alone read the wall as "the account has room" and left the Chief of
+ * Staff stopped until the Fable reset, about 22 hours away. A session on another
+ * model never hits that wall, so a full Fable window says nothing about it and it
+ * is not moved for one. A Fable reading the poller could not measure
+ * (fableUnknown) is never counted.
+ */
+function knownFableWindow(a: SubscriptionAccount, model: string | null | undefined): { utilizationPct: number; resetsAt: string } | undefined {
+  if (classifyLaunchModel(model) !== 'fable') return undefined;
+  const q = a.lastQuota;
+  if (!q?.fable || q.fableUnknown === true) return undefined;
+  return Number.isFinite(q.fable.utilizationPct) ? q.fable : undefined;
+}
+
+/** The account's use as the wall check sees it for this session's model: 5-hour, weekly, and the Fable window for a Fable session. */
+export function wallUtilization(a: SubscriptionAccount, model?: string | null): number {
+  const fable = knownFableWindow(a, model);
+  return Math.max(bindingUtilization(a.lastQuota), fable ? fable.utilizationPct : 0);
+}
+
 export type WallRescueOutcome =
   | 'disabled'           // switch off, fewer than 2 usable accounts, or an untagged non-claude session
   | 'in-flight'          // a rescue for this session is already running
@@ -102,7 +126,7 @@ export interface UsageWallRescueDeps {
   readConfig: () => WallRescueConfigView | undefined;
   listAccounts: () => SubscriptionAccount[];
   /** The running session's record (tag + framework). */
-  getSession: (sessionName: string) => { subscriptionAccountId?: string | null; framework?: string } | undefined;
+  getSession: (sessionName: string) => { subscriptionAccountId?: string | null; framework?: string; model?: string | null } | undefined;
   /** The session's EXPLICIT CLAUDE_CONFIG_DIR, or undefined when it rides the default login. */
   configHomeForSession: (sessionName: string) => string | undefined;
   /** Which pool account the default login currently holds (InUseAccountResolver). */
@@ -329,6 +353,7 @@ export class UsageWallRescue {
     cfg: WallRescueConfigView | undefined,
     nowMs: number,
     identityProven: boolean,
+    model?: string | null,
   ): 'source-not-walled' | 'resets-soon' | null {
     if (!source || !this.isFresh(source, nowMs)) return null;
     const soft = this.soft(cfg);
@@ -337,8 +362,8 @@ export class UsageWallRescue {
     // the slot moved since the session launched; the banner is then the
     // evidence, and moving costs one restart onto an account with room (the
     // healthy candidate is merely excluded from the targets).
-    if (bindingUtilization(source.lastQuota) < soft) return identityProven ? 'source-not-walled' : null;
-    const resetAt = this.walledWindowResetMs(source, soft);
+    if (wallUtilization(source, model) < soft) return identityProven ? 'source-not-walled' : null;
+    const resetAt = this.walledWindowResetMs(source, soft, model);
     if (resetAt !== null && resetAt > nowMs && resetAt - nowMs <= (this.deps.resetsSoonMs ?? DEFAULT_RESETS_SOON_MS)) {
       return 'resets-soon';
     }
@@ -434,14 +459,14 @@ export class UsageWallRescue {
   }
 
   /** The walled window's reset (ms) when it is at/over the threshold, else null. */
-  private walledWindowResetMs(a: SubscriptionAccount, soft: number): number | null {
+  private walledWindowResetMs(a: SubscriptionAccount, soft: number, model?: string | null): number | null {
     // The windows actually BLOCKING service are the exhausted ones (>= 100%);
     // service resumes when the last of them resets. Only when no window reads
     // exhausted (the reading lags the wall) do the pressured (>= soft) windows
     // stand in.
     const collect = (min: number): number[] => {
       const out: number[] = [];
-      for (const w of [a.lastQuota?.fiveHour, a.lastQuota?.sevenDay]) {
+      for (const w of [a.lastQuota?.fiveHour, a.lastQuota?.sevenDay, knownFableWindow(a, model)]) {
         if (w && w.utilizationPct >= min) {
           const t = Date.parse(w.resetsAt);
           if (Number.isFinite(t)) out.push(t);
@@ -497,7 +522,7 @@ export class UsageWallRescue {
       // Only a proven identity is attributed.
       const exhaustedAccountId = resolved.accountId;
       if (trigger === 'usage-wall' && proven) {
-        const held = this.corroborate(source, cfg, nowMs, true);
+        const held = this.corroborate(source, cfg, nowMs, true, session.model);
         if (held) {
           this.deps.logger?.log(`[UsageWallRescue] ${sessionName}: wall banner on ${resolved.accountId}, holding (${held})`);
           // A reading taken before the wall can read healthy: ask for a new
@@ -656,7 +681,7 @@ export class UsageWallRescue {
     // interval; if it moved the session the wall is gone, so wording is moot.
     if (gated === 'breaker-open' || gated === 'rate-capped') return null;
     const proven = currentRes.via !== 'default';
-    if (proven && this.corroborate(accounts.find((a) => a.id === current), cfg, nowMs, true)) return null;
+    if (proven && this.corroborate(accounts.find((a) => a.id === current), cfg, nowMs, true, session.model)) return null;
     // Same exclusion as the move: the resolved account (proven or candidate).
     const room = selectAccount(accounts, { softThresholdPct: this.soft(cfg), nowMs, framework, ...this.windowAwareSelection() }, current);
     return room ? WALL_NOTICE_MOVING : null;
