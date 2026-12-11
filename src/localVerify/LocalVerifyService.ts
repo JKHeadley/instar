@@ -328,6 +328,8 @@ export interface LocalVerifyServiceSeams {
    * PR view's `baseRefOid` is used (test seams only).
    */
   baseHead?(baseRefName: string): Promise<string | null>;
+  /** GitHub's computed potential merge commit, with its exact base/head parents and prospective tree. */
+  prospectiveMergeTree?(pr: number): Promise<{ state: string; baseRefName: string; baseSha: string; headSha: string; mergeable: string; commitSha: string; parents: string[]; tree: string } | null>;
   /** `gh pr view <pr> --json author,isCrossRepository,headRefName,headRefOid,baseRefName,baseRefOid`; null on read failure. */
   prView(pr: number): Promise<PrView | null>;
   /** true/false, or null when it cannot be read (the entry is then kept out of the index but not deleted). */
@@ -514,12 +516,38 @@ export interface MergeHandoffContext {
   /** Whether the record's base is the `main` head the reconcile loop last observed; null when unknown or not a `main` PR. */
   baseIsCurrentMain: boolean | null;
   currentMainHead: string | null;
+  /** Freshly read main base pinned for an ordinary current-base hand-off. */
+  expectedBaseSha?: string;
+  /** Present only when a fresh potential merge commit proved a stacked run yields this exact tree. */
+  stackedTreeProof?: { expectedBaseSha: string; testedBaseSha: string; testedTree: string; prospectiveTree: string; potentialMergeCommitSha: string };
 }
 
 export type MergeHandoffResult = { acted: boolean; reason: string; detail?: string };
 
 /** The late-bound merge watcher: one attempt for exactly this (pr, head), through every existing gate. */
 export type MergeHandoff = (record: LocalVerifyRecord, ctx: MergeHandoffContext) => Promise<MergeHandoffResult>;
+
+interface StackedMergeCandidate {
+  pr: number;
+  headSha: string;
+  recordBaseSha: string;
+  testedTree: string;
+  testedBaseTree: string;
+  expectedBaseSha: string;
+  expectedBaseTree?: string;
+  potentialMergeCommitSha: string;
+  preparedAt: number;
+  generation: number;
+  leaseEpoch: number | null;
+  leaseHolder: string | null;
+}
+
+interface CurrentMainBaseProof {
+  expectedBaseSha: string;
+  generation: number;
+  leaseEpoch: number | null;
+  leaseHolder: string | null;
+}
 
 /**
  * Should a PR entry re-read its base head before it starts? Yes when `main` moved
@@ -1065,6 +1093,8 @@ export class LocalVerifyService {
   private verifierHold: VerifierHold | null = null;
   /** Merge line (CMT-980): the late-bound watcher, the open hold, and when `main` last moved. */
   private mergeHandoff: MergeHandoff | null = null;
+  /** Ephemeral extra proof for a verified stacked PR. Restart loses it and falls back to a full run. */
+  private readonly stackedCandidatesByLandingKey = new Map<string, StackedMergeCandidate>();
   /** The live kill switch (`monitoring.localVerify.mergeLine`); absent ⇒ on. */
   private mergeLineEnabled: (() => boolean) | null = null;
   private mergeHold: { pr: number; headSha: string; since: number } | null = null;
@@ -2066,14 +2096,13 @@ export class LocalVerifyService {
     const generation = this.mainCreditGeneration;
     const [baseSha, mergeParentHead] = info.parents;
     if (!isValidSha(baseSha)) return decline('invalid-landing-parent');
-    if (this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-not-last-green');
 
     let landing: { pr: number; headSha: string } | null;
     if (info.parents.length === 1 && this.seams.squashLanding) {
       landing = await this.seams.squashLanding(sha).catch(() => null);
     } else if (info.parents.length === 2 && this.seams.mergedPr && isValidSha(mergeParentHead)) {
       const pr = Number(/^Merge pull request #(\d+) from /.exec(info.subject)?.[1]);
-      landing = isValidPr(pr) && await this.seams.mergedPr(pr, sha, mergeParentHead).catch(() => false)
+      landing = isValidPr(pr) && await this.seams.mergedPr(pr, sha, mergeParentHead).catch(() => false) // @silent-fallback-ok: an unreadable landing association denies credit rather than guessing which PR landed.
         ? { pr, headSha: mergeParentHead } : null;
     } else {
       return decline('landing-not-squash-or-merge');
@@ -2084,8 +2113,47 @@ export class LocalVerifyService {
     // baseline checks so the next observation owns scheduling.
     if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed-during-proof', landing.pr);
     const { pr, headSha } = landing;
-    const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
-    const localRun = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha, baseRefName: 'main' });
+    const stackedKey = `${pr}:${headSha}`;
+    const stackedCandidate = this.stackedCandidatesByLandingKey.get(stackedKey) ?? null;
+    if (!stackedCandidate && this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-not-last-green', pr);
+    let proofBaseSha = baseSha;
+    const refuseStackedProof = (reason: 'stacked-landing-tree-differs' | 'stacked-landing-base-differs', comparison: Record<string, unknown>): false => {
+      this.stackedCandidatesByLandingKey.delete(stackedKey);
+      this.audit({ event: 'main-equal-tree-credit-declined', headSha: sha, pr, reason, comparison });
+      this.enqueueMain(sha, 'head-changed');
+      return false;
+    };
+    if (stackedCandidate) {
+      const parent = await this.seams.commitInfo?.(baseSha).catch(() => null) ?? null;
+      if (this.now() - stackedCandidate.preparedAt >= MERGE_LINE.handoffMaxMs
+        || stackedCandidate.generation !== this.mainCreditGeneration
+        || stackedCandidate.pr !== pr || stackedCandidate.headSha !== headSha) {
+        return refuseStackedProof('stacked-landing-base-differs', {
+          actualParent: baseSha, actualParentTree: parent?.tree ?? null,
+          expectedParentTree: stackedCandidate.expectedBaseTree, testedBaseSha: stackedCandidate.recordBaseSha,
+          expectedBaseSha: stackedCandidate.expectedBaseSha,
+        });
+      }
+      if (info.tree !== stackedCandidate.testedTree) {
+        return refuseStackedProof('stacked-landing-tree-differs', {
+          actualLandingTree: info.tree, testedTree: stackedCandidate.testedTree,
+          prospectiveTree: stackedCandidate.testedTree, potentialMergeCommitSha: stackedCandidate.potentialMergeCommitSha,
+        });
+      }
+      const parentMismatch = stackedCandidate.expectedBaseTree
+        ? !parent?.tree || parent.tree !== stackedCandidate.expectedBaseTree
+        : baseSha !== stackedCandidate.expectedBaseSha;
+      if (parentMismatch) {
+        return refuseStackedProof('stacked-landing-base-differs', {
+          actualParent: baseSha, actualParentTree: parent?.tree ?? null,
+          expectedParent: stackedCandidate.expectedBaseSha, expectedParentTree: stackedCandidate.expectedBaseTree,
+          testedBaseSha: stackedCandidate.recordBaseSha,
+        });
+      }
+      proofBaseSha = stackedCandidate.recordBaseSha;
+    }
+    const signed = this.retainedSignedImport({ repo: this.cfg.repo, pr, headSha, baseSha: proofBaseSha, baseRefName: 'main' });
+    const localRun = this.retainedLocalRun({ repo: this.cfg.repo, pr, headSha, baseSha: proofBaseSha, baseRefName: 'main' });
     const useSigned = !!signed?.verdict.qualifies;
     if (!useSigned && !localRun) {
       return decline(signed ? 'signed-import-proof-unqualified' : 'signed-import-proof-missing', pr);
@@ -2107,7 +2175,7 @@ export class LocalVerifyService {
     const baselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
     if (baselineReason) return decline(baselineReason, pr);
 
-    if (info.parents.length === 1 && !await this.seams.squashAuditInputsUnchanged?.(baseSha, sha).catch(() => false)) {
+    if (info.parents.length === 1 && !await this.seams.squashAuditInputsUnchanged?.(proofBaseSha, sha).catch(() => false)) {
       this.audit({ event: 'main-equal-tree-audit-inputs-unproved', headSha: sha, pr });
       return decline('squash-audit-inputs-unproved', pr);
     }
@@ -2121,7 +2189,7 @@ export class LocalVerifyService {
     if (live.epoch !== lease.epoch) return decline('lease-epoch-changed', pr);
     if (live.holder !== lease.holder) return decline('lease-holder-changed', pr);
     if (!this.health.isHealthy()) return decline('main-not-healthy-after-proof', pr);
-    if (this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-no-longer-last-green', pr);
+    if (!stackedCandidate && this.health.snapshot().lastGreenHead !== baseSha) return decline('landing-parent-no-longer-last-green', pr);
     const finalBaselineReason = freshParentGreen || localRunFinishedAt !== null ? null : this.mainBaselineRequiredReason();
     if (finalBaselineReason) return decline(finalBaselineReason, pr);
     // A competing observation may have completed the same proof while this one awaited GitHub.
@@ -2177,6 +2245,7 @@ export class LocalVerifyService {
       }
       if (localRunFinishedAt === null) this.equalTreeMainCredits++;
       this.equalTreeMainCreditedHeads.add(sha);
+      if (stackedCandidate) this.stackedCandidatesByLandingKey.delete(stackedKey);
       // Equal-tree credit does not advance the existing trust clock.
       if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
       this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree,
@@ -5506,21 +5575,60 @@ export class LocalVerifyService {
   private offerMerge(record: LocalVerifyRecord): void {
     const currentMainHead = this.mainObs.head;
     const d = decideMergeHandoff({ outcome: record.outcome, kind: record.kind, wired: this.mergeHandoff !== null, enabled: this.mergeLineOn(), stopped: this.stopped, holdOpen: this.mergeHold !== null });
-    const staleBase = record.baseRefName === 'main' && currentMainHead !== null && record.baseSha !== currentMainHead;
-    if (!d.handoff && !(staleBase && d.skip === 'hold-active')) {
-      if (d.skip === 'hold-active') this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip, holdPr: this.mergeHold?.pr });
+    const needsMainBaseProof = record.baseRefName === 'main';
+    if (!d.handoff) {
+      if (d.skip === 'hold-active') {
+        this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip, holdPr: this.mergeHold?.pr });
+        // A green cannot be re-offered safely while another merge owns the hold.
+        // Queue a full current-base run after it releases; cached main may lag.
+        if (needsMainBaseProof) this.requestFreshStaleBase(record, currentMainHead);
+      }
       return;
     }
-    if (staleBase) {
-      if (this.strandedGreens.get(record.pr) === record) this.strandedGreens.delete(record.pr);
-      this.strandedRetry = this.strandedRetry.filter((candidate) => candidate.pr !== record.pr || candidate.headSha !== record.headSha);
-      if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
-      this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
-      this.audit({ event: 'merge-handoff-stale-base', pr: record.pr, headSha: record.headSha, recordedBase: record.baseSha, currentMainHead, action: 'fresh-verify-requested' });
-      void this.request(record.pr, { explicit: true, staleRepair: true }).then((result) => {
-        this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha, currentMainHead, result: result.ok ? result.status : result.code });
-      }, () => {
-        this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha, currentMainHead, result: 'request-error' });
+    if (needsMainBaseProof) {
+      const key = `${record.pr}:${record.headSha}`;
+      const existing = this.stackedCandidatesByLandingKey.get(key);
+      if (existing && this.now() - existing.preparedAt < MERGE_LINE.handoffMaxMs) {
+        this.startMergeHandoff(record, existing, currentMainHead);
+        return;
+      }
+      if (existing) this.stackedCandidatesByLandingKey.delete(key);
+      const hold = { pr: record.pr, headSha: record.headSha, since: this.now() };
+      this.mergeHold = hold;
+      this.writeMergeHold('handoff');
+      void this.prepareMainBaseHandoff(record, hold).then((prepared) => {
+        if (!prepared || this.mergeHold !== hold) {
+          if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+          this.audit({ event: 'merge-handoff-stale-base', pr: record.pr, headSha: record.headSha,
+            recordedBase: record.baseSha, currentMainHead, action: 'fresh-verify-requested',
+            stackedProof: prepared ? 'invalidated-before-handoff' : 'unavailable-or-mismatched' });
+          this.requestFreshStaleBase(record, currentMainHead);
+          this.pump();
+          return;
+        }
+        if ('stackedCandidate' in prepared) {
+          const candidate = prepared.stackedCandidate;
+          this.stackedCandidatesByLandingKey.set(key, candidate);
+          while (this.stackedCandidatesByLandingKey.size > 50) {
+            this.stackedCandidatesByLandingKey.delete(this.stackedCandidatesByLandingKey.keys().next().value as string);
+          }
+          this.audit({ event: 'merge-handoff-stacked-tree-accepted', pr: record.pr, headSha: record.headSha,
+            testedBaseSha: candidate.recordBaseSha, currentBaseSha: candidate.expectedBaseSha,
+            testedTree: candidate.testedTree, prospectiveTree: candidate.testedTree,
+            potentialMergeCommitSha: candidate.potentialMergeCommitSha });
+          this.startMergeHandoff(record, candidate, currentMainHead, hold);
+        } else {
+          this.audit({ event: 'merge-handoff-main-base-accepted', pr: record.pr, headSha: record.headSha,
+            testedBaseSha: record.baseSha, currentBaseSha: prepared.currentBaseProof.expectedBaseSha });
+          this.startMergeHandoff(record, null, currentMainHead, hold, prepared.currentBaseProof);
+        }
+      }).catch((error) => {
+        // @silent-fallback-ok: proof-read errors release the hold and queue a fresh full verification.
+        if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+        this.audit({ event: 'merge-handoff-stacked-tree-declined', pr: record.pr, headSha: record.headSha,
+          reason: 'proof-read-error', detail: String(error).slice(0, 160) });
+        this.requestFreshStaleBase(record, currentMainHead);
+        this.pump();
       });
       return;
     }
@@ -5528,11 +5636,114 @@ export class LocalVerifyService {
       this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip, holdPr: this.mergeHold?.pr });
       return;
     }
-    const fn = this.mergeHandoff!;
-    const baseIsCurrentMain = record.baseRefName !== 'main' || currentMainHead === null ? null : currentMainHead === record.baseSha;
     const hold = { pr: record.pr, headSha: record.headSha, since: this.now() };
     this.mergeHold = hold;
     this.writeMergeHold('handoff'); // a planned restart waits (bounded) for this merge attempt
+    this.startMergeHandoff(record, null, currentMainHead, hold);
+  }
+
+  private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<
+    { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate } | null> {
+    if (!this.seams.baseHead || record.baseRefName !== 'main' || record.outcome !== 'success'
+      || record.pr < 1 || !isValidSha(record.baseSha) || !isValidSha(record.headSha)) return null;
+    const lease = this.leaseState();
+    if (this.stopped || this.mergeHold !== hold || !this.health.isHealthy() || this.health.snapshot().redHead !== null || !lease.holds) return null;
+    const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable authoritative base refuses hand-off and requests a full verification.
+    if (!freshBase || !isValidSha(freshBase)) return null;
+    if (freshBase !== record.baseSha) {
+      const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
+      return stackedCandidate ? { stackedCandidate } : null;
+    }
+    const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof.
+    const afterLease = this.leaseState();
+    if (stableBase !== freshBase || this.mergeHold !== hold || this.stopped || !this.health.isHealthy()
+      || this.health.snapshot().redHead !== null || !afterLease.holds || afterLease.epoch !== lease.epoch
+      || afterLease.holder !== lease.holder) return null;
+    return { currentBaseProof: { expectedBaseSha: freshBase, generation: this.mainCreditGeneration,
+      leaseEpoch: lease.epoch, leaseHolder: lease.holder } };
+  }
+
+  private async prepareStackedMergeCandidate(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<StackedMergeCandidate | null> {
+    if (!this.seams.baseHead
+      || record.baseRefName !== 'main' || record.pr < 1 || record.outcome !== 'success'
+      || record.borrowed || !isValidSha(record.baseSha) || !isValidSha(record.headSha) || !isValidSha(record.mergeTree)
+      || record.verifierVersion !== this.cfg.verifierVersion || record.policyHash !== this.policyHash
+      || record.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(record)) return null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const lease = this.leaseState();
+      if (this.stopped || this.mergeHold !== hold || !this.health.isHealthy() || this.health.snapshot().redHead !== null || !lease.holds) return null;
+      const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable base cannot authorize stacked-tree proof.
+      if (!freshBase || !isValidSha(freshBase)) return null;
+      const stacked = freshBase !== record.baseSha;
+      const prospective = stacked ? await this.seams.prospectiveMergeTree?.(record.pr).catch(() => null) ?? null : null; // @silent-fallback-ok: missing prospective-tree evidence refuses the shortcut and falls back to full verification.
+      const exactProspective = freshBase === record.baseSha || (prospective?.state === 'OPEN' && prospective.baseRefName === 'main'
+        && prospective.baseSha === freshBase && prospective.headSha === record.headSha
+        && prospective.mergeable === 'MERGEABLE' && prospective.parents.length === 2
+        && prospective.parents[0] === freshBase && prospective.parents[1] === record.headSha
+        && prospective.tree === record.mergeTree);
+      if (!exactProspective) {
+        this.audit({ event: 'merge-handoff-stacked-tree-recheck', pr: record.pr, headSha: record.headSha,
+          attempt: attempt + 1, reason: prospective ? 'potential-merge-not-current-or-tree-differs' : 'potential-merge-pending-or-unavailable',
+          expectedBaseSha: freshBase, actualBaseSha: prospective?.baseSha ?? null,
+          expectedHeadSha: record.headSha, actualHeadSha: prospective?.headSha ?? null,
+          testedTree: record.mergeTree, prospectiveTree: prospective?.tree ?? null,
+          potentialMergeCommitSha: prospective?.commitSha ?? null });
+        if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      let testedBaseTree = '';
+      let expectedBaseTree: string | undefined;
+      if (stacked) {
+        if (!this.seams.commitInfo) return null;
+        const testedBasePromise = this.seams.commitInfo(record.baseSha).catch(() => null); // @silent-fallback-ok: unreadable tested-base metadata rejects stacked proof.
+        const currentBasePromise = this.seams.commitInfo(freshBase).catch(() => null); // @silent-fallback-ok: unreadable current-base metadata rejects stacked proof.
+        const [testedBase, currentBase] = await Promise.all([testedBasePromise, currentBasePromise]);
+        if (!testedBase?.tree || !currentBase?.tree || testedBase.tree !== currentBase.tree) {
+          this.audit({ event: 'merge-handoff-stacked-tree-declined', pr: record.pr, headSha: record.headSha,
+            reason: 'tested-base-tree-differs', testedBaseSha: record.baseSha, testedBaseTree: testedBase?.tree ?? null,
+            currentBaseSha: freshBase, currentBaseTree: currentBase?.tree ?? null });
+          return null;
+        }
+        testedBaseTree = testedBase.tree;
+        expectedBaseTree = currentBase.tree;
+      }
+      const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed stability read declines proof and requests a fresh full verification.
+      const afterLease = this.leaseState();
+      if (stableBase !== freshBase || this.mergeHold !== hold || !this.health.isHealthy() || this.health.snapshot().redHead !== null
+        || !afterLease.holds || afterLease.epoch !== lease.epoch || afterLease.holder !== lease.holder) {
+        if (attempt < 2) await new Promise<void>((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      return { pr: record.pr, headSha: record.headSha, recordBaseSha: record.baseSha,
+        testedTree: record.mergeTree, testedBaseTree, expectedBaseSha: freshBase,
+        ...(expectedBaseTree ? { expectedBaseTree } : {}), potentialMergeCommitSha: prospective?.commitSha ?? '',
+        preparedAt: this.now(), generation: this.mainCreditGeneration, leaseEpoch: lease.epoch, leaseHolder: lease.holder };
+    }
+    return null;
+  }
+
+  private requestFreshStaleBase(record: LocalVerifyRecord, observedMainHead: string | null): void {
+    if (this.strandedGreens.get(record.pr) === record) this.strandedGreens.delete(record.pr);
+    this.strandedRetry = this.strandedRetry.filter((candidate) => candidate.pr !== record.pr || candidate.headSha !== record.headSha);
+    if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
+    this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
+    void this.request(record.pr, { explicit: true, staleRepair: true }).then((result) => {
+      this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha,
+        currentMainHead: observedMainHead, result: result.ok ? result.status : result.code });
+    }, () => {
+      this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha,
+        currentMainHead: observedMainHead, result: 'request-error' });
+    });
+  }
+
+  private startMergeHandoff(record: LocalVerifyRecord, stackedCandidate: StackedMergeCandidate | null, currentMainHead: string | null,
+    existingHold?: { pr: number; headSha: string; since: number }, currentBaseProof?: CurrentMainBaseProof): void {
+    const fn = this.mergeHandoff;
+    const hold = existingHold ?? { pr: record.pr, headSha: record.headSha, since: this.now() };
+    if (!fn || this.mergeHold !== hold) return;
+    const baseIsCurrentMain = stackedCandidate || currentBaseProof ? true
+      : record.baseRefName !== 'main' || currentMainHead === null ? null : currentMainHead === record.baseSha;
+    if (!existingHold) { this.mergeHold = hold; this.writeMergeHold('handoff'); }
     this.mergeLineStats.handoffs++;
     this.mergeLineStats.lastPr = record.pr;
     this.audit({ event: 'merge-handoff', pr: record.pr, headSha: record.headSha, baseSha: record.baseSha, baseIsCurrentMain, currentMainHead });
@@ -5543,6 +5754,7 @@ export class LocalVerifyService {
         // The hold is gone, but a landed merge still moves main: the next start re-reads its base.
         if (outcome !== 'timeout') {
           if (acted) this.mainMovedAt = this.now();
+          if (!acted && stackedCandidate) this.stackedCandidatesByLandingKey.delete(`${record.pr}:${record.headSha}`);
           this.audit({ event: 'merge-handoff-late-answer', pr: record.pr, headSha: record.headSha, outcome, acted, heldMs: this.now() - hold.since, inFlight: this.inFlight?.entry.pr ?? null });
         }
         return;
@@ -5556,6 +5768,20 @@ export class LocalVerifyService {
       }
       const safeDetail = detail && /^(?:http-status:[1-5]\d\d|network:(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|ENETUNREACH)|unclassified-read-error)$/.test(detail) ? detail : undefined;
       this.audit({ event: 'merge-handoff-result', pr: record.pr, headSha: record.headSha, outcome, acted, heldMs: this.now() - hold.since, ...(safeDetail ? { detail: safeDetail } : {}) });
+      if (!acted && stackedCandidate && outcome !== 'timeout') {
+        this.stackedCandidatesByLandingKey.delete(`${record.pr}:${record.headSha}`);
+        this.audit({ event: 'merge-handoff-stacked-tree-declined', pr: record.pr, headSha: record.headSha,
+          reason: outcome === 'refused:stacked-base-moved' ? 'base-moved-before-merge' : 'handoff-not-acted', outcome });
+        if (outcome === 'refused:stacked-base-moved' || outcome === 'refused:stacked-base-unreadable') {
+          this.requestFreshStaleBase(record, this.mainObs.head);
+        }
+      }
+      if (!acted && currentBaseProof && outcome !== 'timeout'
+        && (outcome === 'refused:main-base-moved' || outcome === 'refused:main-base-unreadable')) {
+        this.audit({ event: 'merge-handoff-current-base-declined', pr: record.pr, headSha: record.headSha,
+          reason: outcome, expectedBaseSha: currentBaseProof.expectedBaseSha });
+        this.requestFreshStaleBase(record, this.mainObs.head);
+      }
       if (!acted && outcome.startsWith('status-')) {
         this.strandedGreens.set(record.pr, record);
         this.strandedStatusKeys.add(`${record.pr}:${record.headSha}`);
@@ -5598,7 +5824,31 @@ export class LocalVerifyService {
     const setTimer = this.seams.setTimer ?? ((f: () => void, ms: number) => { const t = setTimeout(f, ms); t.unref?.(); });
     setTimer(() => finish('timeout', false), MERGE_LINE.handoffMaxMs);
     Promise.resolve()
-      .then(() => fn(record, { baseIsCurrentMain, currentMainHead }))
+      .then(async () => {
+        if (stackedCandidate) {
+          const live = this.leaseState();
+          const fresh = await this.seams.baseHead?.('main').catch(() => null) ?? null;
+          const valid = this.stackedCandidatesByLandingKey.get(`${record.pr}:${record.headSha}`) === stackedCandidate
+            && stackedCandidate.generation === this.mainCreditGeneration
+            && live.holds && live.epoch === stackedCandidate.leaseEpoch && live.holder === stackedCandidate.leaseHolder
+            && this.health.isHealthy() && this.health.snapshot().redHead === null
+            && fresh === stackedCandidate.expectedBaseSha;
+          if (!valid) return { acted: false, reason: 'refused:stacked-base-moved' };
+        }
+        if (currentBaseProof) {
+          const live = this.leaseState();
+          const fresh = await this.seams.baseHead?.('main').catch(() => null) ?? null;
+          const valid = currentBaseProof.generation === this.mainCreditGeneration && live.holds
+            && live.epoch === currentBaseProof.leaseEpoch && live.holder === currentBaseProof.leaseHolder
+            && this.health.isHealthy() && this.health.snapshot().redHead === null && fresh === currentBaseProof.expectedBaseSha;
+          if (!valid) return { acted: false, reason: 'refused:main-base-moved' };
+        }
+        return fn(record, { baseIsCurrentMain, currentMainHead: stackedCandidate?.expectedBaseSha ?? currentBaseProof?.expectedBaseSha ?? currentMainHead,
+          ...(currentBaseProof ? { expectedBaseSha: currentBaseProof.expectedBaseSha } : {}),
+          ...(stackedCandidate ? { stackedTreeProof: { expectedBaseSha: stackedCandidate.expectedBaseSha,
+            testedBaseSha: stackedCandidate.recordBaseSha, testedTree: stackedCandidate.testedTree,
+            prospectiveTree: stackedCandidate.testedTree, potentialMergeCommitSha: stackedCandidate.potentialMergeCommitSha } } : {}) });
+      })
       .then(
         (r) => finish(r && typeof r.reason === 'string' ? r.reason : 'unknown', r?.acted === true, r?.detail),
         () => finish('error:handoff', false, 'unclassified-read-error'),

@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "slug": "stacked-tree-merge-handoff",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-11T17:42:18.689Z",
+  "artifactPath": "upgrades/side-effects/stacked-tree-merge-handoff.md",
+  "artifactSha256": "58dc96857fda973babf1f660c7b507433afd19ab60b8ff1906a7f7de7a2e9d9f",
+  "specPath": "docs/specs/local-verify-stacked-tree-handoff.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-stacked-tree-handoff.md",
+    "scripts/safe-merge.mjs",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "src/monitoring/MergeRunner.ts",
+    "src/monitoring/greenPrAutomergeWiring.ts",
+    "src/monitoring/greenPrLogic.ts",
+    "src/monitoring/greenPrOpenPrList.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "tests/unit/localVerify/mergeLineWiring.test.ts",
+    "tests/unit/localVerify/strandedGreenReoffer.test.ts",
+    "tests/unit/merge-runner.test.ts",
+    "tests/unit/safe-merge-stacked-base.test.ts",
+    "upgrades/next/stacked-tree-merge-handoff.md",
+    "upgrades/side-effects/stacked-tree-merge-handoff.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

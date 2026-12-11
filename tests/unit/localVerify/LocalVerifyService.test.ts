@@ -81,6 +81,8 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
 
   const seams: LocalVerifyServiceSeams = {
     prView: async (pr) => { if (opts.beforePrView) await opts.beforePrView(); return views[pr] ?? null; },
+    baseHead: async (baseRefName) => Object.values(views).find((candidate) => candidate.baseRefName === baseRefName)?.baseRefOid
+      ?? (baseRefName === 'main' ? sha('b') : null),
     isPrOpen: async (pr) => (pr in open ? open[pr] : true),
     spawnRun: (a) => {
       const p = ++pid;
@@ -549,6 +551,74 @@ describe('protected main equal-tree verification credit', () => {
       const audits = fs.readFileSync(s.svc.auditPath, 'utf8');
       expect(audits).toContain('"event":"main-equal-tree-credit"');
       expect(audits).toContain('"event":"main-equal-tree-queued-verify-dropped"');
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses a stacked credit when the actual landing tree differs and queues current main immediately', async () => {
+    const parent = sha('8');
+    const priorGreen = sha('7');
+    const testedBase = sha('6');
+    const head = landed.mergeCommit;
+    const testedBaseTree = sha('f');
+    const actualLandingTree = sha('c');
+    const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 1: view({ baseRefOid: head }) } });
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.commitInfo = async (candidate) => candidate === head ? {
+      subject: 'stacked second PR landing', parents: [parent], tree: actualLandingTree, files: [],
+    } : candidate === parent ? {
+      subject: 'first stacked PR squash', parents: [priorGreen], tree: testedBaseTree, files: [],
+    } : candidate === testedBase ? {
+      subject: 'second PR tested base', parents: [priorGreen], tree: testedBaseTree, files: [],
+    } : null;
+    seams.squashLanding = async (candidate) => candidate === head
+      ? { pr: landed.pr, headSha: landed.parents[1] } : null;
+    seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === head;
+    seams.baseHead = async () => head;
+    seed(s.svc, beforeLanding({ pr: landed.pr, baseSha: testedBase, headSha: landed.parents[1], mergeTree: landed.tree }), true);
+    const internals = s.svc as unknown as {
+      stackedCandidatesByLandingKey: Map<string, {
+        pr: number; headSha: string; recordBaseSha: string; testedTree: string; testedBaseTree: string;
+        expectedBaseSha: string; expectedBaseTree: string; potentialMergeCommitSha: string;
+        preparedAt: number; generation: number;
+      }>;
+      mainCreditGeneration: number;
+    };
+
+    try {
+      await s.svc.boot();
+      s.svc.noteMainHead(priorGreen);
+      await s.svc.settle();
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: priorGreen, baseSha: priorGreen, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+
+      s.svc.noteMainHead(parent);
+      s.advance(10 * 60_000);
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(2);
+      s.svc.noteMainHead(head);
+      s.advance(10 * 60_000);
+      s.svc.noteMainHead(head);
+      await s.svc.settle();
+      internals.stackedCandidatesByLandingKey.set(`${landed.pr}:${landed.parents[1]}`, {
+        pr: landed.pr, headSha: landed.parents[1], recordBaseSha: testedBase,
+        testedTree: landed.tree, testedBaseTree, expectedBaseSha: parent,
+        expectedBaseTree: testedBaseTree, potentialMergeCommitSha: head,
+        preparedAt: Date.parse('2026-10-21T12:20:00.000Z'), generation: internals.mainCreditGeneration,
+      });
+
+      await s.finish(1, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      const audit = fs.readFileSync(s.svc.auditPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+      const rows = audit.filter((line) => line.event === 'main-equal-tree-credit-declined');
+      expect(rows).toContainEqual(expect.objectContaining({ headSha: head, pr: landed.pr, reason: 'stacked-landing-tree-differs' }));
+      const mismatchRow = rows.find((line) => line.headSha === head && line.reason === 'stacked-landing-tree-differs');
+      expect(JSON.stringify(mismatchRow)).toContain(landed.tree);
+      expect(JSON.stringify(mismatchRow)).toContain(actualLandingTree);
+      expect(audit.some((line) => line.event === 'main-equal-tree-credit' && line.headSha === head)).toBe(false);
+      expect(internals.stackedCandidatesByLandingKey.has(`${landed.pr}:${landed.parents[1]}`)).toBe(false);
+      expect(s.svc.snapshot().queue.some((entry) => entry.kind === 'main' && entry.headSha === head)
+        || s.spawned.some((run) => run.inputAtSpawn?.kind === 'main' && run.inputAtSpawn.headSha === head)).toBe(true);
     } finally { s.svc.shutdown(); }
   });
 
@@ -2545,11 +2615,226 @@ describe('verifierVersion: the real import graph, node, and a child-side check',
 
 describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-off', () => {
   type S = ReturnType<typeof setup>;
+  const completeGreenLanes: LocalVerifyRecord['lanes'] = [
+    { name: 'unit', gating: true, files: 1, tests: 3, passed: 3, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+    { name: 'integration', gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+    { name: 'e2e', gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+  ];
+  const greenHandoffRecord = (over: Partial<LocalVerifyRecord> = {}) => record({ lanes: completeGreenLanes, ...over });
+  const setupWithMainObservation = (opts: Parameters<typeof setup>[0] = {}) => {
+    const hasWatermarkHead = opts.watermark && Object.prototype.hasOwnProperty.call(opts.watermark, 'lastGreenHead');
+    const observedHead = hasWatermarkHead ? opts.watermark!.lastGreenHead as string | null : sha('b');
+    const s = setup({ ...opts, watermark: { lastGreenHead: observedHead, state: 'healthy', redHead: null, ...(opts.watermark ?? {}) } });
+    const state = s.svc as unknown as {
+      mainObs: { head: string | null; since: number; firstUnverifiedAt: number | null; handled: string | null; immediate: boolean; oldestUnverifiedAt: number | null };
+      localMainBaselineAt: number | null;
+    };
+    const mainObs = state.mainObs;
+    Object.assign(mainObs, { head: observedHead, since: Date.parse('2026-10-21T12:00:00.000Z'), firstUnverifiedAt: null, handled: observedHead, immediate: false, oldestUnverifiedAt: null });
+    state.localMainBaselineAt = Date.parse('2026-10-21T10:40:00.000Z');
+    return s;
+  };
   const withBaseHead = (s: S, fn: (b: string) => Promise<string | null>) => {
     (s.svc as unknown as { seams: { baseHead?: (b: string) => Promise<string | null> } }).seams.baseHead = fn;
   };
+  // Main based records now prove their base asynchronously before the watcher is called.
   const inputOf = (s: S, i: number) => JSON.parse(fs.readFileSync(s.spawned[i].args[s.spawned[i].args.indexOf('--input') + 1], 'utf-8')) as { baseSha: string; headSha: string; pr: number };
   const auditLines = (s: S) => fs.readFileSync(path.join(s.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+  const flushMergeProof = async (s: S) => {
+    const terminalEvents = new Set(['merge-handoff', 'merge-handoff-skipped', 'merge-handoff-stale-base']);
+    for (let attempt = 0; attempt < 100; attempt++) {
+      await s.flush();
+      const logPath = path.join(s.stateDir, 'logs', 'local-verify.jsonl');
+      if (fs.existsSync(logPath) && auditLines(s).some((line) => terminalEvents.has(String(line.event)))) {
+        // A stale proof records its decline before queuing the full fallback run.
+        await s.flush();
+        await s.flush();
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error('merge proof did not reach a handoff or a decline');
+  };
+
+  async function stackedCandidate(over: {
+    staleCacheAgeMs?: number;
+    cachedMainHead?: string | null;
+    currentTree?: string;
+    prospectiveTree?: string;
+    remoteAfterRead?: string | null;
+    viewHeadAfterRun?: string;
+    viewBaseAfterRun?: string;
+    openHoldBeforeHandoff?: boolean;
+    holdOpensDuringProof?: boolean;
+    mainTurnsRedDuringProof?: boolean;
+    failProspectiveRead?: boolean;
+    moveBaseAfterProspectiveRead?: boolean;
+    handoff?: (rec: LocalVerifyRecord, ctx: unknown) => Promise<MergeHandoffResult>;
+  } = {}) {
+    const testedBase = sha('b');
+    const currentBase = sha('e');
+    const sourceHead = sha('a');
+    const baseTree = sha('9');
+    const testedMergeTree = sha('d');
+    let remoteBase: string | null = testedBase;
+    let currentViewHead = sourceHead;
+    let currentViewBase = testedBase;
+    let afterTreeProof: (() => Promise<void>) | null = null;
+    const s = setupWithMainObservation({
+      views: { 1: view({ headRefOid: sourceHead, baseRefOid: testedBase }) },
+      watermark: { lastGreenHead: testedBase, state: 'healthy', redHead: null },
+    });
+    const captured: Array<{ record: LocalVerifyRecord; context: unknown }> = [];
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.prView = async () => view({ headRefOid: currentViewHead, baseRefOid: currentViewBase });
+    let failedRemoteReadConsumed = false;
+    withBaseHead(s, async () => {
+      if (remoteBase === null && !failedRemoteReadConsumed) { failedRemoteReadConsumed = true; return null; }
+      return remoteBase ?? currentBase;
+    });
+    seams.commitInfo = async (head) => ({
+      subject: `stacked fixture ${head}`,
+      parents: [],
+      tree: head === testedBase ? baseTree : (over.currentTree ?? baseTree),
+      files: [],
+    });
+    seams.prospectiveMergeTree = async () => {
+        await afterTreeProof?.();
+        if (over.moveBaseAfterProspectiveRead) remoteBase = sha('c');
+        return over.failProspectiveRead ? null : {
+          state: 'OPEN', baseRefName: 'main', baseSha: currentViewBase, headSha: currentViewHead,
+          mergeable: 'MERGEABLE', commitSha: sha('f'), parents: [currentViewBase, currentViewHead],
+          tree: over.prospectiveTree ?? testedMergeTree,
+        };
+      };
+    const internals = s.svc as unknown as {
+      mergeHold: { pr: number; headSha: string; since: number } | null;
+      mainObs: { head: string | null };
+    };
+    if (Object.prototype.hasOwnProperty.call(over, 'cachedMainHead')) internals.mainObs.head = over.cachedMainHead!;
+    // The setup marks the last green main head as fully observed before the base read advances.
+    if (over.holdOpensDuringProof) {
+      afterTreeProof = async () => { internals.mergeHold = { pr: 99, headSha: sha('f'), since: Date.parse('2026-10-21T12:00:00.000Z') }; };
+    } else if (over.mainTurnsRedDuringProof) {
+      afterTreeProof = async () => {
+        await (s.svc as unknown as { health: { onVerify(head: string, outcome: 'failure'): Promise<unknown> } })
+          .health.onVerify(testedBase, 'failure');
+      };
+    }
+    s.svc.setMergeHandoff(async (rec, ctx) => {
+      captured.push({ record: rec, context: ctx });
+      return over.handoff ? over.handoff(rec, ctx) : { acted: false, reason: 'handoff-not-eligible:held' };
+    });
+    await s.svc.request(1); // run the second change on the original stacked base
+    remoteBase = over.remoteAfterRead === undefined ? currentBase : over.remoteAfterRead;
+    currentViewHead = over.viewHeadAfterRun ?? sourceHead;
+    currentViewBase = over.viewBaseAfterRun ?? currentBase;
+    if (over.openHoldBeforeHandoff) internals.mergeHold = { pr: 99, headSha: sha('f'), since: Date.parse('2026-10-21T12:00:00.000Z') };
+    if (over.staleCacheAgeMs) s.advance(over.staleCacheAgeMs);
+    await s.finish(0, ok(greenHandoffRecord({ pr: 1, headSha: sourceHead, baseSha: testedBase, mergeTree: testedMergeTree })));
+    await s.svc.settle();
+    await flushMergeProof(s);
+    return { ...s, captured, testedBase, currentBase, sourceHead, baseTree, testedMergeTree, setRemoteBase: (base: string | null) => { remoteBase = base; } };
+  }
+
+  it('replays the 45-second stale-cache window and accepts only the fresh equal prospective tree', async () => {
+    const s = await stackedCandidate({ staleCacheAgeMs: 45_000 });
+    try {
+      expect(s.captured).toHaveLength(1);
+      expect(s.captured[0].record).toMatchObject({ baseSha: s.testedBase, headSha: s.sourceHead, mergeTree: s.testedMergeTree });
+      expect(JSON.stringify(s.captured[0].context)).toContain(s.currentBase);
+      expect(JSON.stringify(s.captured[0].context)).toContain(s.testedMergeTree);
+      expect(s.spawned).toHaveLength(1); // no second full run for the exact stacked tree
+      expect(auditLines(s).some((line) => line.event === 'merge-handoff-stacked-tree-accepted')).toBe(true);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('reads authoritative main when the cached head still matches the tested base', async () => {
+    const s = await stackedCandidate({ cachedMainHead: sha('b'), remoteAfterRead: sha('e') });
+    try {
+      expect(s.captured).toHaveLength(1);
+      expect(JSON.stringify(s.captured[0].context)).toContain(s.currentBase);
+      expect(JSON.stringify(s.captured[0].context)).toContain(s.testedMergeTree);
+      expect(auditLines(s).some((line) => line.event === 'merge-handoff-stacked-tree-accepted')).toBe(true);
+      expect(s.spawned).toHaveLength(1);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('falls back to a full run when the first landing changed the tested base tree or prospective tree', async () => {
+    for (const mode of ['base-tree-differs', 'prospective-tree-differs'] as const) {
+      const s = await stackedCandidate(mode === 'base-tree-differs'
+        ? { currentTree: sha('c') }
+        : { prospectiveTree: sha('c') });
+      try {
+        expect(s.captured).toHaveLength(0);
+        expect(s.spawned.length + s.svc.snapshot().queue.length).toBeGreaterThanOrEqual(2);
+        expect(auditLines(s).some((line) => line.event === 'merge-handoff-stale-base'
+          || line.event === 'merge-handoff-stacked-tree-declined')).toBe(true);
+      } finally { s.svc.shutdown(); }
+    }
+  });
+
+  it.each([
+    { name: 'remote base read fails', options: { remoteAfterRead: null }, expectsFreshRun: true },
+    { name: 'the PR head has moved', options: { viewHeadAfterRun: sha('c') }, expectsFreshRun: true },
+    { name: 'the PR base does not match the fresh remote base', options: { viewBaseAfterRun: sha('c') }, expectsFreshRun: true },
+    { name: 'the first PR is red and its tested base never landed', options: { remoteAfterRead: sha('7'), viewBaseAfterRun: sha('7'), currentTree: sha('c'), prospectiveTree: sha('c') }, expectsFreshRun: true },
+    { name: 'the prospective tree cannot be read', options: { failProspectiveRead: true }, expectsFreshRun: true },
+    { name: 'the merge hold opens during tree proof', options: { holdOpensDuringProof: true }, expectsFreshRun: true },
+    { name: 'main turns red during tree proof', options: { mainTurnsRedDuringProof: true }, expectsFreshRun: false },
+    { name: 'an open merge hold exists', options: { openHoldBeforeHandoff: true }, expectsFreshRun: true },
+  ])('does not stack when $name', async ({ options, expectsFreshRun }) => {
+    const s = await stackedCandidate(options);
+    try {
+      expect(s.captured).toHaveLength(0);
+      expect(auditLines(s).some((line) => line.event === 'merge-handoff-stacked-tree-declined'
+        || line.event === 'merge-handoff-stale-base' || line.event === 'merge-handoff-skipped')).toBe(true);
+      if (expectsFreshRun) {
+        expect(s.spawned.length + s.svc.snapshot().queue.length).toBeGreaterThanOrEqual(2);
+      }
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('refuses when the authoritative base moves after prospective tree computation', async () => {
+    const s = await stackedCandidate({ moveBaseAfterProspectiveRead: true });
+    try {
+      expect(s.captured).toHaveLength(0);
+      expect(auditLines(s).some((line) => line.event === 'merge-handoff-stacked-tree-declined'
+        || line.event === 'merge-handoff-stale-base')).toBe(true);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('never lets equal tree evidence bypass an already-red main hold', async () => {
+    const testedBase = sha('b');
+    const currentBase = sha('e');
+    const sourceHead = sha('a');
+    const s = setupWithMainObservation({ watermark: { lastGreenHead: testedBase, state: 'main-red', redHead: sha('8'), reason: 'red' } });
+    const internals = s.svc as unknown as { offerMerge(rec: LocalVerifyRecord): void };
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.prView = async () => view({ headRefOid: sourceHead, baseRefOid: currentBase });
+    withBaseHead(s, async () => currentBase);
+    seams.prospectiveMergeTree = async () => ({ state: 'OPEN', baseRefName: 'main', baseSha: currentBase,
+      headSha: sourceHead, mergeable: 'MERGEABLE', commitSha: sha('f'), parents: [currentBase, sourceHead], tree: sha('d') });
+    let called = false;
+    s.svc.setMergeHandoff(async () => { called = true; return { acted: true, reason: 'merged' }; });
+    try {
+      internals.offerMerge(greenHandoffRecord({ pr: 1, headSha: sourceHead, baseSha: testedBase, mergeTree: sha('d') }));
+      await s.svc.settle();
+      await flushMergeProof(s);
+      expect(called).toBe(false);
+      expect(auditLines(s).some((line) => line.event === 'merge-handoff-stacked-tree-declined'
+        || line.event === 'merge-handoff-stale-base' || line.event === 'merge-handoff-skipped')).toBe(true);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it('rechecks an open hold after reading the prospective tree and before invoking the merge watcher', async () => {
+    const s = await stackedCandidate({ holdOpensDuringProof: true });
+    try {
+      expect(s.captured).toHaveLength(0);
+      expect(auditLines(s).some((line) => line.event === 'merge-handoff-stacked-tree-declined'
+        || line.event === 'merge-handoff-stale-base' || line.event === 'merge-handoff-skipped')).toBe(true);
+    } finally { s.svc.shutdown(); }
+  });
 
   it('decideBaseRefresh and decideMergeHandoff: both sides of every rule', () => {
     const e = { baseRefName: 'main', firstQueuedAt: 1_000, baseResolvedAt: 5_000 };
@@ -2575,7 +2860,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('a head pushed during its own run keeps the FRONT of the line (the cancelled run\'s firstQueuedAt), not the back', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     await s.svc.request(1);
     s.advance(60_000);
     await s.svc.request(2);
@@ -2595,7 +2880,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('a moved-head request during the pre-start base read never yields two runs for one PR', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     let release!: (b: string) => void;
     let reads = 0;
     // Reads 1–2 serve the two requests; read 3 is PR 2's pre-start read (held); later reads (the moved-head request) answer at once.
@@ -2619,7 +2904,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('the live switch: off ⇒ no hold, no counter, no watcher call, and mergeLine says so; on again ⇒ hands off', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
     const calls: number[] = [];
     let on = false;
     s.svc.setMergeHandoff(async (rec) => { calls.push(rec.pr); return { acted: false, reason: 'handoff-not-eligible:held' }; }, { enabled: () => on });
@@ -2627,19 +2912,20 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     await s.svc.request(1);
     await s.svc.request(2);
     await s.svc.request(3);
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
     expect(calls).toEqual([]);
     expect(s.spawned).toHaveLength(2); // PR 2 started at once: nothing was held
     expect(s.svc.snapshot().mergeLine).toMatchObject({ enabled: false, hold: null, handoffs: 0 });
     expect(auditLines(s).some((l) => l.event === 'merge-handoff')).toBe(false);
     on = true;
-    await s.finish(1, ok(record({ pr: 2, headSha: sha('c') })));
+    await s.finish(1, ok(greenHandoffRecord({ pr: 2, headSha: sha('c') })));
+    await flushMergeProof(s);
     expect(calls).toEqual([2]);
     expect(s.svc.snapshot().mergeLine).toMatchObject({ enabled: true, handoffs: 1 });
   });
 
   it('a watcher answer after the hold timed out does not reopen the hold; a late merge still makes the next start re-read its base', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
     let base = sha('b');
     withBaseHead(s, async () => base);
     let answer!: (r: MergeHandoffResult) => void;
@@ -2647,7 +2933,8 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     await s.svc.request(1);
     await s.svc.request(2);
     await s.svc.request(3);
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
+    await flushMergeProof(s);
     s.advance(MERGE_LINE.handoffMaxMs);
     s.timers[0]();
     await s.flush();
@@ -2665,13 +2952,16 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('CMT-973: a base that moved under a queued PR is refreshed in place — same slot, same firstQueuedAt, never dequeued', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
+    let currentMainBase = sha('b');
+    withBaseHead(s, async () => currentMainBase);
     await s.svc.request(1); // runs
     await s.svc.request(2);
     s.advance(60_000);
     await s.svc.request(3);
     const t2 = s.svc.snapshot().queue[0].firstQueuedAt;
     s.views[2] = view({ headRefOid: sha('c'), baseRefOid: sha('e') }); // main moved
+    currentMainBase = sha('e');
     s.advance(60_000);
     expect(await s.svc.request(2, { explicit: false })).toEqual({ ok: true, status: 'already-queued', position: 0 });
     const q = s.svc.snapshot().queue;
@@ -2686,7 +2976,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('a moved head takes the old entry\'s slot and keeps its firstQueuedAt (attempts start over)', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
     await s.svc.request(1);
     await s.svc.request(2);
     s.advance(60_000);
@@ -2702,7 +2992,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('an entry that waited re-reads the base head right before it starts (the merge is tested with today\'s base)', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     let base = sha('b');
     withBaseHead(s, async () => base);
     await s.svc.request(1);
@@ -2710,7 +3000,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     expect(inputOf(s, 0).baseSha).toBe(sha('b'));
     base = sha('e');
     s.advance(MERGE_LINE.baseRefreshAfterMs);
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
     await s.flush();
     expect(s.spawned).toHaveLength(2);
     expect(inputOf(s, 1)).toMatchObject({ pr: 2, baseSha: sha('e') });
@@ -2720,7 +3010,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
 
   it('the reconcile loop seeing a new main head makes the next PR start re-read its base; a failed read starts on the last known base (audited)', async () => {
     // Head b is the stored last green head, so the age of head e is known (first seen by this process, just now).
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) }, watermark: { lastGreenHead: sha('b') } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) }, watermark: { lastGreenHead: sha('b') } });
     let base: string | null = sha('b');
     withBaseHead(s, async () => base);
     await s.svc.request(1);
@@ -2730,7 +3020,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     s.svc.noteMainHead(sha('e')); // main moved after PR 2's base was resolved
     await s.svc.settle();
     base = null; // and now the base cannot be read
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
     await s.flush();
     expect(s.spawned).toHaveLength(2); // PR 2 (the `main` entry the observation queued waits its fair-share turn)
     expect(inputOf(s, 1)).toMatchObject({ pr: 2, baseSha: sha('b') });
@@ -2738,7 +3028,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('identical merge inputs already verified green derive a record at start instead of a second run', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('a') }) } }); // same head, a different PR
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('a') }) } }); // same head, a different PR
     let base = sha('9');
     withBaseHead(s, async () => base);
     base = sha('b');
@@ -2747,7 +3037,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     await s.svc.request(2); // queued with base z (no dedupe: different inputs)
     base = sha('b');
     s.advance(MERGE_LINE.baseRefreshAfterMs);
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
     await s.flush();
     expect(s.spawned).toHaveLength(1);
     expect(s.svc.getRecord(2, sha('a'), 'main')).toMatchObject({ pr: 2, outcome: 'success' });
@@ -2756,7 +3046,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('a green record is handed to the watcher at once and the queue is held until it answers; a merge makes the next verify re-read its base', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     let base = sha('b');
     withBaseHead(s, async () => base);
     const calls: Array<{ pr: number; ctx: unknown }> = [];
@@ -2765,8 +3055,10 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     expect(s.svc.snapshot().mergeLine).toMatchObject({ wired: true, hold: null, handoffs: 0, merged: 0 });
     await s.svc.request(1);
     await s.svc.request(2);
-    await s.finish(0, ok(record()));
-    expect(calls).toEqual([{ pr: 1, ctx: { baseIsCurrentMain: null, currentMainHead: null } }]);
+    await s.finish(0, ok(greenHandoffRecord()));
+    await flushMergeProof(s);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ pr: 1, ctx: { baseIsCurrentMain: true, currentMainHead: sha('b') } });
     expect(s.spawned).toHaveLength(1); // PR 2 waits behind the hold
     expect(s.svc.snapshot().inFlight).toBeNull();
     expect(s.svc.snapshot().mergeLine).toMatchObject({ hold: { pr: 1, headSha: sha('a') }, handoffs: 1, merged: 0, lastPr: 1 });
@@ -2787,24 +3079,27 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('the hand-off context says whether the record\'s base is the current main head', async () => {
-    const s = setup({ views: { 1: view() } });
+    const s = setupWithMainObservation({ views: { 1: view() } });
     const ctxs: unknown[] = [];
     s.svc.setMergeHandoff(async (_r, ctx) => { ctxs.push(ctx); return { acted: false, reason: 'handoff-not-eligible:held' }; });
     await s.svc.request(1); // in flight first, so the `main` verify the observation enqueues waits behind it
     s.svc.noteMainHead(sha('b'));
     await s.svc.settle();
-    await s.finish(0, ok(record()));
-    expect(ctxs).toEqual([{ baseIsCurrentMain: true, currentMainHead: sha('b') }]);
+    await s.finish(0, ok(greenHandoffRecord()));
+    await flushMergeProof(s);
+    expect(ctxs).toHaveLength(1);
+    expect(ctxs[0]).toMatchObject({ baseIsCurrentMain: true, currentMainHead: sha('b') });
   });
 
   it('a refused hand-off releases the hold with no retry; failure, error and main records are never offered; a second green record during a hold is left to the watcher', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('a') }), 4: view({ headRefOid: sha('d') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('a') }), 4: view({ headRefOid: sha('d') }) } });
     const calls: number[] = [];
     let answer!: (r: MergeHandoffResult) => void;
     s.svc.setMergeHandoff((rec) => { calls.push(rec.pr); return new Promise((r) => { answer = r; }); });
     await s.svc.request(1);
     await s.svc.request(2);
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
+    await flushMergeProof(s);
     expect(calls).toEqual([1]);
     // PR 3 shares PR 1's merge inputs: its derived green record arrives during the hold and is NOT offered.
     expect(await s.svc.request(3)).toMatchObject({ ok: true, status: 'recorded' });
@@ -2824,11 +3119,12 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('the hold is bounded: the timer releases it and the next verify starts; a hand-off that throws releases it too', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     s.svc.setMergeHandoff(() => new Promise(() => { /* never answers */ }));
     await s.svc.request(1);
     await s.svc.request(2);
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
+    await flushMergeProof(s);
     expect(s.spawned).toHaveLength(1);
     expect(s.timers).toHaveLength(1);
     s.advance(MERGE_LINE.handoffMaxMs);
@@ -2838,11 +3134,12 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     expect(s.svc.snapshot().mergeLine).toMatchObject({ hold: null, lastOutcome: 'timeout' });
     expect(auditLines(s).some((l) => l.event === 'merge-handoff-result' && l.outcome === 'timeout' && l.heldMs === MERGE_LINE.handoffMaxMs)).toBe(true);
 
-    const s2 = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    const s2 = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     s2.svc.setMergeHandoff(async () => { throw new Error('watcher down'); });
     await s2.svc.request(1);
     await s2.svc.request(2);
-    await s2.finish(0, ok(record()));
+    await s2.finish(0, ok(greenHandoffRecord()));
+    await flushMergeProof(s2);
     await s2.flush();
     expect(s2.spawned).toHaveLength(2);
     expect(s2.svc.snapshot().mergeLine.lastOutcome).toBe('error:handoff');
@@ -2851,7 +3148,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('a planned restart waits for the merge: the hold marker is there before the run marker goes, and it ends with the hand-off', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     const holdFile = path.join(s.stateDir, 'state', 'local-verify', 'merge-hold.json');
     const phase = () => (fs.existsSync(holdFile) ? (JSON.parse(fs.readFileSync(holdFile, 'utf-8')) as { v: number; phase: string }).phase : null);
     const seen: Array<{ run: boolean; hold: string | null }> = [];
@@ -2860,7 +3157,8 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     s.svc.setMergeHandoff(() => new Promise((r) => { answer = r; }));
     await s.svc.request(1);
     await s.svc.request(2);
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
+    await flushMergeProof(s);
     // The run child is gone and the hand-off is open: the restart guard still has a marker, and
     // nothing told a waiting restart to go in between.
     expect(fs.existsSync(s.intentPath)).toBe(false);
@@ -2878,7 +3176,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('a red run, a refused hand-off and a detached watcher leave no merge hold behind', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }), 3: view({ headRefOid: sha('d') }) } });
     const holdFile = path.join(s.stateDir, 'state', 'local-verify', 'merge-hold.json');
     let ended = 0;
     s.svc.setRunEndedListener(() => { ended++; });
@@ -2889,7 +3187,8 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     await s.finish(0, ok(record({ outcome: 'failure' }))); // red: settling ends at once
     expect(fs.existsSync(holdFile)).toBe(false);
     expect(ended).toBe(1);
-    await s.finish(1, ok(record({ pr: 2, headSha: sha('c') }))); // green, the watcher refuses
+    await s.finish(1, ok(greenHandoffRecord({ pr: 2, headSha: sha('c') }))); // green, the watcher refuses
+    await flushMergeProof(s);
     await s.flush();
     expect(fs.existsSync(holdFile)).toBe(false);
     expect(ended).toBe(2);
@@ -2900,11 +3199,11 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('a merge-hold marker left by the previous process is removed at boot, and a marker that cannot be written still lets a waiting restart go', async () => {
-    const s = setup({ views: { 1: view() } });
+    const s = setupWithMainObservation({ views: { 1: view() } });
     const holdFile = path.join(s.stateDir, 'state', 'local-verify', 'merge-hold.json');
     fs.writeFileSync(holdFile, JSON.stringify({ v: 1, phase: 'handoff', since: Date.now() }));
     s.svc.shutdown();
-    const restarted = setup({ stateDir: s.stateDir, views: { 1: view() } });
+    const restarted = setupWithMainObservation({ stateDir: s.stateDir, views: { 1: view() } });
     await restarted.svc.boot();
     expect(fs.existsSync(holdFile)).toBe(false);
     // The marker path is a directory: every write fails. A red run must still announce its end.
@@ -2920,24 +3219,25 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   });
 
   it('with no watcher attached (or detached again) records are left to the watcher\'s ticks and nothing is held', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     s.svc.setMergeHandoff(async () => ({ acted: true, reason: 'merged' }));
     s.svc.setMergeHandoff(null);
     expect(s.svc.snapshot().mergeLine.wired).toBe(false);
     await s.svc.request(1);
     await s.svc.request(2);
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
     expect(s.spawned).toHaveLength(2);
     expect(s.svc.snapshot().mergeLine).toMatchObject({ wired: false, hold: null, handoffs: 0 });
   });
 
   it('shutdown during a hold: nothing starts afterwards and the waiting entry is in the durable queue', async () => {
-    const s = setup({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
+    const s = setupWithMainObservation({ views: { 1: view(), 2: view({ headRefOid: sha('c') }) } });
     let answer!: (r: MergeHandoffResult) => void;
     s.svc.setMergeHandoff(() => new Promise((r) => { answer = r; }));
     await s.svc.request(1);
     await s.svc.request(2);
-    await s.finish(0, ok(record()));
+    await s.finish(0, ok(greenHandoffRecord()));
+    await flushMergeProof(s);
     s.svc.shutdown();
     answer({ acted: true, reason: 'merged' });
     await s.flush();
