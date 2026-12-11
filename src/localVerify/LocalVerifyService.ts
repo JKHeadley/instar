@@ -248,6 +248,8 @@ export interface PrView {
   headRefOid: string;
   baseRefName: string;
   baseRefOid: string;
+  /** GitHub's mergeability for this exact base; absent/UNKNOWN is not a conflict. */
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN' | null;
   /** Title + body + changed files (gh `--json title,body,files`; files = the first 100). Absent on older seams ⇒ unknown. */
   title?: string | null;
   body?: string | null;
@@ -712,7 +714,7 @@ export type RequestResult =
   | { ok: true; status: 'queued' | 'already-queued' | 'in-flight'; position?: number; hold?: MainRedHoldInfo; /** Admitted over the cap by an operator front or release. */ operatorOverCap?: true }
   | { ok: true; status: 'recorded'; record: LocalVerifyRecord }
   /** `held`: the operator holds this change (queue controls). `overflow-full`: an operator admission found the queue and its overflow full. */
-  | { ok: false; code: 'invalid-pr' | 'pr-unreadable' | 'pr-closed' | 'untrusted-head' | 'queue-full' | 'pr-invalid-shas' | 'main-unhealthy' | 'stopping' | 'peer-only' | 'held' | 'overflow-full' };
+  | { ok: false; code: 'invalid-pr' | 'pr-unreadable' | 'pr-closed' | 'untrusted-head' | 'queue-full' | 'pr-invalid-shas' | 'main-unhealthy' | 'stopping' | 'peer-only' | 'held' | 'overflow-full' | 'merge-conflict' };
 
 // ---- operator queue controls (spec local-verify-queue-controls.md) ----
 
@@ -1026,6 +1028,10 @@ export class LocalVerifyService {
     { head: null, since: 0, firstUnverifiedAt: null, handled: null, immediate: true, oldestUnverifiedAt: null };
   private readonly mainErrorRetries = new Map<string, number>();
   private readonly pendingMainWork: Array<Promise<unknown>> = [];
+  /** A confirmed conflict is kept out of the line until a later main observation proves it mergeable. */
+  private readonly mergeConflicts = new Map<number, { headSha: string; baseSha: string }>();
+  private readonly mergeConflictNotices = new Set<string>();
+  private mergeConflictCheckHead: string | null = null;
   /** Set by shutdown(): nothing new starts, no timers are armed. */
   private stopped = false;
   /** Fair-share bookkeeping (decideStart). */
@@ -1825,13 +1831,33 @@ export class LocalVerifyService {
       // (the repair exception compares against the CURRENT main head).
       this.mainObs.head = null;
       this.mainObs.since = this.now();
+      this.mergeConflictCheckHead = null;
+      this.pump();
       return;
     }
     const now = this.now();
     const o = this.mainObs;
     this.sharedFailures.noteHead(sha, now);
     // A head different from the last one observed: queued PR entries resolved before now re-read their base at start.
-    if (o.head !== null && o.head !== sha) this.mainMovedAt = now;
+    const headChanged = o.head !== sha;
+    if (o.head !== null && headChanged) this.mainMovedAt = now;
+    if (headChanged) {
+      this.mergeConflictCheckHead = sha;
+      const work = this.recheckMergeConflicts(sha);
+      this.pendingMainWork.push(work);
+      void work.finally(() => {
+        const i = this.pendingMainWork.indexOf(work);
+        if (i >= 0) this.pendingMainWork.splice(i, 1);
+        if (this.mergeConflictCheckHead === sha) {
+          this.mergeConflictCheckHead = null;
+          this.pump();
+        }
+      });
+      // Waiters do not occupy a runner yet. Check and notify them without holding
+      // dispatch; request() checks mergeability again when any waiter is admitted.
+      void Promise.resolve().then(() => this.recheckWaitingMergeConflicts(sha))
+        .catch((e) => this.audit({ event: 'merge-conflict-waiter-check-error', mainHead: sha, detail: String(e).slice(0, 160) }));
+    }
     noteHeadSuperseded(this.mainSupersededAt, o.head, sha, now);
     // The age of the oldest unverified merge lives in the main-health watermark (it survives a restart).
     // The first unverified head after a boot with no usable stored value makes it unknown, never `now`.
@@ -1913,6 +1939,82 @@ export class LocalVerifyService {
         this.pendingMainWork.push(work);
       }
     }
+  }
+
+  private async recheckMergeConflicts(mainHead: string): Promise<void> {
+    // Only PRs already occupying the bounded runnable queue need to hold starts
+    // while their conflict state is checked. The waiting list can hold 200 PRs.
+    const prs = new Set(this.queue.filter((e) => e.kind !== 'main' && e.baseRefName === 'main').map((e) => e.pr));
+    await this.checkMergeConflictPrs(mainHead, prs, true);
+  }
+
+  private async recheckWaitingMergeConflicts(mainHead: string): Promise<void> {
+    // This scan only updates notices and waiter membership; it never gates starts.
+    // Any waiter that leaves this scan and is later admitted is checked again by request().
+    const queued = new Set(this.queue.filter((e) => e.kind !== 'main' && e.baseRefName === 'main').map((e) => e.pr));
+    const prs = new Set([...this.waiting.list().map((w) => w.pr), ...this.mergeConflicts.keys()]);
+    for (const pr of queued) prs.delete(pr);
+    await this.checkMergeConflictPrs(mainHead, prs, false);
+  }
+
+  private async checkMergeConflictPrs(mainHead: string, prs: ReadonlySet<number>, holdsStarts: boolean): Promise<void> {
+    const current = () => !this.stopped && (holdsStarts
+      ? this.mergeConflictCheckHead === mainHead
+      : this.mainObs.head === mainHead);
+    for (const pr of prs) {
+      if (!current()) return;
+      const [view, open] = await Promise.all([
+        this.seams.prView(pr).catch(() => null),
+        this.seams.isPrOpen(pr).catch(() => null),
+      ]);
+      if (!current()) return;
+      if (open === false) {
+        const prior = this.mergeConflicts.get(pr);
+        if (prior) this.clearMergeConflict(pr, prior.headSha);
+        continue;
+      }
+      if (!view || view.baseRefName !== 'main' || view.baseRefOid !== mainHead || !isValidSha(view.headRefOid)) continue;
+      if (view.mergeable === 'CONFLICTING') {
+        this.noteMergeConflict(pr, view.headRefOid, mainHead);
+      } else if (this.mergeConflicts.has(pr) && view.mergeable === 'MERGEABLE') {
+        const prior = this.mergeConflicts.get(pr)!;
+        this.clearMergeConflict(pr, prior.headSha);
+        await this.request(pr, { explicit: false });
+      }
+    }
+  }
+
+  private noteMergeConflict(pr: number, headSha: string, baseSha: string): void {
+    const previous = this.mergeConflicts.get(pr);
+    if (previous && previous.headSha !== headSha) this.clearMergeConflict(pr, previous.headSha);
+    this.mergeConflicts.set(pr, { headSha, baseSha });
+    const queued = this.queue.find((e) => e.kind !== 'main' && e.pr === pr);
+    if (queued) {
+      if (queued.remote) this.abandonRemote(queued, 'merge-conflict', { failure: false, cancel: true });
+      this.queue.splice(this.queue.indexOf(queued), 1);
+      this.persistQueue();
+      this.audit({ event: 'dequeued', pr, headSha: queued.headSha, reason: 'merge-conflict', baseSha });
+    }
+    this.waiting.remove(pr, 'merge-conflict');
+    const noticeKey = `${pr}:${headSha}`;
+    if (this.mergeConflictNotices.has(noticeKey)) return;
+    this.mergeConflictNotices.add(noticeKey);
+    const key = `local-verify:merge-conflict:${pr}:${headSha.slice(0, 12)}`;
+    const note = `PR #${pr}, head ${headSha.slice(0, 12)}, conflicts with main ${baseSha.slice(0, 12)}. It is out of the Local Verify line until its conflict is resolved.`;
+    this.audit({ event: 'merge-conflict-detected', pr, headSha, baseSha, ...(previous ? { repeatedForHead: true } : {}) });
+    this.signal(key, { note, pr, headSha, baseSha });
+    const send = this.operatorNotifier;
+    if (send) {
+      void send({ subject: `Local Verify: PR #${pr} conflicts with main`, body: note })
+        .then((r) => this.audit({ event: 'merge-conflict-notice', pr, headSha, sent: r.sent, phase: r.phase ?? null }))
+        .catch((e) => this.audit({ event: 'merge-conflict-notice', pr, headSha, sent: false, why: (e instanceof Error ? e.message : String(e)).slice(0, 120) }));
+    }
+  }
+
+  private clearMergeConflict(pr: number, headSha: string): void {
+    this.mergeConflicts.delete(pr);
+    try { this.seams.clearSignal?.(`local-verify:merge-conflict:${pr}:${headSha.slice(0, 12)}`, 'the pull request is mergeable again'); }
+    catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
   }
 
   private resetMainCreditBudget(): void {
@@ -2360,6 +2462,21 @@ export class LocalVerifyService {
     const headSha = view.headRefOid;
     const baseSha = currentBase;
     const baseRefName = view.baseRefName;
+    const priorConflict = this.mergeConflicts.get(pr);
+    if (baseRefName === 'main' && view.baseRefOid === baseSha && view.mergeable === 'CONFLICTING') {
+      this.noteMergeConflict(pr, headSha, baseSha);
+      this.pump();
+      return { ok: false, code: 'merge-conflict' };
+    }
+    if (priorConflict) {
+      if (priorConflict.headSha !== headSha || baseRefName !== 'main') {
+        this.clearMergeConflict(pr, priorConflict.headSha);
+      } else if (baseRefName === 'main' && view.baseRefOid === baseSha && view.mergeable === 'MERGEABLE') {
+        this.clearMergeConflict(pr, priorConflict.headSha);
+      } else {
+        return { ok: false, code: 'merge-conflict' };
+      }
+    }
     for (const marker of this.preflightReplays?.list().filter((r) => r.pr === pr
       && (r.headSha !== headSha || r.baseRefName !== baseRefName || r.policyHash !== this.policyHash)) ?? []) this.preflightReplays?.cancel(marker.key);
     const key = recordKey(this.cfg.repo, pr, headSha, baseRefName);
@@ -3619,6 +3736,7 @@ export class LocalVerifyService {
   }
 
   private dispatchable(e: QueueEntry, heldPrs: Set<number>): boolean {
+    if (e.kind !== 'main' && this.mergeConflictCheckHead !== null) return false;
     // The replay marker is coordinator-owned and changes state at local child
     // start. Keep these entries local until peer handoff carries that authority.
     if (this.preflightReplays?.get(replayKey({ repo: this.cfg.repo, ...e, policyHash: this.policyHash }))) return false;
@@ -5958,13 +6076,22 @@ export class LocalVerifyService {
     const failed = [...latest.values()]
       .filter((r) => r.outcome === 'failure')
       .sort((a, b) => (a.finishedAt < b.finishedAt ? -1 : a.finishedAt > b.finishedAt ? 1 : 0));
-    const seen = new Set<number>();
+    // Confirmed descendants of the red head go first, then unknown ancestry: when ancestry reads
+    // fail, old unrelated failures must not fill the queue cap ahead of the red episode's own
+    // (Scaling review of 0dd8c906, 10 Dec 2026). Each group keeps its oldest-first order.
+    const confirmed: LocalVerifyRecord[] = [];
+    const unknown: LocalVerifyRecord[] = [];
     for (const r of failed) {
+      const anc = r.baseSha === redHead ? true : await (this.seams.isAncestor?.(redHead, r.baseSha) ?? Promise.resolve(null)).catch(() => null);
+      // Unknown ancestry re-runs (Scaling: skipping it would leave a red-caused failure un-retried for the episode).
+      if (anc === true) confirmed.push(r);
+      else if (anc === false) this.audit({ event: 'rerun-after-green-skipped', pr: r.pr, headSha: r.headSha, baseSha: r.baseSha, redHead });
+      else unknown.push(r);
+    }
+    const seen = new Set<number>();
+    for (const r of [...confirmed, ...unknown]) {
       if (seen.has(r.pr)) continue;
       seen.add(r.pr);
-      // Unknown ancestry re-runs (Scaling: skipping it would leave a red-caused failure un-retried for the episode).
-      const onRed = r.baseSha === redHead || await (this.seams.isAncestor?.(redHead, r.baseSha) ?? Promise.resolve(null)).catch(() => null) !== false;
-      if (!onRed) { this.audit({ event: 'rerun-after-green-skipped', pr: r.pr, headSha: r.headSha, baseSha: r.baseSha, redHead }); continue; }
       // Skipped at the ordinary cap BEFORE asking (an overflow is audited and left failed, as
       // before). Below the cap the re-run is not held back by the waiting list (fb-7fde7f49-8ee).
       if (this.prQueueLength() >= this.queueCap()) {

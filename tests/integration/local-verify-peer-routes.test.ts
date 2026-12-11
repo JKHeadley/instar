@@ -21,7 +21,7 @@ import { bindTrial, importTrialPacket, receivedTrial } from '../../src/localVeri
 import { trialDirectory } from '../../src/localVerify/smallPeerWatchdog.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import { LocalVerifyService, type PrView } from '../../src/localVerify/LocalVerifyService.js';
-import { computePolicyHash } from '../../src/localVerify/policy.js';
+import { computePolicyHash, LOCAL_VERIFY_DEADLINES } from '../../src/localVerify/policy.js';
 import { makePeerClient, updatePendingFromAutoUpdater } from '../../src/localVerify/localVerifyWiring.js';
 import { makeDiagnosisPeerClient } from '../../src/localVerify/failedFileDiagnosisClient.js';
 import { createRoutes, type RouteContext } from '../../src/server/routes.js';
@@ -310,7 +310,14 @@ describe('peer verifier routes (integration, real HTTP)', () => {
     expect(p.children).toHaveLength(1);
     const child = input(p.children[0]);
     expect(child.deadlineScale).toBe(2);
-    expect(child.deadlines).toMatchObject({ totalActiveMs: 240 * 60_000, lanes: { unit: 80 * 60_000, integration: 90 * 60_000, e2e: 120 * 60_000 } });
+    expect(child.deadlines).toMatchObject({
+      totalActiveMs: 2 * LOCAL_VERIFY_DEADLINES.totalActiveMs,
+      lanes: {
+        unit: 2 * LOCAL_VERIFY_DEADLINES.lanes.unit,
+        integration: 2 * LOCAL_VERIFY_DEADLINES.lanes.integration,
+        e2e: 2 * LOCAL_VERIFY_DEADLINES.lanes.e2e,
+      },
+    });
     expect(child.policyHash).toBe(runBody().policyHash);
     p.svc.shutdown();
   });

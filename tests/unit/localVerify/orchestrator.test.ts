@@ -1678,8 +1678,9 @@ describe('runVerify — a failed file that imports a changed file, on named main
 
   it('three runs that do not fit the lane deadline: failed with its own outcome, not read as a test failure', async () => {
     const MINUTE = 60_000;
-    // Each solo run takes 15 of the unit lane's 40 minutes: the third is killed at the deadline.
-    const f = fake(related({ rerunMs: 15 * MINUTE }));
+    // Each solo run takes just over one third of the configured unit deadline, so the third is killed.
+    const rerunMs = Math.floor(LOCAL_VERIFY_DEADLINES.lanes.unit / 3) + MINUTE;
+    const f = fake(related({ rerunMs }));
     const r = rec(await runVerify(input({ isolation: iso(true) }), f.seams));
     expect(r.record.outcome).toBe('failure');
     expect(f.logs.filter((l) => l.event === 'isolation-rerun').map((l) => [l.run, l.outcome])).toEqual([[1, 'passed'], [2, 'passed'], [3, 'deadline']]);
@@ -1690,7 +1691,7 @@ describe('runVerify — a failed file that imports a changed file, on named main
     expect(solo).toHaveLength(3);
     expect(solo[0].deadlineMs).toBeGreaterThan(solo[1].deadlineMs);
     expect(solo[1].deadlineMs).toBeGreaterThan(solo[2].deadlineMs);
-    expect(solo[2].deadlineMs).toBeLessThan(15 * MINUTE);
+    expect(solo[2].deadlineMs).toBeLessThan(LOCAL_VERIFY_DEADLINES.lanes.unit - 2 * rerunMs);
 
     // The lane deadline passes after the first run: the second cannot start, and that is a deadline too.
     const g = fake(related());

@@ -1,0 +1,116 @@
+{
+  "ts": "2026-12-10T19:39:00.484Z",
+  "slug": "local-verify-conflict-precheck",
+  "headCommit": "7014f1e213047efa13a47460564b05d6d627145e",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 125,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/serviceSeams.ts",
+      "src/localVerify/waitingList.ts"
+    ],
+    "addedLines": 113,
+    "deletedLines": 12
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Narrow, reversible queue correction within the existing Local Verify authority; one independent harm-only review round.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-10T19-35-06-121Z-local-verify-conflict-precheck-b34544ba.json",
+      "hash": "2285befc381707eb6454f052de806451471c9de6",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-conflict-precheck.md",
+      "hash": "db30dc2b0d804f53546a6ddbf422715d4f03cbe7",
+      "stagedHash": "db30dc2b0d804f53546a6ddbf422715d4f03cbe7"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 274
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 260
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 251
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 247
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 185
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 527
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 267
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 127
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 165
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 58
+      },
+      "6c. Delight the user": {
+        "present": true,
+        "chars": 35
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 384
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 109,
+        "deleted": 9,
+        "baseBlob": "e0cdb2a09d55cf80ea67efd1fec83a9095046e82",
+        "stagedBlob": "cbb1e2c522a269d46ae2486fae747b200e27b517"
+      },
+      {
+        "path": "src/localVerify/serviceSeams.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "3160d0c9d0b670b6992528d3cc88876e218f389f",
+        "stagedBlob": "15a2035880af4e112bc0a16676b1980eca8503cc"
+      },
+      {
+        "path": "src/localVerify/waitingList.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1ef5f588f0efa7fa010c5a34704bc8b1b232c21d",
+        "stagedBlob": "990b56eff7d03fb8892201c6b733c7bd8f458b2e"
+      }
+    ]
+  }
+}
