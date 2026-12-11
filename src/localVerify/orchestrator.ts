@@ -593,7 +593,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
   let borrowedResult: BorrowedFlowResult | null = null;
   /** Counting lanes that admitted helper passes: the final local pass each runs if the verify ends with more than five disagreements. */
   const lateFinalPasses = new Map<FlowLane, (run: LaneRunInput) => Promise<void>>();
-  let rerunBudget = LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles;
+  let rerunBudget = LOCAL_VERIFY_LIMITS.isolationRerunBudget;
   const reporter = seams.unhandledErrorsReporter?.() ?? null;
   let changedForIsolation: Set<string> | null = null;
   let outcome: LocalVerifyRecord['outcome'] = 'success';
@@ -1195,8 +1195,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           ...(priorFailed > 0 ? { priorFailed } : {}),
         });
         if (decision.reason === 'eligible' && decision.rerun.length > 0 && report) {
-          const named = input.namedFlakeRetry ? namedFlakeRetrySelection(report, decision.rerun) : null;
-          const cost = named ? [...named.values()].reduce((sum, names) => sum + names.length, 0) : decision.rerun.length;
+          // A record entry names at most 3 tests (record.ts), so a file with more failed tests takes
+          // the whole-file re-run below instead of a name filter.
+          const selected = input.namedFlakeRetry ? namedFlakeRetrySelection(report, decision.rerun) : null;
+          const named = selected && [...selected.values()].every((names) => names.length <= 3) ? selected : null;
+          // The budget counts files: a named retry of one file costs 1 however many of its tests
+          // failed (main adc2966c, 2026-12-10: one file's 3 named tests spent the whole budget).
+          const cost = named ? named.size : decision.rerun.length;
           // A failure that is not one uniquely named assertion (a test timeout, a hook or file-level
           // error) cannot be proved by a name filter. It falls back to the ordinary whole-file re-run
           // below, the same proof every lane used before named retries. With no fallback, Studio main

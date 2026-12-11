@@ -390,7 +390,9 @@ export function validateRecord(r: unknown): { ok: true; record: LocalVerifyRecor
       return !!r && typeof r.file === 'string' && r.file.length > 0 && r.file.length <= 300 && typeof r.lane === 'string'
         && typeof r.firstMessage === 'string' && r.firstMessage.length <= 2000 && flakyNameFieldsOk(r);
     });
-    if (!ok || (x.flakyRetried as FlakyRetry[]).reduce((sum, r) => sum + (r.namedRetry ? (r.failedTests?.length ?? 0) : 0), 0) > 3) errors.push('flakyRetried');
+    // Named recovery is capped per FILE, at most 6 named files (mirrors policy.ts
+    // LOCAL_VERIFY_LIMITS.isolationRerunBudget; each entry still names at most 3 tests, above).
+    if (!ok || (x.flakyRetried as FlakyRetry[]).filter((r) => r.namedRetry).length > 6) errors.push('flakyRetried');
   }
   if (x.failedFiles !== undefined) {
     if (!isBoundedFailedFileSet(x.failedFiles) || x.outcome !== 'failure' || x.kind === 'main') errors.push('failedFiles');

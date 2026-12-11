@@ -54,9 +54,16 @@ export const LOCAL_VERIFY_LIMITS = Object.freeze({
    * problem is 1..N failed files re-runs exactly those files, one at a time: once, or
    * `isolationRerunImportRelatedPasses` times for an import-related file whose failed tests
    * `main` has shown flaky (spec local-verify-import-related-rerun.md). More than N failed
-   * files is a real break (no re-run). N is also the cap across a whole verify; it counts files.
+   * files is a real break (no re-run). The cap across a whole verify is `isolationRerunBudget`.
    */
   isolationRerunMaxFiles: 3,
+  /**
+   * The alone re-run budget shared by every lane of one verify. It counts FILES: a named retry
+   * of one file costs 1 however many of its tests failed. Was 3, shared with the per-lane cap
+   * above: on main adc2966c (2026-12-10) one unit file's 3 failed tests spent it all and three
+   * integration files that failed on timing got no re-run, so main was red (Chief 53556791).
+   */
+  isolationRerunBudget: 6,
   /** Consecutive solo passes, each by name, that clear an import-related file with main evidence. */
   isolationRerunImportRelatedPasses: 3,
   /**

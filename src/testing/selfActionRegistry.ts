@@ -3739,23 +3739,23 @@ const localVerifyStatusPassBackoff: SelfActionController = {
  * local-verify-import-related-rerun.md); its first run that does not pass ends its sequence.
  * Pinned worst case (targetAlwaysRejects): every lane of every verify has 3 failing files, all
  * of them import-related with main evidence, and every solo run passes, so each file gets all
- * three runs. Per verify: lane 1 re-runs its 3 files three times each, lanes 2 and 3 none (the
- * cap is spent) ⇒ ≤ 3 × 3 = 9 solo runs, each file at most 3. The model drives ONE verify
+ * three runs. Per verify: lanes 1 and 2 re-run their 3 files three times each, lane 3 none (the
+ * budget of 6 files is spent) ⇒ ≤ 6 × 3 = 18 solo runs, each file at most 3. The model drives ONE verify
  * (verifies themselves are bounded by the queue's own controllers), so the bound is
  * horizon-independent.
  */
 const localVerifyFlakeRerun: SelfActionController = {
   id: 'local-verify-flake-rerun',
   actionVerb: 'retry-failed-test-file',
-  models: 'src/localVerify/orchestrator.ts (isolationRerun ← decideIsolationRerun, cap LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles files per verify, LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses runs per import-related file)',
+  models: 'src/localVerify/orchestrator.ts (isolationRerun ← decideIsolationRerun, cap LOCAL_VERIFY_LIMITS.isolationRerunBudget files per verify, LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses runs per import-related file)',
   modelsPath: 'src/localVerify/orchestrator.ts',
   restartPosture: { pressureSurvives: false, resetSafeReason: 'The re-run budget lives inside one verify run (the child process); a restart ends that run, and the next run is a new verify bounded by the queue controllers.' },
-  boundK: LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles * LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses,
+  boundK: LOCAL_VERIFY_LIMITS.isolationRerunBudget * LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses,
   perTargetBoundK: LOCAL_VERIFY_LIMITS.isolationRerunImportRelatedPasses,
   ticks: 3, // one tick per lane of a single verify
   tickMs: 10 * 60_000,
   makeUnderPressure(f, sink) {
-    let budget = LOCAL_VERIFY_LIMITS.isolationRerunMaxFiles;
+    let budget = LOCAL_VERIFY_LIMITS.isolationRerunBudget;
     let lane = 0;
     return {
       tick() {
