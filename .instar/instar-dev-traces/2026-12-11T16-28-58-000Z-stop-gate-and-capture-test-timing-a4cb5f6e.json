@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "stop-gate-and-capture-test-timing",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T16:28:58.000Z",
+  "artifactPath": "upgrades/side-effects/stop-gate-and-capture-test-timing.md",
+  "artifactSha256": "09234140a128fad46ec9d811710e8527afe9a0b567bd80f7c1fd0a4e6114d2b5",
+  "coveredFiles": [
+    "tests/unit/UnjustifiedStopGate-call-budget.test.ts",
+    "tests/unit/serendipity-capture.test.ts",
+    "upgrades/next/stop-gate-and-capture-test-timing.md",
+    "upgrades/side-effects/stop-gate-and-capture-test-timing.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-scaling-the-test-line CONCUR d16accf1-6547-4641-bfdd-e31b17c274ef",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
