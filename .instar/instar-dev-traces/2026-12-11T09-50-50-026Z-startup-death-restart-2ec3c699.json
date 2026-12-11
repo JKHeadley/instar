@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "startup-death-restart",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T09:50:50.026Z",
+  "artifactPath": "upgrades/side-effects/startup-death-restart.md",
+  "artifactSha256": "4c29d90c47eb65146bae20b56ce64fe76b6876e2b0730c747f179a3928937ab9",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/core/startupDeathRestart.ts",
+    "src/testing/selfActionRegistry.ts",
+    "tests/unit/session-manager-is-session-alive-async-tristate.test.ts",
+    "tests/unit/startup-death-restart-server-wiring.test.ts",
+    "tests/unit/startup-death-restart.test.ts",
+    "upgrades/next/startup-death-restart.md",
+    "upgrades/side-effects/startup-death-restart.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: a topic-bound session that died during startup was only logged; nothing restarted it (Studio 11 Dec: 43 minutes dead after an account-swap resume). Bounded restart (30 s, 120 s, then one high attention item), skipped for operator stop, stand-down, an existing live session and shutdown; startup screen sampled inside the grace period. Review CONCUR 01:10; type fix CONCUR 01:22. No credential.",
+  "eli16Path": "upgrades/next/startup-death-restart.md",
+  "sideEffectsPath": "upgrades/side-effects/startup-death-restart.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "guardEvidence": {
+      "enforcementType": "ratchet",
+      "citation": "tests/unit/self-action-convergence.test.ts",
+      "howCaught": "startup-death-restart is registered in src/testing/selfActionRegistry.ts. Steady state: at most 2 restarts per topic per startup-death episode (30 s, then 120 s), then exactly one high attention item and no further action; a successful start clears the budget. Settling brakes: skipped when the topic already has a live session, the operator stopped it, the conversation stands down to another machine, or the server is shutting down."
+    }
+  }
+}
