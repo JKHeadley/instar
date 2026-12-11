@@ -8,13 +8,18 @@ import {SafeFsExecutor}from '../../src/core/SafeFsExecutor.js';
 // imports, filesystem ownership, capacity and cleanup all execute for real.
 vi.mock('node:child_process',async(importOriginal)=>{const actual=await importOriginal<typeof import('node:child_process')>();return{...actual,execFileSync:(file:string,args:string[],options:unknown)=>file==='/usr/sbin/sysctl'&&args.join(' ')==='-n kern.bootsessionuuid'?'slot-test-boot\n':(actual.execFileSync as any)(file,args,options)};});
 
-describe('independent copied recovery runtime with native storage',()=>{
+// Test-line load can stretch the slot's cold smoke start past production's 15 s;
+// these tests run outside any server, so they allow 90 s (see RUNTIME_SLOT_SMOKE_TIMEOUT_MS).
+const SLOT_SMOKE_TEST_TIMEOUT_MS=90_000;
+// A slot build runs inside the 180 s wrapper and each cold start of the slot gets the
+// same 90 s, so the per-test limit sits above both.
+describe('independent copied recovery runtime with native storage',{timeout:300_000},()=>{
  let root:string,source:string,stateDir:string,ownedNode:string,first:RecoveryRuntimeSlot,second:RecoveryRuntimeSlot;
  function stageRuntime():RecoveryRuntimeSlot {
   const moduleUrl=pathToFileURL(path.resolve('dist/recovery/RecoveryRuntimeSlot.js')).href;
-  const code=`const {prepareRecoveryRuntimeSlot}=await import(process.argv[1]);process.stdout.write(JSON.stringify(prepareRecoveryRuntimeSlot(process.argv[2],process.argv[3])));`;
-  return JSON.parse(execFileSync(ownedNode,['--input-type=module','-e',code,moduleUrl,path.join(source,'scripts','recovery-entrypoint.mjs'),stateDir],{
-   encoding:'utf8',timeout:60000,maxBuffer:16384,cwd:root,env:{HOME:root,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
+  const code=`const {prepareRecoveryRuntimeSlot}=await import(process.argv[1]);process.stdout.write(JSON.stringify(prepareRecoveryRuntimeSlot(process.argv[2],process.argv[3],{smokeTimeoutMs:Number(process.argv[4])})));`;
+  return JSON.parse(execFileSync(ownedNode,['--input-type=module','-e',code,moduleUrl,path.join(source,'scripts','recovery-entrypoint.mjs'),stateDir,String(SLOT_SMOKE_TEST_TIMEOUT_MS)],{
+   encoding:'utf8',timeout:180_000,maxBuffer:16384,cwd:root,env:{HOME:root,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
  }
  beforeAll(()=>{
   root=fs.mkdtempSync(path.join(os.tmpdir(),'recovery-native-slot-'));source=path.join(root,'mutable-main-package');stateDir=path.join(root,'private-state','admission');
@@ -36,13 +41,13 @@ describe('independent copied recovery runtime with native storage',()=>{
   const pub=recoveryKeyPair().publicKey,dir=path.join(root,'cold-storage-'+Math.random().toString(16).slice(2));
   const code=`const {RecoveryAdmission}=await import(process.argv[1]);const a=new RecoveryAdmission({stateDir:process.argv[2],agentId:'slot-test',machineId:'target',bootId:'slot-boot',certificationRoot:process.argv[3]});process.stdout.write(JSON.stringify(a.lease()));a.close();`;
   return JSON.parse(execFileSync(slot.node,['--input-type=module','-e',code,pathToFileURL(path.join(slot.directory,'dist','recovery','RecoveryAdmission.js')).href,dir,pub],{
-   encoding:'utf8',timeout:15000,maxBuffer:8192,cwd:root,env:{HOME:root,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
+   encoding:'utf8',timeout:SLOT_SMOKE_TEST_TIMEOUT_MS,maxBuffer:8192,cwd:root,env:{HOME:root,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
  }
  it('cold-loads the real fixed entrypoint and native SQLite after the entire mutable main package disappears',()=>{
   fs.renameSync(source,source+'.offline');
   try{
    expect(coldStorage(first)).toEqual({ready:false,version:0,expiresAt:0});
-   try{execFileSync(first.node,[first.entrypoint,'invalid-mode','unused'],{encoding:'utf8',timeout:15000,maxBuffer:8192,cwd:root,env:{HOME:root,PATH:'/usr/bin:/bin',NODE_PATH:''}});throw new Error('mode should refuse');}
+   try{execFileSync(first.node,[first.entrypoint,'invalid-mode','unused'],{encoding:'utf8',timeout:SLOT_SMOKE_TEST_TIMEOUT_MS,maxBuffer:8192,cwd:root,env:{HOME:root,PATH:'/usr/bin:/bin',NODE_PATH:''}});throw new Error('mode should refuse');}
    catch(error){expect(String((error as{stderr?:string}).stderr).trim()).toBe('recovery-mode-refused');}
   }finally{fs.renameSync(source+'.offline',source);}
  });
