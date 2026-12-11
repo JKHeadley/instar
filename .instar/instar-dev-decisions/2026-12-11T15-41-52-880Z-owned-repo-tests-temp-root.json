@@ -1,0 +1,63 @@
+{
+  "ts": "2026-12-11T15:41:52.880Z",
+  "slug": "owned-repo-tests-temp-root",
+  "headCommit": "dd3fc09647f5fa0d5c3ca48eb836e1d54b8ea26b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 47,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/ownedRepos/OwnedRepoRegistry.ts",
+      "src/monitoring/ownedRepos/repoDiscovery.ts",
+      "src/monitoring/ownedRepos/wiring.ts"
+    ],
+    "addedLines": 31,
+    "deletedLines": 16
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-increasing-throughput CONCUR 554fe2bf-bd31-4bbb-ae42-9f17f564be98 Refreshed 11 Dec 15:14Z on main 5e4da8ad, records only: the patch is byte-identical to the screened, concurred tree b8eb936b (empty patch diff), so echo-increasing-throughput CONCUR 554fe2bf-bd31-4bbb-ae42-9f17f564be98 carries under Chief ac7e7261.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T15-14-29-000Z-owned-repo-tests-temp-root-f2e15e9f.json",
+      "hash": "79ac3a9c6b7a5399cfe4e21ac9ae78f972a83363",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/ownedRepos/OwnedRepoRegistry.ts",
+        "added": 9,
+        "deleted": 6,
+        "baseBlob": "0e32975b1bd04fbfda59a30f16f8d979ffef51f0",
+        "stagedBlob": "43fc3759afa85f01c1249885850436bf9eb3160c"
+      },
+      {
+        "path": "src/monitoring/ownedRepos/repoDiscovery.ts",
+        "added": 19,
+        "deleted": 10,
+        "baseBlob": "c1157d501febcb373efc9144774a9efa18098416",
+        "stagedBlob": "a6eee4c6a0aff4c581f4f030928d562b26c8de7b"
+      },
+      {
+        "path": "src/monitoring/ownedRepos/wiring.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "9d5ccb8e770dce7b0f505d0010891687443ce953",
+        "stagedBlob": "11602ce2b333321960e7338fe72f17962bf9f451"
+      }
+    ]
+  }
+}

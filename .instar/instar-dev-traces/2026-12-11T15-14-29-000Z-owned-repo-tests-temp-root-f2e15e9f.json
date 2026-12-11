@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "owned-repo-tests-temp-root",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-11T15:14:29.000Z",
+  "artifactPath": "upgrades/side-effects/owned-repo-tests-temp-root.md",
+  "artifactSha256": "5e98cb5df781c17b1c4872569a8216117e1556627d36dd7d5ccbb824cdef7191",
+  "coveredFiles": [
+    "src/monitoring/ownedRepos/OwnedRepoRegistry.ts",
+    "src/monitoring/ownedRepos/repoDiscovery.ts",
+    "src/monitoring/ownedRepos/wiring.ts",
+    "tests/e2e/owned-repos-alive.test.ts",
+    "tests/integration/owned-repo-routes.test.ts",
+    "tests/unit/owned-repo-registry.test.ts",
+    "upgrades/next/owned-repo-tests-temp-root.md",
+    "upgrades/side-effects/owned-repo-tests-temp-root.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer echo-increasing-throughput CONCUR 554fe2bf-bd31-4bbb-ae42-9f17f564be98 Refreshed 11 Dec 15:14Z on main 5e4da8ad, records only: the patch is byte-identical to the screened, concurred tree b8eb936b (empty patch diff), so echo-increasing-throughput CONCUR 554fe2bf-bd31-4bbb-ae42-9f17f564be98 carries under Chief ac7e7261.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

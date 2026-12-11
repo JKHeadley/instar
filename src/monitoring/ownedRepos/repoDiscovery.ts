@@ -24,23 +24,30 @@ export const REGENERABLE_DIR_NAMES: ReadonlySet<string> = new Set([
 
 export type ScanItem = { kind: 'root' | 'repo' | 'descend'; path: string };
 
-/** Paths no discovery path may ever take (§1.3): peer copies, the drill, temp and scratch roots. */
-export function isExcludedPath(p: string, userHome: string): boolean {
+/** The system temp and scratch roots discovery skips by default. */
+export function defaultTempRoots(): string[] {
+  return [path.resolve(os.tmpdir()), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders'];
+}
+
+/**
+ * Paths no discovery path may ever take (§1.3): peer copies, the drill, temp and scratch roots.
+ * `tempRoots` exists so tests can keep their fixture homes inside a temp folder; production never passes it.
+ */
+export function isExcludedPath(p: string, userHome: string, tempRoots: readonly string[] = defaultTempRoots()): boolean {
   const abs = path.resolve(p);
   const under = (root: string) => abs === root || abs.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
   const excluded = [
     path.join(userHome, '.instar', 'peer-copies'),
     path.join(userHome, '.instar', 'drill'),
-    path.resolve(os.tmpdir()),
-    '/tmp', '/private/tmp', '/var/folders', '/private/var/folders',
+    ...tempRoots,
   ];
   return excluded.some(under);
 }
 
 /** A discovery root is allowed only inside the user's home (never the home itself or above), or a declared root. */
-export function isAllowedRoot(p: string, userHome: string, declared: readonly string[]): boolean {
+export function isAllowedRoot(p: string, userHome: string, declared: readonly string[], tempRoots?: readonly string[]): boolean {
   const abs = path.resolve(p);
-  if (isExcludedPath(abs, userHome)) return false;
+  if (isExcludedPath(abs, userHome, tempRoots)) return false;
   if (declared.some((d) => path.resolve(d) === abs || abs.startsWith(path.resolve(d) + path.sep))) return true;
   return abs.startsWith(path.resolve(userHome) + path.sep);
 }
@@ -61,6 +68,8 @@ export interface ScanBudget { deadline: number; maxEntries: number; entries: num
 export interface ScanContext {
   git: GitReader;
   userHome: string;
+  /** Temp roots to skip; absent means the system defaults. */
+  tempRoots?: readonly string[];
   /** Worktree and repository paths already known (pruned from descent). */
   known: Set<string>;
   /** Called for each repository working root found. */
@@ -77,7 +86,7 @@ export async function runScan(queue: ScanItem[], budget: ScanBudget, ctx: ScanCo
   while (queue.length) {
     if (Date.now() > budget.deadline || budget.entries >= budget.maxEntries) return false;
     const item = queue.pop()!;
-    if (isExcludedPath(item.path, ctx.userHome)) continue;
+    if (isExcludedPath(item.path, ctx.userHome, ctx.tempRoots)) continue;
     if (item.kind === 'root') {
       if (hasGitEntry(item.path)) { found(item.path, queue, ctx); } else queue.push({ kind: 'descend', path: item.path });
       continue;
@@ -111,7 +120,7 @@ function hasGitEntry(dir: string): boolean {
 
 function pruned(dir: string, ctx: ScanContext): boolean {
   const abs = path.resolve(dir);
-  return REGENERABLE_DIR_NAMES.has(path.basename(abs)) || ctx.known.has(abs) || isExcludedPath(abs, ctx.userHome);
+  return REGENERABLE_DIR_NAMES.has(path.basename(abs)) || ctx.known.has(abs) || isExcludedPath(abs, ctx.userHome, ctx.tempRoots);
 }
 
 function found(root: string, queue: ScanItem[], ctx: ScanContext): void {
@@ -123,11 +132,11 @@ function found(root: string, queue: ScanItem[], ctx: ScanContext): void {
 }
 
 /** The repository root that encloses `p` (walking up, never above the allowed roots), or null. */
-export function enclosingRepoRoot(p: string, userHome: string, declared: readonly string[]): string | null {
+export function enclosingRepoRoot(p: string, userHome: string, declared: readonly string[], tempRoots?: readonly string[]): string | null {
   let cur = path.resolve(p);
   try { if (!fs.statSync(cur).isDirectory()) cur = path.dirname(cur); } catch { cur = path.dirname(cur); } // @silent-fallback-ok — a path that does not exist yet starts from its parent
   for (let i = 0; i < 64; i++) {
-    if (!isAllowedRoot(cur, userHome, declared)) return null;
+    if (!isAllowedRoot(cur, userHome, declared, tempRoots)) return null;
     if (hasGitEntry(cur)) return cur;
     const up = path.dirname(cur);
     if (up === cur) return null;

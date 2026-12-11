@@ -85,6 +85,8 @@ export interface OwnedRepoRegistryDeps {
   machineName: () => string;
   agentHome: string;
   userHome: string;
+  /** Temp roots discovery skips; absent means the system defaults. Tests pass [] to keep fixtures in a temp folder. */
+  tempRoots?: readonly string[];
   stateFile: string;
   git: GitReader;
   now?: () => number;
@@ -174,7 +176,7 @@ export class OwnedRepoRegistry {
   /** Registration at birth: an Instar funnel created or cloned a repository at `p` (§1.3 path 1). */
   noteBirth(p: string, via: string): void {
     const abs = path.resolve(p);
-    if (isExcludedPath(abs, this.deps.userHome)) return;
+    if (isExcludedPath(abs, this.deps.userHome, this.deps.tempRoots)) return;
     if (!this.state.births.some((b) => b.path === abs)) {
       this.state.births.push({ path: abs, at: this.now(), via: via.slice(0, 80) });
       if (this.state.births.length > OWNED_REPO_DEFAULTS.maxBirths) this.state.births.splice(0, this.state.births.length - OWNED_REPO_DEFAULTS.maxBirths);
@@ -191,9 +193,9 @@ export class OwnedRepoRegistry {
     if (this.seenDirs.has(dir)) return;
     this.seenDirs.add(dir);
     if (this.seenDirs.size > 5000) this.seenDirs.clear();
-    if (!isAllowedRoot(abs, this.deps.userHome, this.deps.declaredRoots())) return;
+    if (!isAllowedRoot(abs, this.deps.userHome, this.deps.declaredRoots(), this.deps.tempRoots)) return;
     // A path inside a repository already known (or a worktree of one) adds nothing: only new roots are queued.
-    const root = enclosingRepoRoot(abs, this.deps.userHome, this.deps.declaredRoots());
+    const root = enclosingRepoRoot(abs, this.deps.userHome, this.deps.declaredRoots(), this.deps.tempRoots);
     if (!root) return;
     const main = mainWorktreeRoot(root);
     if (this.state.repos[main] && !this.state.repos[main].goneAt) return;
@@ -232,7 +234,7 @@ export class OwnedRepoRegistry {
   private drainCandidates(): void {
     const take = this.state.candidates.splice(0, OWNED_REPO_DEFAULTS.candidatesPerTick);
     for (const c of take) {
-      const root = enclosingRepoRoot(c.path, this.deps.userHome, this.deps.declaredRoots());
+      const root = enclosingRepoRoot(c.path, this.deps.userHome, this.deps.declaredRoots(), this.deps.tempRoots);
       if (root) this.addRepo(root, 'session');
     }
   }
@@ -242,7 +244,7 @@ export class OwnedRepoRegistry {
     const out = new Set<string>([path.resolve(this.deps.agentHome)]);
     for (const r of [...this.deps.roots(), ...declared]) {
       const abs = path.resolve(r);
-      if (isAllowedRoot(abs, this.deps.userHome, declared) && fs.existsSync(abs)) out.add(abs);
+      if (isAllowedRoot(abs, this.deps.userHome, declared, this.deps.tempRoots) && fs.existsSync(abs)) out.add(abs);
     }
     return [...out];
   }
@@ -265,6 +267,7 @@ export class OwnedRepoRegistry {
     const done = await runScan(s.queue, budget, {
       git: this.deps.git,
       userHome: this.deps.userHome,
+      tempRoots: this.deps.tempRoots,
       known,
       onRepo: (root) => this.addRepo(root, 'scan'),
       onUnreadable: (dir, why) => { if (s.unreadable.length < 200) s.unreadable.push({ dir, why: why.slice(0, 160) }); },
@@ -297,7 +300,7 @@ export class OwnedRepoRegistry {
 
   private addRepo(root: string, via: DiscoveredVia): void {
     const abs = mainWorktreeRoot(path.resolve(root));
-    if (isExcludedPath(abs, this.deps.userHome) || !fs.existsSync(abs)) return;
+    if (isExcludedPath(abs, this.deps.userHome, this.deps.tempRoots) || !fs.existsSync(abs)) return;
     const cls = this.classify(abs);
     if (!cls) return;
     const existing = this.state.repos[abs];

@@ -28,7 +28,7 @@ describe('owned-repository registry E2E', () => {
   let handle: OwnedReposHandle;
 
   beforeAll(async () => {
-    userHome = fs.realpathSync(fs.mkdtempSync(path.join(os.homedir(), '.instar-test-repos-e2e-')));
+    userHome = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'instar-test-repos-e2e-')));
     home = path.join(userHome, '.instar', 'agents', 'e2e');
     const stateDir = path.join(home, '.instar');
     fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
@@ -42,7 +42,7 @@ describe('owned-repository registry E2E', () => {
 
     const cfg = { developmentAgent: true };
     expect(ownedReposEnabled(cfg)).toBe(true);
-    handle = createOwnedRepos({ config: cfg, stateDir, machineId: 'm_e2e', machineName: () => 'E2E Box', userHome, peers: () => [], authToken: AUTH });
+    handle = createOwnedRepos({ config: cfg, stateDir, machineId: 'm_e2e', machineName: () => 'E2E Box', userHome, tempRoots: [], peers: () => [], authToken: AUTH });
     const config: InstarConfig = {
       projectName: 'repos-e2e', projectDir: home, stateDir, port: 0, authToken: AUTH, requestTimeoutMs: 10000, version: '0.10.3',
       sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
@@ -53,9 +53,12 @@ describe('owned-repository registry E2E', () => {
   }, 60_000);
 
   afterAll(async () => {
-    handle.stop();
-    await server.stop();
-    SafeFsExecutor.safeRmSync(userHome, { recursive: true, force: true, operation: 'tests/e2e/owned-repos-alive.test.ts' });
+    try {
+      handle?.stop();
+      await server?.stop();
+    } finally {
+      if (userHome) SafeFsExecutor.safeRmSync(userHome, { recursive: true, force: true, operation: 'tests/e2e/owned-repos-alive.test.ts' });
+    }
   });
 
   it('the gate is dark on the fleet and an explicit value wins', () => {
