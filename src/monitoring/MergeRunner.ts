@@ -163,6 +163,7 @@ export class DefaultMergeRunner implements MergeRunner {
   private pinnedHash: string | null = null;
   /** Whether the probed safe-merge accepts `--attempt-token` (argv identity). */
   private argvToken = false;
+  private expectedBaseShaSupported = false;
 
   constructor(cfg: MergeRunnerConfig, deps: MergeRunnerDeps) {
     this.cfg = cfg;
@@ -199,6 +200,7 @@ export class DefaultMergeRunner implements MergeRunner {
       const version = Number(json?.contract);
       if (version !== this.cfg.expectedContractVersion) return { ok: false, version };
       this.argvToken = Array.isArray(json?.features) && json.features.includes('attempt-token');
+      this.expectedBaseShaSupported = Array.isArray(json?.features) && json.features.includes('expected-base-sha');
       // Pin the script's content hash for the attempt (re-verified before exec).
       this.pinnedHash = this.hashScript();
       return { ok: this.pinnedHash !== null, version };
@@ -225,6 +227,9 @@ export class DefaultMergeRunner implements MergeRunner {
   // ---- run ----------------------------------------------------------------
 
   async run(attempt: MergeAttempt): Promise<MergeRunResult> {
+    if (attempt.expectedBaseSha && !this.expectedBaseShaSupported) {
+      return { outcome: 'refused:expected-base-unsupported', confirmedMerged: false };
+    }
     // A surviving record from an earlier attempt is resolved first. A live,
     // uncorroborated one blocks: starting a new attempt alongside a live old
     // safe-merge is the double-attempt class the durable record exists to close.
@@ -281,6 +286,7 @@ export class DefaultMergeRunner implements MergeRunner {
           this.cfg.safeMergePath, String(attempt.pr),
           '--repo', this.cfg.repo, '--squash', '--delete-branch', ...strategyFlags,
           '--match-head-commit', attempt.headRefOid,
+          ...(attempt.expectedBaseSha ? ['--expected-base-sha', attempt.expectedBaseSha] : []),
           '--deadline-ms', String(pathTimeoutMs),
           // On argv as well as env so `ps -o args=` can corroborate an orphan's
           // identity on macOS (no /proc). Only when the probed script accepts it.

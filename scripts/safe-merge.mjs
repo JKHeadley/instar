@@ -134,7 +134,7 @@ const ALLOWED_FLAGS = new Set([
 ]);
 const ALLOWED_VALUE_FLAGS = new Set([
   '--repo', '--deadline-ms', '--match-head-commit', '--extra-floor', '--request-review-from',
-  '--attempt-token',
+  '--attempt-token', '--expected-base-sha',
 ]);
 
 /** Strict argv parser — unknown flags are REJECTED (spec §3.1: a stale or
@@ -151,6 +151,7 @@ export function parseArgs(argv) {
     // orphan's identity can be confirmed with `ps -o args=` on macOS as well
     // as Linux. Identity only — it changes nothing about the merge.
     attemptToken: null,
+    expectedBaseSha: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -183,6 +184,9 @@ export function parseArgs(argv) {
       } else if (a === '--attempt-token') {
         if (!/^[0-9a-f]{8,64}$/i.test(v)) throw new UsageError(`--attempt-token must be hex, got: ${v}`);
         out.attemptToken = v;
+      } else if (a === '--expected-base-sha') {
+        if (!/^[0-9a-f]{40}$/i.test(v)) throw new UsageError(`--expected-base-sha must be a full commit SHA, got: ${v}`);
+        out.expectedBaseSha = v;
       }
       continue;
     }
@@ -203,6 +207,21 @@ export function parseArgs(argv) {
   return out;
 }
 
+/** Exact act-time guard for the stacked-tree handoff; null means the proof is still current. */
+export function stackedBaseRefusal(current, expectedBaseSha, pinnedHead) {
+  if (!current || typeof current !== 'object') return 'stacked-base-unreadable';
+  const held = current.isDraft === true || String(current.title ?? '').trim().toLowerCase().startsWith('[hold')
+    || (Array.isArray(current.labels) && current.labels.some((x) => ['hold', 'do-not-merge'].includes(String(x?.name ?? '').toLowerCase())));
+  if (current.state !== 'OPEN' || current.baseRefName !== 'main' || current.baseRefOid !== expectedBaseSha
+    || current.headRefOid !== pinnedHead || held) return 'stacked-base-moved';
+  return null;
+}
+
+/** A stacked handoff requires a fresh local-health read immediately before merge. */
+export function stackedMainHealthRefusal(health) {
+  return health?.state === 'healthy' ? null : 'refused:main-red';
+}
+
 export class UsageError extends Error {}
 
 export function capabilities() {
@@ -214,7 +233,7 @@ export function capabilities() {
       'reviews-required-refusal', 'classified-exits', 'delete-branch', 'deadline-ms',
       'ci-floor-sync-merge', 'pending-check-deferral',
       'approval-required-refusal', 'request-review-from', 'local-floor', 'attempt-token',
-      'non-main-base-refusal', 'change-class',
+      'non-main-base-refusal', 'change-class', 'expected-base-sha',
     ],
     // docs/specs/fix-classification.md: GreenPrAutoMerger probes this key and logs when the
     // local install lacks the check; a rollback is confirmed by its absence.
@@ -1173,7 +1192,7 @@ function fetchReviews(repo, pr) {
 }
 
 /** The head-pinned merge plus the independent confirmation (B10). Always exits. */
-function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
+async function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
   console.log(`safe-merge: merging PR #${pr} (${args.method}${admin ? ' --admin' : ''}, head ${pinnedHead.slice(0, 12)})...`);
   const mergeArgs = ['pr', 'merge', pr, '--repo', repo, args.method, '--match-head-commit', pinnedHead];
   // fix-classification §2: the second read, immediately before the merge. It must still pass with the
@@ -1196,6 +1215,34 @@ function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
   if (args.changeClassBody) mergeArgs.push('--body', args.changeClassBody);
   if (admin) mergeArgs.push('--admin');
   if (args.deleteBranch) mergeArgs.push('--delete-branch');
+  // This is intentionally the final read before GitHub receives the merge call.
+  // GitHub has no atomic expected-base pin; the actual landed-tree comparison is
+  // still authoritative for a move in the remaining network window.
+  if (args.expectedBaseSha) {
+    let health;
+    try { health = await args.stackedMainHealthRead?.(); }
+    catch { health = null; }
+    if (stackedMainHealthRefusal(health)) {
+      result({ result: 'refused:main-red', pr: Number(pr), expectedBaseSha: args.expectedBaseSha,
+        actualMainHealth: health?.state ?? 'unreadable' });
+      console.error('safe-merge: REFUSING — main health is not freshly confirmed healthy before the stacked merge.');
+      process.exit(1);
+    }
+    let current;
+    try { current = ghJson(['pr', 'view', pr, '--repo', repo, '--json', 'state,baseRefName,baseRefOid,headRefOid,isDraft,title,labels']); }
+    catch {
+      result({ result: 'refused:stacked-base-unreadable', pr: Number(pr), expectedBaseSha: args.expectedBaseSha });
+      console.error('safe-merge: REFUSING — could not re-read the stacked PR base immediately before merge.');
+      process.exit(1);
+    }
+    const reason = stackedBaseRefusal(current, args.expectedBaseSha, pinnedHead);
+    if (reason) {
+      result({ result: 'refused:stacked-base-moved', pr: Number(pr), expectedBaseSha: args.expectedBaseSha,
+        actualBaseSha: current.baseRefOid ?? null, head: current.headRefOid ?? null, state: current.state ?? null, reason });
+      console.error('safe-merge: REFUSING — the stacked PR base, head, state or hold changed before merge.');
+      process.exit(1);
+    }
+  }
   const m = spawnSync('gh', mergeArgs, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES });
   process.stdout.write(m.stdout ?? '');
   process.stderr.write(m.stderr ?? '');
@@ -1442,7 +1489,7 @@ async function main() {
     }
     // Never leave a future merge armed: GitHub's required contexts can be
     // weaker than the floor just checked, and a rerun could turn red later.
-    mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin: false });
+    await mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin: false });
   }
 
   // --- Local floor (local-verify-merge-authority §3) -------------------------
@@ -1468,7 +1515,13 @@ async function main() {
       const verdict = await checkLocalFloor({ repo, pr, pinnedHead, status: sel.status, agent, serverGet, serverPost, ghJson, ghText });
       if (!verdict.ok) refuseLocal(verdict);
       console.log('safe-merge: local-verify record admitted (local floor).');
-      mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin: false });
+      if (args.expectedBaseSha) {
+        args.stackedMainHealthRead = async () => {
+          const current = await serverGet('/local-verify/status');
+          return current?.status === 200 ? current.body?.mainHealth ?? null : null;
+        };
+      }
+      await mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin: false });
     }
   }
 
@@ -1541,7 +1594,7 @@ async function main() {
 
   // --- Merge (head-pinned) ---------------------------------------------------
   console.log('safe-merge: all checks green (e2e + producer-bound floor confirmed).');
-  mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin: args.admin });
+  await mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin: args.admin });
 }
 
 const isCliEntry = process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop());

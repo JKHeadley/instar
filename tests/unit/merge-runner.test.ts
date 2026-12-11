@@ -237,6 +237,22 @@ describe('DefaultMergeRunner — the hash pin covers safe-merge\'s local imports
 });
 
 describe('DefaultMergeRunner — run', () => {
+  it('passes the tested base only when the probed safe-merge advertises the guard', async () => {
+    const captured: string[][] = [];
+    const spawn = async (a: SpawnArgs): Promise<SpawnOutcome> => {
+      if (a.args.includes('--capabilities')) return { stdout: JSON.stringify({ contract: 2, features: ['attempt-token', 'expected-base-sha'] }), stderr: '', status: 0, signal: null, deadlineKilled: false, pid: 1 };
+      captured.push(a.args);
+      a.onPid?.(222);
+      return { stdout: 'safe-merge-result: {"result":"refused:red-checks"}', stderr: '', status: 1, signal: null, deadlineKilled: false, pid: 222 };
+    };
+    const r = new DefaultMergeRunner(baseCfg(), { spawn, confirmMerged: async () => true, prState: async () => 'OPEN' });
+    await r.probeContract();
+    await r.run({ pr: 8, headRefOid: 'abc1234', repo: 'JKHeadley/instar', expectedBaseSha: 'a'.repeat(40) });
+    const i = captured[0].indexOf('--expected-base-sha');
+    expect(i).toBeGreaterThan(0);
+    expect(captured[0][i + 1]).toBe('a'.repeat(40));
+  });
+
   it('threads the same explicit identity into capabilities and safe-merge', async () => {
     const environments: NodeJS.ProcessEnv[] = [];
     const spawn = async (a: SpawnArgs): Promise<SpawnOutcome> => {

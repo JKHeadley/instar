@@ -73,6 +73,8 @@ export interface MergeAttempt {
   pr: number;
   headRefOid: string;
   repo: string;
+  /** Base pinned by the stacked-tree proof; safe-merge re-reads it at act time. */
+  expectedBaseSha?: string;
   /**
    * Per-attempt strategy override (local-verify-merge-authority §2): the local
    * floor always merges with `sync` (neither --auto nor --admin), whatever the
@@ -210,6 +212,8 @@ export interface GreenPrAutoMergerDeps {
   refetchPr(pr: number): Promise<
     | (Pick<PrSummary, 'title' | 'labels' | 'isDraft' | 'headRefOid'> & {
         state: string;
+        baseRefName?: string;
+        baseRefOid?: string;
         mergeCommitOid?: string | null;
         autoMergeRequest?: { enabledAt?: string | null; expectedHeadOid?: string | null } | null;
       })
@@ -671,7 +675,7 @@ export class GreenPrAutoMerger extends EventEmitter {
    * busy-skip breaker and requests no verifies. It retries only an unknown
    * mergeability read for the same head before candidate evaluation.
    */
-  async tick(opts: { manual?: boolean; handoff?: { pr: number; head: string } } = {}): Promise<{ acted: boolean; reason: string; detail?: string }> {
+  async tick(opts: { manual?: boolean; handoff?: { pr: number; head: string; expectedBaseSha?: string } } = {}): Promise<{ acted: boolean; reason: string; detail?: string }> {
     const discovery: { candidates?: PrSummary[]; leaseCurrent?: () => boolean } = {};
     const result = await this.runTick(opts, (candidates, leaseCurrent) => {
       discovery.candidates = candidates;
@@ -684,7 +688,7 @@ export class GreenPrAutoMerger extends EventEmitter {
   }
 
   private async runTick(
-    opts: { manual?: boolean; handoff?: { pr: number; head: string } },
+    opts: { manual?: boolean; handoff?: { pr: number; head: string; expectedBaseSha?: string } },
     onDiscovery: (candidates: PrSummary[], leaseCurrent: () => boolean) => void,
   ): Promise<{ acted: boolean; reason: string; detail?: string }> {
     this.tickCount += 1;
@@ -790,7 +794,7 @@ export class GreenPrAutoMerger extends EventEmitter {
     let candidates: PrSummary[];
     try {
       if (opts.handoff && this.deps.refetchHandoffPr) {
-        const { pr, head } = opts.handoff;
+        const { pr, head, expectedBaseSha } = opts.handoff;
         if (!leaseCurrent()) return { acted: false, reason: 'not-lease-holder' };
         let target = await this.deps.refetchHandoffPr(pr);
         for (const backoffMs of [250, 750]) {
@@ -800,8 +804,16 @@ export class GreenPrAutoMerger extends EventEmitter {
           target = await this.deps.refetchHandoffPr(pr);
         }
         if (!leaseCurrent()) return { acted: false, reason: 'not-lease-holder' };
+        if (expectedBaseSha && (!target || target.baseRefName !== 'main' || target.baseRefOid !== expectedBaseSha)) {
+          const reason = target ? 'stacked-base-moved' : 'stacked-base-unreadable';
+          this.deps.audit({ kind: 'green-pr-automerge', event: 'stacked-handoff-refused', pr, reason,
+            expectedBaseSha, actualBaseSha: target?.baseRefOid ?? null });
+          this.deps.saveState(state);
+          return { acted: false, reason };
+        }
         candidates = target && target.number === pr ? [target] : [];
-        this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff-read', pr, found: candidates.length === 1, mergeable: target?.mergeable });
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff-read', pr, found: candidates.length === 1, mergeable: target?.mergeable,
+          ...(expectedBaseSha ? { expectedBaseSha, actualBaseSha: target?.baseRefOid ?? null } : {}) });
       } else {
         candidates = await this.deps.listOpenPrs();
         state.lastSuccessfulListAt = this.deps.now();
@@ -875,7 +887,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff', pr: target.number, head: target.headRefOid });
       let r: ActResult = { acted: false, outcome: null };
       try {
-        r = await this.act(target, state, floor);
+        r = await this.act(target, state, floor, h.expectedBaseSha);
         this.deps.saveState(state);
       } finally {
         r.settle?.(); // only an attempt THIS call spawned has a settle: released after the save
@@ -1143,7 +1155,7 @@ export class GreenPrAutoMerger extends EventEmitter {
    * One merge attempt for `target`. `acted` = a real, intended terminal action (merged or
    * armed), `outcome` = the classified result or the skip reason (the hand-off's answer).
    */
-  private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions' = 'actions'): Promise<ActResult> {
+  private async act(target: PrSummary, state: GreenPrState, floor: 'local' | 'actions' = 'actions', expectedBaseSha?: string): Promise<ActResult> {
     const skip = (outcome: string): ActResult => ({ acted: false, outcome });
     // fix-classification §2: a rate limit is the account's, so no PR is attempted until the reset.
     if (state.rateLimitedUntil && this.deps.now() < state.rateLimitedUntil) return skip('deferred:rate-limited');
@@ -1203,6 +1215,15 @@ export class GreenPrAutoMerger extends EventEmitter {
       this.deps.audit({ kind: 'green-pr-automerge', event: 'skipped:head-moved', pr: target.number });
       return skip('skipped:head-moved');
     }
+    if (expectedBaseSha) {
+      const baseMatches = live.baseRefName === 'main' && live.baseRefOid === expectedBaseSha;
+      const mainHealthy = this.localVerify?.mainHealth() === 'healthy';
+      if (!baseMatches || !mainHealthy) {
+        this.deps.audit({ kind: 'green-pr-automerge', event: 'stacked-handoff-refused', pr: target.number,
+          reason: !baseMatches ? 'stacked-base-moved' : 'main-not-healthy', expectedBaseSha, actualBaseSha: live.baseRefOid ?? null });
+        return skip(!baseMatches ? 'stacked-base-moved' : 'main-not-healthy');
+      }
+    }
 
     // In-process single flight, re-checked HERE (the top-of-tick check happened several awaits
     // ago; two ticks can both pass it): an attempt already running means this call spawns
@@ -1228,6 +1249,7 @@ export class GreenPrAutoMerger extends EventEmitter {
       // whatever mergeStrategy says (local-verify-merge-authority §2/§3).
       result = await this.deps.runner.run({
         pr: target.number, headRefOid: target.headRefOid, repo: this.cfg.repo,
+        ...(expectedBaseSha ? { expectedBaseSha } : {}),
         ...(floor === 'local' ? { strategy: 'sync' as const } : {}),
       });
     } catch (e) { /* @silent-fallback-ok: green-pr-automerge fail-safe — skip/refuse, never over-merge; safe-merge is the act-time authority */

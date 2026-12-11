@@ -23,6 +23,8 @@ export interface PrSummary {
    * a legacy projection, in which case no record can match.
    */
   baseRefName?: string;
+  /** Current base commit, present on the authoritative exact-handoff read. */
+  baseRefOid?: string;
   /** GraphQL reviewDecision (APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | ''); local-verify review precheck. */
   reviewDecision?: string;
   /** PR open time (ISO); local-verify "ready" time when no review is required. */

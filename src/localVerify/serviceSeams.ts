@@ -122,10 +122,38 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
         const labels = Array.isArray(raw.labels) ? (raw.labels as Array<{ name?: unknown }>).filter((l) => !!l && typeof l.name === 'string').map((l) => ({ name: l.name as string })) : null;
         const mergeable = v.mergeable === 'MERGEABLE' || v.mergeable === 'CONFLICTING' || v.mergeable === 'UNKNOWN' ? v.mergeable : null;
         return { ...v, mergeable, files, labels };
-      } catch { return null; }
+      } catch {
+        // @silent-fallback-ok: malformed GitHub PR data cannot provide base or head proof, so callers refuse the hand-off.
+        return null;
+      }
     },
     baseHead: branchHead,
     readMainForDispatch: () => branchHead('main'),
+    async prospectiveMergeTree(pr) {
+      const [owner, name] = opts.repo.split('/');
+      if (!Number.isSafeInteger(pr) || pr < 1 || !owner || !name) return null;
+      const query = 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state baseRefName baseRefOid headRefOid mergeable potentialMergeCommit{oid tree{oid} parents(first:2){nodes{oid}}}}}}';
+      const out = await gh(['api', 'graphql', '-f', `query=${query}`, '-F', `owner=${owner}`, '-F', `name=${name}`, '-F', `number=${pr}`]);
+      if (!out) return null;
+      try {
+        const root = JSON.parse(out) as { data?: { repository?: { pullRequest?: unknown } } };
+        const row = root.data?.repository?.pullRequest as {
+          state?: unknown; baseRefName?: unknown; baseRefOid?: unknown; headRefOid?: unknown; mergeable?: unknown;
+          potentialMergeCommit?: { oid?: unknown; tree?: { oid?: unknown }; parents?: { nodes?: Array<{ oid?: unknown }> } } | null;
+        } | null;
+        const commit = row?.potentialMergeCommit;
+        const parents = commit?.parents?.nodes?.map((parent) => parent?.oid);
+        if (row?.state !== 'OPEN' || typeof row.baseRefName !== 'string'
+          || typeof row.baseRefOid !== 'string' || !/^[0-9a-f]{40}$/.test(row.baseRefOid)
+          || typeof row.headRefOid !== 'string' || !/^[0-9a-f]{40}$/.test(row.headRefOid)
+          || row.mergeable !== 'MERGEABLE' || !commit
+          || typeof commit.oid !== 'string' || !/^[0-9a-f]{40}$/.test(commit.oid)
+          || typeof commit.tree?.oid !== 'string' || !/^[0-9a-f]{40}$/.test(commit.tree.oid)
+          || !parents || parents.length !== 2 || parents[0] !== row.baseRefOid || parents[1] !== row.headRefOid) return null;
+        return { state: row.state, baseRefName: row.baseRefName, baseSha: row.baseRefOid, headSha: row.headRefOid,
+          mergeable: row.mergeable, commitSha: commit.oid, parents: parents as string[], tree: commit.tree.oid };
+      } catch { return null; } // @silent-fallback-ok: missing or stale GitHub potential merge evidence requires a full verify
+    },
     async commitInfo(sha) {
       if (!/^[0-9a-f]{40}$/.test(sha)) return null;
       const out = await gh(['api', `repos/${opts.repo}/commits/${sha}`, '--jq', '{subject: (.commit.message | split("\n")[0]), parents: [.parents[].sha], tree: .commit.tree.sha, files: [(.files // [])[] | {filename, patch}]}']);

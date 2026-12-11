@@ -108,7 +108,7 @@ export const GH_PR_JSON_FIELDS: readonly string[] = [
 
 /** The `refetchPr` projection (act-time pre-arm gate + armed-episode reconciliation read). */
 export const REFETCH_PR_JSON_FIELDS: readonly string[] = [
-  'title', 'labels', 'isDraft', 'headRefOid', 'state', 'mergeCommit', 'autoMergeRequest',
+  'title', 'labels', 'isDraft', 'headRefOid', 'baseRefOid', 'baseRefName', 'state', 'mergeCommit', 'autoMergeRequest',
   // Belt-and-braces for the watcher's nudge of a verified PR listed as UNKNOWN: a direct
   // read makes GitHub compute mergeability; requesting the field makes that explicit.
   'mergeable',
@@ -474,6 +474,8 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
           labels: Array.isArray(j.labels) ? j.labels.map((l: { name?: string }) => l.name ?? '') : [],
           isDraft: !!j.isDraft,
           headRefOid: String(j.headRefOid ?? ''),
+          baseRefOid: typeof j.baseRefOid === 'string' ? j.baseRefOid : undefined,
+          baseRefName: typeof j.baseRefName === 'string' ? j.baseRefName : undefined,
           state: String(j.state ?? 'UNKNOWN'),
           mergeCommitOid: mergeOid != null ? String(mergeOid) : null,
           autoMergeRequest: amr,

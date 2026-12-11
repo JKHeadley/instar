@@ -64,6 +64,7 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; holdEna
   const seams: LocalVerifyServiceSeams = {
     prView: async (pr) => opts.views[pr] ?? null,
     isPrOpen: async () => true,
+    baseHead: async () => Object.values(opts.views).find((candidate) => candidate.baseRefName === 'main')?.baseRefOid ?? sha('b'),
     spawnRun: (a) => {
       let resolve!: (x: { status: number | null; signal: string | null }) => void;
       const exited = new Promise<{ status: number | null; signal: string | null }>((r) => { resolve = r; });
@@ -117,12 +118,15 @@ function setup(opts: { views: Record<number, PrView>; stateDir?: string; holdEna
     await svc.settle();
     await new Promise((r) => setImmediate(r));
   };
-  return { svc, stateDir, spawned, signals, cleared, finish, inputOf, auditLines, goRed, fireTimer, advance: (ms: number) => { t += ms; } };
+  return { svc, stateDir, spawned, signals, cleared, finish, inputOf, auditLines, goRed, fireTimer,
+    setMainBase: (head: string) => { for (const candidate of Object.values(opts.views)) candidate.baseRefOid = head; },
+    advance: (ms: number) => { t += ms; } };
 }
 
 /** Drive main from healthy to green on a new head (a full local main verify). */
 async function mainGoesGreen(s: ReturnType<typeof setup>, head: string): Promise<void> {
   const before = s.spawned.length; // earlier runs have finished and their input files are gone
+  s.setMainBase(head);
   s.svc.noteMainHead(head); s.advance(10 * MIN); s.svc.noteMainHead(head);
   let i = -1;
   for (let k = before; k < s.spawned.length && i < 0; k++) if (s.inputOf(k).kind === 'main' && s.inputOf(k).headSha === head) i = k;

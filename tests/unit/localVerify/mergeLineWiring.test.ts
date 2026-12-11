@@ -26,7 +26,7 @@ function fakeService(): { service: LocalVerifyService; handoff: () => MergeHando
 }
 
 function watcher() {
-  const calls: Array<{ pr: number; head: string }> = [];
+  const calls: Array<{ pr: number; head: string; expectedBaseSha?: string }> = [];
   const w: MergeLineWatcher = { tick: async ({ handoff }) => { calls.push(handoff); return { acted: true, reason: 'merged' }; } };
   return { w, calls };
 }
@@ -110,5 +110,15 @@ describe('wireMergeLine', () => {
     const w = watcher();
     wireMergeLine({ service: f.service, watcher: w.w, status: null, enabled: () => true });
     expect(await f.handoff()!(rec(), { baseIsCurrentMain: null, currentMainHead: null })).toEqual({ acted: true, reason: 'merged' });
+  });
+
+  it('forwards the authoritative base pin from the tree proof to the merge watcher', async () => {
+    const f = fakeService();
+    const w = watcher();
+    wireMergeLine({ service: f.service, watcher: w.w, status: null, enabled: () => true });
+    const expectedBaseSha = sha('c');
+    await f.handoff()!(rec(), { baseIsCurrentMain: true, currentMainHead: expectedBaseSha,
+      stackedTreeProof: { expectedBaseSha, testedBaseSha: sha('b'), testedTree: sha('d'), prospectiveTree: sha('d'), potentialMergeCommitSha: sha('e') } });
+    expect(w.calls).toEqual([{ pr: 7, head: sha('a'), expectedBaseSha }]);
   });
 });

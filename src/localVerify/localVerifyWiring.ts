@@ -309,7 +309,7 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
 
 /** The watcher surface the merge line drives (GreenPrAutoMerger.tick with a hand-off). */
 export interface MergeLineWatcher {
-  tick(opts: { handoff: { pr: number; head: string } }): Promise<{ acted: boolean; reason: string; detail?: string }>;
+  tick(opts: { handoff: { pr: number; head: string; expectedBaseSha?: string } }): Promise<{ acted: boolean; reason: string; detail?: string }>;
 }
 
 /** The status-loop surface the merge line reads before a hand-off. */
@@ -347,7 +347,7 @@ export function wireMergeLine(opts: MergeLineWiringOpts): { wired: boolean; reas
   const watcher = opts.watcher;
   // The switch is read by the service BEFORE a hold opens (so `mergeLine()` reports it and a
   // disabled line books no hold, counter or audit); the check here is the belt.
-  opts.service.setMergeHandoff(async (record) => {
+  opts.service.setMergeHandoff(async (record, context) => {
     if (!opts.enabled()) return { acted: false, reason: 'disabled' };
     const st = opts.status;
     if (st) {
@@ -360,7 +360,9 @@ export function wireMergeLine(opts: MergeLineWiringOpts): { wired: boolean; reas
       // Live posting: GitHub must hold `success` for the head, or the merge would be refused and burn a ladder attempt.
       if (st.postingLive() && state !== 'success') return { acted: false, reason: `status-${state ?? 'absent'}` };
     }
-    return watcher.tick({ handoff: { pr: record.pr, head: record.headSha } });
+    return watcher.tick({ handoff: { pr: record.pr, head: record.headSha,
+      ...(context.stackedTreeProof ? { expectedBaseSha: context.stackedTreeProof.expectedBaseSha }
+        : context.expectedBaseSha ? { expectedBaseSha: context.expectedBaseSha } : {}) } });
   }, { enabled: opts.enabled });
   return { wired: true, reason: null };
 }
