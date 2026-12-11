@@ -23,6 +23,7 @@
  *     (the op-key window holds).
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { waitFor } from '../helpers/setup.js';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -186,7 +187,7 @@ describe('working-set handoff lifecycle (production-shaped, §6 e2e)', () => {
   it('a topic move (REAL deliverMessage accept) lands the working file on the receiver — file oracle, not reports', async () => {
     const { coordinator } = makeCoordinatorB();
     deliver(coordinator, 'msg-1');
-    await new Promise((r) => setTimeout(r, 400)); // the async fire-and-forget pull
+    await waitFor(() => fs.existsSync(path.join(dirB, 'autonomous', `${TOPIC}.local.md`)), 2000);
 
     const landed = path.join(dirB, 'autonomous', `${TOPIC}.local.md`);
     expect(fs.existsSync(landed)).toBe(true);
@@ -201,7 +202,7 @@ describe('working-set handoff lifecycle (production-shaped, §6 e2e)', () => {
     const before = fs.statSync(landed).mtimeMs;
     deliver(coordinator, 'msg-1'); // duplicate → onAccepted never fires
     deliver(coordinator, 'msg-2'); // new message, same epoch → op-key dedupe
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 300)); // fixed-wait-ok: observes no file rewrite after duplicate delivery
     expect(fs.statSync(landed).mtimeMs).toBe(before);
   });
 
@@ -209,7 +210,7 @@ describe('working-set handoff lifecycle (production-shaped, §6 e2e)', () => {
     peerOnline = false;
     const first = makeCoordinatorB();
     deliver(first.coordinator, 'msg-exo-1');
-    await new Promise((r) => setTimeout(r, 300));
+    await waitFor(async () => (await first.ledger.all()).length === 1, 2000);
 
     // Nothing landed; the request is durably written down.
     expect(fs.existsSync(path.join(dirB, 'autonomous', `${TOPIC}.local.md`))).toBe(false);
@@ -224,7 +225,7 @@ describe('working-set handoff lifecycle (production-shaped, §6 e2e)', () => {
     // The peer returns (the presence pull records it) → staggered drain fires.
     peerOnline = true;
     second.coordinator.onPeerRecorded(MACHINE_A);
-    await new Promise((r) => setTimeout(r, 400));
+    await waitFor(async () => fs.existsSync(path.join(dirB, 'autonomous', `${TOPIC}.local.md`)) && (await second.ledger.all()).length === 0, 2000);
 
     const landed = path.join(dirB, 'autonomous', `${TOPIC}.local.md`);
     expect(fs.existsSync(landed)).toBe(true);

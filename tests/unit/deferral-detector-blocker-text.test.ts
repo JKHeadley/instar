@@ -1,3 +1,4 @@
+import { waitFor } from '../helpers/setup.js';
 /**
  * The deferral detector's auto-opened blocker records the MESSAGE, not the shell
  * command that sent it (2026-11-02: every ledger entry was `cat <<'EOF' | <reply
@@ -52,7 +53,7 @@ describe('deferral detector blocker text', () => {
   it('posts the heredoc message body with signed-link values masked, not the shell command', async () => {
     posted.length = 0;
     await runHook(`cd /x; cat <<'EOF' | .claude/scripts/${reply} 52075\nI can't reach the laptop. Report: https://h.example/view/1?sig=deadbeef&x=1\nEOF`);
-    await new Promise((r) => setTimeout(r, 300));
+    await waitFor(() => posted.length === 1, 1000);
     expect(posted).toHaveLength(1);
     expect(posted[0].detectedText).toBe("I can't reach the laptop. Report: https://h.example/view/1?sig=…&x=1");
     expect(posted[0].detectedText).not.toContain(reply);
@@ -64,14 +65,14 @@ describe('deferral detector: only an invoked reply is a message', () => {
   it('a command that writes a file mentioning the reply script opens no blocker', async () => {
     posted.length = 0;
     await runHook(`cat > notes.md <<'EOF'\nThe ${reply} path: I can't proceed without the release blocker fix.\nEOF`);
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 300)); // fixed-wait-ok: observe that unrelated heredoc causes no post
     expect(posted).toHaveLength(0);
   });
 
   it('with several heredocs, the one piped into the reply script is recorded', async () => {
     posted.length = 0;
     await runHook(`cat > a.txt <<'A'\nnot this one\nA\ncat <<'EOF' | .claude/scripts/${reply} 1\nI cannot reach the Laptop right now.\nEOF`);
-    await new Promise((r) => setTimeout(r, 300));
+    await waitFor(() => posted.length === 1, 1000);
     expect(posted.map((p) => p.detectedText)).toEqual(['I cannot reach the Laptop right now.']);
   });
 });

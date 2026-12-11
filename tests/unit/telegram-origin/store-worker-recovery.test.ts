@@ -166,7 +166,7 @@ describe('origin store worker: a slow moment never permanently silences the agen
     await vi.waitFor(() => expect(store.health().state).toBe('exhausted'), { timeout: 5000 });
     // Boot generation + three restarts, then no further spawns.
     expect(store.health()).toMatchObject({ generation: 4, restarts: 3, consecutiveFailures: 4 });
-    await new Promise(resolve => setTimeout(resolve, 400));
+    await new Promise(resolve => setTimeout(resolve, 400)); // fixed-wait-ok: observes no further restarts after the cap
     expect(store.health().generation).toBe(4);
     expect(remaining(stateDir)).toBe(6);
     expect(store.needsReplacement()).toBe(true);
@@ -204,7 +204,7 @@ describe('origin store worker: a slow moment never permanently silences the agen
     inject(stateDir, 'fail-starts', 5);
     await expect(OriginStore.openReplacement(exhausted, options(stateDir, { restart: { baseDelayMs: 20, maxDelayMs: 20, maxAttempts: 2, healthyWindowMs: 1 } }), undefined, worker))
       .rejects.toBeInstanceOf(OriginStoreUnavailableError);
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await new Promise(resolve => setTimeout(resolve, 200)); // fixed-wait-ok: observes no background restart after replacement failure
     expect(remaining(stateDir)).toBe(4);
     // Cause cleared: the replacement serves, which alone restores the budget and closes the episode.
     inject(stateDir, 'fail-starts', 0);
@@ -221,7 +221,7 @@ describe('origin store worker: a slow moment never permanently silences the agen
     const stateDir = temporaryState(), report = quietReports();
     const store = await OriginStore.open(options(stateDir), worker);
     await store.close();
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await new Promise(resolve => setTimeout(resolve, 200)); // fixed-wait-ok: observes no restart after deliberate close
     expect(store.health()).toMatchObject({ state: 'closed', generation: 1, restarts: 0 });
     expect(store.needsReplacement()).toBe(true);
     expect(report).not.toHaveBeenCalled();
@@ -232,7 +232,7 @@ describe('origin store worker: a slow moment never permanently silences the agen
     inject(stateDir, 'fail-starts', 1);
     await expect(OriginStore.open(options(stateDir), worker)).rejects.toBeInstanceOf(OriginStoreUnavailableError);
     inject(stateDir, 'fail-starts', 5);
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await new Promise(resolve => setTimeout(resolve, 300)); // fixed-wait-ok: observes no background restart after standalone open failure
     expect(remaining(stateDir)).toBe(5);
   });
 

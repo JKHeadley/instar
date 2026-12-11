@@ -11,6 +11,7 @@
  * reason.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { waitFor } from '../helpers/setup.js';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import fs from 'node:fs';
@@ -87,20 +88,20 @@ describe('parity-pass outcome survives a timed-out response', () => {
   });
 
   it('a slow SUCCESSFUL pass: client gets 408, the pass still RECORDS, outcome logged, no crash', async () => {
-    check = () => new Promise((r) => setTimeout(() => r(CLEAN), 150));
+    check = () => new Promise((r) => setTimeout(() => r(CLEAN), 150)); // fixed-wait-ok: simulates a successful handler slower than the request deadline
     const res = await fetch(`${server.url}/cutover-readiness/parity-pass`, { method: 'POST' });
     expect(res.status).toBe(408); // the middleware's timeout response
-    await new Promise((r) => setTimeout(r, 250)); // let the handler finish
+    await waitFor(() => monitor.passes.length === 1 && logSpy.mock.calls.some((c) => String(c[0]).includes('parity pass recorded')), 1000);
     expect(monitor.passes.length).toBe(1); // RECORDED despite the timed-out response
     expect(monitor.passes[0].divergent).toBe(false);
     expect(logSpy.mock.calls.some((c) => String(c[0]).includes('parity pass recorded'))).toBe(true);
   });
 
   it('a slow FAILED pass: client gets 408, nothing recorded, reason logged, no crash', async () => {
-    check = () => new Promise((_, rej) => setTimeout(() => rej(new Error('Portal 503')), 150));
+    check = () => new Promise((_, rej) => setTimeout(() => rej(new Error('Portal 503')), 150)); // fixed-wait-ok: simulates a failing handler slower than the request deadline
     const res = await fetch(`${server.url}/cutover-readiness/parity-pass`, { method: 'POST' });
     expect(res.status).toBe(408);
-    await new Promise((r) => setTimeout(r, 250));
+    await waitFor(() => warnSpy.mock.calls.some((c) => String(c[0]).includes('parity pass FAILED')), 1000);
     expect(monitor.passes.length).toBe(0);
     expect(warnSpy.mock.calls.some((c) => String(c[0]).includes('parity pass FAILED'))).toBe(true);
   });

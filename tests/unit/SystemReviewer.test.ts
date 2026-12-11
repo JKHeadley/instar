@@ -93,7 +93,7 @@ function makeSlowProbe(id: string, delayMs: number, tier: 1 | 2 | 3 | 4 | 5 = 1)
     timeoutMs: delayMs * 3,
     prerequisites: () => true,
     async run(): Promise<ProbeResult> {
-      await new Promise(r => setTimeout(r, delayMs));
+      await new Promise(r => setTimeout(r, delayMs)); // fixed-wait-ok: slow probe duration is the scenario
       return {
         probeId: this.id,
         name: this.name,
@@ -430,7 +430,7 @@ describe('SystemReviewer', () => {
       timeoutMs: 50, // Very short timeout
       prerequisites: () => true,
       async run() {
-        await new Promise(r => setTimeout(r, 2000)); // Takes 2s
+        await new Promise(r => setTimeout(r, 2000)); // Takes 2s // fixed-wait-ok: slow probe is the scenario for timeout, duration, or execution ordering
         return {
           probeId: 'test.timeout',
           name: 'Timeout Probe',
@@ -480,7 +480,7 @@ describe('SystemReviewer', () => {
     reviewer.register({
       ...makePassingProbe('test.slow'),
       async run() {
-        await new Promise(r => setTimeout(r, 100));
+        await new Promise(r => setTimeout(r, 100)); // fixed-wait-ok: slow probe is the scenario for timeout, duration, or execution ordering
         return {
           probeId: 'test.slow',
           name: 'Slow',
@@ -543,7 +543,7 @@ describe('SystemReviewer', () => {
       prerequisites: () => true,
       async run() {
         executionOrder.push('a-start');
-        await new Promise(r => setTimeout(r, 50));
+        await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: slow probe is the scenario for timeout, duration, or execution ordering
         executionOrder.push('a-end');
         return {
           probeId: 'test.serial.a', name: 'Serial A', tier: 1 as const,
@@ -562,7 +562,7 @@ describe('SystemReviewer', () => {
       prerequisites: () => true,
       async run() {
         executionOrder.push('b-start');
-        await new Promise(r => setTimeout(r, 50));
+        await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: slow probe is the scenario for timeout, duration, or execution ordering
         executionOrder.push('b-end');
         return {
           probeId: 'test.serial.b', name: 'Serial B', tier: 1 as const,
@@ -590,7 +590,7 @@ describe('SystemReviewer', () => {
       prerequisites: () => true,
       async run() {
         timestamps['g1-start'] = Date.now();
-        await new Promise(r => setTimeout(r, 50));
+        await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: slow probe is the scenario for timeout, duration, or execution ordering
         timestamps['g1-end'] = Date.now();
         return {
           probeId: 'test.group1', name: 'G1', tier: 1 as const,
@@ -609,7 +609,7 @@ describe('SystemReviewer', () => {
       prerequisites: () => true,
       async run() {
         timestamps['g2-start'] = Date.now();
-        await new Promise(r => setTimeout(r, 50));
+        await new Promise(r => setTimeout(r, 50)); // fixed-wait-ok: slow probe is the scenario for timeout, duration, or execution ordering
         timestamps['g2-end'] = Date.now();
         return {
           probeId: 'test.group2', name: 'G2', tier: 1 as const,

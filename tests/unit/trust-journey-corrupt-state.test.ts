@@ -4,6 +4,7 @@
  * with unreadable history is unavailable (blocked). Also: an admitted governed effect gets an outcome
  * row labelled "not yet checked".
  */
+import { waitFor } from '../helpers/setup.js';
 import { TRUST_READER_VERSION } from '../../src/core/trustJourney/TrustJourneyStore.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
@@ -31,7 +32,7 @@ describe('corrupt trust profile at startup', () => {
     t1.grantTrust('gmail', 'delete', 'blocked', 'never');
     t1.grantTrust('gmail', 'write', 'approve-always', 'ask first');
     t1.grantTrust('gmail', 'write', 'log', 'x', issueOperatorProofForTesting({ kind: 'trust-grant', service: 'gmail', operation: 'write', level: 'log' }));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => fs.existsSync(path.join(dir, 'state', 'trust-profile.json')) && fs.readFileSync(path.join(dir, 'state', 'trust-profile.json'), 'utf8').includes('"log"'), 3000);
     const proven = fs.readFileSync(path.join(dir, 'state', 'trust-profile.json'), 'utf8');
     expect(proven).toContain('"log"');
     fs.writeFileSync(path.join(dir, 'state', 'trust-profile.json'), '{ this is not json');

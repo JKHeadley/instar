@@ -1,3 +1,4 @@
+import { waitFor } from '../helpers/setup.js';
 /**
  * The owner's phone opens a Slack file held by another machine (docs/specs/mobile-remote-media.md),
  * over two REAL servers on real sockets, with real device signatures, registries, blobs and the
@@ -196,7 +197,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
         read = vi.fn(h.createReadStream.bind(h));
         Object.assign(h, { close, createReadStream: read });
         client?.destroy();
-        await new Promise((go) => setTimeout(go, 100));
+        await new Promise((go) => setTimeout(go, 100)); // fixed-wait-ok: delayed open simulates a client disconnect before the file handle returns
         return h;
       }) as never);
     });
@@ -253,10 +254,10 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     const open = () => new Promise<http.ClientRequest>((resolve, reject) => {
       const q = http.get({ host: u.hostname, port: u.port, path: r, headers: signedHeaders(p, r) }, (m) => { m.pause(); resolve(q); });
       q.on('error', () => undefined);
-      setTimeout(() => reject(new Error('no answer')), 5_000).unref();
+      setTimeout(() => reject(new Error('no answer')), 5_000).unref(); // fixed-wait-ok: deadline bounds an event-driven HTTP response wait
     });
     const stalled = [await open(), await open()];
-    await new Promise((go) => setTimeout(go, 600));
+    await waitFor(() => a.holder.counts().runnable === 1 && a.holder.counts().quiet === 1, 3000);
     const next = await phoneGet(a, p, route(sha(small), smallKey, 'm_b'));
     expect(next.status).toBe(200);
     expect(sha(next.body)).toBe(sha(small));
@@ -287,7 +288,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
       const q = http.get({ host: u.hostname, port: u.port, path: r, headers: signedHeaders(p, r) }, (res) => { res.pause(); resolve({ status: res.statusCode ?? 0, q }); });
       stalledPhones.push(q);
       q.on('error', () => undefined);
-      setTimeout(() => reject(new Error('no answer')), 8_000).unref();
+      setTimeout(() => reject(new Error('no answer')), 8_000).unref(); // fixed-wait-ok: deadline bounds an event-driven HTTP response wait
     });
   }
   const pause = (ms: number) => new Promise((go) => setTimeout(go, ms));
@@ -307,12 +308,12 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     const raced = await Promise.all(Array.from({ length: 6 }, () => openPaused(a, p, 'm_b')));
     expect(statuses(raced, 200)).toBe(2);
     expect(statuses(raced, 202)).toBe(4);
-    await pause(500);
+    await waitFor(() => a.holder.counts().runnable === 1 && a.holder.counts().quiet === 1, 3000);
     expect(a.holder.counts()).toEqual({ runnable: 1, quiet: 1, open: 2, openByHolder: { m_b: 2 } });
     const third = await openPaused(a, p, 'm_b');
     expect(third.status).toBe(200);
     expect((await openPaused(a, p, 'm_b')).status).toBe(202);
-    await pause(400);
+    await pause(400); // fixed-wait-ok: observe that occupied quiet capacity does not release another runnable slot
     expect(a.holder.counts()).toEqual({ runnable: 2, quiet: 1, open: 3, openByHolder: { m_b: 3 } });
     expect(flood.dials()).toBe(3);
     for (const q of stalledPhones.splice(0)) q.destroy();
@@ -326,16 +327,16 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     list = floods;
     const [p, other] = [await phone(a), await phone(a)];
     for (const id of ['m_1', 'm_1', 'm_2', 'm_2', 'm_3', 'm_3']) expect((await openPaused(a, p, id)).status).toBe(200);
-    await pause(500);
+    await waitFor(() => a.holder.counts().runnable === 4 && a.holder.counts().quiet === 2, 3000);
     expect(a.holder.counts()).toMatchObject({ runnable: 4, quiet: 2, open: 6 });
     expect((await openPaused(a, other, 'm_4')).status).toBe(200);
     expect((await openPaused(a, other, 'm_4')).status).toBe(200);
     for (const id of ['m_1', 'm_2', 'm_3', 'm_4']) expect((await openPaused(a, other, id)).status).toBe(202);
-    await pause(400);
+    await pause(400); // fixed-wait-ok: observe that occupied quiet capacity does not release another runnable slot
     expect(a.holder.counts()).toMatchObject({ runnable: 6, quiet: 2, open: 8 });
     expect(floods.reduce((n, f) => n + f.dials(), 0)).toBe(8);
     for (const q of stalledPhones.splice(0, 1)) q.destroy();
-    await pause(200);
+    await waitFor(() => a.holder.counts().open === 7, 3000);
     expect(a.holder.counts().open).toBe(7);
     for (const q of stalledPhones.splice(0)) q.destroy();
     await untilEmpty(a);
@@ -363,13 +364,13 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     list = [await floodHolder('m_b')];
     const p = await phone(a);
     const first = await openPaused(a, p, 'm_b');
-    await pause(400); // the first takes the quiet slot alone
+    await waitFor(() => a.holder.counts().runnable === 0 && a.holder.counts().quiet === 1, 3000);
     expect(a.holder.counts()).toMatchObject({ runnable: 0, quiet: 1 });
     await openPaused(a, p, 'm_b');
-    await pause(400); // two tries pass with quiet full
+    await pause(400); // two tries pass with quiet full // fixed-wait-ok: observe that occupied quiet capacity does not release another runnable slot
     expect(a.holder.counts()).toMatchObject({ runnable: 1, quiet: 1 });
     first.q.destroy();
-    await pause(400);
+    await waitFor(() => a.holder.counts().runnable === 0 && a.holder.counts().quiet === 1 && a.holder.counts().open === 1, 3000);
     expect(a.holder.counts()).toEqual({ runnable: 0, quiet: 1, open: 1, openByHolder: { m_b: 1 } });
     for (const q of stalledPhones.splice(0)) q.destroy();
     await untilEmpty(a);
@@ -400,7 +401,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     let seen: { queued: boolean; timeout: number | undefined } | undefined;
     b.app.get('/seam-probe', (req, res) => {
       const queued = res.socket === null;
-      setTimeout(() => { seen = { queued, timeout: req.socket.timeout }; res.json({ probe: 'answered' }); }, 300);
+      setTimeout(() => { seen = { queued, timeout: req.socket.timeout }; res.json({ probe: 'answered' }); }, 300); // fixed-wait-ok: slow pipelined response exercises socket timeout handling
     });
     const raw = rawClient(b);
     raw.c.write(raw.ask(hopRoute(sha(bytes), key)) + raw.ask('/seam-probe'));
@@ -421,13 +422,13 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     await new Promise<void>((go) => { raw.c.once('connect', () => go()); });
     raw.c.write(raw.ask(hopRoute(sha(bytes), key)));
     await raw.until('200 OK');
-    await pause(150);
+    await waitFor(() => sockets.length === 1 && sockets[0]!.timeout === HOLDER_MEDIA_HOP_SOCKET_MS, 3000);
     expect(sockets).toHaveLength(1);
     expect(sockets[0]!.timeout).toBe(HOLDER_MEDIA_HOP_SOCKET_MS);
     raw.c.write(raw.ask('/seam-probe'));
     await raw.until('"probe":"answered"');
     expect(during ?? 0).toBe(0);
-    await pause(50);
+    await waitFor(() => sockets.length === 1 && sockets[0]!.timeout !== HOLDER_MEDIA_HOP_SOCKET_MS && (sockets[0]!.timeout ?? 0) > 0, 3000);
     expect(sockets[0]!.timeout).not.toBe(HOLDER_MEDIA_HOP_SOCKET_MS);
     expect(sockets[0]!.timeout).toBeGreaterThan(0);
   }, 30_000);
@@ -443,7 +444,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     await new Promise<void>((go) => { raw.c.once('connect', () => go()); });
     raw.c.write(raw.ask(hopRoute(sha(bytes), key)));
     await raw.until('200 OK');
-    await pause(150);
+    await waitFor(() => sockets.length === 1 && (sockets[0]!.timeout ?? 0) !== HOLDER_MEDIA_HOP_SOCKET_MS, 3000);
     expect(sockets).toHaveLength(1);
     expect(sockets[0]!.timeout ?? 0).not.toBe(HOLDER_MEDIA_HOP_SOCKET_MS);
   }, 30_000);
@@ -484,7 +485,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
       expect(opened.status).toBe(200);
       opened.q.on('close', () => closed.push(true));
     }
-    await pause(400);
+    await waitFor(() => a.holder.counts().runnable === 1 && a.holder.counts().quiet === 1, 3000);
     expect(a.holder.counts()).toMatchObject({ runnable: 1, quiet: 1 });
     a.pairing.devices.revoke(p.deviceId, new Date().toISOString());
     await untilEmpty(a);
@@ -526,7 +527,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     let list: Peer[] = [];
     const a = await machine('m_a', () => list, { requestTimeoutMs: 100, firstByteMs: 2_000 });
     const bytes = jpeg(5_000);
-    const slow = await fakeHolder((_q, r) => { setTimeout(() => { r.writeHead(200, { 'Content-Type': 'image/jpeg', [HOLDER_MEDIA_HEADER]: '1' }); r.end(bytes); }, 400); });
+    const slow = await fakeHolder((_q, r) => { setTimeout(() => { r.writeHead(200, { 'Content-Type': 'image/jpeg', [HOLDER_MEDIA_HEADER]: '1' }); r.end(bytes); }, 400); }); // fixed-wait-ok: slow holder response deliberately exceeds the route timeout
     list = [slow];
     const p = await phone(a);
     const got = await phoneGet(a, p, route(sha(bytes), REF, 'm_b'));
@@ -534,7 +535,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     expect(sha(got.body)).toBe(sha(bytes));
     const app = express();
     app.use(requestTimeout(100, buildRequestTimeoutOverrides({ defaultTimeoutMs: 100 })));
-    app.use((_q, r) => { setTimeout(() => { if (!r.headersSent) r.status(200).json({ answered: true }); }, 400); });
+    app.use((_q, r) => { setTimeout(() => { if (!r.headersSent) r.status(200).json({ answered: true }); }, 400); }); // fixed-wait-ok: slow response deliberately exercises the route timeout
     const server = http.createServer(app);
     await new Promise<void>((go) => server.listen(0, '127.0.0.1', () => go()));
     cleanups.push(() => new Promise<void>((go) => { server.close(() => go()); server.closeAllConnections(); }));
@@ -666,7 +667,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     const h = await fakeHolder((_q, res) => {
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': String(whole.length), [HOLDER_MEDIA_HEADER]: '1' });
       res.write(first, () => entered());
-      more = () => { res.write(rest.subarray(0, 100_000)); setTimeout(() => res.write(rest.subarray(100_000)), 100); };
+      more = () => { res.write(rest.subarray(0, 100_000)); setTimeout(() => res.write(rest.subarray(100_000)), 100); }; // fixed-wait-ok: chunk gap exercises revocation during streaming
     });
     set([h]);
     const pending = phoneGet(a, p, route(sha(whole), REF, 'm_b'));
@@ -805,7 +806,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     set([hung]);
     const one = phoneGet(a, p, route(HASH, REF, 'm_b'));
     const two = phoneGet(a, p, route(HASH, REF, 'm_b'));
-    await new Promise((r) => setTimeout(r, 80));
+    await waitFor(() => hung.calls() === 2, 1000);
     const third = await phoneGet(a, p, route(HASH, REF, 'm_b'));
     expect(third.status).toBe(202);
     expect(third.json).toEqual({ state: 'fetching', retryAfterMs: 5_000 });
@@ -830,7 +831,7 @@ describe('the owner phone opens a Slack file held by another machine', () => {
     const q = http.request({ host: u.hostname, port: u.port, path: r, method: 'GET', headers: signedHeaders(p, r) });
     q.on('error', () => undefined);
     q.end();
-    await new Promise((res) => setTimeout(res, 200));
+    await waitFor(() => h.calls() === 1, 1000);
     q.destroy();
     await holderClosed;
   });

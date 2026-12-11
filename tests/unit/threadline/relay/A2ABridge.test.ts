@@ -1,3 +1,4 @@
+import { waitFor } from '../../../helpers/setup.js';
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import {
   A2ABridge,
@@ -171,7 +172,7 @@ describe('A2ABridge', () => {
       const handlePromise = bridge.handleRequest(req, res, `/a2a/${AGENT_ID}/messages`);
 
       // Wait for the envelope to be sent
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => sentEnvelopes.length === 1, 1000);
       expect(sentEnvelopes).toHaveLength(1);
       expect(sentEnvelopes[0].agentId).toBe(AGENT_ID);
 
@@ -271,7 +272,7 @@ describe('A2ABridge', () => {
       const res = mockRes();
 
       const handlePromise = bridge.handleRequest(req, res, `/a2a/${AGENT_ID}/messages`);
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => sentEnvelopes.length === 1, 1000);
 
       expect(sentEnvelopes).toHaveLength(1);
       const payload = JSON.parse(Buffer.from(sentEnvelopes[0].envelope.payload, 'base64').toString());
@@ -310,7 +311,7 @@ describe('A2ABridge', () => {
       const req1 = mockReq('POST', makeRequest());
       const res1 = mockRes();
       const p1 = bridge.handleRequest(req1, res1, `/a2a/${AGENT_ID}/messages`);
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => sentEnvelopes.length === 1, 1000);
       const threadId1 = sentEnvelopes[0].envelope.threadId;
 
       // Respond
@@ -326,7 +327,7 @@ describe('A2ABridge', () => {
       const req2 = mockReq('POST', makeRequest());
       const res2 = mockRes();
       const p2 = bridge.handleRequest(req2, res2, `/a2a/${AGENT_ID}/messages`);
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => sentEnvelopes.length === 2, 1000);
       const threadId2 = sentEnvelopes[1].envelope.threadId;
 
       expect(threadId2).toBe(threadId1); // Same thread!
@@ -347,9 +348,9 @@ describe('A2ABridge', () => {
 
     it('SEC-134: the same contextId from a different caller does not join the first caller thread', async () => {
       const p1 = bridge.handleRequest(mockReq('POST', sendBody('shared-ctx'), '10.0.0.1'), mockRes(), `/a2a/${AGENT_ID}/messages`);
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => sentEnvelopes.length === 1, 1000);
       const p2 = bridge.handleRequest(mockReq('POST', sendBody('shared-ctx'), '10.0.0.2'), mockRes(), `/a2a/${AGENT_ID}/messages`);
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => sentEnvelopes.length === 2, 1000);
       expect(sentEnvelopes).toHaveLength(2);
       expect(sentEnvelopes[1].envelope.threadId).not.toBe(sentEnvelopes[0].envelope.threadId);
       bridge.destroy();
@@ -468,7 +469,7 @@ describe('A2ABridge', () => {
       const req = mockReq('POST', body);
       const res = mockRes();
       bridge.handleRequest(req, res, `/a2a/${AGENT_ID}/messages`);
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => sentEnvelopes.length === 1, 1000);
 
       // Extract task ID from the envelope metadata
       const payload = JSON.parse(Buffer.from(sentEnvelopes[0].envelope.payload, 'base64').toString());
@@ -493,7 +494,7 @@ describe('A2ABridge', () => {
       const req = mockReq('POST', body);
       const res = mockRes();
       const handlePromise = bridge.handleRequest(req, res, `/a2a/${AGENT_ID}/messages`);
-      await new Promise(r => setTimeout(r, 50));
+      await waitFor(() => sentEnvelopes.length === 1, 1000);
 
       const payload = JSON.parse(Buffer.from(sentEnvelopes[0].envelope.payload, 'base64').toString());
       const taskId = payload.metadata.a2aTaskId;

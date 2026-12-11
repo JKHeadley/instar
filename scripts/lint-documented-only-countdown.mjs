@@ -60,6 +60,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { dueWithin, dueSoonLine } from './lib/countdown-due-soon.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(__filename), '..');
@@ -264,7 +265,10 @@ if (gaps === null) {
   );
 }
 
-const report = { articles: articles.length, today: TODAY, required: REQUIRE_COUNTDOWN, countdowns, subCountdowns, failures };
+// A week's warning before a countdown expires; it never changes when the check fails.
+const dueSoon = dueWithin([...countdowns, ...subCountdowns], TODAY);
+
+const report = { articles: articles.length, today: TODAY, required: REQUIRE_COUNTDOWN, countdowns, subCountdowns, dueSoon, failures };
 
 if (JSON_OUT) {
   console.log(JSON.stringify(report, null, 2));
@@ -276,6 +280,8 @@ if (JSON_OUT) {
     (soonest ? `; soonest ${soonest.deadline} ("${soonest.article}")` : '') + '.',
   );
 }
+
+if (!JSON_OUT && dueSoon.length > 0) console.log(dueSoonLine(dueSoon, TODAY));
 
 if (failures.length > 0) {
   console.error('\n❌ lint-documented-only-countdown failed:');

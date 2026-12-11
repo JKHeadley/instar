@@ -21,6 +21,7 @@
  * stubbed per-instance so spawnSession's detached inject completes immediately.
  */
 
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -314,7 +315,7 @@ describe('headless-spawn reroute', () => {
     const s = await manager.spawnSession({ name: 'job-sentinel', prompt: 'ORIGINAL PROMPT' });
     // Allow the detached injectAfterReady to run (it has a 1000ms stabilization
     // delay before injecting — see injectAfterReady).
-    await new Promise((r) => setTimeout(r, 1200));
+    await waitFor(() => captured.length === 1, 3000);
     const sentinel = `INSTAR_JOB_COMPLETE_${s.id.slice(-8)}`;
     expect(captured.length).toBe(1);
     expect(captured[0]).toContain('ORIGINAL PROMPT');
@@ -520,7 +521,7 @@ describe('detectSessionCompletion (V3 decision boundary)', () => {
     (manager as unknown as { injectMessage: (t: string, text: string) => boolean }).injectMessage =
       (_t, text) => { captured.push(text); return true; };
     const s = await manager.spawnSession({ name: 'job-echo-regression', prompt: 'DO THE WORK' });
-    await new Promise((r) => setTimeout(r, 1200));
+    await waitFor(() => captured.length === 1, 3000);
     expect(captured.length).toBe(1);
     const injectedPrompt = captured[0];
 

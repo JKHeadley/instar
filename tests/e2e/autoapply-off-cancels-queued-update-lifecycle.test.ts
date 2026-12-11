@@ -18,7 +18,7 @@ import { StateManager } from '../../src/core/StateManager.js';
 import { UpdateChecker } from '../../src/core/UpdateChecker.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 import type { InstarConfig } from '../../src/core/types.js';
-import { createMockSessionManager } from '../helpers/setup.js';
+import { createMockSessionManager, waitFor } from '../helpers/setup.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -51,12 +51,13 @@ async function scenario(editConfigOff: boolean) {
     await (updater as any).tick();
     const queued = await request(app).get('/updates/auto').set('Authorization', 'Bearer autoapply-e2e');
     if (editConfigOff) {
-      await sleep(100); // distinct mtime
+      await sleep(100); // distinct mtime // fixed-wait-ok: distinct real file mtime is required for the config-edit scenario
       fs.writeFileSync(configPath, JSON.stringify({ updates: { autoApply: false } }));
-      await sleep(300); // LiveConfig's poll sees it
+      await waitFor(() => updater.getStatus().config.autoApply === false && updater.getStatus().coalescingUntil === null, 1000);
     }
     const afterEdit = updater.getStatus();
-    await sleep(1_800); // past the coalescing delay
+    if (editConfigOff) await sleep(1_800); // fixed-wait-ok: observe no apply after the coalescing delay
+    else await waitFor(() => applied === 1, 5000);
     return { applied, queued, afterEdit, final: updater.getStatus() };
   } finally {
     updater.stop();

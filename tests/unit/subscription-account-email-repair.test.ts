@@ -86,7 +86,7 @@ describe('repairMissingSubscriptionEmails', () => {
       pool,
       {
         resolveSlotTenant: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 80));
+          await new Promise((resolve) => setTimeout(resolve, 80)); // fixed-wait-ok: simulates identity resolution slower than the sweep deadline
           return { email: 'owner@example.com' };
         },
       },
@@ -95,7 +95,7 @@ describe('repairMissingSubscriptionEmails', () => {
     );
     expect(Date.now() - startedAt).toBeLessThan(60);
     expect(result.unresolved).toEqual([{ accountId: 'legacy', reason: 'reconciliation-timeout' }]);
-    await new Promise((resolve) => setTimeout(resolve, 90));
+    await new Promise((resolve) => setTimeout(resolve, 90)); // fixed-wait-ok: observes that late identity resolution cannot commit
     expect(pool.listEmailGaps()).toHaveLength(1);
   });
 });

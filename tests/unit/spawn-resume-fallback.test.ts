@@ -14,6 +14,7 @@
  * bridge can clear the bad UUID from TopicResumeMap.
  */
 
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -150,10 +151,7 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
     );
 
     // Wait for the async readiness path to run.
-    const start = Date.now();
-    while (failures.length === 0 && Date.now() - start < 5000) {
-      await new Promise(r => setTimeout(r, 50));
-    }
+    await waitFor(() => failures.length === 1, 5000);
 
     expect(failures).toHaveLength(1);
     expect(failures[0].telegramTopicId).toBe(42);
@@ -172,10 +170,7 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
       '[telegram:42] hello', undefined,
       { telegramTopicId: 42, resumeSessionId: 'stale-uuid-deadbeef' },
     );
-    const start = Date.now();
-    while (newSessionInvocations.filter(n => n.args[0] === 'new-session').length < 2 && Date.now() - start < 5000) {
-      await new Promise(r => setTimeout(r, 50));
-    }
+    await waitFor(() => newSessionInvocations.filter(n => n.args[0] === 'new-session').length === 2, 5000);
     const createdNames = newSessionInvocations
       .filter(n => n.args[0] === 'new-session')
       .map(n => n.args[n.args.indexOf('-s') + 1]);
@@ -188,7 +183,7 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
 
     await manager.spawnInteractiveSession('hi', 'fresh-session', { telegramTopicId: 99 });
 
-    await new Promise(r => setTimeout(r, 200));
+    await new Promise(r => setTimeout(r, 200)); // fixed-wait-ok: observe no resume failure for a fresh session
     expect(resumeFailedFired).toBe(false);
   });
 
@@ -221,10 +216,7 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
 
       // Wait for the resumeFailed event AND the degradation report.
       // Two startup-crash sleeps (3s each) + small slack = ~7s.
-      const start = Date.now();
-      while ((failures.length === 0 || reports.length === 0) && Date.now() - start < 15_000) {
-        await new Promise(r => setTimeout(r, 100));
-      }
+      await waitFor(() => failures.length === 1 && reports.some(r => r.feature === 'SessionManager.handleReadyAndInject'), 15000);
 
       expect(failures.length).toBe(1); // resumeFailed only fires once.
       const sessionMgrReport = reports.find(r => r.feature === 'SessionManager.handleReadyAndInject');
@@ -248,7 +240,7 @@ describe('spawnInteractiveSession: resume-failure fallback', () => {
       resumeSessionId: 'uuid-that-works',
     });
 
-    await new Promise(r => setTimeout(r, 200));
+    await new Promise(r => setTimeout(r, 200)); // fixed-wait-ok: observe no resume failure when the resumed session is alive
     expect(resumeFailedFired).toBe(false);
   });
 });

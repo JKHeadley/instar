@@ -1,3 +1,4 @@
+import { waitFor } from '../helpers/setup.js';
 /**
  * Server-side tests for POST /sessions/refresh.
  *
@@ -106,7 +107,7 @@ describe('POST /sessions/refresh', () => {
     expect(r.status).toBe(202);
     expect(r.body.fresh).toBe(true);
 
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await waitFor(() => sessionRefresh.refreshSession.mock.calls.length > 0, 2000);
     expect(sessionRefresh.refreshSession).toHaveBeenCalledWith(
       expect.objectContaining({ sessionName: 'echo-exo-3-0', fresh: true, reason: 'aup-rejection wedge' }),
     );
@@ -116,9 +117,8 @@ describe('POST /sessions/refresh', () => {
     const r = await api('/sessions/refresh', { sessionName: 'echo-qalatra', followUpPrompt: 'continue', reason: 'mcp-install' });
     expect(r.status).toBe(202);
 
-    // The route schedules the call with setTimeout(..., 500). Wait long enough
-    // for it to fire (>500ms in real time).
-    await new Promise(resolve => setTimeout(resolve, 600));
+    // Wait for the refresh scheduled after the response.
+    await waitFor(() => sessionRefresh.refreshSession.mock.calls.length > 0, 2000);
     expect(sessionRefresh.refreshSession).toHaveBeenCalledWith({
       sessionName: 'echo-qalatra',
       followUpPrompt: 'continue',
@@ -144,7 +144,7 @@ describe('POST /sessions/refresh', () => {
     expect(r.body.code).toBe('not_telegram_bound');
     expect(r.body.error).toContain('echo-jev');
 
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await new Promise(resolve => setTimeout(resolve, 600)); // fixed-wait-ok: observe that a refused refresh never schedules a call during this period
     expect(sessionRefresh.refreshSession).not.toHaveBeenCalled();
   });
 

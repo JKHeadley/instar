@@ -51,7 +51,7 @@ const LIVE = { machineId: 'standby', url: 'http://live-peer' };
 
 /** A slow-but-healthy peer: every legacy 2xx confirmation lands after the broadcast deadline. */
 const slowPeerFetch = (async () => {
-  await delay(250);
+  await delay(250); // fixed-wait-ok: simulate a peer response arriving after the broadcast deadline
   return { ok: true, json: async () => ({}) };
 }) as unknown as typeof fetch;
 
@@ -141,7 +141,7 @@ describe('a verified higher-epoch ack fences the old holder at the send gate', (
         const ack = { machineId: id, reqNonce: body.reqNonce, observedEpoch: 0 };
         return { ok: true, json: async () => ({ lease: null, ack, sig: signLeaseAck(ack, key) }) };
       }
-      if (isB) await delay(50); // B answers after C's early success
+      if (isB) await delay(50); // B answers after C's early success // fixed-wait-ok: simulate higher-epoch evidence arriving after early success
       const ack = { machineId: id, reqNonce: body.reqNonce, observedEpoch: isB ? body.lease.epoch + 1 : body.lease.epoch };
       return { ok: true, json: async () => ({ ack, sig: signLeaseAck(ack, key) }) };
     }) as unknown as typeof fetch;

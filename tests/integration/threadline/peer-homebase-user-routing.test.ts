@@ -142,21 +142,21 @@ describe('/messages/relay-agent — user-meant peer message lands in the peer ho
     const threadId = crypto.randomUUID();
     await conversationStore.mutate(threadId, (c) => { c.boundTopicId = 77; c.boundTopicSource = 'operator'; return c; });
     await send('scout-agent', threadId);
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100)); // fixed-wait-ok: observe that this routing case posts nothing to a homebase during this period
     expect(posts.filter((p) => p.topicId === 5050)).toHaveLength(0);
   });
 
   it('an unknown name never reaches a homebase', async () => {
     posts.length = 0;
     await send('stranger-agent', crypto.randomUUID());
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100)); // fixed-wait-ok: observe that this routing case posts nothing to a homebase during this period
     expect(posts).toHaveLength(0);
   });
 
   it('a peer with no homebase is NOT posted by the relay (existing routing)', async () => {
     posts.length = 0;
     await send('plain-agent', crypto.randomUUID());
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100)); // fixed-wait-ok: observe that this routing case posts nothing to a homebase during this period
     expect(posts).toHaveLength(0);
   });
 });

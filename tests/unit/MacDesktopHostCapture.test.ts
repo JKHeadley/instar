@@ -1,3 +1,4 @@
+import { waitFor } from '../helpers/setup.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -174,7 +175,7 @@ describe.skipIf(process.platform !== 'darwin')('MacDesktopHost persistent pipes'
     const host = helper('record-release-exit-after-ack');
     const filename = helpers.at(-1)! + '.release';
     await host.input({ kind: 'keyDown', key: 'Meta' });
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await waitFor(() => fs.existsSync(filename), 1000);
     for (let attempt = 0; attempt < 50 && !fs.existsSync(filename); attempt++) {
       await new Promise(resolve => setTimeout(resolve, 10));
     }
@@ -192,7 +193,7 @@ describe.skipIf(process.platform !== 'darwin')('MacDesktopHost persistent pipes'
     const oldRelease = host.cancelInput();
     let newInputDone = false;
     const newInput = host.input({ kind: 'keyDown', key: 'Meta' }).then(() => { newInputDone = true; });
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await new Promise(resolve => setTimeout(resolve, 60)); // fixed-wait-ok: verify replacement input stays blocked while release is pending
     expect(newInputDone).toBe(false);
     await oldRelease;
     await newInput;
@@ -217,7 +218,7 @@ describe.skipIf(process.platform !== 'darwin')('MacDesktopHost persistent pipes'
     const release = host.cancelInput();
     let replacementDone = false;
     const replacement = host.input({ kind: 'keyDown', key: 'Meta' }).then(() => { replacementDone = true; });
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 50)); // fixed-wait-ok: verify replacement input stays blocked while release is pending
     expect(replacementDone).toBe(false);
     await release;
     await replacement;

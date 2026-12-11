@@ -6,6 +6,7 @@
  * child process, gh, ps and the clock are fakes.
  */
 
+import { waitFor } from '../../helpers/setup.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -2201,11 +2202,11 @@ describe('restart hold', () => {
         m.setSessionDeps({ listRunningSessions: () => [] });
         registerLocalVerifyRestartHold(m, s.svc);
         await gated(m, true);
-        await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 50)); // fixed-wait-ok: observe no restart request while local verification blocks it
         expect(fs.existsSync(path.join(tmp, 'state', 'restart-requested.json'))).toBe(false);
         expect(m.getStatus().restartDeferral?.currentBlockers).toEqual(['local-verify:pr-1']);
         await gated(m, true, true);
-        await new Promise((r) => setTimeout(r, 50));
+        await waitFor(() => fs.existsSync(path.join(tmp, 'state', 'restart-requested.json')), 3000);
         expect(fs.existsSync(path.join(tmp, 'state', 'restart-requested.json'))).toBe(true);
         m.stop();
       } finally {

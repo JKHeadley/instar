@@ -6,6 +6,7 @@
  *
  * The limit tests use the numbers themselves, not the constants, so they fail if the limits go back down.
  */
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, afterAll, vi } from 'vitest';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -233,7 +234,7 @@ describe('the refusal log', () => {
       const log = new SameNetworkRefusalLog({ stateDir: dir, flushMs: 30 });
       for (let i = 0; i < 200; i++) log.record({ kind: 'connection', reason: i % 2 ? 'address-open' : 'address-per-minute', from: `192.168.1.${i % 50}` });
       expect(spy).not.toHaveBeenCalled();
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await waitFor(() => spy.mock.calls.filter((c) => String(c[1]).endsWith('same-network-refusals.json')).length === 1, 3000);
       expect(spy.mock.calls.filter((c) => String(c[1]).endsWith('same-network-refusals.json'))).toHaveLength(1);
     } finally { spy.mockRestore(); }
   });
@@ -309,11 +310,11 @@ describe('the refusal log on a real home listener', () => {
     await new Promise<void>((resolve) => {
       const s = tls.connect({ host: '127.0.0.1', port, rejectUnauthorized: false }, () => {
         s.write(`GET /mobile/conversations?x=1 HTTP/1.1\r\nHost: h\r\nX-Instar-Device: 4977bad9-12b7-4aae-93cc-1a7d61788676\r\n\r\n`);
-        setTimeout(() => { s.destroy(); resolve(); }, 100);
+        setTimeout(() => { s.destroy(); resolve(); }, 100); // fixed-wait-ok: simulate a client abandoning a request before its answer
       });
       s.on('error', () => undefined);
     });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitFor(() => l.recentRefusals()[0]?.reason === 'closed-before-answer', 3000);
     expect(l.recentRefusals()[0]).toMatchObject({ kind: 'request', reason: 'closed-before-answer', route: '/mobile/conversations', device: '4977bad9' });
   });
 
@@ -328,7 +329,7 @@ describe('the refusal log on a real home listener', () => {
       const s = net.connect(port, '127.0.0.1');
       s.on('close', () => resolve()); s.on('error', () => undefined);
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => l.recentRefusals()[0]?.reason === 'address-open', 3000);
     expect(l.recentRefusals()[0]).toMatchObject({ kind: 'connection', reason: 'address-open', from: '127.0.0.1' });
     release(l, '127.0.0.1', 24);
     // Not TLS at all: the handshake fails, and its code is kept.
@@ -336,7 +337,7 @@ describe('the refusal log on a real home listener', () => {
       const s = net.connect(port, '127.0.0.1', () => { s.write('GET / HTTP/1.1\r\nHost: x\r\n\r\n'); });
       s.on('close', () => resolve()); s.on('error', () => undefined);
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => l.recentRefusals().some((e) => e.kind === 'tls'), 3000);
     const tlsEntry = l.recentRefusals().find((e) => e.kind === 'tls');
     expect(tlsEntry).toBeDefined();
     expect(tlsEntry!.reason).toMatch(/^tls-[a-z0-9-]+$/);

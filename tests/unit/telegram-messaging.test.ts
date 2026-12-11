@@ -9,6 +9,7 @@
  * - start/stop: polling lifecycle
  */
 
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -458,7 +459,7 @@ describe('TelegramAdapter messaging', () => {
       await adapter.start(); // Second call should be no-op
 
       // Wait briefly for one poll cycle
-      await new Promise(resolve => setTimeout(resolve, 150));
+      await new Promise(resolve => setTimeout(resolve, 150)); // fixed-wait-ok: measure poll count across a real poll interval
 
       await adapter.stop();
 
@@ -479,7 +480,7 @@ describe('TelegramAdapter messaging', () => {
       const beforeCount = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.length;
 
       // Wait to ensure no more polls fire
-      await new Promise(resolve => setTimeout(resolve, 300));
+      await new Promise(resolve => setTimeout(resolve, 300)); // fixed-wait-ok: observe no further polls after stop
 
       const afterCount = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.length;
 
@@ -522,7 +523,7 @@ describe('TelegramAdapter messaging', () => {
       await adapter.start();
 
       // Wait for one poll cycle to process
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await waitFor(() => messages.length === 1, 3000);
 
       await adapter.stop();
 
@@ -556,7 +557,7 @@ describe('TelegramAdapter messaging', () => {
       // Bypass Lifeline topic verification so mock sequence is predictable
       vi.spyOn(adapter, 'ensureLifelineTopic').mockResolvedValue(null);
       await adapter.start();
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await waitFor(() => fs.existsSync(path.join(tmpDir, 'telegram-poll-offset.json')), 3000);
       await adapter.stop();
 
       const offsetPath = path.join(tmpDir, 'telegram-poll-offset.json');
@@ -602,7 +603,7 @@ describe('TelegramAdapter messaging', () => {
       // Bypass Lifeline topic verification so mock sequence is predictable
       vi.spyOn(adapter, 'ensureLifelineTopic').mockResolvedValue(null);
       await adapter.start();
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await waitFor(() => topicMessages.length === 1, 3000);
       await adapter.stop();
 
       expect(topicMessages).toHaveLength(1);
@@ -633,12 +634,12 @@ describe('TelegramAdapter messaging', () => {
       vi.spyOn(adapter, 'ensureLifelineTopic').mockResolvedValue(null);
 
       await adapter.start();
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setTimeout(resolve, 50)); // fixed-wait-ok: observe no durable offset while routing is pending
       const offsetPath = path.join(tmpDir, 'telegram-poll-offset.json');
       expect(fs.existsSync(offsetPath)).toBe(false);
 
       settle();
-      await new Promise(resolve => setTimeout(resolve, 100));
+      await waitFor(() => fs.existsSync(offsetPath) && JSON.parse(fs.readFileSync(offsetPath, 'utf-8')).lastUpdateId === 3002, 3000);
       await adapter.stop();
       expect(JSON.parse(fs.readFileSync(offsetPath, 'utf-8')).lastUpdateId).toBe(3002);
     });
@@ -705,7 +706,7 @@ describe('TelegramAdapter messaging', () => {
       // Bypass Lifeline topic verification so mock sequence is predictable
       vi.spyOn(adapter, 'ensureLifelineTopic').mockResolvedValue(null);
       await adapter.start();
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await waitFor(() => fs.existsSync(path.join(tmpDir, 'telegram-messages.jsonl')) && fs.readFileSync(path.join(tmpDir, 'telegram-messages.jsonl'), 'utf-8').includes('Log this message'), 3000);
       await adapter.stop();
 
       const logPath = path.join(tmpDir, 'telegram-messages.jsonl');

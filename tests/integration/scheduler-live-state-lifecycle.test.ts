@@ -1,3 +1,4 @@
+import { waitFor } from '../helpers/setup.js';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { Router } from 'express';
 import { Readable, Writable } from 'node:stream';
@@ -176,14 +177,14 @@ describe('scheduler live state lifecycle', () => {
     mockSM._sessions.length = 0;
     mockSM._aliveSet.clear();
 
-    await sleep(1300);
+    await sleep(1300); // fixed-wait-ok: observe a tick period to verify the disabled job never spawns
     expect(mockSM._spawnCount).toBe(0);
     expect(scheduler.getJobs().find(j => j.slug === 'live-job')?.enabled).toBe(false);
   });
 
   it('re-reads a changed job body on the next live trigger without restart', async () => {
     await scheduler.triggerJob('live-job', 'manual');
-    await new Promise(r => setTimeout(r, 50));
+    await waitFor(() => mockSM._lastSpawnArgs?.prompt?.includes('original body') === true, 1000);
     expect(mockSM._lastSpawnArgs?.prompt).toContain('original body');
 
     const firstSession = mockSM._sessions[mockSM._sessions.length - 1];
@@ -198,7 +199,7 @@ describe('scheduler live state lifecycle', () => {
 
     const result = await scheduler.triggerJob('live-job', 'manual');
     expect(result).toBe('triggered');
-    await new Promise(r => setTimeout(r, 50));
+    await waitFor(() => mockSM._lastSpawnArgs?.prompt?.includes('updated body') === true, 1000);
     expect(mockSM._lastSpawnArgs?.prompt).toContain('updated body');
   });
 });

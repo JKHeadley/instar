@@ -140,7 +140,7 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
     const started = await r.startRun({ excludedPaths: [] });
     expect(started.started).toBe(true);
     const { runId, done } = started as { started: true; runId: string; done: Promise<void> };
-    await Promise.race([done, sleep(110_000).then(() => { throw new Error('run did not finish'); })]);
+    await Promise.race([done, sleep(110_000).then(() => { throw new Error('run did not finish'); })]); // fixed-wait-ok: bounds completion of the child run
     h.disable();
     expect(h.max / 1e6).toBeLessThan(1_000);
 
@@ -209,7 +209,7 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
     // The leader is gone; the sleeping git (no run id on its command line) still holds the group.
     expect(r.busy()).toBe(true);
     expect(await r.startRun({ excludedPaths: [] })).toEqual({ started: false, reason: 'busy' });
-    await Promise.race([started.done, sleep(60_000).then(() => { throw new Error('group never emptied'); })]);
+    await Promise.race([started.done, sleep(60_000).then(() => { throw new Error('group never emptied'); })]); // fixed-wait-ok: bounds completion while the process group drains
     process.env.PATH = savedEnv.PATH;
 
     const rows1 = rowsOf(started.runId);
@@ -223,7 +223,7 @@ describe('agent worktree reclaim, live, through the compiled child', () => {
 
     const again = await r.startRun({ excludedPaths: [] }) as { started: true; runId: string; done: Promise<void> };
     expect(again.started).toBe(true);
-    await Promise.race([again.done, sleep(110_000).then(() => { throw new Error('second run did not finish'); })]);
+    await Promise.race([again.done, sleep(110_000).then(() => { throw new Error('second run did not finish'); })]); // fixed-wait-ok: bounds completion of the recovery run
     const rows2 = rowsOf(again.runId);
     expect(rows2.find((x) => x.t === 'trash-start' && x.name === attemptId)?.knownAttempt).toBe(true);
     expect(rows2.some((x) => x.t === 'trash-done' && x.name === attemptId)).toBe(true);
