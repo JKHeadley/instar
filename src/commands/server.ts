@@ -40804,6 +40804,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       // threadline-machine-local-pairing-policy: the tick stops (synchronously) before the server closes.
       try { _pairingPolicyTick?.stop(); } catch { /* best effort */ }
       await server.stop();
+      shutdownStep = 'account-choice-shadow';
+      await accountChoiceShadow?.stop();
       shutdownStep = 'sqlite';
       // Close EVERY registered SQLite handle LAST — after all writers (server,
       // scheduler, sentinels, telegram) have stopped — to prevent the
