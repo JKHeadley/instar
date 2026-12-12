@@ -683,7 +683,7 @@ export class UsageWallRescue {
     const proven = currentRes.via !== 'default';
     if (proven && this.corroborate(accounts.find((a) => a.id === current), cfg, nowMs, true, session.model)) return null;
     // Same exclusion as the move: the resolved account (proven or candidate).
-    const room = selectAccount(accounts, { softThresholdPct: this.soft(cfg), nowMs, framework, ...this.windowAwareSelection() }, current);
+    const room = selectAccount(accounts, { softThresholdPct: this.soft(cfg), nowMs, framework, model: session.model ?? null, ...this.windowAwareSelection() }, current);
     return room ? WALL_NOTICE_MOVING : null;
   }
 

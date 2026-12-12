@@ -26944,6 +26944,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       const { agySwapTargetAdmitted: agySwapTargetAdmittedFn } = await import('../providers/adapters/antigravity-cli/transport/agySessionPlacement.js');
       _quotaAwareScheduler = new QuotaAwareScheduler({
         listAccounts: () => subscriptionPool.list(),
+        // The session's own model, so a swap skips an account whose window for that model is full.
+        sessionModel: (tmux) => state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux)?.model ?? null,
         softThresholdPct: config.subscriptionPool?.swapSoftThresholdPct,
         // Round 2: an Antigravity swap lands only on an account the gates would admit.
         agyTargetAdmitted: (acct, nowMs) => agySwapTargetAdmittedFn(acct, nowMs),
