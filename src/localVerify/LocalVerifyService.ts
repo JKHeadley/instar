@@ -8428,7 +8428,7 @@ export class LocalVerifyService {
             this.audit({ event: 'first-part-episode-write-failed', detail: String(e) });
           });
         }
-      } catch (e) { this.audit({ event: 'first-part-episode-write-failed', detail: String(e) }); }
+      } catch (e) { this.audit({ event: 'first-part-episode-write-failed', detail: String(e) }); } // @silent-fallback-ok: the write failure is recorded in the audit log
       // SEC-113 D2.4: this machine's own red on a head a peer called green (after the two-strike rerun).
       if (source === 'local' && record.outcome === 'failure' && !this.cfg.peerOnly) {
         const snap = this.health.snapshot();

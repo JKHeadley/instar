@@ -1,7 +1,7 @@
 # Review of the coordinator's routine main dispatch grace
 
 **Reviewer:** Scaling, non-author, CONCUR on 2eb0627a at 09:05 PT after verifying that both local and peer dispatch respect grace.
-**Change class:** capability — ladder not applicable
+**Change class:** capability — ladder: dark: monitoring.localVerify.routineMainDispatch.enabled
 
 The coordinator has a live, default-off nomination for one group and an optional imminent ready time. A five-minute one-shot grace can leave room for the group. The group must fit inside the existing main-start and health bounds using a 65-minute budget for each full run, including retries and finalization.
 
@@ -14,3 +14,9 @@ The coordinator has a live, default-off nomination for one group and an optional
 - Rollback. Set the live enabled flag to false. Revert on a normal verifier install to remove the code. Existing configs need no migration.
 
 Mini screen 751 passed the selected tests and TypeScript on 2eb0627a. Lint did not run. The Group C union screen and hooked lint are pending.
+
+## Seen before
+
+Searched: Git history on the Group C base for main dispatch and planned gaps.
+Found: #4616 makes dispatch honour a binding planned gap for machine operations.
+Differs: this change briefly defers eligible routine main work for a nominated group and checks whether both runs fit the main health budget.

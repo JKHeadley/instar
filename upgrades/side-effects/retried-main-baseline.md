@@ -1,7 +1,7 @@
 # Review of the two-run main baseline fallback
 
 **Reviewer:** Identity and Security Levels, non-author, CONCUR on 711c875d at 08:57 PT after verifying the completion fence and paused-read fixture.
-**Change class:** capability — ladder not applicable
+**Change class:** capability — ladder: not applicable: opt-in evaluation is internal to Local Verify
 
 The existing independent-main baseline remains authoritative. This change feeds it complete lane inventory and failed-file evidence collected by the local run child. A retry-bearing success only becomes a fallback after a distinct matching run, exact protected-main read, successful health write, and lease and generation rechecks. The existing five-credit and age limits apply.
 
@@ -14,3 +14,9 @@ The existing independent-main baseline remains authoritative. This change feeds 
 - Rollback. Revert the change and restart through the normal verifier install process. No saved schema needs a migration. Ordinary history rows remain readable.
 
 Mini screen 747 on 711c875d passed every selected file, TypeScript and lint. The screen covered the service, orchestrator, HTTP routes and lifecycle suites.
+
+## Seen before
+
+Searched: Git history on the Group C base for retry history and independent main baselines.
+Found: #4602 persists the retry history across restarts.
+Differs: this change uses two qualifying local runs to establish an in-memory baseline and retains the retry history as evidence.

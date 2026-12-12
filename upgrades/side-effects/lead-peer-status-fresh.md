@@ -3,7 +3,7 @@
 **Date:** 2026-12-11
 **Author:** Echo, Echo Bugs (builder helper)
 
-Change class: correction — corrects: the lead's `GET /local-verify` peer rows showed the M5 idle (inFlight null, slotBusy false) while the lead's own attempt a7605ff0 (PR #4577) ran there, and showed no drain after one was set at 16:38Z on 2026-12-11 — surface: the lead's peer view is no longer a stale pre-dispatch snapshot
+**Change class:** correction — corrects: observed: the lead's `GET /local-verify` peer rows showed the M5 idle (inFlight null, slotBusy false) while the lead's own attempt a7605ff0 (PR #4577) ran there, and showed no drain after one was set at 16:38Z on 2026-12-11 — surface: the lead's peer view is no longer a stale pre-dispatch snapshot
 
 ## Summary
 
