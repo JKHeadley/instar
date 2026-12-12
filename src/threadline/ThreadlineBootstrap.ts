@@ -38,6 +38,7 @@ import { PairingInviteFlow, type InviteEvent } from './PairingInviteFlow.js';
 import { PairingHandshake, ALL_PAIRING_OPS, OP_REFUSED, type HandshakeTimings, type PairingNotice } from './pairingHandshake.js';
 import { sign as edSign, verify as edVerify } from '@sagemindai/threadline-core';
 import nodeCrypto from 'node:crypto';
+import { PairingAcceptRecoveryStore } from './PairingAcceptRecoveryStore.js';
 import { MarkedPairingInviteFlow, PairingPendingAcceptMarkers } from './PairingPendingAcceptMarkers.js';
 import { guardInviteTrust, guardPairingInviteStore, peekPairingPolicyGuard, type PairingPolicyGuardFn } from './pairingPolicyGuard.js';
 import { SafeFsExecutor } from '../core/SafeFsExecutor.js';
@@ -491,6 +492,14 @@ export async function bootstrapThreadline(
     try { return config.relayOwner ? config.relayOwner() !== false : true; }
     catch { return true; } // @silent-fallback-ok — an unreadable owner keeps today's behaviour (connect)
   };
+  const relayOwnerConfirmed = (): boolean => {
+    try {
+      return config.relayOwner ? config.relayOwner() === true : true;
+    } catch {
+      console.warn('Threadline: serving lease could not be confirmed for pairing recovery');
+      return false;
+    }
+  };
   let relayObservability: { getLastEvent: () => RelayConnectionEvent | null } | undefined;
   let inboundGate: InboundMessageGate | undefined;
   let trustManager: AgentTrustManager | undefined;
@@ -624,7 +633,20 @@ export async function bootstrapThreadline(
       // turns every outcome into an operator notice. The relay's verdict on every invite control
       // message is logged (§11.8).
       const pairingOwnerName = () => (typeof config.ownerName === 'function' ? config.ownerName() : config.ownerName ?? '');
+      const acceptRecovery = new PairingAcceptRecoveryStore(config.stateDir);
+      let relayDisplaced = false;
+      client.on('displaced', () => { relayDisplaced = true; });
       const handshake = new PairingHandshake({
+        acceptRecovery: {
+          state: () => {
+            if (!relayOwnerConfirmed()) return 'standby';
+            if (client.connectionState === 'connected') return 'connected';
+            return relayDisplaced ? 'displaced' : 'disconnected';
+          },
+          save: record => acceptRecovery.save(record),
+          pending: () => acceptRecovery.pending(),
+          clear: iid => acceptRecovery.clear(iid),
+        },
         ownerPolicy: {
           ownName: pairingOwnerName,
           inviteOwner: (text) => { const d = decodeInvite(text); return d.ok ? d.invite.owner : null; },
@@ -678,6 +700,14 @@ export async function bootstrapThreadline(
         ownName: () => ({ owner: pairingOwnerName(), agent: config.agentName }),
       }, markers);
       handshake.attach(flow);
+      client.on('connected', () => {
+        relayDisplaced = false;
+        try {
+          handshake.resumeApprovedAccepts();
+        } catch (error) {
+          console.warn('[pairing-invite] Could not resume saved approvals:', error instanceof Error ? error.message : String(error));
+        }
+      });
       pairingInvites = { flow, handshake, store: invStore, events: invEvents, markers };
     } catch (err) {
       // Reported, not just logged: "invite pairing is off" shows in /health and the degradation
@@ -896,7 +926,7 @@ export async function bootstrapThreadline(
         relayRearmTimer = null;
         // A machine that no longer owns the relay does not reclaim it: the
         // displacement was the awake machine taking its connection (ACT-1306 a).
-        if (!relayOwnerSays()) {
+        if (!relayOwnerConfirmed()) {
           console.log('Threadline: relay reclaim skipped — this machine is not the relay owner (standby)');
           return;
         }

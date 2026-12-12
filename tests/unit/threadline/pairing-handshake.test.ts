@@ -17,6 +17,7 @@ import { PairingInviteFlow } from '../../../packages/threadline-core/src/flow.js
 import { generateIdentityKeyPair, sign, verify } from '../../../packages/threadline-core/src/crypto.js';
 import { cleanLabel, createInvite as makeRawInvite, decodeInvite, inviteMessage } from '../../../packages/threadline-core/src/invite.js';
 import * as coreHs from '../../../packages/threadline-core/src/handshake.js';
+import { PairingAcceptRecoveryStore } from '../../../src/threadline/PairingAcceptRecoveryStore.js';
 import * as instarHs from '../../../src/threadline/pairingHandshake.js';
 
 type HsModule = typeof coreHs;
@@ -77,7 +78,7 @@ interface Agent {
   kp: { publicKey: Buffer; privateKey: Buffer };
 }
 
-function makeAgent(M: HsModule, net: Net, clock: Clock, name: string, reuse?: Agent): Agent {
+function makeAgent(M: HsModule, net: Net, clock: Clock, name: string, reuse?: Agent, acceptRecovery?: coreHs.PairingAcceptRecovery): Agent {
   const kp = reuse?.kp ?? generateIdentityKeyPair();
   const pub = kp.publicKey.toString('hex');
   const fp = pub.slice(0, 32);
@@ -93,7 +94,7 @@ function makeAgent(M: HsModule, net: Net, clock: Clock, name: string, reuse?: Ag
     return `m-${net.sent.length}`;
   };
   const hs = new M.PairingHandshake({
-    store, trust,
+    store, trust, acceptRecovery,
     identity: () => ({ fp, publicKeyHex: pub }),
     signHex: (m) => sign(kp.privateKey, Buffer.from(m)).toString('hex'),
     verifyHex: (k, m, s) => { try { return verify(Buffer.from(k, 'hex'), Buffer.from(m), Buffer.from(s, 'hex')); } catch { return false; } },
@@ -145,6 +146,107 @@ async function offer(A: Agent, B: Agent) {
 }
 
 describe.each([['threadline-core', coreHs], ['Instar copy', instarHs as unknown as HsModule]] as const)('%s', (_label, M) => {
+  it.each([false, true])('resumes a saved approval after restart while serving (cleanup failure: %s)', async (failCleanup) => {
+    const net = new Net();
+    const clock = new Clock();
+    const inviter = makeAgent(M, net, clock, 'echo');
+    const recipient = makeAgent(M, net, clock, 'luna');
+    let state: ReturnType<coreHs.PairingAcceptRecovery['state']> = 'displaced';
+    let rejectClear = failCleanup;
+    const recoveryFor = (dir: string): coreHs.PairingAcceptRecovery => {
+      const stored = new PairingAcceptRecoveryStore(dir);
+      return {
+        state: () => state,
+        save: record => stored.save(record),
+        pending: () => stored.pending(),
+        clear: iid => {
+          if (rejectClear) throw new Error('simulated cleanup write failure');
+          stored.clear(iid);
+        },
+      };
+    };
+    const withRecovery = makeAgent(M, net, clock, 'luna', recipient, recoveryFor(recipient.dir));
+    const invite = await offer(inviter, withRecovery);
+    expect(withRecovery.hs.approveAccept(invite.iid)).toMatchObject({
+      ok: true, queued: true, iid: invite.iid, exp: invite.exp, relayState: 'displaced',
+    });
+    expect(net.count('pair-invite-accept')).toBe(0);
+
+    const restarted = makeAgent(M, net, clock, 'luna', withRecovery, recoveryFor(recipient.dir));
+    state = 'standby';
+    restarted.hs.resumeApprovedAccepts();
+    expect(net.count('pair-invite-accept')).toBe(0);
+
+    state = 'connected';
+    restarted.hs.resumeApprovedAccepts();
+    restarted.hs.resumeApprovedAccepts();
+    expect(net.count('pair-invite-accept')).toBe(1);
+    await net.pump();
+    expect(inviter.hs.approveFinish(invite.iid).ok).toBe(true);
+    await clock.advance(1_000, net);
+    expect(find(restarted, 'paired')).toEqual([expect.objectContaining({ iid: invite.iid, recovered: true })]);
+    if (failCleanup) {
+      expect(recoveryFor(recipient.dir).pending()).toEqual([expect.objectContaining({ iid: invite.iid })]);
+      const afterPairing = makeAgent(M, net, clock, 'luna', restarted, recoveryFor(recipient.dir));
+      afterPairing.hs.resumeApprovedAccepts();
+      expect(net.count('pair-invite-accept')).toBe(1);
+      rejectClear = false;
+      restarted.hs.resumeApprovedAccepts();
+      await net.pump();
+      expect(net.count('pair-invite-accept')).toBe(1);
+      expect(find(restarted, 'paired')).toHaveLength(1);
+    }
+    expect(recoveryFor(recipient.dir).pending()).toEqual([]);
+  });
+
+  it('does not resend a recovered approval after the recipient revokes the inviter', async () => {
+    const net = new Net();
+    const clock = new Clock();
+    const inviter = makeAgent(M, net, clock, 'echo');
+    const acceptances = new Map<string, coreHs.DeferredPairingAccept>();
+    let connected = false;
+    const recovery: coreHs.PairingAcceptRecovery = {
+      state: () => connected ? 'connected' : 'disconnected',
+      save: record => { acceptances.set(record.iid, record); },
+      pending: () => Array.from(acceptances.values()),
+      clear: iid => { acceptances.delete(iid); },
+    };
+    const recipient = makeAgent(M, net, clock, 'luna', undefined, recovery);
+    const invite = await offer(inviter, recipient);
+    expect(recipient.hs.approveAccept(invite.iid)).toMatchObject({ ok: true, queued: true });
+    connected = true;
+    recipient.hs.resumeApprovedAccepts();
+    expect(net.count('pair-invite-accept')).toBe(1);
+    expect(recipient.trust.forget(inviter.fp)).toBe(true);
+
+    // Leave the relay's first submission unanswered so the resend timer fires.
+    await clock.advance(120_000);
+    expect(net.count('pair-invite-accept')).toBe(1);
+    expect(acceptances.size).toBe(0);
+  });
+
+  it('discards an expired queued approval on reconnect without sending it', async () => {
+    const net = new Net();
+    const clock = new Clock();
+    const inviter = makeAgent(M, net, clock, 'echo');
+    const acceptances = new Map<string, coreHs.DeferredPairingAccept>();
+    let connected = false;
+    const recovery: coreHs.PairingAcceptRecovery = {
+      state: () => connected ? 'connected' : 'disconnected',
+      save: record => { acceptances.set(record.iid, record); },
+      pending: () => Array.from(acceptances.values()),
+      clear: iid => { acceptances.delete(iid); },
+    };
+    const recipient = makeAgent(M, net, clock, 'luna', undefined, recovery);
+    const invite = await offer(inviter, recipient);
+    expect(recipient.hs.approveAccept(invite.iid)).toMatchObject({ ok: true, queued: true });
+    await clock.advance(Date.parse(invite.exp) - clock.now() + 1);
+    connected = true;
+    recipient.hs.resumeApprovedAccepts();
+    expect(net.count('pair-invite-accept')).toBe(0);
+    expect(acceptances.size).toBe(0);
+  });
+
   describe('owner info is required (ownerPolicy)', () => {
     const policy = (own: string) => ({
       ownName: () => own,
