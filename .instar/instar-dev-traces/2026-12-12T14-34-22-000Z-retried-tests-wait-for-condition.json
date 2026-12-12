@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "retried-tests-wait-for-condition",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T14:34:22.000Z",
+  "artifactPath": "upgrades/side-effects/retried-tests-wait-for-condition.md",
+  "sideEffectsPath": "upgrades/side-effects/retried-tests-wait-for-condition.md",
+  "artifactSha256": "84abc86ac82d951e65da900e212b422654a5df1426af8abcf7ba6e9bf9f0ae1c",
+  "coveredFiles": [
+    "tests/e2e/phase4-multi-machine-coordination.test.ts",
+    "tests/integration/mobile-slack-holder-proxy.test.ts",
+    "tests/integration/telegram-origin-worker-recovery.test.ts",
+    "tests/unit/conversation-graph-suggestion-accept.test.ts",
+    "tests/unit/deadlineExec.test.ts",
+    "tests/unit/headless-prompt-off-argv.test.ts",
+    "upgrades/side-effects/retried-tests-wait-for-condition.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test files only: four retried tests wait for the condition instead of a fixed time.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test-only change; no src file, timer, retry or action is added"
+  }
+}
