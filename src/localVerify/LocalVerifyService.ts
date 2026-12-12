@@ -44,6 +44,7 @@
  * `onMainHealthChange` (event-driven withdrawal), `signal` (main-red, main-unverified).
  */
 
+import { parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS } from './routineMainDispatch.js';
 import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -1653,6 +1654,8 @@ export class LocalVerifyService {
   setImportRelatedRerunEnabled(fn: (() => boolean) | null): void { this.importRelatedRerunEnabled = fn; }
 
   setQueueCap(fn: () => unknown): void { this.queueCapSetting = fn; }
+
+  setRoutineMainDispatch(fn: () => unknown): void { this.routineMainDispatchSetting = fn; }
 
   private queueCap(): number {
     const value = this.queueCapSetting?.();
@@ -4718,6 +4721,10 @@ export class LocalVerifyService {
     // refresh age: `main` runs here, so a peer's green can never carry main past the 3 h bound alone.
     if (e.kind === 'main' && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) return false;
     if (e.kind === 'main' && (this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main' || this.remoteMain())) return false;
+    // The same active grace holds a routine main on either path. Rechecked at
+    // reservation after the peer/protected-head awaits; PR choices remain eligible.
+    if (e.kind === 'main' && this.routineMainGrace
+      && this.applyRoutineMainDispatch(e, [e], this.fairShareState(), this.now(), false) === null) return false;
     return !e.remote && !e.peerAttempt && e !== this.dispatching && e !== this.starting && this.inFlight?.entry !== e
       && !heldPrs.has(e.pr) && (e.remoteAttempts ?? 0) < PEER_LIMITS.maxAttemptsPerEntry && !(e.notBefore && e.notBefore > this.now())
       // Queue controls: a change the operator holds is never handed to a peer.
@@ -6106,7 +6113,7 @@ export class LocalVerifyService {
       this.reconcileSuitePriority();
       return;
     }
-    const next = this.nextRunnableQueuedEntry();
+    const next = this.nextRunnableQueuedEntry(true);
     if (!next) { this.publishSuitePriority(false); return; }
     // This claim is written BEFORE checking an occupied slot. Once that slot
     // releases, ordinary suites yield and the next pump can start this verify.
@@ -6289,6 +6296,10 @@ export class LocalVerifyService {
   private startQueuedEntry(next: QueueEntry): void {
     const [entry] = this.queue.splice(this.queue.indexOf(next), 1);
     this.lastStartWasMain = entry.kind === 'main';
+    if (entry.kind !== 'main' && this.routineMainGrace?.groupPr === entry.pr && this.now() < this.routineMainGrace.until) {
+      this.audit({ event: 'routine-main-grace-group-started', pr: entry.pr, headSha: entry.headSha });
+      this.routineMainGrace.until = this.now();
+    }
     // SEC-113: a main verify started here while peers could have served it, because D2.3 kept it local.
     if (entry.kind === 'main' && !this.cfg.peerOnly && this.mainOnPeersOn() && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) this.mainKeptLocalCount++;
     this.start(entry);
@@ -6341,7 +6352,10 @@ export class LocalVerifyService {
     this.publishSuitePriority(this.nextRunnableQueuedEntry() !== null);
   }
 
-  private nextRunnableQueuedEntry(): QueueEntry | null {
+  private routineMainDispatchSetting: (() => unknown) | null = null;
+  private routineMainGrace: { anchorAt: string; groupPr: number; until: number } | null = null;
+
+  private nextRunnableQueuedEntry(allowRoutineGrace = false): QueueEntry | null {
     // A merge hand-off holds the queue (bounded): the next PR is verified on top of the merge, not against it.
     if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.verifierHold || this.queue.length === 0) {
       return null;
@@ -6393,11 +6407,48 @@ export class LocalVerifyService {
       const self = this.plannedGapSelfMachineId();
       admissible = admissible.filter((e) => !this.plannedGapHolds(e, self));
     }
-    const d = decideStart({
-      foreignHolders: 0, queue: admissible, now: this.now(),
-      fairShare: this.fairShareState(),
-    });
-    return d.kind === 'start' ? admissible[d.index] : null;
+    const fairShare = this.fairShareState();
+    const d = decideStart({ foreignHolders: 0, queue: admissible, now, fairShare });
+    return d.kind === 'start'
+      ? this.applyRoutineMainDispatch(admissible[d.index], admissible, fairShare, now, allowRoutineGrace)
+      : null;
+  }
+
+  private applyRoutineMainDispatch(
+    selected: QueueEntry, admissible: QueueEntry[], fairShare: FairShareState, now: number, allowGrace: boolean,
+  ): QueueEntry | null {
+    if (!this.routineMainDispatchSetting) return selected;
+    let policy: ReturnType<typeof parseRoutineMainDispatchPolicy>;
+    try { policy = parseRoutineMainDispatchPolicy(this.routineMainDispatchSetting()); }
+    catch { return selected; } // @silent-fallback-ok: unreadable opt-in leaves ordinary scheduling in control
+    const oldest = fairShare.oldestUnverifiedMainAt;
+    const anchorAt = this.trust().anchor?.finishedAt;
+    const lease = this.leaseState();
+    if (!policy || !fairShare.mainHealthy || fairShare.oldestUnverifiedMainUnknown
+      || oldest === null || oldest > now || !anchorAt || !this.mainObs.head
+      || !lease.holds || lease.epoch === null || lease.holder !== this.cfg.machineId
+      || this.mainBaselineRequired()) return selected;
+    const main = admissible.find((entry) => entry.kind === 'main' && (entry.notBefore === undefined || entry.notBefore <= now));
+    if (!main || main.explicitRerun || this.queue.some((entry) => entry.kind === 'main' && entry.explicitRerun)) return selected;
+    const latest = routineMainGroupLatestStart(oldest, MAIN_FAIR_SHARE_MS, MAIN_HEALTH_LIMITS.unverifiedSuspectMs);
+    if (selected.kind !== 'main') {
+      // Normal ordering already picks a ready group. Keep it local through the
+      // existing starting/dispatching reservation, only if its runtime fits.
+      return selected.pr === policy.groupPr && !selected.resumeFirst && now > latest ? main : selected;
+    }
+    if (now >= latest || policy.expectedReadyAt === null || policy.expectedReadyAt > Math.min(latest, now + ROUTINE_MAIN_GRACE_MS)
+      || this.queue.some((entry) => entry.pr === policy.groupPr && (entry.remote || entry === this.dispatching))) return selected;
+    const prior = this.routineMainGrace;
+    if (prior?.anchorAt === anchorAt) {
+      return prior.groupPr === policy.groupPr && now < prior.until ? null : selected;
+    }
+    if (!allowGrace || policy.expectedReadyAt < now || this.seams.foreignSuiteHolders().length > 0) return selected;
+    const until = Math.min(now + ROUTINE_MAIN_GRACE_MS, latest);
+    this.routineMainGrace = { anchorAt, groupPr: policy.groupPr, until };
+    this.audit({ event: 'routine-main-grace', headSha: selected.headSha, groupPr: policy.groupPr, until: new Date(until).toISOString() });
+    const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); });
+    setTimer(() => { if (!this.stopped) this.pump(); }, until - now);
+    return null;
   }
 
   /**

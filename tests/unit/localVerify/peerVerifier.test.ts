@@ -2204,6 +2204,27 @@ describe('a main verify on whichever host is free', () => {
       expect(due.svc.snapshot().queue.some((e) => e.pr === 1 && !e.remote)).toBe(true); // the PR keeps its place
     });
 
+    it('holds a routine main on both dispatch paths during grace while a peer can still take a waiting PR', async () => {
+      const c = coordinator({ mainOnPeers: true, watermark: KNOWN_AGE });
+      c.svc.setRoutineMainDispatch(() => ({
+        enabled: true, groupPr: 12, expectedReadyAt: '2026-10-21T12:01:00.000Z',
+      }));
+      try {
+        c.svc.noteMainHead(HEAD);
+        await c.runTimers();
+        expect(fs.readFileSync(c.svc.auditPath, 'utf8')).toContain('"event":"routine-main-grace"');
+        expect(c.spawned).toHaveLength(0);
+        expect(c.peer.runs()).toHaveLength(0);
+        expect(c.svc.mainHealth().pendingMainHead).toBe(HEAD);
+
+        c.setForeignHolders([9001]);
+        await c.svc.request(1);
+        await c.runTimers();
+        expect(c.peer.runs().map((run) => run.pr)).toEqual([1]);
+        expect(c.svc.mainHealth().pendingMainHead).toBe(HEAD);
+      } finally { c.svc.shutdown(); }
+    });
+
     it('a green main record from the peer feeds main health, never the PR index', async () => {
       const { c, req } = await mainOnPeer();
       c.peer.setResult(() => ({ state: 'done', record: mainRecord(req) }));

@@ -87,3 +87,9 @@ Not tested, stated: a merge landing between the coordinator's head observation a
 ## Measure after it is live
 
 Turn the switch on for the Echo test machines only. Compare one day against the 2026-11-17 baseline: main's wait in queue (82 minutes), coordinator minutes spent on `main` verifies (426), every suspect that a coordinator re-run cleared (a peer false alarm, with its cost in paused-merge minutes), and every `peer-main-paused`.
+
+## Short coordinator wait for a ready group
+
+Optional live config `monitoring.localVerify.routineMainDispatch` nominates a screened group by `groupPr`. With `enabled: true` and an optional `expectedReadyAt` ISO time no more than five minutes away, the coordinator may hold a routine main start for one grace period per completed local main anchor. Ordinary admission and the existing shared reservation still decide where the nominated group starts. An active grace holds the same routine main in both local and peer selection. A peer can still take an eligible change during that period. The coordinator never waits for a group already reserved to a peer. The local slot admits the nominated group ahead of routine main only while the group's conservative runtime fits before the 90-minute main-start ceiling and both runs fit before the three-hour alarm. This uses estimates with retry and finalization margin, not a new run deadline.
+
+Unknown head or age, loss of lease, main red or suspect, an owed independent baseline, and an explicit main rerun bypass grace. The two-run fallback confirmation is an explicit main rerun. Changing main does not renew a grace period under the same anchor. When no group is admitted in time, the usual dispatcher resumes. Turning the switch off takes effect at the next dispatch decision. No existing setting or saved queue is rewritten.

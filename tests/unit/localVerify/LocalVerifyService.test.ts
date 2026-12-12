@@ -150,6 +150,74 @@ function pinMainDispatch(svc: LocalVerifyService, read: () => Promise<string | n
 
 const ok = (r: LocalVerifyRecord): VerifyRunResult => ({ kind: 'record', record: r, reasons: [], overlaps: [], keptWorktree: null });
 
+describe('routine main dispatch grace', () => {
+  const now = Date.parse('2026-10-21T12:00:00.000Z');
+  const entry = (pr: number): QueueEntry => ({
+    id: String(pr), pr, headSha: sha('b'), baseSha: sha('b'), baseRefName: 'main',
+    firstQueuedAt: now, attempts: 0, errorRetries: 0, starvedRaised: false, priority: 1,
+    ...(pr === 0 ? { kind: 'main' as const } : {}),
+  });
+  const readyPolicy = { enabled: true, groupPr: 12, expectedReadyAt: new Date(now + 60_000).toISOString() };
+
+  function dispatchFixture() {
+    const s = setup({ watermark: { lastGreenHead: sha('b') } });
+    s.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'm1' } });
+    const internal = s.svc as unknown as {
+      localMainBaselineAt: number | null;
+      trust: () => { anchor?: { head: string; finishedAt: string } };
+      applyRoutineMainDispatch: (
+        selected: QueueEntry, queue: QueueEntry[], fairShare: import('../../../src/localVerify/LocalVerifyService.js').FairShareState,
+        now: number, allowGrace: boolean,
+      ) => QueueEntry | null;
+    };
+    s.svc.noteMainHead(sha('b'), false);
+    internal.localMainBaselineAt = now;
+    internal.trust().anchor = { head: sha('a'), finishedAt: new Date(now - 60_000).toISOString() };
+    return { ...s, internal, fairShare: { mainHealthy: true, mainRed: false, oldestUnverifiedMainAt: now - 2 * 60_000, lastStartWasMain: false } };
+  }
+
+  it('holds once and yields to the nominated ready group without extending the window on a head move', () => {
+    const { svc, internal, fairShare } = dispatchFixture();
+    const main = entry(0);
+    const group = entry(12);
+    try {
+      svc.setRoutineMainDispatch(() => readyPolicy);
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now, true)).toBeNull();
+      expect(internal.applyRoutineMainDispatch(group, [main, group], fairShare, now + 60_000, false)).toBe(group);
+      svc.noteMainHead(sha('c'), false);
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now + 5 * 60_000, true)).toBe(main);
+    } finally { svc.shutdown(); }
+  });
+
+  it('gives a nearly due main the slot even when the nominated group is ready', () => {
+    const { svc, internal, fairShare } = dispatchFixture();
+    const main = entry(0);
+    const group = entry(12);
+    try {
+      svc.setRoutineMainDispatch(() => readyPolicy);
+      const late = { ...fairShare, oldestUnverifiedMainAt: now - 89 * 60_000 };
+      expect(internal.applyRoutineMainDispatch(group, [main, group], late, now, true)).toBe(main);
+    } finally { svc.shutdown(); }
+  });
+
+  it('bypasses grace for the live off switch, unhealthy or unknown age, owed baseline and must-run check', () => {
+    const { svc, internal, fairShare } = dispatchFixture();
+    const main = entry(0);
+    try {
+      svc.setRoutineMainDispatch(() => ({ ...readyPolicy, enabled: false }));
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now, true)).toBe(main);
+      svc.setRoutineMainDispatch(() => readyPolicy);
+      expect(internal.applyRoutineMainDispatch(main, [main], { ...fairShare, mainHealthy: false }, now, true)).toBe(main);
+      expect(internal.applyRoutineMainDispatch(main, [main], { ...fairShare, oldestUnverifiedMainUnknown: true }, now, true)).toBe(main);
+      main.explicitRerun = true;
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now, true)).toBe(main);
+      delete main.explicitRerun;
+      internal.localMainBaselineAt = null;
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now, true)).toBe(main);
+    } finally { svc.shutdown(); }
+  });
+});
+
 describe('protected main equal-tree verification credit', () => {
   const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../../fixtures/local-verify-equal-tree/pr4339-4346.json'), 'utf8')) as {
     landed: Array<{ pr: number; mergeCommit: string; parents: string[]; tree: string }>;
