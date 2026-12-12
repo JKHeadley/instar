@@ -11,6 +11,7 @@ import { handleAndAcknowledgeProfileProposalReply, profileProposalConversationCo
 import { isBatchProfileApproval, isExactProfileApproval } from '../core/ProfileProposalRequests.js';
 import { TeamConfinement } from '../users/TeamConfinement.js';
 import { ALWAYS_AVAILABLE_REFUSAL, daemonRunsAgent } from '../core/alwaysAvailable.js';
+import { confirmLaunchdRunning, defaultLaunchctl, defaultSleep, waitForBootoutComplete } from './launchdRestart.js';
 import { boundedHead, boundedTail, BOUNDED_INPUT_MIN_CHARS } from '../core/boundedInput.js';
 import { inlineIMessageAttachments, type IMessageAttachmentRef } from '../messaging/imessage/inlineAttachments.js';
 import { messageTypeOf, toWireMedia, parseInboundMediaField, escapeTypedPathTags, type InboundMediaLocal, type InboundMediaRef } from '../core/inboundMedia.js';
@@ -41030,13 +41031,20 @@ export async function restartServer(options: { dir?: string }): Promise<void> {
       const uid = process.getuid?.() ?? 501;
       console.log(`  Restarting via launchd (${label})...`);
 
+      const target = `gui/${uid}/${label}`;
+      const poll = { pollMs: 500, sleep: defaultSleep };
+
       // Bootout the service (stops process + unloads)
       try {
-        execFileSync('launchctl', ['bootout', `gui/${uid}/${label}`], { stdio: 'ignore' });
+        execFileSync('launchctl', ['bootout', target], { stdio: 'ignore' });
       } catch { /* @silent-fallback-ok — may not be loaded */ }
 
-      // Wait for process to die
-      await new Promise(r => setTimeout(r, 1000));
+      // Wait until the old job is really gone. A bootstrap while the old lifeline is
+      // still shutting down can leave the job loaded but never started (2026-12-11,
+      // Mini: down ~8 min after a restart that printed success).
+      if (!(await waitForBootoutComplete(defaultLaunchctl, target, { timeoutMs: 30_000, ...poll }))) {
+        console.log(pc.yellow(`  ${label} was still unloading after 30 s; continuing`));
+      }
 
       // The lifeline runs the server in its own tmux session, which outlives the
       // lifeline. Stop it too, or the new lifeline adopts the old server and this
@@ -41044,17 +41052,30 @@ export async function restartServer(options: { dir?: string }): Promise<void> {
       await stopServerSessionIfPresent(options);
 
       // Bootstrap it back (loads + starts)
+      let loaded = false;
       try {
         execFileSync('launchctl', ['bootstrap', `gui/${uid}`, plistPath], { stdio: 'pipe' });
-        console.log(pc.green(`  Server restarted via launchd (${label})`));
+        loaded = true;
       } catch (err) {
         // If bootstrap fails (already loaded), try kickstart
         try {
-          execFileSync('launchctl', ['kickstart', '-k', `gui/${uid}/${label}`], { stdio: 'pipe' });
-          console.log(pc.green(`  Server restarted via launchd kickstart (${label})`));
+          execFileSync('launchctl', ['kickstart', '-k', target], { stdio: 'pipe' });
+          loaded = true;
         } catch { /* @silent-fallback-ok — logs manual instructions below */
           console.log(pc.red(`  Failed to restart via launchd: ${err instanceof Error ? err.message : err}`));
-          console.log(pc.yellow(`  Try manually: launchctl bootout gui/${uid}/${label} && launchctl bootstrap gui/${uid} ${plistPath}`));
+          console.log(pc.yellow(`  Try manually: launchctl bootout ${target} && launchctl bootstrap gui/${uid} ${plistPath}`));
+          process.exitCode = 1;
+        }
+      }
+      if (loaded) {
+        // Loaded is not running: look before claiming success.
+        const started = await confirmLaunchdRunning(defaultLaunchctl, target, { timeoutMs: 15_000, ...poll });
+        if (started.running) {
+          console.log(pc.green(`  Server restarted via launchd (${label}, pid ${started.pid}${started.kicked ? ', started with a kickstart' : ''})`));
+        } else {
+          console.log(pc.red(`  ${label} is loaded but not running, even after a kickstart: the server did not start.`));
+          console.log(pc.yellow(`  Check: launchctl print ${target}`));
+          process.exitCode = 1;
         }
       }
       return;

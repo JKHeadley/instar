@@ -1,0 +1,98 @@
+{
+  "ts": "2026-12-12T06:56:16.619Z",
+  "slug": "restart-confirm-stack-4606",
+  "headCommit": "9198165daf0185b3ba528f9575298bad4b4f6a25",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 118,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/launchdRestart.ts",
+      "src/commands/server.ts"
+    ],
+    "addedLines": 111,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One-shot, operator-invoked CLI command: at most one plain kickstart per restart run, only when no pid is seen; both waits are bounded (30 s, 15 s + 15 s); no loop, cadence or retry beyond that."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Union trace: rung-1 restart-confirm car (f0d902b3, screened green run-609, non-author review concurred) stacked on #4606 head 13488872 merged with main 1a0e8b63 (Turns f22c0dbc). Covers every path flagged in the stack: all staged traces on #4606 plus this car. No content change beyond the combination. Tier 1, rung 1 car: on 11 Dec 2026 instar server restart on the Mac mini printed success while launchd held ai.instar.echo loaded but not running (runs = 0) for about 8 minutes, three times that day. The change is confined to the macOS branch of the CLI restart command plus a small helper module; no server runtime path, config, route or file format changes.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T06-55-44-000Z-restart-confirm-stack-4606.json",
+      "hash": "211770504f965afeca62933ceba7d691c97f6949",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/server-restart-confirms-launchd.md",
+      "hash": "bbbdf45a3c539ca7b7b73ede3ecb81444ee7759c",
+      "stagedHash": "bbbdf45a3c539ca7b7b73ede3ecb81444ee7759c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 205
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 262
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 178
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 175
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 483
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 298
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 49
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 925
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/launchdRestart.ts",
+        "added": 83,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "34896a336115914adc8e41dfded7fa88b472a933"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 28,
+        "deleted": 7,
+        "baseBlob": "6f378fd8dccbfcf37f02b4bd568d4d90fb2c7595",
+        "stagedBlob": "88b8a7f3af98e32892bc278df51c42e171e41c0b"
+      }
+    ]
+  }
+}

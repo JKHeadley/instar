@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "server-restart-confirms-launchd",
+  "sessionId": "f3bbf9c1-a1ca-4144-aca3-b2bef66033a8",
+  "timestamp": "2026-12-12T05:19:36.000Z",
+  "artifactPath": "upgrades/side-effects/server-restart-confirms-launchd.md",
+  "artifactSha256": "e33697299c1d9c86809c0139e2c43951647027a279dd2c9239cb702f350ecd14",
+  "coveredFiles": [
+    "src/commands/launchdRestart.ts",
+    "src/commands/server.ts",
+    "tests/unit/launchd-restart-confirm.test.ts",
+    "upgrades/next/server-restart-confirms-launchd.md",
+    "upgrades/side-effects/server-restart-confirms-launchd.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1, rung 1 car: on 11 Dec 2026 instar server restart on the Mac mini printed success while launchd held ai.instar.echo loaded but not running (runs = 0) for about 8 minutes, three times that day. The change is confined to the macOS branch of the CLI restart command plus a small helper module; no server runtime path, config, route or file format changes.",
+  "eli16Path": "upgrades/next/server-restart-confirms-launchd.md",
+  "sideEffectsPath": "upgrades/side-effects/server-restart-confirms-launchd.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "One-shot, operator-invoked CLI command: at most one plain kickstart per restart run, only when no pid is seen; both waits are bounded (30 s, 15 s + 15 s); no loop, cadence or retry beyond that."
+  }
+}
