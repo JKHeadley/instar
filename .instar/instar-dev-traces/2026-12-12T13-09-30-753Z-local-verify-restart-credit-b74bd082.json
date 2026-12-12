@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "local-verify-restart-credit",
+  "sessionId": "73cfdeb3-07e0-4d01-86a2-46a7b74bd082",
+  "timestamp": "2026-12-12T13:09:30.753Z",
+  "artifactPath": "upgrades/side-effects/local-verify-restart-credit.md",
+  "artifactSha256": "55380ea8b3c6a4f91c340eb9af740a2252e3234f9522695f060f246ea2098a43",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-squash-main-credit.eli16.md",
+    "docs/specs/local-verify-squash-main-credit.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/peerTrust.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/next/local-verify-restart-credit.md",
+    "upgrades/side-effects/local-verify-restart-credit.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Changes when Local Verify may skip a full main check after a restart; a safety-relevant scheduling rule under an approved spec, so the full chain applies.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
