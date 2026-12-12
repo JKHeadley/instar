@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createHmac } from 'node:crypto';
-import { promoteConsumerFromProposal } from '../helpers/feedbackConsumerPromotion.js';
+import { promoteConsumerFromProposal, waitForFeedbackBackground } from '../helpers/feedbackConsumerPromotion.js';
 import { AgentServer } from '../../src/server/AgentServer.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import { InitiativeTracker } from '../../src/core/InitiativeTracker.js';
@@ -179,12 +179,9 @@ async function executeTick(app: import('express').Express, clock: { now: number 
   clock.now += 60_000;
   const tick = await request(app).post('/feedback-factory/execute/tick').set(HX);
   expect(tick.status, JSON.stringify(tick.body)).toBe(202);
-  for (let i = 0; i < 300; i++) {
-    const status = await request(app).get('/feedback-factory/execute/status').set(H);
-    if (status.body.lastTick?.runId === tick.body.runId) return status.body;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('execute tick did not finish');
+  return waitForFeedbackBackground(`execute tick ${tick.body.runId}: status reports this run`,
+    async () => (await request(app).get('/feedback-factory/execute/status').set(H)).body,
+    (status) => status.lastTick?.runId === tick.body.runId, (status) => JSON.stringify(status.lastTick));
 }
 
 describe('feedback executor — production lifecycle (live on a development agent)', () => {
@@ -243,12 +240,13 @@ describe('feedback executor — production lifecycle (live on a development agen
     });
     await server.start();
     const app = server.getApp();
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const inbox = await request(app).get('/feedback-inbox/status').set(H);
-      if (inbox.body?.drained >= 3) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  });
+    // The drainer primes one pass at start and its next poll is a minute away. A fixed 100 x 20 ms
+    // loop fell through silently on a loaded machine, the simulation drain ticks then ran on an
+    // empty store, and the promote was refused 409 promotion-not-pending:no-work (main 4729b502,
+    // 2026-12-12 08:14Z). Wait for every report, and fail here, naming the inbox status, if not.
+    await waitForFeedbackBackground('inbox drain: all three submitted reports ingested',
+      async () => (await request(app).get('/feedback-inbox/status').set(H)).body, (inbox) => inbox?.drained >= 3);
+  }, 90_000); // setup includes the inbox-drain wait above
 
   afterAll(async () => {
     await server.stop();
@@ -273,7 +271,7 @@ describe('feedback executor — production lifecycle (live on a development agen
     const { promote } = await promoteConsumerFromProposal(app, { auth: AUTH, pin: PIN, agentId: 'e2e', operatorDecisionId: 'operator-promote', noncePrefix: 'feedback-execute-sim' });
     expect(promote.status, JSON.stringify(promote.body)).toBe(200);
     expect((await request(app).post('/feedback-factory/drain/tick').set({ ...HX, 'X-Instar-AgentId': 'e2e', 'X-Instar-Request-Nonce': 'feedback-execute-e2e-0001' })).status).toBe(202);
-    for (let attempt = 0; attempt < 200 && tracker.list().filter((i) => i.feedbackWorkKey).length < 1; attempt++) await new Promise((r) => setTimeout(r, 10));
+    await waitForFeedbackBackground('drain tick: one feedback initiative', () => tracker.list().filter((i) => i.feedbackWorkKey).length, (count) => count >= 1);
     const initiative = tracker.list().find((i) => i.feedbackWorkKey)!;
     expect(initiative).toBeDefined();
 
@@ -284,11 +282,9 @@ describe('feedback executor — production lifecycle (live on a development agen
     clock.now += 60_000;
     const triageTick = await request(app).post('/feedback-factory/triage/tick').set(HX);
     expect(triageTick.status).toBe(202);
-    for (let i = 0; i < 200; i++) {
-      const s = await request(app).get('/feedback-factory/triage/summary').set(H);
-      if (s.body.lastTick?.runId === triageTick.body.runId) break;
-      await new Promise((r) => setTimeout(r, 10));
-    }
+    await waitForFeedbackBackground('triage tick: summary reports this run',
+      async () => (await request(app).get('/feedback-factory/triage/summary').set(H)).body,
+      (summary) => summary.lastTick?.runId === triageTick.body.runId, (summary) => JSON.stringify(summary.lastTick));
     expect((await request(app).get('/feedback-factory/triage/queue').set(H)).body.items[0]).toMatchObject({ initiativeId: initiative.id, executionState: 'queued' });
 
     // Executor: claim → workspaces → canary (both paths) → confined build session.
