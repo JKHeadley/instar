@@ -78,6 +78,30 @@ describe('importRefusal', () => {
   it('imports a record that answers exactly the dispatched attempt', () => {
     expect(importRefusal(withAttempt(), marker(), ctx)).toBeNull();
   });
+  it('accepts only a signed answer for the same stacked reservation after JSON recovery', () => {
+    const stackPin = { basePr: 2, baseHeadSha: sha('b'), headSha: sha('a'), observedMainSha: sha('c') };
+    const req = runReq({ stackPin });
+    expect(parsePeerRunRequest(req)).toEqual(req);
+    const digest = requestDigest(req);
+    const recovered: RemoteMarker = JSON.parse(JSON.stringify(marker({
+      dispatched: { ...marker().dispatched, stackPin }, requestDigest: digest,
+    })));
+    expect(recovered.dispatched.stackPin).toEqual(stackPin);
+    const body = { record: withAttempt(), requestDigest: digest };
+    const sig = signPeerResult(peerSigner('peer1'), body);
+    const verify = (returned: typeof body, expected: string) =>
+      verifyPeerResult({ ...returned, sig }, { peerMachineId: 'peer1', requestDigest: expected }, pinnedPeerKeys(), 0);
+    expect(verify(body, recovered.requestDigest!)).toBeNull();
+    for (const replay of [runReq(), ...[{ basePr: 3 }, { observedMainSha: sha('d') }, { baseHeadSha: sha('d') }, { headSha: sha('d') }]
+      .map((change) => runReq({ headSha: change.headSha ?? req.headSha, baseSha: change.baseHeadSha ?? req.baseSha, stackPin: { ...stackPin, ...change } }))]) {
+      const other = requestDigest(replay);
+      expect(verify(body, other)).toBe('request-mismatch');
+      expect(verify({ ...body, requestDigest: other }, other)).toBe('signature-bad');
+    }
+    for (const change of [{ basePr: 1 }, { basePr: 0 }, { stackPin }, { observedMainSha: null }, { headSha: sha('e') }, { baseHeadSha: sha('e') }]) {
+      expect(parsePeerRunRequest({ ...runReq(), stackPin: { ...stackPin, ...change } })).toBeNull();
+    }
+  });
   it('preserves a peer early red only with valid, exact-head preflight evidence', () => {
     const preflight = { mode: 'enforce', outcome: 'red', reason: 'preflight-red', elapsedMs: 1200,
       changedFiles: 1, selectedFiles: ['tests/unit/example.test.ts'], selectedCases: 1,
@@ -349,7 +373,8 @@ function fakePeer() {
 
 import { generateSigningKeyPair, sign as edSign } from '../../../src/core/MachineIdentity.js';
 import { signerKeyHashOf, type MachineKeyLookup, type MachineSigner } from '../../../src/core/AppRecordSignatures.js';
-import { requestDigest, signPeerResult } from '../../../src/localVerify/peerResultSignature.js';
+import { requestDigest, signPeerResult, verifyPeerResult } from '../../../src/localVerify/peerResultSignature.js';
+import { stackImportProblem } from '../../../src/localVerify/LocalVerifyService.js';
 import { registerLocalVerifyRestartHold, updatePendingFromAutoUpdater } from '../../../src/localVerify/localVerifyWiring.js';
 import { AutoUpdater } from '../../../src/core/AutoUpdater.js';
 import type { UpdateChecker } from '../../../src/core/UpdateChecker.js';
@@ -2952,5 +2977,192 @@ describe('protected-main read immediately before dispatch', () => {
     await c.svc.tick();
     await c.runTimers();
     expect(c.peer.runs()).toEqual([expect.objectContaining({ kind: 'main', headSha: newHead, baseSha: newHead })]);
+  });
+});
+
+// ── stacked start, peer lane ───────────────────────────────────────────
+
+describe('stacked start — peer lane', () => {
+  const notHolder = { holdsLease: false, holderMachineId: 'coord' };
+  const PIN = { basePr: 1, baseHeadSha: sha('a'), headSha: sha('c'), observedMainSha: sha('b') };
+  const auditOf = (dir: string) => fs.readFileSync(path.join(dir, 'logs', 'local-verify.jsonl'), 'utf-8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+
+  /** Base PR 1 runs on the coordinator; dependent PR 2 is stacked on it and dispatched to the peer. */
+  async function stackedDispatch() {
+    const c = coordinator();
+    await c.svc.request(1);
+    await c.runTimers();
+    expect(c.spawned).toHaveLength(1); // the base runs here
+    expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true, status: 'queued' });
+    await c.runTimers();
+    return { c, req: c.peer.runs()[0] };
+  }
+
+  /** An exact green: every gating lane complete, as the promotion precheck requires (hasCompleteGreenGatingLanes). */
+  const GREEN_LANES: LocalVerifyRecord['lanes'] = [
+    { name: 'unit', gating: true, files: 1, tests: 3, passed: 3, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+    { name: 'integration', gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+    { name: 'e2e', gating: true, files: 1, tests: 1, passed: 1, failed: 0, skipped: 0, todo: 0, seconds: 1 },
+  ];
+
+  /**
+   * The peer answers the stacked run green and the production tick imports it. The same tick then
+   * tries to promote it (tickStacked), so the fixture must be a coordinator that CAN prove a stack:
+   * the four proof seams wired (baseHead comes from the harness) and an exact green record. The base
+   * PR is held open, so the proof waits ("base-not-merged") and the signed green stays provisional.
+   * Without these the tick ends the stack (record-not-exact-green, then proof-seams-missing) and
+   * nothing is held: that was run-625.
+   */
+  async function stackedGreenHeld() {
+    const { c, req } = await stackedDispatch();
+    c.seams.mergedPr = async () => false; // the base PR has not landed
+    c.seams.commitInfo = async () => null;
+    c.seams.prospectiveMergeTree = async () => null;
+    c.setPrOpen(true); // the base PR stays open for the whole test
+    const green = record({ pr: 2, headSha: sha('c'), baseSha: sha('a'), lanes: GREEN_LANES, attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } });
+    c.peer.setResult(() => ({ state: 'done', record: green }));
+    await c.svc.tick();
+    await c.runTimers();
+    // The tick imported the signed green and kept it: the stack is open and waits only on the base merge.
+    const audit = auditOf(c.stateDir);
+    expect(audit.filter((l) => l.event === 'stacked-start-discarded' || l.event === 'stacked-start-fallback')).toEqual([]);
+    expect(audit.find((l) => l.event === 'stacked-start-pending')).toMatchObject({ pr: 2, basePr: 1, reason: 'base-not-merged' });
+    expect(c.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, basePr: 1, provisional: true })]);
+    return { c };
+  }
+
+  it('the coordinator pins the dispatched request: base = the base PR head, with the stack pin the peer signs back', async () => {
+    const { c, req } = await stackedDispatch();
+    expect(req).toMatchObject({ pr: 2, headSha: sha('c'), baseSha: sha('a'), stackPin: PIN });
+    expect(parsePeerRunRequest(JSON.parse(JSON.stringify(req)))).toBeTruthy();
+    const atSend = c.peer.queueAtSend() as { entries: Array<{ pr: number; baseSha: string; stack?: unknown; remote?: { dispatched: Record<string, unknown>; requestDigest?: string } }> };
+    const e = atSend.entries.find((x) => x.pr === 2)!;
+    expect(e).toMatchObject({ baseSha: sha('a'), stack: { basePr: 1, baseHeadSha: sha('a'), observedMainSha: sha('b') } });
+    expect(e.remote!.dispatched.stackPin).toEqual(PIN);
+    expect(e.remote!.requestDigest).toBe(requestDigest(req)); // the signed digest covers the pin
+  });
+
+  it('the peer child runs on the pinned base head and classifies main→head; a moved base head is refused', async () => {
+    const { req } = await stackedDispatch();
+    const h = harness({ peerOnly: true, machineId: 'peer1' });
+    h.svc.setPeerWiring({ peerRoleEnabled: () => true });
+    expect(await h.svc.peerRun(parsePeerRunRequest(JSON.parse(JSON.stringify(req)))!, notHolder)).toEqual({ ok: true, attemptId: req.attemptId });
+    const input = JSON.parse(fs.readFileSync(h.spawned[0].inputPath, 'utf-8')) as Record<string, unknown>;
+    expect(input).toMatchObject({ pr: 2, headSha: sha('c'), baseSha: sha('a'), stackReviewBaseSha: sha('b') });
+
+    const moved = harness({ peerOnly: true, machineId: 'peer1', views: { 1: view({ headRefOid: sha('9') }), 2: view({ headRefOid: sha('c') }) } });
+    moved.svc.setPeerWiring({ peerRoleEnabled: () => true });
+    expect(await moved.svc.peerRun(parsePeerRunRequest(JSON.parse(JSON.stringify(req)))!, notHolder)).toEqual({ ok: false, reason: 'head-moved' });
+    expect(moved.spawned).toHaveLength(0);
+  });
+
+  it('a red stacked answer is never imported as an ordinary red: discarded, and the dependent is verified ordinarily', async () => {
+    const { c, req } = await stackedDispatch();
+    const red = record({ pr: 2, headSha: sha('c'), baseSha: sha('a'), outcome: 'failure',
+      lanes: [{ name: 'unit', gating: true, files: 1, tests: 3, passed: 2, failed: 1, skipped: 0, todo: 0, seconds: 1 }],
+      attempt: { id: req.attemptId, coordinatorMachineId: 'coord', leaseEpoch: 7 } });
+    c.peer.setResult(() => ({ state: 'done', record: red }));
+    await c.svc.tick();
+    await c.runTimers();
+    expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+    expect(auditOf(c.stateDir).find((l) => l.event === 'stacked-start-discarded')).toMatchObject({ pr: 2, reason: 'stacked-run-failure' });
+    expect(c.svc.stackedInfo()).toEqual([]);
+    // The ordinary verify of the dependent: current main, no pin.
+    const again = c.peer.runs().slice(1).find((r) => r.pr === 2)
+      ?? (c.svc as unknown as { queue: Array<{ pr: number; baseSha: string; stack?: unknown }> }).queue.find((e) => e.pr === 2);
+    expect(again).toMatchObject({ pr: 2, baseSha: sha('b') });
+    expect((again as { stackPin?: unknown; stack?: unknown }).stackPin ?? (again as { stack?: unknown }).stack).toBeUndefined();
+  });
+
+  it('a green stacked answer is held with its exact signed evidence, unindexed, and restores from its own file on the same bytes', async () => {
+    const { c } = await stackedGreenHeld();
+    const key = `2:${sha('c')}`;
+    type Prov = { record: unknown; source: string; signedImport?: { res: { record: unknown }; m: { dispatched: { stackPin?: unknown } } } };
+    const held = (c.svc as unknown as { stackProvisional: Map<string, Prov> }).stackProvisional.get(key)!;
+    expect(held.source).toBe('peer');
+    expect(held.record).toBe(held.signedImport!.res.record); // the signed object itself, never a copy
+    expect(held.signedImport!.m.dispatched.stackPin).toEqual(PIN);
+    expect(c.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+    const file = path.join(c.stateDir, 'state', 'local-verify', 'stacked-provisional.json');
+    const stored = JSON.parse(fs.readFileSync(file, 'utf-8')) as { items: Array<Record<string, unknown>> };
+    expect(stored.items).toHaveLength(1);
+    expect(stored.items[0]).toMatchObject({ key, source: 'peer', signedImport: { m: { dispatched: { stackPin: PIN } } } });
+    expect(stored.items[0]).not.toHaveProperty('record'); // only the signed answer, as received
+    // A second service on the same state reads the intents and the store: the held record is the stored signed record.
+    const again = harness({ stateDir: c.stateDir });
+    const internals = again.svc as unknown as { loadStackIntents(): void; loadStackProvisional(): void; stackProvisional: Map<string, Prov> };
+    internals.loadStackIntents();
+    internals.loadStackProvisional();
+    const restored = internals.stackProvisional.get(key)!;
+    expect(restored.record).toBe(restored.signedImport!.res.record);
+    expect(restored.record).toEqual(JSON.parse(JSON.stringify(held.record)));
+    expect(again.svc.getRecord(2, sha('c'), 'main')).toBeNull();
+    again.svc.shutdown();
+  });
+
+  it('before promotion a restored peer green is checked again: pins and signature under current trust; a changed or unverifiable receipt is refused', async () => {
+    const { c } = await stackedGreenHeld();
+    const key = `2:${sha('c')}`;
+    const file = path.join(c.stateDir, 'state', 'local-verify', 'stacked-provisional.json');
+    const saved = fs.readFileSync(file, 'utf-8');
+    type Internals = {
+      loadStackIntents(): void; loadStackProvisional(): void;
+      stackIntents: Map<string, unknown>; stackProvisional: Map<string, unknown>;
+      stackSignedEvidenceProblem(intent: unknown, prov: unknown): string | null;
+    };
+    /** A fresh coordinator on the same state (a restart), with the given key lookup, reading the given saved file. */
+    const restarted = (fileText: string, keyLookupFactory: (() => MachineKeyLookup) | null) => {
+      fs.writeFileSync(file, fileText);
+      const r = harness({ stateDir: c.stateDir });
+      r.svc.setPeerWiring({ keyLookupFactory });
+      const i = r.svc as unknown as Internals;
+      i.loadStackIntents();
+      i.loadStackProvisional();
+      const prov = i.stackProvisional.get(key);
+      const why = prov ? i.stackSignedEvidenceProblem(i.stackIntents.get(key), prov) : 'not-restored';
+      r.svc.shutdown();
+      return why;
+    };
+    // The saved green survives the restart and its signed evidence still holds, checked fresh.
+    expect(restarted(saved, pinnedPeerKeys)).toBeNull();
+    // Changed receipt: the record bytes no longer match the peer's signature.
+    const o = JSON.parse(saved) as { items: Array<{ signedImport: { res: { record: Record<string, unknown> }; m: { dispatched: { stackPin: Record<string, unknown> } } } }> };
+    const tampered = JSON.parse(JSON.stringify(o));
+    tampered.items[0].signedImport.res.record.finishedAt = '2026-10-21T12:25:00.000Z';
+    expect(restarted(JSON.stringify(tampered), pinnedPeerKeys)).toBe('signed-evidence-signature-bad');
+    // Changed pin in the saved marker (still shape-valid, so the load keeps it): refused against the open intent.
+    const repinned = JSON.parse(JSON.stringify(o));
+    repinned.items[0].signedImport.m.dispatched.stackPin.observedMainSha = sha('e');
+    expect(restarted(JSON.stringify(repinned), pinnedPeerKeys)).toBe('stack-pin-mismatch');
+    // Unverifiable: the peer's key is no longer pinned here (revoked or rotated since the import).
+    expect(restarted(saved, () => () => ({ status: 'unknown' }))).toBe('signed-evidence-signature-unknown-key');
+    // No key lookup wired yet: never promoted on unchecked evidence (the precheck waits, bounded by provisionalMaxMs).
+    expect(restarted(saved, null)).toBe('signed-evidence-lookup-unavailable');
+  });
+
+  it('never attaches a stack to an ordinary dependent already running on a peer', async () => {
+    const c = coordinator();
+    await c.svc.request(1);
+    await c.runTimers();
+    await c.svc.request(2); // ordinary, reserved by the peer
+    await c.runTimers();
+    expect(c.peer.runs().map((r) => r.pr)).toEqual([2]);
+    expect(await c.svc.requestStacked(2, 1)).toEqual({ ok: false, code: 'stack-dependent-active' });
+    expect(c.peer.runs()[0].stackPin).toBeUndefined();
+    expect(c.svc.stackedInfo()).toEqual([]);
+  });
+
+  it('stackImportProblem accepts only the exact pinned inputs', () => {
+    const entry = { headSha: sha('c'), stack: { basePr: 1, baseHeadSha: sha('a'), observedMainSha: sha('b') } };
+    const m = { dispatched: { ...marker().dispatched, pr: 2, headSha: sha('c'), baseSha: sha('a'), stackPin: PIN } };
+    const rec = { headSha: sha('c'), baseSha: sha('a') };
+    expect(stackImportProblem(entry, m, rec)).toBeNull();
+    expect(stackImportProblem({ headSha: sha('c') }, m, rec)).toBe('stack-pin-missing');
+    expect(stackImportProblem(entry, { dispatched: { ...m.dispatched, stackPin: undefined } }, rec)).toBe('stack-pin-missing');
+    for (const change of [{ basePr: 3 }, { baseHeadSha: sha('d') }, { observedMainSha: sha('d') }, { headSha: sha('d') }]) {
+      expect(stackImportProblem(entry, { dispatched: { ...m.dispatched, stackPin: { ...PIN, ...change } } }, rec)).toBe('stack-pin-mismatch');
+    }
+    expect(stackImportProblem(entry, { dispatched: { ...m.dispatched, baseSha: sha('b') } }, rec)).toBe('stack-pin-mismatch');
+    expect(stackImportProblem(entry, m, { headSha: sha('c'), baseSha: sha('b') })).toBe('stacked-base-not-pinned');
   });
 });

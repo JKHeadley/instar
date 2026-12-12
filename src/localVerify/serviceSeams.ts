@@ -149,7 +149,10 @@ export function buildDefaultServiceSeams(opts: DefaultServiceSeamOpts): Omit<Loc
           || row.mergeable !== 'MERGEABLE' || !commit
           || typeof commit.oid !== 'string' || !/^[0-9a-f]{40}$/.test(commit.oid)
           || typeof commit.tree?.oid !== 'string' || !/^[0-9a-f]{40}$/.test(commit.tree.oid)
-          || !parents || parents.length !== 2 || parents[0] !== row.baseRefOid || parents[1] !== row.headRefOid) return null;
+          || !parents || parents.length !== 2 || typeof parents[0] !== 'string' || !/^[0-9a-f]{40}$/.test(parents[0]) || parents[1] !== row.headRefOid) return null;
+        // parents[0] is NOT compared with baseRefOid here: that PR field can lag live main (a fresh
+        // preview on live main would be dropped, and a stale one kept). Callers compare parents[0]
+        // with the live main SHA they read independently.
         return { state: row.state, baseRefName: row.baseRefName, baseSha: row.baseRefOid, headSha: row.headRefOid,
           mergeable: row.mergeable, commitSha: commit.oid, parents: parents as string[], tree: commit.tree.oid };
       } catch { return null; } // @silent-fallback-ok: missing or stale GitHub potential merge evidence requires a full verify

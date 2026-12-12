@@ -74,7 +74,15 @@ export function offeredFlakyOnMain(marker: { offeredFlakyOnMain?: unknown }): Ma
   return out;
 }
 
+export interface StackPin {
+  basePr: number;
+  baseHeadSha: string;
+  headSha: string;
+  observedMainSha: string;
+}
+
 export interface DispatchedInputs {
+  stackPin?: StackPin;
   pr: number;
   headSha: string;
   baseSha: string;
@@ -402,13 +410,26 @@ function importRelatedIsolationOk(iso: Record<string, unknown>): boolean {
   });
 }
 
+function validStackPin(value: unknown, inputs: {
+  pr?: unknown; headSha?: unknown; baseSha?: unknown; baseRefName?: unknown; kind?: unknown;
+}): value is StackPin {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const pin = value as Record<string, unknown>;
+  return inputs.kind === undefined && inputs.baseRefName === 'main'
+    && onlyKeys(pin, ['basePr', 'baseHeadSha', 'headSha', 'observedMainSha'])
+    && typeof pin.basePr === 'number' && Number.isSafeInteger(pin.basePr) && pin.basePr > 0 && pin.basePr !== inputs.pr
+    && SHA_LIKE(pin.headSha) && pin.headSha === inputs.headSha
+    && SHA_LIKE(pin.baseHeadSha) && pin.baseHeadSha === inputs.baseSha && SHA_LIKE(pin.observedMainSha);
+}
+
 /** Parse and validate a peer-run body. Exactly the fields of PeerRunRequest; nothing else. */
 export function parsePeerRunRequest(body: unknown): PeerRunRequest | null {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   const b = body as Record<string, unknown>;
   const keys = ['attemptId', 'pr', 'headSha', 'baseSha', 'baseRefName', 'verifierVersion', 'policyHash', 'coordinatorMachineId', 'leaseEpoch'];
   const extra = Object.keys(b).filter((k) => !keys.includes(k));
-  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale')) return null;
+  if (!keys.every((k) => k in b) || extra.some((k) => k !== 'isolation' && k !== 'preflightRediscoverable' && k !== 'kind' && k !== 'fileCounts' && k !== 'likelyFailing' && k !== 'firstPartGroup' && k !== 'smallPeerTrial' && k !== 'deadlineScale' && k !== 'stackPin')) return null;
+  if (b.stackPin !== undefined && !validStackPin(b.stackPin, b)) return null;
   if (b.smallPeerTrial !== undefined && (b.kind !== undefined || !parseSmallPeerTrialPolicy(b.smallPeerTrial))) return null;
   // The likely-failing field is bounded and strict: a malformed one refuses the whole request.
   if (b.likelyFailing !== undefined && parseLikelyFailingWire(b.likelyFailing) === null) return null;

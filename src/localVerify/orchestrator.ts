@@ -307,6 +307,13 @@ export interface VerifyRunInput {
   /** CMT-2085 D1: the peer deadline scale these deadlines were derived from (absent = 1). */
   deadlineScale?: number;
   namedFlakeRetry?: { quarantined: ReadonlyArray<{ file: string; test: string }>; unavailable?: true };
+  /**
+   * Stacked start only: `baseSha` is the pinned base PR head and this is the main pinned with it.
+   * The flags and the independent-review search then read main→head, the exact union the combined
+   * change brings to main, and the pinned base head must be in the dependent head (else the
+   * classification fails closed as unreadable). Absent: classified on baseSha→head as before.
+   */
+  stackReviewBaseSha?: string;
 }
 
 /** The isolation block of a run input (built by the service; sent whole to a peer). */
@@ -1875,7 +1882,12 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     const out: Flags = { harnessChanging: false, protectedPath: false, skipsAdded: false, testsRemoved: false };
     let rows: Array<{ status: string; path: string }> | null = null;
     try {
-      const mb = (await gitOk(['merge-base', input.baseSha, input.headSha], 'merge-base')).trim();
+      if (input.stackReviewBaseSha) {
+        // Stacked start: main→dependent head is the whole union only when the dependent contains the pinned base head.
+        const inHead = await git(['merge-base', '--is-ancestor', input.baseSha, input.headSha], 'merge-base');
+        if (inHead.status !== 0) throw new Error('stacked base head is not in the dependent head');
+      }
+      const mb = (await gitOk(['merge-base', input.stackReviewBaseSha ?? input.baseSha, input.headSha], 'merge-base')).trim();
       const diff = await gitOk(['diff', '--name-status', '--no-renames', mb, input.headSha], 'diff');
       rows = parseNameStatus(diff);
       const show = async (rev: string, file: string): Promise<string | null> => {

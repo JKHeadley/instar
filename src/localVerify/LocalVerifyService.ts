@@ -532,6 +532,23 @@ export interface QueueEntry {
   peerFirstPartGroup?: FirstPartGroup;
   /** Peer: the deadline scale the coordinator sent (CMT-2085 D1), in (1, 2]; absent = 1. In memory only (the attempt file keeps it). */
   peerDeadlineScale?: number;
+  /**
+   * Coordinator, stacked start: this entry verifies the dependent on top of ONE base PR. `baseSha`
+   * is then the pinned base PR head (never refreshed to main), and the pins are re-read at start.
+   * Persisted, so a restart keeps the binding of the exact attempt. Its result never enters
+   * complete() directly: it goes to the provisional store until the base merge is proven.
+   */
+  stack?: QueueStack;
+}
+
+/** The pins of a stacked entry (see QueueEntry.stack). */
+export interface QueueStack { basePr: number; baseHeadSha: string; observedMainSha: string }
+
+function isQueueStack(v: unknown, headSha: string, baseSha: string, pr: number): v is QueueStack {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const s = v as Record<string, unknown>;
+  return Object.keys(s).length === 3 && isValidPr(s.basePr as number) && s.basePr !== pr
+    && isValidSha(s.baseHeadSha) && s.baseHeadSha === baseSha && isValidSha(s.observedMainSha) && headSha !== baseSha;
 }
 
 export { MAIN_VERIFY_LIMITS };
@@ -576,6 +593,94 @@ interface StackedMergeCandidate {
   leaseEpoch: number | null;
   leaseHolder: string | null;
 }
+
+/**
+ * Stacked start (POST /local-verify `stackOnPr`): a dependent PR verified while its ONE base PR
+ * is still being verified on another lane. Both heads are pinned here and never follow a push.
+ * Durable (stacked-intents.json) so a restart can neither lose nor promote a provisional green.
+ */
+interface StackIntent { pr: number; headSha: string; basePr: number; baseHeadSha: string; observedMainSha: string; at: number; baseGreen?: StackBaseGreen }
+/** Stacked start: an ordinary verify still owed to a dependent whose stack ended. Durable (stacked-intents.json `owed`) and retried until it is accepted or the PR can no longer be verified. */
+interface StackFallbackOwed { pr: number; headSha: string; reason: string; since: number; tries: number; nextAt: number; busy?: boolean }
+/** Answers that end an owed fallback without a queue entry: nothing a retry could change (a hold notes the request for its release; a new push is requested by the watcher). */
+const STACK_FALLBACK_FINAL: ReadonlySet<string> = new Set(['pr-closed', 'untrusted-head', 'held', 'merge-conflict', 'invalid-pr', 'peer-only']);
+
+/**
+ * The base PR's exact green at its pinned head, copied onto the durable intent the moment it is
+ * recorded (or seen in the index). rebuildIndex leaves out merged PRs, so after a restart between
+ * the base's merge and the dependent's promotion the index no longer has it; this retained copy
+ * does. It is used only while its verifier version and policy are still the current ones.
+ */
+interface StackBaseGreen { attemptId: string | null; testedBaseSha: string; mergeTree: string; verifierVersion: string; policyHash: string; finishedAt: string }
+
+function isStackBaseGreen(v: unknown): v is StackBaseGreen {
+  const g = v as Partial<StackBaseGreen> | null;
+  return !!g && typeof g === 'object' && (g.attemptId === null || (typeof g.attemptId === 'string' && /^[0-9a-f]{32}$/.test(g.attemptId)))
+    && isValidSha(g.testedBaseSha) && isValidSha(g.mergeTree) && typeof g.verifierVersion === 'string' && typeof g.policyHash === 'string'
+    && typeof g.finishedAt === 'string';
+}
+
+/**
+ * A stacked entry's pins (re-checked by checkStackPinsAtStart, which stamps baseResolvedAt) are good
+ * for this long before a local start or a peer send; older, they are re-read first.
+ */
+const STACK_PIN_CHECK_FRESH_MS = 60_000;
+
+/**
+ * Coordinator import of a stacked peer answer: the signed request (its digest covers `stackPin`)
+ * and the record must be exactly this entry's pinned inputs. null = the answer is for this attempt.
+ */
+export function stackImportProblem(entry: Pick<QueueEntry, 'headSha' | 'stack'>, m: Pick<RemoteMarker, 'dispatched'>, record: Pick<LocalVerifyRecord, 'baseSha' | 'headSha'>): string | null {
+  const s = entry.stack;
+  const p = m.dispatched.stackPin;
+  if (!s || !p) return 'stack-pin-missing';
+  if (p.basePr !== s.basePr || p.baseHeadSha !== s.baseHeadSha || p.observedMainSha !== s.observedMainSha || p.headSha !== entry.headSha
+    || m.dispatched.baseSha !== s.baseHeadSha || m.dispatched.headSha !== entry.headSha) return 'stack-pin-mismatch';
+  if (record.headSha !== entry.headSha || record.baseSha !== s.baseHeadSha) return 'stacked-base-not-pinned';
+  return null;
+}
+
+/**
+ * A green dependent record held OUT of complete(): no journal line, no index entry, no execution
+ * cache, no onRecord (status) and no merge offer until the exact proof succeeds. DURABLE in its own
+ * file (stacked-provisional.json, atomic write), never in journal.jsonl: a restart re-proves it
+ * from that file and never indexes it first. A signed peer import keeps the exact `res`/`m` it was
+ * verified with, and `record` IS `signedImport.res.record`, so promotion records provenance on the
+ * identical bytes.
+ */
+interface StackProvisional {
+  record: LocalVerifyRecord;
+  source: 'run' | 'peer';
+  signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker };
+  at: number;
+  prospectivePending: number;
+  /** In memory only. */
+  proving: boolean;
+  /** In memory only. */
+  lastPending?: string;
+}
+
+type StackProof =
+  | { kind: 'ok'; candidate: StackedMergeCandidate }
+  | { kind: 'pending'; reason: string }
+  | { kind: 'fail'; reason: string };
+
+/** Bounds of the stacked start. */
+export const STACKED_START_LIMITS = Object.freeze({
+  /** At most this many open stacks (one per dependent PR; the PR queue cap bounds them too). */
+  maxIntents: 10,
+  /** A provisional green waiting longer than this for its base to merge falls back to a full run. */
+  provisionalMaxMs: 6 * 60 * 60_000,
+  /** Ticks a not-yet-computed GitHub prospective merge is waited for before falling back. */
+  prospectivePendingMax: 10,
+  /** An owed fallback (the ordinary verify after a stack ended) that was refused is asked again after this long, doubling up to fallbackRetryMaxMs. */
+  fallbackRetryMs: 30_000,
+  fallbackRetryMaxMs: 10 * 60_000,
+  /** One audit line when an owed fallback has been refused this many times (it keeps being retried). */
+  fallbackStuckTries: 10,
+  /** At most this many owed fallbacks are kept (one per PR; the oldest is dropped with an audit line). */
+  maxFallbackOwed: 50,
+});
 
 interface CurrentMainBaseProof {
   expectedBaseSha: string;
@@ -776,8 +881,15 @@ export interface MainRedHoldInfo {
 export type RequestResult =
   | { ok: true; status: 'queued' | 'already-queued' | 'in-flight'; position?: number; hold?: MainRedHoldInfo; /** Admitted over the cap by an operator front or release. */ operatorOverCap?: true }
   | { ok: true; status: 'recorded'; record: LocalVerifyRecord }
+  /** Stacked start: a green for this exact head is held provisionally until its base PR's merge is proven. */
+  | { ok: true; status: 'stacked-pending' }
   /** `held`: the operator holds this change (queue controls). `overflow-full`: an operator admission found the queue and its overflow full. */
-  | { ok: false; code: 'invalid-pr' | 'pr-unreadable' | 'pr-closed' | 'untrusted-head' | 'queue-full' | 'pr-invalid-shas' | 'main-unhealthy' | 'stopping' | 'peer-only' | 'held' | 'overflow-full' | 'merge-conflict' };
+  | { ok: false; code: 'invalid-pr' | 'pr-unreadable' | 'pr-closed' | 'untrusted-head' | 'queue-full' | 'pr-invalid-shas' | 'main-unhealthy' | 'stopping' | 'peer-only' | 'held' | 'overflow-full' | 'merge-conflict'
+    /** Stacked start refusals (POST `stackOnPr`): bad pair or second base; a chain; base not running on a lane; base head moved; intent not durable;
+     * the dependent is already queued or running as an ordinary verify; the base head does not contain live main. */
+    | 'stack-invalid' | 'stack-nested' | 'stack-base-not-active' | 'stack-base-moved' | 'stack-state-unwritable' | 'stack-dependent-active' | 'stack-base-behind-main'
+    /** The dependent head does not contain the base head, so its stacked run could never be credited. */
+    | 'stack-dependent-not-on-base' };
 
 // ---- operator queue controls (spec local-verify-queue-controls.md) ----
 
@@ -970,6 +1082,8 @@ export interface PersistedQueueEntry {
   peerRefunded?: true;
   preflightBypassRetry?: true;
   ruleTestsBypassRetry?: true;
+  /** Stacked start pins (QueueEntry.stack); a malformed one turns the entry back into an ordinary verify at boot. */
+  stack?: QueueStack;
 }
 
 /** What the AutoUpdater tells the verifier (spec §2 Restarts rule (b)); null = unknown (never pauses). */
@@ -1139,6 +1253,12 @@ export class LocalVerifyService {
   private mergeHandoff: MergeHandoff | null = null;
   /** Ephemeral extra proof for a verified stacked PR. Restart loses it and falls back to a full run. */
   private readonly stackedCandidatesByLandingKey = new Map<string, StackedMergeCandidate>();
+  /** Stacked start: open stacks by `${dependentPr}:${dependentHead}` (durable). */
+  private readonly stackIntents = new Map<string, StackIntent>();
+  /** Stacked start: green dependent records held out of complete() until proven (durable: stacked-provisional.json). */
+  private readonly stackProvisional = new Map<string, StackProvisional>();
+  /** Stacked start: ordinary verifies owed to dependents whose stack ended, by PR (durable; retried by the tick). */
+  private readonly stackFallbackOwed = new Map<number, StackFallbackOwed>();
   /** The live kill switch (`monitoring.localVerify.mergeLine`); absent ⇒ on. */
   private mergeLineEnabled: (() => boolean) | null = null;
   private mergeHold: { pr: number; headSha: string; since: number } | null = null;
@@ -1403,6 +1523,9 @@ export class LocalVerifyService {
 
   private get lvStateDir(): string { return path.join(this.cfg.stateDir, 'state', 'local-verify'); }
   get journalPath(): string { return path.join(this.lvStateDir, 'journal.jsonl'); }
+  get stackIntentsPath(): string { return path.join(this.lvStateDir, 'stacked-intents.json'); }
+  /** Stacked start: the durable provisional greens (never the journal). */
+  get stackProvisionalPath(): string { return path.join(this.lvStateDir, 'stacked-provisional.json'); }
   get inFlightPath(): string { return path.join(this.lvStateDir, 'inflight.json'); }
   get queuePath(): string { return path.join(this.lvStateDir, 'queue.json'); }
   private get closedSeenPath(): string { return path.join(this.lvStateDir, 'closed-seen.json'); }
@@ -1707,7 +1830,10 @@ export class LocalVerifyService {
     if (!this.cfg.peerOnly) this.restoreStranded();
     if (!this.cfg.peerOnly) await this.reconcilePreflightReplays();
     if (!this.cfg.peerOnly) this.waiting.load();
+    if (!this.cfg.peerOnly) this.loadStackIntents(); // before the queue: a restored stacked entry keeps its binding
+    if (!this.cfg.peerOnly) this.loadStackProvisional(); // the durable provisional greens: re-proved by the tick, never indexed
     if (!this.cfg.peerOnly) await this.restoreQueue();
+    if (!this.cfg.peerOnly) this.reconcileStackIntentsAtBoot();
     if (!this.cfg.peerOnly) await this.bootOperator();
     this.scheduleReplayAdmission();
   }
@@ -1854,6 +1980,10 @@ export class LocalVerifyService {
         ...(e.ruleTestsBypassRetry ? { ruleTestsBypassRetry: true as const } : {}),
         ...(e.interruptions ? { interruptions: e.interruptions } : {}),
         ...(e.resumeFirst ? { resumeFirst: true as const } : {}),
+        // Stacked start: the binding of this exact attempt survives the restart; its pins are
+        // re-read at start (baseResolvedAt 0 above). A restored entry whose stack is no longer
+        // open (no intent) is turned into an ordinary verify by reconcileStackIntentsAtBoot.
+        ...(e.stack ? { stack: e.stack } : {}),
       };
       if (e.inFlight) {
         // The server stopped without a clean shutdown while this ran: also an interruption.
@@ -1867,7 +1997,10 @@ export class LocalVerifyService {
           // dying under still raises its alarm (otherwise the drop hides the second kill).
           this.raiseStarvedIfDue(entry);
           drops['server-restarted']++;
-          this.complete(this.syntheticError(entry, 'server-restarted'), 'run');
+          // Stacked: never an ordinary error record for the dependent at the base head; the
+          // stack ends and the dependent gets an ordinary verify (after the boot, see reconcile).
+          if (entry.stack) this.stackNonGreen(entry, 'restart-retries-exhausted');
+          else this.complete(this.syntheticError(entry, 'server-restarted'), 'run');
           this.audit({ event: 'queue-restore-stopped', pr: e.pr, headSha: e.headSha, reason: 'server-restarted' });
           continue;
         }
@@ -2903,6 +3036,9 @@ export class LocalVerifyService {
     const headSha = view.headRefOid;
     const baseSha = currentBase;
     const baseRefName = view.baseRefName;
+    // Stacked start: a provisional green for this exact head is not reused and not re-run;
+    // it is promoted by proof or falls back to an ordinary verify on its own.
+    if (this.stackProvisional.has(`${pr}:${headSha}`)) return { ok: true, status: 'stacked-pending' };
     const priorConflict = this.mergeConflicts.get(pr);
     if (baseRefName === 'main' && view.baseRefOid === baseSha && view.mergeable === 'CONFLICTING') {
       this.noteMergeConflict(pr, headSha, baseSha);
@@ -2947,12 +3083,14 @@ export class LocalVerifyService {
       if (e.headSha === headSha && e.baseRefName === baseRefName) {
         if (!explicit) e.preflightRediscoverable = true;
         // A reserved entry keeps the base it was handed to its peer with (the marker decides import).
-        if (e.baseSha !== baseSha && !e.remote) {
+        // A stacked entry keeps its pinned base PR head: refreshing it to main would turn the
+        // union run into an ordinary one still bound to the stack.
+        if (e.baseSha !== baseSha && !e.remote && !e.stack) {
           const oldBase = e.baseSha;
           e.baseSha = baseSha;
           this.audit({ event: 'base-updated', pr, headSha, oldBase, newBase: baseSha, position: pendingIdx, firstQueuedAt: e.firstQueuedAt });
         }
-        e.baseResolvedAt = this.now(); // the base was just read: no pre-start re-read needed for a while
+        if (!e.stack) e.baseResolvedAt = this.now(); // the base was just read: no pre-start re-read needed for a while
         e.priority = requestedPriority; // replay never inherits a throughput label
         e.files = prFiles; // the title/body may have been edited to name the failing check: re-read it
         e.text = prText;
@@ -2963,6 +3101,7 @@ export class LocalVerifyService {
       // A new head abandons any peer attempt for the old one (its result can no longer be imported).
       if (e.remote) this.abandonRemote(e, 'head-moved', { failure: false, cancel: true });
       this.queue.splice(pendingIdx, 1);
+      if (e.stack) this.dropStackIntent(`${e.pr}:${e.headSha}`, 'dependent-head-moved');
       keptPlace = { index: pendingIdx, firstQueuedAt: e.firstQueuedAt, pausedMs: e.pausedMs, starvedRaised: e.starvedRaised, resumeFirst: e.resumeFirst, firstRefusedAt: e.firstRefusedAt };
       this.persistQueue();
       this.audit({ event: 'dequeued', pr, reason: 'head-moved', headSha: e.headSha });
@@ -3677,6 +3816,16 @@ export class LocalVerifyService {
       if (!view) return refuse('pr-unreadable');
       if (!checkEligibility(view, this.logins()).eligible) return refuse('untrusted-head');
       if (view.headRefOid !== req.headSha || view.baseRefName !== req.baseRefName) return refuse('head-moved');
+      if (req.stackPin) {
+        // Stacked start, the peer lane: the base PR head and live main must still be the pinned
+        // ones before this machine starts (the coordinator checked them at its send too).
+        const [baseView, main] = await Promise.all([
+          this.seams.prView(req.stackPin.basePr).catch(() => null), // @silent-fallback-ok: unreadable refuses the attempt.
+          this.seams.baseHead ? this.seams.baseHead('main').catch(() => null) : Promise.resolve(null), // @silent-fallback-ok: unreadable refuses the attempt.
+        ]);
+        if (!baseView || !isValidSha(main)) return refuse('pr-unreadable');
+        if (baseView.headRefOid !== req.stackPin.baseHeadSha || baseView.baseRefName !== 'main' || main !== req.stackPin.observedMainSha) return refuse('head-moved');
+      }
     }
     // The read awaited: re-check everything that could have changed meanwhile, the role and the
     // lease included (live, not the request-time snapshot).
@@ -3720,6 +3869,7 @@ export class LocalVerifyService {
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: QUEUE_PRIORITY.ordinary,
       ...((req.kind === 'main' || req.kind === 'main-arbitration') ? { kind: 'main' as const } : {}),
       peerAttempt: { id: req.attemptId, coordinatorMachineId: req.coordinatorMachineId, leaseEpoch: req.leaseEpoch },
+      ...(req.stackPin ? { stack: { basePr: req.stackPin.basePr, baseHeadSha: req.stackPin.baseHeadSha, observedMainSha: req.stackPin.observedMainSha } } : {}),
       ...(req.preflightRediscoverable === true ? { preflightRediscoverable: true } : {}),
       ...(trial ? { smallPeerTrial: trial } : {}),
       ...(req.isolation ? { peerIsolation: req.isolation } : {}),
@@ -4294,8 +4444,14 @@ export class LocalVerifyService {
           finally { this.dispatching = null; }
           if (mainAtDispatch === null) continue;
         }
+        // Stacked: the same start-time pin check a local start uses (the peer checks them again).
+        if (entry.stack && (this.stackPinsStale(entry) || decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt }))) {
+          this.dispatching = entry;
+          try { await this.checkStackPinsAtStart(entry); }
+          finally { this.dispatching = null; }
+          if (!this.queue.includes(entry)) continue;
         // Today's base first: the same conditional refresh a local start uses.
-        if (entry.kind !== 'main' && decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt })) {
+        } else if (entry.kind !== 'main' && decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt })) {
           this.dispatching = entry;
           const [fresh, open] = await Promise.all([
             this.seams.baseHead ? this.seams.baseHead(entry.baseRefName).catch(() => null) : Promise.resolve(null),
@@ -4369,7 +4525,9 @@ export class LocalVerifyService {
           machineId: peer.machineId, attemptId: crypto.randomBytes(16).toString('hex'), leaseEpoch: lease.epoch,
           sentAt: this.now(), state: 'sending',
           dispatched: { pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
-            ...(entry.kind === 'main' ? { kind: 'main' as const } : {}) },
+            ...(entry.kind === 'main' ? { kind: 'main' as const } : {}),
+            // Stacked start: the pins go into the signed request (requestDigest) and the durable marker.
+            ...(entry.stack ? { stackPin: { basePr: entry.stack.basePr, baseHeadSha: entry.stack.baseHeadSha, headSha: entry.headSha, observedMainSha: entry.stack.observedMainSha } } : {}) },
           // Files and test names only (no failure lines): what a returned import-related clear is checked against.
           ...(iso && iso.flakyOnMain.length > 0 ? { offeredFlakyOnMain: iso.flakyOnMain.map((f) => ({ file: f.file, tests: f.tests.map((t) => t.test) })) } : {}),
           // CMT-2085 D1: fixed at dispatch from the peer entry; a main verify is never scaled (and never offered to a scaled peer).
@@ -4737,7 +4895,9 @@ export class LocalVerifyService {
           }
         }
         this.clearPeerResultTampered(peer.machineId);
-        if (res.record.outcome === 'error') {
+        // Stacked start: a stacked answer (pinned in the signed request) never takes the ordinary error retry or import.
+        const stackedAnswer = entry.kind !== 'main' && (!!entry.stack || !!m.dispatched.stackPin);
+        if (res.record.outcome === 'error' && !stackedAnswer) {
           this.audit({ event: 'peer-record-error', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, errorStep: res.record.errorStep });
           if (this.preflightErrorNeedsBypass(res.record.errorStep)) entry.preflightBypassRetry = true;
           if (this.ruleTestsErrorNeedsBypass(res.record.errorStep)) entry.ruleTestsBypassRetry = true;
@@ -4769,6 +4929,13 @@ export class LocalVerifyService {
         if (entry.kind === 'main') {
           // A `main` verify feeds main health only (never the PR index, the journal or the merge line).
         this.completeMain(res.record, entry, res.run, m.sentAt, 'peer');
+        } else if (entry.stack) {
+          // Stacked start: the signed answer goes to the provisional store, never into complete().
+          this.stackFinish(entry, res.record, 'peer', { res, m });
+        } else if (m.dispatched.stackPin) {
+          // A pinned answer for an entry that lost its stack is never an ordinary record (its base is the base PR head).
+          this.audit({ event: 'stacked-start-discarded', pr: entry.pr, headSha: entry.headSha, reason: 'pin-without-stack' });
+          this.stackFallback(entry.pr, entry.headSha, 'pin-without-stack');
         } else {
           // SEC-113 D2.1: a peer record is imported, but its flaky list is not taken into flaky history.
           // The signed-import proof is written inside complete(), right after the journal line and
@@ -4879,6 +5046,7 @@ export class LocalVerifyService {
     if (!this.cfg.peerOnly) await this.pollArbitration().catch((e) => this.audit({ event: 'peer-arbitration-error', detail: e instanceof Error ? e.message : String(e) }));
     if (!this.cfg.peerOnly) await this.sweepReplayCapacity();
     if (!this.cfg.peerOnly) await this.tickWaitingList();
+    if (!this.cfg.peerOnly) await this.tickStacked().catch((e) => this.audit({ event: 'stacked-start-tick-error', detail: e instanceof Error ? e.message : String(e) })); // @silent-fallback-ok: audited; open stacks are retried next tick.
     if (!this.cfg.peerOnly) await this.tickOperator().catch((e) => this.audit({ event: 'operator-tick-error', detail: e instanceof Error ? e.message : String(e) }));
     this.checkPeerAttempt();
     this.borrowedCall('tick', (b) => b.tick(), undefined);
@@ -5563,7 +5731,7 @@ export class LocalVerifyService {
       this.audit({ event: 'overlap', where: 'before-start', holders: holders.map((h) => h.pid) });
       return;
     }
-    if (next.kind !== 'main' && decideBaseRefresh(next, { now: this.now(), mainMovedAt: this.mainMovedAt })) {
+    if (next.kind !== 'main' && (this.stackPinsStale(next) || decideBaseRefresh(next, { now: this.now(), mainMovedAt: this.mainMovedAt }))) {
       // The verify tests the merge with TODAY's base: re-read it right before the start, and
       // confirm the PR is still open (a PR merged or closed while it waited is dropped, not run).
       this.starting = next;
@@ -5759,6 +5927,13 @@ export class LocalVerifyService {
    * green under this policy derive a record instead of re-running. Then pump again.
    */
   private async refreshBaseThenPump(entry: QueueEntry): Promise<void> {
+    if (entry.stack) {
+      // Stacked: the pins and live main are re-read at the actual start; any change unstacks it.
+      await this.checkStackPinsAtStart(entry);
+      this.starting = null;
+      this.pump();
+      return;
+    }
     const [fresh, open] = await Promise.all([
       this.seams.baseHead ? this.seams.baseHead(entry.baseRefName).catch(() => null) : Promise.resolve(null),
       this.seams.isPrOpen(entry.pr).catch(() => null),
@@ -5783,7 +5958,7 @@ export class LocalVerifyService {
       }
       entry.baseResolvedAt = this.now();
       const exec = this.execIndex.get(executionKey(entry.headSha, entry.baseSha));
-      if (exec && exec.outcome === 'success') {
+      if (exec && exec.outcome === 'success' && !entry.stack) {
         this.queue.splice(this.queue.indexOf(entry), 1);
         this.audit({ event: 'derived-at-start', pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha });
         this.complete({ ...exec, pr: entry.pr, baseRefName: entry.baseRefName }, 'derived');
@@ -5948,6 +6123,700 @@ export class LocalVerifyService {
         preparedAt: this.now(), generation: this.mainCreditGeneration, leaseEpoch: lease.epoch, leaseHolder: lease.holder };
     }
     return null;
+  }
+
+  // ---- stacked start (POST /local-verify `stackOnPr`) ----
+  //
+  // One dependent PR may start while its ONE base PR is still being verified on another lane.
+  // The dependent's queue entry carries the pins (QueueEntry.stack) and is verified with the
+  // pinned base PR head as its base, here or on a peer (the signed peer request carries the same
+  // pins). Its green never enters complete(): it is written to its own durable store
+  // (stacked-provisional.json) and stays out of the journal, the record index, the execution
+  // cache, `onRecord` (status projection) and the merge line until a fresh read proves the named
+  // base PR merged, the current main tree is the base's verified tree, and GitHub's prospective
+  // merge of the pinned dependent head onto that exact main is the tree the dependent tested.
+  // Only that proof calls complete(). A red, an error, a pin change or any failed proof discards
+  // the stacked evidence and requests an ordinary verify of the dependent.
+
+  /**
+   * Admit `pr` stacked on `basePr`. Exactly one base; no chains (the base may not itself be
+   * stacked, queued, running or provisional, and nothing may already stack on `pr`); the base must
+   * be running here or reserved by a peer right now; both heads and live main are pinned now.
+   * Never reuses a record or a cached result, and never converts an ordinary dependent entry.
+   */
+  async requestStacked(pr: number, basePr: number): Promise<RequestResult> {
+    if (!isValidPr(pr) || !isValidPr(basePr) || pr === basePr) return { ok: false, code: 'stack-invalid' };
+    if (this.cfg.peerOnly) return { ok: false, code: 'peer-only' };
+    if (this.stopped) return { ok: false, code: 'stopping' };
+    if (this.restoring) await this.restoring.catch(() => undefined); // @silent-fallback-ok: a failed restore still lets the request read live state.
+    const refuse = (code: Extract<RequestResult, { ok: false }>['code'], reason: string, extra: Record<string, unknown> = {}): RequestResult => {
+      this.audit({ event: 'stacked-start-refused', pr, basePr, reason, ...extra });
+      return { ok: false, code };
+    };
+    // A chain: the base is itself a dependent (its intent stays while queued, running or provisional), or something stacks on `pr`.
+    const nested = (): boolean => [...this.stackIntents.values()].some((i) => i.pr === basePr || i.basePr === pr)
+      || this.queue.some((e) => e.pr === basePr && !!e.stack) || (!!this.inFlight && this.inFlight.entry.pr === basePr && !!this.inFlight.entry.stack);
+    if (nested()) return refuse('stack-nested', 'nested');
+    const prior = [...this.stackIntents.values()].find((i) => i.pr === pr) ?? null;
+    if (prior && prior.basePr !== basePr) return refuse('stack-invalid', 'second-base');
+    if (prior) {
+      // The same pair again: answer the one open stack, never a second entry or run. The live
+      // dependent head first: a head pushed since has no stacked run and is never answered as covered.
+      const live = await this.seams.prView(pr).catch(() => null); // @silent-fallback-ok: an unreadable dependent is refused on the next line.
+      if (!live || !isValidSha(live.headRefOid)) return { ok: false, code: 'pr-unreadable' };
+      const key = `${prior.pr}:${prior.headSha}`;
+      // Re-read after the await: a stack that ended meanwhile is no longer answered (admission below decides).
+      if (this.stackIntents.get(key) === prior) {
+        if (live.headRefOid !== prior.headSha) {
+          this.audit({ event: 'stacked-start-repeat-new-head', pr, basePr, stackedHead: prior.headSha, liveHead: live.headRefOid });
+          if (this.stackProvisional.has(key)) {
+            // The held green is for a head that is gone: end that stack and owe the live head an ordinary verify.
+            this.oweStackFallback(pr, prior.headSha, 'dependent-head-moved');
+            return (await this.settleStackFallback(pr)) ?? { ok: false, code: this.stopped ? 'stopping' : 'pr-unreadable' };
+          }
+          // Queued or running for the old head: the ordinary path replaces that entry (ending its stack) and answers for the live head.
+          return this.request(pr, { explicit: true });
+        }
+        if (this.stackProvisional.has(key)) return { ok: true, status: 'stacked-pending' };
+        const f = this.inFlight;
+        if (f && !f.cancelled && f.entry.pr === pr && f.entry.stack) return { ok: true, status: 'in-flight' };
+        const idx = this.queue.findIndex((e) => e.pr === pr && !!e.stack);
+        if (idx >= 0) return { ok: true, status: 'already-queued', position: idx };
+        this.dropStackIntent(key, 'stale-intent');
+      }
+    }
+    // An ordinary entry of the dependent is never re-bound to a stack (its binding is its own attempt).
+    const ordinaryActive = (): boolean => (!!this.inFlight && !this.inFlight.cancelled && this.inFlight.entry.kind !== 'main' && this.inFlight.entry.pr === pr)
+      || this.queue.some((e) => e.kind !== 'main' && e.pr === pr);
+    if (ordinaryActive()) return refuse('stack-dependent-active', 'dependent-active');
+    if (this.operatorHeld(pr)) return { ok: false, code: 'held' };
+    const activeBase = (): QueueEntry | null => {
+      const where = this.operatorRunning(basePr);
+      const e = where === 'here' ? this.inFlight?.entry ?? null
+        : where === 'peer' ? this.queue.find((q) => q.kind !== 'main' && q.pr === basePr && !!q.remote) ?? null : null;
+      return e && e.baseRefName === 'main' && !e.stack ? e : null;
+    };
+    if (!activeBase()) return refuse('stack-base-not-active', 'base-not-active');
+    const [baseView, depView, depOpen] = await Promise.all([
+      this.seams.prView(basePr).catch(() => null), // @silent-fallback-ok: an unreadable base refuses the stack.
+      this.seams.prView(pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent refuses the stack.
+      this.seams.isPrOpen(pr).catch(() => null), // @silent-fallback-ok: unknown is re-asked at start.
+    ]);
+    if (!baseView || !depView) return { ok: false, code: 'pr-unreadable' };
+    if (depOpen === false) return refuse('pr-closed', 'dependent-closed');
+    if (!checkEligibility(depView, this.logins()).eligible) return refuse('untrusted-head', 'untrusted-head');
+    if (depView.baseRefName !== 'main' || baseView.baseRefName !== 'main' || !isValidSha(depView.headRefOid) || depView.headRefOid === baseView.headRefOid) {
+      return refuse('stack-invalid', 'not-a-main-pair');
+    }
+    // Live refs/heads/main, never the PR's baseRefOid (the stale field #4597 fixed).
+    const liveMain = this.seams.baseHead ? await this.seams.baseHead('main').catch(() => null) : baseView.baseRefOid; // @silent-fallback-ok: unreadable main refuses below.
+    if (!isValidSha(liveMain)) return { ok: false, code: 'pr-unreadable' };
+    const runningBase = activeBase();
+    if (!runningBase) return refuse('stack-base-not-active', 'base-not-active');
+    if (baseView.headRefOid !== runningBase.headSha) return refuse('stack-base-moved', 'base-head-moved', { running: runningBase.headSha, current: baseView.headRefOid });
+    // The base head must contain current main, or the union run misses main's newer commits.
+    // Unknown (the object is not in the local clone) admits with an audit: the exact-tree proof
+    // still refuses any green that is not the union of main, the base and the dependent.
+    const contains = this.seams.isAncestor ? await this.seams.isAncestor(liveMain, runningBase.headSha).catch(() => null) : null; // @silent-fallback-ok: unknown is audited; the tree proof still decides.
+    if (contains === false) return refuse('stack-base-behind-main', 'base-behind-main', { liveMain, baseHeadSha: runningBase.headSha });
+    // The dependent head must contain the base head: the stacked child refuses to classify a union
+    // without it, so such a run spends a full lane and can never be credited. Unknown admits (audited below).
+    const onBase = this.seams.isAncestor ? await this.seams.isAncestor(runningBase.headSha, depView.headRefOid).catch(() => null) : null; // @silent-fallback-ok: unknown is audited; the child and the tree proof still decide.
+    if (onBase === false) return refuse('stack-dependent-not-on-base', 'dependent-not-on-base', { baseHeadSha: runningBase.headSha, headSha: depView.headRefOid });
+    // Re-read after the awaits: still running, unpushed, not nested, not busy as an ordinary verify.
+    const base = activeBase();
+    if (!base || base.headSha !== runningBase.headSha) return refuse('stack-base-not-active', 'base-not-active');
+    if (nested()) return refuse('stack-nested', 'nested');
+    if (ordinaryActive()) return refuse('stack-dependent-active', 'dependent-active');
+    if ([...this.stackIntents.values()].some((i) => i.pr === pr)) return refuse('stack-invalid', 'concurrent-request');
+    if (this.stackIntents.size >= STACKED_START_LIMITS.maxIntents || this.prQueueLength() >= this.queueCap()) return refuse('queue-full', 'queue-full');
+    if (contains === null || onBase === null) this.audit({ event: 'stacked-start-ancestry-unknown', pr, basePr, liveMain, baseHeadSha: base.headSha, mainInBase: contains, baseInDependent: onBase });
+    const headSha = depView.headRefOid;
+    const key = `${pr}:${headSha}`;
+    const intent: StackIntent = { pr, headSha, basePr, baseHeadSha: base.headSha, observedMainSha: liveMain, at: this.now() };
+    // Durable BEFORE admission, so a restart never finds a stacked entry without its stack.
+    // The PR is stacked again: an ordinary verify still owed to it leaves the file in the same write.
+    const owedBefore = this.stackFallbackOwed.get(pr);
+    this.stackIntents.set(key, intent);
+    this.stackFallbackOwed.delete(pr);
+    if (!this.persistStackIntents()) {
+      this.stackIntents.delete(key);
+      if (owedBefore) this.stackFallbackOwed.set(pr, owedBefore);
+      return { ok: false, code: 'stack-state-unwritable' };
+    }
+    const entry: QueueEntry = {
+      id: crypto.randomBytes(6).toString('hex'), pr, headSha, baseSha: base.headSha, baseRefName: 'main',
+      firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: prPriority(depView),
+      // 0: the pins and live main are re-read at the actual start (checkStackPinsAtStart).
+      baseResolvedAt: 0, files: viewFiles(depView), text: prMatchText(depView.title, depView.body),
+      stack: { basePr, baseHeadSha: base.headSha, observedMainSha: liveMain },
+    };
+    this.queue.push(entry);
+    this.firstPartGroups.assign(pr);
+    this.audit({ event: 'stacked-start-admitted', pr, headSha, basePr, baseHeadSha: base.headSha, observedMainSha: liveMain });
+    const position = this.queue.indexOf(entry);
+    this.pump();
+    return { ok: true, status: 'queued', position };
+  }
+
+  /**
+   * The actual start of a stacked entry (local start and peer send): the base head, the dependent
+   * head and live main must still be the pinned ones. Any change or unreadable read ends the stack
+   * and the dependent gets an ordinary verify; a closed dependent leaves the queue.
+   */
+  private async checkStackPinsAtStart(entry: QueueEntry): Promise<void> {
+    const st = entry.stack!;
+    const [main, baseView, depView, depOpen] = await Promise.all([
+      this.seams.baseHead ? this.seams.baseHead('main').catch(() => null) : Promise.resolve(null), // @silent-fallback-ok: unreadable main unstacks below.
+      this.seams.prView(st.basePr).catch(() => null), // @silent-fallback-ok: an unreadable base unstacks below.
+      this.seams.prView(entry.pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent unstacks below.
+      this.seams.isPrOpen(entry.pr).catch(() => null), // @silent-fallback-ok: unknown keeps the entry; the pins decide.
+    ]);
+    if (this.stopped || !entry.stack || !this.queue.includes(entry) || entry.remote) return;
+    if (depOpen === false) {
+      this.queue.splice(this.queue.indexOf(entry), 1);
+      this.audit({ event: 'dequeued', pr: entry.pr, reason: 'closed', headSha: entry.headSha });
+      this.operatorOnClosed(entry.pr);
+      this.dropStackIntent(`${entry.pr}:${entry.headSha}`, 'dependent-closed');
+      this.persistQueue();
+      return;
+    }
+    const why = !isValidSha(main) ? 'main-unreadable' : main !== st.observedMainSha ? 'main-moved'
+      : !baseView || baseView.headRefOid !== st.baseHeadSha || baseView.baseRefName !== 'main' ? 'base-head-moved-or-unreadable'
+        : !depView || depView.headRefOid !== entry.headSha || depView.baseRefName !== 'main' ? 'dependent-head-moved-or-unreadable'
+          : this.stackBasePinProblem(st);
+    if (why) { this.unstackEntry(entry, why); return; }
+    entry.baseResolvedAt = this.now();
+    this.audit({ event: 'stacked-start-pins-checked', pr: entry.pr, headSha: entry.headSha, basePr: st.basePr, baseHeadSha: st.baseHeadSha, main });
+  }
+
+  /** A queued stacked entry whose pins no longer hold: it leaves the queue and an ordinary verify is requested. */
+  private unstackEntry(entry: QueueEntry, reason: string): void {
+    const i = this.queue.indexOf(entry);
+    if (i >= 0) this.queue.splice(i, 1);
+    if (entry.remote) this.abandonRemote(entry, `stack-ended:${reason}`, { failure: false, cancel: true });
+    this.persistQueue();
+    this.stackFallback(entry.pr, entry.headSha, reason);
+  }
+
+  /**
+   * The one finish path of a stacked run (local child or signed peer import), used INSTEAD of
+   * complete(). Only an exact green (the pinned dependent head, tested on the pinned base head;
+   * for a peer, the signed pin equal to the entry's) is held, durably, in the provisional store.
+   * Anything else discards the stacked evidence: a red can come from the base change, so it is
+   * never published as an ordinary record of the dependent.
+   */
+  private stackFinish(entry: QueueEntry, record: LocalVerifyRecord | null, source: 'run' | 'peer',
+    signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker }): void {
+    const st = entry.stack!;
+    const key = `${entry.pr}:${entry.headSha}`;
+    const intent = this.stackIntents.get(key);
+    const why = !intent || intent.basePr !== st.basePr || intent.baseHeadSha !== st.baseHeadSha ? 'stack-intent-missing'
+      : !record ? 'stacked-run-no-record'
+        : !validateRecord(record).ok || record.repo !== this.cfg.repo ? 'stacked-record-invalid'
+          : record.pr !== entry.pr || record.headSha !== entry.headSha || record.baseSha !== st.baseHeadSha || record.baseRefName !== 'main' || record.kind !== undefined ? 'actual-base-mismatch'
+            : source === 'peer' && (!signedImport || signedImport.res.record !== record) ? 'peer-pin-mismatch'
+              : source === 'peer' ? stackImportProblem(entry, signedImport!.m, record) ?? (record.outcome !== 'success' ? `stacked-run-${record.outcome}` : null)
+              : record.outcome !== 'success' ? `stacked-run-${record.outcome}` : null;
+    if (why || !record) { this.stackNonGreen(entry, why ?? 'stacked-run-no-record'); return; }
+    const prov: StackProvisional = { record, source, ...(signedImport ? { signedImport } : {}), at: this.now(), prospectivePending: 0, proving: false };
+    this.stackProvisional.set(key, prov);
+    if (!this.persistStackProvisional()) {
+      this.stackProvisional.delete(key);
+      this.stackNonGreen(entry, 'provisional-unwritable');
+      return;
+    }
+    this.audit({ event: 'stacked-start-provisional', pr: record.pr, headSha: record.headSha, baseSha: record.baseSha,
+      basePr: st.basePr, baseHeadSha: st.baseHeadSha, mergeTree: record.mergeTree, source });
+  }
+
+  /** A stacked run that did not give an exact green: its evidence is discarded, never recorded; the dependent gets an ordinary verify. */
+  private stackNonGreen(entry: QueueEntry, reason: string): void {
+    this.audit({ event: 'stacked-start-discarded', pr: entry.pr, headSha: entry.headSha, basePr: entry.stack?.basePr ?? null, reason });
+    this.stackFallback(entry.pr, entry.headSha, reason);
+  }
+
+  /** A stacked entry whose pins were not re-checked within STACK_PIN_CHECK_FRESH_MS re-reads them before it starts or is sent. */
+  private stackPinsStale(e: QueueEntry): boolean {
+    return !!e.stack && !(this.now() - (e.baseResolvedAt ?? 0) < STACK_PIN_CHECK_FRESH_MS);
+  }
+
+  /** The dependent's pinned head is queued here as a stacked entry, reserved by a peer, or running here. */
+  private stackDependentPending(intent: StackIntent): boolean {
+    // Only an entry that carries THIS binding: an ordinary entry for the same head is not the stacked attempt.
+    const bound = (e: QueueEntry): boolean => e.kind !== 'main' && e.pr === intent.pr && e.headSha === intent.headSha
+      && e.stack?.basePr === intent.basePr && e.stack.baseHeadSha === intent.baseHeadSha;
+    const f = this.inFlight;
+    if (f && !f.cancelled && bound(f.entry)) return true;
+    return this.queue.some(bound);
+  }
+
+  /**
+   * At start: the base must still be running at its pinned head (here or on a peer), or already
+   * have its own green record at that head. A red base, or a base whose run vanished, unstacks.
+   */
+  private stackBasePinProblem(s: QueueStack): string | null {
+    const baseRecord = this.index.get(recordKey(this.cfg.repo, s.basePr, s.baseHeadSha, 'main'));
+    if (baseRecord) return baseRecord.outcome === 'success' ? null : 'base-not-green';
+    if (this.stackBaseGreen(s.basePr, s.baseHeadSha)) return null; // green retained on an intent (merged since)
+    return this.stackBaseActive(s) ? null : 'base-not-active';
+  }
+
+  /** A record that counts as the base's exact green at the pinned head, under the current verifier and policy. */
+  private isExactBaseGreen(r: LocalVerifyRecord | undefined, basePr: number, baseHeadSha: string): r is LocalVerifyRecord {
+    return !!r && r.repo === this.cfg.repo && r.pr === basePr && r.headSha === baseHeadSha && r.baseRefName === 'main' && r.kind === undefined
+      && r.outcome === 'success' && isValidSha(r.mergeTree) && r.verifierVersion === this.cfg.verifierVersion && r.policyHash === this.policyHash;
+  }
+
+  /**
+   * Retain the base's exact green on every open intent stacked on it, durably, BEFORE anything can
+   * merge it (called from complete() before the merge offer, and from stackBaseGreen on an index hit).
+   * The latest accepted exact green wins: a copy whose main, tested tree, verifier or policy differs
+   * is replaced. A copy counts as held only once it is on disk: if the write fails, the intents keep
+   * what the file has, so the next call retries.
+   */
+  private retainStackBaseGreen(r: LocalVerifyRecord): void {
+    const prev = new Map<StackIntent, StackBaseGreen | undefined>();
+    for (const i of this.stackIntents.values()) {
+      if (!this.isExactBaseGreen(r, i.basePr, i.baseHeadSha)) continue;
+      const g = i.baseGreen;
+      if (g && g.testedBaseSha === r.baseSha && g.mergeTree === r.mergeTree && g.verifierVersion === r.verifierVersion && g.policyHash === r.policyHash) continue;
+      prev.set(i, g);
+      i.baseGreen = { attemptId: r.attempt?.id ?? null, testedBaseSha: r.baseSha, mergeTree: r.mergeTree, verifierVersion: r.verifierVersion,
+        policyHash: r.policyHash, finishedAt: r.finishedAt };
+    }
+    if (prev.size === 0) return;
+    if (this.persistStackIntents()) {
+      this.audit({ event: 'stacked-start-base-green-retained', basePr: r.pr, baseHeadSha: r.headSha, attemptId: r.attempt?.id ?? null,
+        replaced: [...prev.values()].filter(Boolean).length });
+      return;
+    }
+    // Not on disk: undo, so memory never claims a copy a restart would not have (the next call retries).
+    for (const [i, g] of prev) { if (g) i.baseGreen = g; else delete i.baseGreen; }
+  }
+
+  /**
+   * The base's exact green at its pinned head: the index (open PR) first, else the copy retained on
+   * an intent (the base merged and a restart dropped it from the index). null = no proof; the
+   * caller falls back to an ordinary verify, never promotes.
+   */
+  private stackBaseGreen(basePr: number, baseHeadSha: string): { outcome: 'success'; mergeTree: string } | null {
+    const r = this.index.get(recordKey(this.cfg.repo, basePr, baseHeadSha, 'main'));
+    if (r) {
+      if (!this.isExactBaseGreen(r, basePr, baseHeadSha)) return null;
+      this.retainStackBaseGreen(r);
+      return { outcome: 'success', mergeTree: r.mergeTree };
+    }
+    for (const i of this.stackIntents.values()) {
+      const g = i.baseGreen;
+      if (i.basePr === basePr && i.baseHeadSha === baseHeadSha && g && g.verifierVersion === this.cfg.verifierVersion && g.policyHash === this.policyHash) {
+        return { outcome: 'success', mergeTree: g.mergeTree };
+      }
+    }
+    return null;
+  }
+
+  /** The named base is running here or reserved by a peer at exactly its pinned head. */
+  private stackBaseActive(s: QueueStack): boolean {
+    const where = this.operatorRunning(s.basePr);
+    const e = where === 'here' ? this.inFlight?.entry ?? null
+      : where === 'peer' ? this.queue.find((q) => q.kind !== 'main' && q.pr === s.basePr && !!q.remote) ?? null : null;
+    return !!e && e.headSha === s.baseHeadSha;
+  }
+
+  private dropStackIntent(key: string, reason: string): void {
+    const intent = this.stackIntents.get(key);
+    if (this.stackProvisional.delete(key)) this.persistStackProvisional();
+    if (!intent) return;
+    this.stackIntents.delete(key);
+    this.persistStackIntents();
+    this.audit({ event: 'stacked-start-dropped', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr, reason });
+  }
+
+  /**
+   * End the stack (discarding any provisional green) and request an ordinary verify of the dependent.
+   * The request is OWED, durably, until it is answered: a refusal that a later try can change (one
+   * failed GitHub read, a full queue) is retried by the tick, so the PR always ends stacked or queued.
+   */
+  private stackFallback(pr: number, headSha: string, reason: string): void {
+    this.oweStackFallback(pr, headSha, reason);
+    void this.settleStackFallback(pr);
+  }
+
+  /** The stack ends and the ordinary verify is owed, in ONE file write: a crash never finds the PR with neither. */
+  private oweStackFallback(pr: number, headSha: string, reason: string): void {
+    const key = `${pr}:${headSha}`;
+    const hadIntent = this.stackIntents.has(key);
+    this.stackFallbackOwed.delete(pr); // one row per PR; the newest goes last
+    this.stackFallbackOwed.set(pr, { pr, headSha, reason: reason.slice(0, 120), since: this.now(), tries: 0, nextAt: 0 });
+    while (this.stackFallbackOwed.size > STACKED_START_LIMITS.maxFallbackOwed) {
+      const oldest = this.stackFallbackOwed.keys().next().value as number;
+      const o = this.stackFallbackOwed.get(oldest)!;
+      this.stackFallbackOwed.delete(oldest);
+      this.audit({ event: 'stacked-start-fallback-owed-overflow', pr: o.pr, headSha: o.headSha, reason: o.reason, tries: o.tries });
+    }
+    this.dropStackIntent(key, reason); // persists the intents file, which now carries the owed row
+    if (!hadIntent) this.persistStackIntents();
+    this.audit({ event: 'stacked-start-fallback', pr, headSha, reason });
+  }
+
+  /**
+   * Ask for the owed ordinary verify once. Any accepted answer (queued, already queued, running,
+   * recorded, held as a new stack) or a final refusal (STACK_FALLBACK_FINAL) settles it; anything
+   * else keeps it owed with a doubling wait. null = nothing was asked (none owed, one in flight, stopping).
+   */
+  private async settleStackFallback(pr: number): Promise<RequestResult | null> {
+    const o = this.stackFallbackOwed.get(pr);
+    if (!o || o.busy || this.stopped) return null;
+    o.busy = true;
+    const r = await this.request(pr, { explicit: true }).catch(() => null); // @silent-fallback-ok: audited below as request-error; the row stays owed and the tick retries.
+    o.busy = false;
+    this.audit({ event: 'stacked-start-fallback-requested', pr, headSha: o.headSha, result: r ? (r.ok ? r.status : r.code) : 'request-error', tries: o.tries + 1 });
+    if (this.stackFallbackOwed.get(pr) !== o) return r; // replaced by a newer row, or the PR was stacked again
+    if (r && (r.ok || STACK_FALLBACK_FINAL.has(r.code))) {
+      this.stackFallbackOwed.delete(pr);
+      this.persistStackIntents();
+      return r;
+    }
+    o.tries++;
+    o.nextAt = this.now() + Math.min(STACKED_START_LIMITS.fallbackRetryMs * 2 ** Math.min(o.tries - 1, 10), STACKED_START_LIMITS.fallbackRetryMaxMs);
+    if (o.tries === STACKED_START_LIMITS.fallbackStuckTries) {
+      this.audit({ event: 'stacked-start-fallback-stuck', pr, headSha: o.headSha, reason: o.reason, tries: o.tries, since: new Date(o.since).toISOString() });
+    }
+    return r;
+  }
+
+  private persistStackIntents(): boolean {
+    try {
+      fs.mkdirSync(this.lvStateDir, { recursive: true });
+      const tmp = this.stackIntentsPath + '.tmp';
+      const owed = [...this.stackFallbackOwed.values()].map((o) => ({ pr: o.pr, headSha: o.headSha, reason: o.reason, since: o.since }));
+      fs.writeFileSync(tmp, JSON.stringify({ v: 2, intents: [...this.stackIntents.values()], owed }), { mode: 0o600 }); /* state-registry: local-verify-queue */
+      fs.renameSync(tmp, this.stackIntentsPath);
+      return true;
+    } catch (e) { // @silent-fallback-ok: audited; the caller refuses the stack (stack-state-unwritable).
+      this.audit({ event: 'stacked-start-persist-failed', file: 'intents', detail: e instanceof Error ? e.message : String(e) });
+      return false;
+    }
+  }
+
+  /**
+   * The provisional store, its own file (never journal.jsonl, which rebuildIndex and outside
+   * readers treat as finished runs). A peer item keeps the signed `res` and `m` as received and no
+   * separate record copy: on load, `record` is `res.record` again, the bytes that were signed.
+   */
+  private persistStackProvisional(): boolean {
+    try {
+      fs.mkdirSync(this.lvStateDir, { recursive: true });
+      const items = [...this.stackProvisional.entries()].map(([key, p]) => ({
+        key, source: p.source, at: p.at, prospectivePending: p.prospectivePending,
+        ...(p.signedImport ? { signedImport: p.signedImport } : { record: p.record }),
+      }));
+      const tmp = this.stackProvisionalPath + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ v: 1, items }), { mode: 0o600 }); /* state-registry: local-verify-queue */
+      fs.renameSync(tmp, this.stackProvisionalPath);
+      return true;
+    } catch (e) { // @silent-fallback-ok: audited; the caller discards the stacked green (ordinary verify).
+      this.audit({ event: 'stacked-start-persist-failed', file: 'provisional', detail: e instanceof Error ? e.message : String(e) });
+      return false;
+    }
+  }
+
+  /** Boot: read the open stacks. An unreadable file starts empty (restored stacked entries are then unstacked to ordinary verifies). */
+  private loadStackIntents(): void {
+    let raw: string;
+    try { raw = fs.readFileSync(this.stackIntentsPath, 'utf-8'); } catch { return; } // @silent-fallback-ok: no file = no open stacks.
+    try {
+      const o = JSON.parse(raw) as { v?: unknown; intents?: unknown; owed?: unknown };
+      if (o.v !== 2 || !Array.isArray(o.intents)) throw new Error('shape');
+      // Ordinary verifies still owed from before the restart (a file written before this field has none).
+      for (const w of (Array.isArray(o.owed) ? o.owed : []) as Array<Partial<StackFallbackOwed>>) {
+        if (!w || !isValidPr(w.pr) || !isValidSha(w.headSha) || typeof w.reason !== 'string' || typeof w.since !== 'number') continue;
+        if (this.stackFallbackOwed.size >= STACKED_START_LIMITS.maxFallbackOwed) break;
+        this.stackFallbackOwed.set(w.pr, { pr: w.pr, headSha: w.headSha, reason: w.reason.slice(0, 120), since: w.since, tries: 0, nextAt: 0 });
+      }
+      for (const i of o.intents as Array<Partial<StackIntent>>) {
+        if (!i || !isValidPr(i.pr) || !isValidPr(i.basePr) || i.pr === i.basePr || !isValidSha(i.headSha) || !isValidSha(i.baseHeadSha)
+          || !isValidSha(i.observedMainSha) || typeof i.at !== 'number') continue;
+        if (this.stackIntents.size >= STACKED_START_LIMITS.maxIntents) break;
+        // A malformed base-green copy is dropped (never trusted); the proof then needs the index or falls back.
+        const { baseGreen, ...rest } = i;
+        this.stackIntents.set(`${i.pr}:${i.headSha}`, { ...(rest as StackIntent), ...(isStackBaseGreen(baseGreen) ? { baseGreen } : {}) });
+      }
+    } catch (e) { // @silent-fallback-ok: audited; restored stacked entries without an intent become ordinary verifies.
+      this.audit({ event: 'stacked-start-restore-unreadable', file: 'intents', detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  /** Boot, after the intents: the durable provisional greens. Each must still match its open stack exactly. */
+  private loadStackProvisional(): void {
+    let raw: string;
+    try { raw = fs.readFileSync(this.stackProvisionalPath, 'utf-8'); } catch { return; } // @silent-fallback-ok: no file = nothing provisional.
+    let dropped = 0;
+    try {
+      const o = JSON.parse(raw) as { v?: unknown; items?: unknown };
+      if (o.v !== 1 || !Array.isArray(o.items)) throw new Error('shape');
+      for (const it of o.items as Array<Record<string, unknown>>) {
+        const key = typeof it?.key === 'string' ? it.key : '';
+        const intent = this.stackIntents.get(key);
+        const source = it?.source === 'peer' ? 'peer' : it?.source === 'run' ? 'run' : null;
+        const signedImport = it?.signedImport as StackProvisional['signedImport'] | undefined;
+        const record = (source === 'peer' ? signedImport?.res?.record : it?.record) as LocalVerifyRecord | undefined;
+        const ok = !!intent && !!source && !!record && validateRecord(record).ok && record.repo === this.cfg.repo
+          && record.outcome === 'success' && record.pr === intent.pr && record.headSha === intent.headSha
+          && record.baseSha === intent.baseHeadSha && record.baseRefName === 'main' && record.kind === undefined
+          && (source === 'run' || (!!signedImport?.m && isRemoteMarker(signedImport.m) && !!signedImport.m.dispatched.stackPin))
+          && typeof it.at === 'number' && Number.isSafeInteger(it.prospectivePending);
+        if (!ok) { dropped++; continue; }
+        this.stackProvisional.set(key, { record: record!, source: source!, ...(signedImport && source === 'peer' ? { signedImport } : {}),
+          at: it.at as number, prospectivePending: it.prospectivePending as number, proving: false });
+      }
+    } catch (e) { // @silent-fallback-ok: audited; those stacks fall back to ordinary verifies at reconcile.
+      this.audit({ event: 'stacked-start-restore-unreadable', file: 'provisional', detail: e instanceof Error ? e.message : String(e) });
+    }
+    if (dropped > 0) this.audit({ event: 'stacked-start-provisional-restore-dropped', dropped });
+  }
+
+  /**
+   * Boot, after the queue is restored. A restored stacked entry without its open stack becomes an
+   * ordinary verify. Per open stack: already promoted (its record is in the journal) → closed; a
+   * durable provisional green → kept and re-proved by the tick (never indexed first); a stacked
+   * entry still queued → kept; otherwise → ordinary verify.
+   */
+  private reconcileStackIntentsAtBoot(): void {
+    for (const e of [...this.queue]) {
+      if (!e.stack) continue;
+      const i = this.stackIntents.get(`${e.pr}:${e.headSha}`);
+      if (!i || i.basePr !== e.stack.basePr || i.baseHeadSha !== e.stack.baseHeadSha || i.observedMainSha !== e.stack.observedMainSha) this.unstackEntry(e, 'restored-without-intent');
+    }
+    for (const [key, intent] of [...this.stackIntents]) {
+      const recorded = this.index.get(recordKey(this.cfg.repo, intent.pr, intent.headSha, 'main'));
+      if (recorded && recorded.baseSha === intent.baseHeadSha) this.dropStackIntent(key, 'already-promoted');
+      else if (this.stackProvisional.has(key)) this.audit({ event: 'stacked-start-provisional-restored', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr });
+      else if (!this.stackDependentPending(intent)) this.stackFallback(intent.pr, intent.headSha, 'restart-no-provisional');
+    }
+    for (const key of [...this.stackProvisional.keys()]) if (!this.stackIntents.has(key)) this.stackProvisional.delete(key);
+    this.persistStackProvisional();
+    // Ordinary verifies owed from before the restart are asked for now (a row just added above is already in flight).
+    for (const o of [...this.stackFallbackOwed.values()]) {
+      if (o.busy) continue;
+      this.audit({ event: 'stacked-start-fallback-owed-restored', pr: o.pr, headSha: o.headSha, reason: o.reason });
+      void this.settleStackFallback(o.pr);
+    }
+  }
+
+  /** Service tick: drop stacks whose dependent run vanished; try to prove each provisional green. */
+  private async tickStacked(): Promise<void> {
+    for (const [key, intent] of [...this.stackIntents]) {
+      if (this.stopped) return;
+      if (!this.stackProvisional.has(key)) {
+        if (!this.stackDependentPending(intent)) this.dropStackIntent(key, 'dependent-not-pending');
+        continue;
+      }
+      await this.tryPromoteStacked(key);
+    }
+    // Owed ordinary verifies whose wait is over are asked for again (one at a time).
+    for (const o of [...this.stackFallbackOwed.values()]) {
+      if (this.stopped) return;
+      if (this.now() >= o.nextAt) await this.settleStackFallback(o.pr);
+    }
+  }
+
+  private async tryPromoteStacked(key: string): Promise<void> {
+    const intent = this.stackIntents.get(key);
+    const prov = this.stackProvisional.get(key);
+    if (!intent || !prov || prov.proving || this.stopped) return;
+    prov.proving = true;
+    let proof: StackProof;
+    let hold: { pr: number; headSha: string; since: number } | null = null;
+    const pendingBefore = prov.prospectivePending;
+    try {
+      // Cheap reads first, WITHOUT the merge hold: while the base is unmerged nothing else waits on us.
+      const pre = await this.stackPrecheck(intent, prov);
+      if (pre.kind !== 'ready') proof = pre;
+      else {
+        if (this.mergeHold !== null) proof = { kind: 'pending', reason: 'merge-hold-busy' };
+        else {
+          hold = { pr: intent.pr, headSha: intent.headSha, since: this.now() };
+          this.mergeHold = hold;
+          this.writeMergeHold('handoff');
+          proof = await this.stackMergedProof(intent, prov, hold);
+        }
+      }
+    } catch (e) { // @silent-fallback-ok: a proof read error falls back to an ordinary verify.
+      proof = { kind: 'fail', reason: 'proof-read-error' };
+      this.audit({ event: 'stacked-start-proof-error', pr: intent.pr, detail: String(e).slice(0, 160) });
+    } finally {
+      prov.proving = false;
+    }
+    const ownHold = hold !== null && this.mergeHold === hold;
+    if (proof.kind === 'ok' && (!ownHold || this.stopped || this.stackProvisional.get(key) !== prov)) proof = { kind: 'pending', reason: 'hold-lost' };
+    if (proof.kind !== 'ok' && ownHold) { this.mergeHold = null; this.clearMergeHold(); }
+    if (proof.kind === 'pending') {
+      if (prov.prospectivePending !== pendingBefore) this.persistStackProvisional(); // the bounded wait survives a restart
+      if (prov.lastPending !== proof.reason) {
+        prov.lastPending = proof.reason;
+        this.audit({ event: 'stacked-start-pending', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr, reason: proof.reason });
+      }
+      return;
+    }
+    if (proof.kind === 'fail') {
+      if (this.stackProvisional.get(key) === prov) this.stackFallback(intent.pr, intent.headSha, proof.reason);
+      return;
+    }
+    const candidate = proof.candidate;
+    this.stackedCandidatesByLandingKey.set(key, candidate);
+    while (this.stackedCandidatesByLandingKey.size > 50) {
+      this.stackedCandidatesByLandingKey.delete(this.stackedCandidatesByLandingKey.keys().next().value as string);
+    }
+    this.audit({ event: 'stacked-start-proven', pr: intent.pr, headSha: intent.headSha, basePr: intent.basePr,
+      baseHeadSha: intent.baseHeadSha, testedBaseSha: prov.record.baseSha, currentMainSha: candidate.expectedBaseSha,
+      mainTree: candidate.expectedBaseTree, testedTree: candidate.testedTree, potentialMergeCommitSha: candidate.potentialMergeCommitSha });
+    // Only now does the record reach complete(): the journal, the index, the execution cache,
+    // onRecord and the merge line. The exact provisional object (for a peer, the signed one) goes in.
+    const rec = this.complete(prov.record, prov.source, null, prov.signedImport, { hold: hold!, candidate });
+    // After complete(): a crash in between finds the record journaled and closes the stack at boot.
+    if (rec) this.dropStackIntent(key, 'proven');
+    else {
+      // complete() refused the record: nothing was published, so the dependent gets an ordinary verify (never just dropped).
+      if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+      this.stackFallback(intent.pr, intent.headSha, 'promotion-refused');
+    }
+    this.pump();
+  }
+
+  /**
+   * A peer provisional's signed evidence, checked again before promotion (the saved file was only
+   * shape-checked at load): every pin field in the signed request's marker against the open intent,
+   * the record against the pinned heads and this attempt, the saved signed bytes against the record
+   * that will be promoted, and the peer's signature with the CURRENT pinned-key lookup at this
+   * machine's time (a revoked or rotated key, a changed receipt or a missing lookup all fail, and
+   * the stack falls back to an ordinary verify). null = the evidence holds; a local run has none.
+   */
+  private stackSignedEvidenceProblem(intent: StackIntent, prov: StackProvisional): string | null {
+    if (prov.source !== 'peer') return null;
+    const si = prov.signedImport;
+    if (!si || !isRemoteMarker(si.m) || si.res?.state !== 'done' || si.res.record !== prov.record) return 'signed-evidence-missing';
+    const { res, m } = si;
+    const pinWhy = stackImportProblem({ headSha: intent.headSha, stack: { basePr: intent.basePr, baseHeadSha: intent.baseHeadSha, observedMainSha: intent.observedMainSha } }, m, res.record);
+    if (pinWhy) return pinWhy;
+    if (m.dispatched.pr !== intent.pr || m.dispatched.baseRefName !== 'main' || res.record.pr !== intent.pr) return 'stack-pin-mismatch';
+    const a = res.record.attempt;
+    if (!a || a.id !== m.attemptId || a.coordinatorMachineId !== this.cfg.machineId) return 'signed-attempt-mismatch';
+    // The bytes the signature covers must be the record that is promoted.
+    if (res.raw && JSON.stringify(res.raw.record) !== JSON.stringify(res.record)) return 'signed-record-changed';
+    if (!this.peerKeyLookupFactory) return 'signed-evidence-lookup-unavailable'; // not wired yet: the precheck waits (bounded by provisionalMaxMs)
+    const unverified = this.peerResultUnverified(res, m, m.machineId);
+    return unverified ? `signed-evidence-${unverified}` : null;
+  }
+
+  /** Proof part 1, no hold: exact green record, both heads still pinned, and the base PR closed. */
+  private async stackPrecheck(intent: StackIntent, prov: StackProvisional): Promise<Exclude<StackProof, { kind: 'ok' }> | { kind: 'ready' }> {
+    const rec = prov.record;
+    if (rec.baseRefName !== 'main' || rec.outcome !== 'success' || rec.borrowed || !isValidSha(rec.mergeTree)
+      || rec.verifierVersion !== this.cfg.verifierVersion || rec.policyHash !== this.policyHash
+      || rec.nodeVersion !== this.cfg.nodeVersion || !hasCompleteGreenGatingLanes(rec)) return { kind: 'fail', reason: 'record-not-exact-green' };
+    if (!this.seams.baseHead || !this.seams.mergedPr || !this.seams.commitInfo || !this.seams.prospectiveMergeTree) return { kind: 'fail', reason: 'proof-seams-missing' };
+    if (this.now() - prov.at >= STACKED_START_LIMITS.provisionalMaxMs) return { kind: 'fail', reason: 'provisional-expired' };
+    const evidenceWhy = this.stackSignedEvidenceProblem(intent, prov);
+    if (evidenceWhy === 'signed-evidence-lookup-unavailable') return { kind: 'pending', reason: evidenceWhy };
+    if (evidenceWhy) {
+      this.audit({ event: 'stacked-start-evidence-refused', pr: intent.pr, headSha: intent.headSha, reason: evidenceWhy });
+      return { kind: 'fail', reason: evidenceWhy };
+    }
+    const [depView, baseView, baseOpen] = await Promise.all([
+      this.seams.prView(intent.pr).catch(() => null), // @silent-fallback-ok: an unreadable dependent fails the proof.
+      this.seams.prView(intent.basePr).catch(() => null), // @silent-fallback-ok: an unreadable base fails the proof.
+      this.seams.isPrOpen(intent.basePr).catch(() => null), // @silent-fallback-ok: an unknown base state fails the proof.
+    ]);
+    if (!depView || depView.headRefOid !== intent.headSha || depView.baseRefName !== 'main') return { kind: 'fail', reason: 'dependent-head-moved-or-unreadable' };
+    if (!baseView || baseView.headRefOid !== intent.baseHeadSha) return { kind: 'fail', reason: 'base-head-moved-or-unreadable' };
+    const indexed = this.index.get(recordKey(this.cfg.repo, intent.basePr, intent.baseHeadSha, 'main')) ?? null;
+    if (indexed && indexed.outcome === 'failure') return { kind: 'fail', reason: 'base-red' };
+    if (baseOpen === null) return { kind: 'fail', reason: 'base-state-unreadable' };
+    if (baseOpen) return { kind: 'pending', reason: 'base-not-merged' };
+    // The index first, else the exact green retained on the intent (rebuildIndex skips a merged base).
+    const baseGreen = this.stackBaseGreen(intent.basePr, intent.baseHeadSha);
+    if (!baseGreen) return { kind: 'fail', reason: 'base-not-verified-green' };
+    if (!this.health.isHealthy() || this.health.snapshot().redHead !== null) return { kind: 'pending', reason: 'main-not-healthy' };
+    if (!this.leaseState().holds) return { kind: 'pending', reason: 'lease-not-held' };
+    return { kind: 'ready' };
+  }
+
+  /**
+   * Proof part 2, under the merge hold: fresh confirmation that THIS base PR at its pinned head
+   * is the commit at live main, live main's tree is the base's verified tree, GitHub's prospective
+   * merge of the pinned dependent head onto that exact main is the dependent's tested tree, and
+   * live main, the lease and main health did not move during the reads.
+   */
+  private async stackMergedProof(intent: StackIntent, prov: StackProvisional, hold: { pr: number; headSha: string; since: number }): Promise<StackProof> {
+    const rec = prov.record;
+    const baseRecord = this.stackBaseGreen(intent.basePr, intent.baseHeadSha);
+    if (!baseRecord) return { kind: 'fail', reason: 'base-not-verified-green' };
+    const lease = this.leaseState();
+    if (!lease.holds) return { kind: 'pending', reason: 'lease-not-held' };
+    const main = await this.seams.baseHead!('main').catch(() => null); // @silent-fallback-ok: unreadable main fails the proof.
+    if (!main || !isValidSha(main)) return { kind: 'fail', reason: 'main-unreadable' };
+    const merged = await this.seams.mergedPr!(intent.basePr, main, intent.baseHeadSha).catch(() => false); // @silent-fallback-ok: an unconfirmed merge fails the proof.
+    if (!merged) return { kind: 'fail', reason: 'base-merge-not-confirmed-at-main' };
+    const mainInfo = await this.seams.commitInfo!(main).catch(() => null); // @silent-fallback-ok: an unreadable main tree fails the proof.
+    if (!mainInfo?.tree || mainInfo.tree !== baseRecord.mergeTree) {
+      this.audit({ event: 'stacked-start-main-tree-differs', pr: intent.pr, basePr: intent.basePr, main, mainTree: mainInfo?.tree ?? null, baseVerifiedTree: baseRecord.mergeTree });
+      return { kind: 'fail', reason: 'main-tree-differs' };
+    }
+    const p = await this.seams.prospectiveMergeTree!(intent.pr).catch(() => null); // @silent-fallback-ok: missing evidence waits (bounded), then falls back.
+    // The hard check is the preview's actual first parent against the live main read above, never
+    // the PR row's baseRefOid (which can lag): a stale preview is waited out, never promoted.
+    const computed = !!p && p.state === 'OPEN' && p.baseRefName === 'main' && p.headSha === intent.headSha
+      && p.mergeable === 'MERGEABLE' && p.parents.length === 2 && p.parents[0] === main && p.parents[1] === intent.headSha;
+    if (p && !computed && p.parents[0] !== main) this.audit({ event: 'stacked-start-preview-stale', pr: intent.pr, previewFirstParent: p.parents[0] ?? null, prBaseRefOid: p.baseSha, liveMain: main });
+    if (!computed) {
+      prov.prospectivePending++;
+      return prov.prospectivePending < STACKED_START_LIMITS.prospectivePendingMax
+        ? { kind: 'pending', reason: 'prospective-merge-not-ready' } : { kind: 'fail', reason: 'prospective-merge-unavailable' };
+    }
+    if (p!.tree !== rec.mergeTree) {
+      this.audit({ event: 'stacked-start-prospective-tree-differs', pr: intent.pr, testedTree: rec.mergeTree, prospectiveTree: p!.tree, potentialMergeCommitSha: p!.commitSha });
+      return { kind: 'fail', reason: 'prospective-tree-differs' };
+    }
+    const stable = await this.seams.baseHead!('main').catch(() => null); // @silent-fallback-ok: a failed stability read fails the proof.
+    const after = this.leaseState();
+    if (stable !== main || this.mergeHold !== hold || this.stopped || !this.health.isHealthy() || this.health.snapshot().redHead !== null
+      || !after.holds || after.epoch !== lease.epoch || after.holder !== lease.holder) return { kind: 'fail', reason: 'main-moved-during-proof' };
+    // The signed peer evidence once more, under the hold, right before promotion (a key revoked meanwhile counts).
+    const evidenceWhy = this.stackSignedEvidenceProblem(intent, prov);
+    if (evidenceWhy) return { kind: 'fail', reason: evidenceWhy };
+    return { kind: 'ok', candidate: { pr: intent.pr, headSha: intent.headSha, recordBaseSha: rec.baseSha,
+      testedTree: rec.mergeTree, testedBaseTree: '', expectedBaseSha: main, expectedBaseTree: mainInfo.tree,
+      potentialMergeCommitSha: p!.commitSha, preparedAt: this.now(), generation: this.mainCreditGeneration,
+      leaseEpoch: lease.epoch, leaseHolder: lease.holder } };
+  }
+
+  /** The proven dependent goes to the watcher under the hold its proof took, with the stacked-tree proof. */
+  private offerStackedPromotion(record: LocalVerifyRecord, p: { hold: { pr: number; headSha: string; since: number }; candidate: StackedMergeCandidate }): void {
+    const d = decideMergeHandoff({ outcome: record.outcome, kind: record.kind, wired: this.mergeHandoff !== null, enabled: this.mergeLineOn(), stopped: this.stopped, holdOpen: false });
+    if (!d.handoff || this.mergeHold !== p.hold) {
+      if (this.mergeHold === p.hold) { this.mergeHold = null; this.clearMergeHold(); }
+      this.audit({ event: 'merge-handoff-skipped', pr: record.pr, headSha: record.headSha, reason: d.skip ?? 'stacked-hold-lost' });
+      return;
+    }
+    this.audit({ event: 'merge-handoff-stacked-tree-accepted', pr: record.pr, headSha: record.headSha,
+      testedBaseSha: p.candidate.recordBaseSha, currentBaseSha: p.candidate.expectedBaseSha,
+      testedTree: p.candidate.testedTree, prospectiveTree: p.candidate.testedTree,
+      potentialMergeCommitSha: p.candidate.potentialMergeCommitSha, stackedStart: true });
+    this.startMergeHandoff(record, p.candidate, this.mainObs.head, p.hold);
+  }
+
+  /** Ordinary verifies owed to dependents whose stack ended and whose request has not been accepted yet (GET /local-verify `stacked.fallbackOwed`). */
+  stackedFallbacksOwed(): Array<{ pr: number; headSha: string; reason: string; since: string; tries: number; nextTryAt: string | null }> {
+    return [...this.stackFallbackOwed.values()].map((o) => ({ pr: o.pr, headSha: o.headSha, reason: o.reason, since: new Date(o.since).toISOString(),
+      tries: o.tries, nextTryAt: o.nextAt > 0 ? new Date(o.nextAt).toISOString() : null }));
+  }
+
+  /** Open stacks for the read surface (GET /local-verify `stacked.open`). */
+  stackedInfo(): Array<{ pr: number; headSha: string; basePr: number; baseHeadSha: string; since: string; provisional: boolean }> {
+    return [...this.stackIntents.entries()].map(([key, i]) => ({ pr: i.pr, headSha: i.headSha, basePr: i.basePr, baseHeadSha: i.baseHeadSha,
+      since: new Date(i.at).toISOString(), provisional: this.stackProvisional.has(key) }));
   }
 
   private requestFreshStaleBase(record: LocalVerifyRecord, observedMainHead: string | null): void {
@@ -6129,6 +6998,8 @@ export class LocalVerifyService {
     const logFile = path.join(this.runsDir, `${token}.log`);
     const input: VerifyRunInput = {
       repo: this.cfg.repo, pr: entry.pr, headSha: entry.headSha, baseSha: entry.baseSha, baseRefName: entry.baseRefName,
+      // Stacked start: baseSha is the pinned base PR head; the flags and the independent review are judged on main→head.
+      ...(entry.kind !== 'main' && entry.stack ? { stackReviewBaseSha: entry.stack.observedMainSha } : {}),
       agentHome: this.cfg.agentHome, remoteUrl: this.cfg.remoteUrl, nodeVersion: this.cfg.nodeVersion,
       machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
       protectedList: this.cfg.protectedList, extraHarnessGlobs: this.cfg.extraHarnessGlobs, baseEnv: this.cfg.baseEnv,
@@ -6200,6 +7071,13 @@ export class LocalVerifyService {
         // A peer attempt never touches this machine's own index or queue: the coordinator gets an error record.
         this.audit({ event: 'spawn-failed', pr: entry.pr, detail: e instanceof Error ? e.message : String(e), peerAttempt: entry.peerAttempt.id });
         this.finishPeerAttempt({ entry, cancelled: false, runInput: input, token }, { kind: 'crash' });
+        return;
+      }
+      if (entry.stack) {
+        // Stacked: no ordinary error record for the dependent at the base head; ordinary verify instead.
+        this.audit({ event: 'spawn-failed', pr: entry.pr, detail: e instanceof Error ? e.message : String(e), stacked: true });
+        this.stackNonGreen(entry, 'stacked-spawn-failed');
+        this.pump();
         return;
       }
       const failed = this.syntheticError(entry, 'spawn');
@@ -6390,6 +7268,12 @@ export class LocalVerifyService {
       } else {
         this.completeMain(result.record, f.entry, { reasons: result.reasons, failures: result.failures, runLog: `${f.token}.log`, flakyTestLines: result.flakyTestLines, fileCounts: result.fileCounts }, undefined, 'local', f.token);
       }
+    } else if (f.entry.stack && result?.kind !== 'requeue') {
+      // Stacked start: the run's result goes to the provisional store (exact green) or is discarded
+      // (red, error, crash, wrong base) for an ordinary verify. Never complete() before proof.
+      if (!result || result.kind !== 'record') this.audit({ event: 'run-error', pr: f.entry.pr, step: !result || result.kind === 'crash' ? 'crash' : 'invalid-record', exit, stacked: true });
+      else for (const o of result.overlaps) this.audit({ event: 'overlap', where: `before-${o.beforeLane}`, holders: o.holders });
+      this.stackFinish(f.entry, result?.kind === 'record' ? result.record : null, 'run');
     } else if (!result || result.kind === 'crash' || result.kind === 'invalid') {
       const step = !result ? 'crash' : result.kind === 'crash' ? 'crash' : 'invalid-record';
       this.audit({ event: 'run-error', pr: f.entry.pr, step, exit, detail: result && 'detail' in result ? result.detail : undefined });
@@ -6954,7 +7838,8 @@ export class LocalVerifyService {
    * the execution key (dedupe by merge-tree inputs).
    */
   private complete(record: LocalVerifyRecord, source: 'run' | 'derived' | 'peer', startHelper: string | null = null,
-    signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker }): LocalVerifyRecord | null {
+    signedImport?: { res: Extract<PeerResult, { state: 'done' }>; m: RemoteMarker },
+    stackedPromotion?: { hold: { pr: number; headSha: string; since: number }; candidate: StackedMergeCandidate }): LocalVerifyRecord | null {
     const asSigned = record;
     const v = validateRecord(record);
     if (!v.ok || record.repo !== this.cfg.repo) {
@@ -6966,6 +7851,14 @@ export class LocalVerifyService {
     // The helper named when the run started is known for its own record even if the setting was switched off since.
     if (record.borrowed && source === 'run' && record.borrowed.helper !== startHelper && !this.borrowedCall('known-helper', (b) => b.knownHelper(record.borrowed!.helper), false)) {
       this.audit({ event: 'record-rejected', pr: record.pr, errors: ['borrowed-helper-unknown'] });
+      return null;
+    }
+    // Stacked start, defence in depth: a stacked run's results go through stackFinish(), never
+    // here. A record of an open stack's dependent tested on its pinned base PR head reaches the
+    // journal, the index, the cache, status and the merge line ONLY through a proven promotion.
+    const openStack = record.kind !== 'main' ? this.stackIntents.get(`${record.pr}:${record.headSha}`) : undefined;
+    if (!stackedPromotion && openStack && record.baseSha === openStack.baseHeadSha) {
+      this.audit({ event: 'record-rejected', pr: record.pr, headSha: record.headSha, source, errors: ['stacked-record-outside-proof'] });
       return null;
     }
     const enforcedRed = record.preflight?.mode === 'enforce' && record.preflight.outcome === 'red' && record.preflight.reason === 'preflight-red';
@@ -6983,6 +7876,9 @@ export class LocalVerifyService {
     fs.appendFileSync(this.journalPath, JSON.stringify(line) + '\n'); /* state-registry: local-verify-journal */
     const key = recordKey(record.repo, record.pr, record.headSha, record.baseRefName);
     this.index.set(key, record);
+    // Stacked start: a base's green is retained on its open stacks NOW, before the merge offer below
+    // can land it (a merged base leaves the index at the next rebuild).
+    if (this.stackIntents.size > 0) this.retainStackBaseGreen(record);
     // Provenance only for a verified peer import whose journal line is the exact signed record
     // (a rewrite to an error is a new object and gets none). Before every reader below.
     if (signedImport && source === 'peer' && record === asSigned) this.recordSignedImportProof(record, signedImport.res, signedImport.m);
@@ -7014,7 +7910,8 @@ export class LocalVerifyService {
     }
     this.seams.onRecord?.(record);
     this.operatorOnResult(record);
-    this.offerMerge(record);
+    if (stackedPromotion) this.offerStackedPromotion(record, stackedPromotion);
+    else this.offerMerge(record);
     if (enforcedRed || this.preflightReplays?.get(replayKey(record))?.state === 'retryable-error') this.scheduleReplayAdmission();
     if (record.outcome !== 'error') {
       const ek = executionKey(record.headSha, record.baseSha);
@@ -7022,7 +7919,7 @@ export class LocalVerifyService {
       if (record.preflight?.reason === 'preflight-red') return record; // another PR cannot inherit this liveness-costly early red
       for (let i = this.queue.length - 1; i >= 0; i--) {
         const e = this.queue[i];
-        if (!e.remote && e.headSha === record.headSha && e.baseSha === record.baseSha && !(e.pr === record.pr && e.baseRefName === record.baseRefName)) {
+        if (!e.remote && !e.stack && e.headSha === record.headSha && e.baseSha === record.baseSha && !(e.pr === record.pr && e.baseRefName === record.baseRefName)) {
           this.queue.splice(i, 1);
           this.complete({ ...record, pr: e.pr, baseRefName: e.baseRefName }, 'derived');
         }
@@ -7114,12 +8011,13 @@ export class LocalVerifyService {
   }
 
   private savedEntryOf(e: QueueEntry): SavedQueueEntry {
+    // A held stacked entry loses its stack (the next tick ends it): it returns ordinary, on the pinned main, re-read before start.
     return {
-      headSha: e.headSha, baseSha: e.baseSha, baseRefName: e.baseRefName, firstQueuedAt: e.firstQueuedAt,
+      headSha: e.headSha, baseSha: e.stack ? e.stack.observedMainSha : e.baseSha, baseRefName: e.baseRefName, firstQueuedAt: e.firstQueuedAt,
       attempts: e.attempts, errorRetries: e.errorRetries, starvedRaised: e.starvedRaised,
       ...(e.firstRefusedAt !== undefined ? { firstRefusedAt: e.firstRefusedAt } : {}),
       ...(e.pausedMs ? { pausedMs: e.pausedMs } : {}),
-      ...(e.baseResolvedAt ? { baseResolvedAt: e.baseResolvedAt } : {}),
+      ...(e.baseResolvedAt && !e.stack ? { baseResolvedAt: e.baseResolvedAt } : {}),
       ...(e.interruptions ? { interruptions: e.interruptions } : {}),
       ...(e.resumeFirst ? { resumeFirst: true as const } : {}),
       ...(e.priority === QUEUE_PRIORITY.mergeThroughput ? { priority: e.priority } : {}),
@@ -7857,6 +8755,7 @@ export class LocalVerifyService {
         ...(e.peerRefunded ? { peerRefunded: true as const } : {}),
         ...(e.preflightBypassRetry ? { preflightBypassRetry: true as const } : {}),
         ...(e.ruleTestsBypassRetry ? { ruleTestsBypassRetry: true as const } : {}),
+        ...(e.stack ? { stack: { ...e.stack } } : {}),
         // The running entry is marked: a clean shutdown re-queues it unmarked, so a marked
         // entry found at boot means the server died mid-run.
         ...(f && !f.cancelled && f.entry === e ? { inFlight: true as const } : {}),
@@ -7896,7 +8795,12 @@ export class LocalVerifyService {
       const x = e as PersistedQueueEntry;
       const prOk = x && x.kind === 'main' ? x.pr === MAIN_VERIFY_PR && isRemoteMarker(x.remote) && x.remote.dispatched.kind === 'main' : !!x && x.kind === undefined && isValidPr(x.pr);
       return !!x && prOk && isValidSha(x.headSha) && isValidSha(x.baseSha) && typeof x.baseRefName === 'string'
-        && Number.isFinite(x.firstQueuedAt) && Number.isFinite(x.attempts) && Number.isFinite(x.errorRetries);
+        && Number.isFinite(x.firstQueuedAt) && Number.isFinite(x.attempts) && Number.isFinite(x.errorRetries)
+        // Stacked start: a malformed pin, or a peer marker pinned to a stack the entry no longer
+        // carries, is never guessed into an ordinary entry (its base is a base PR head, not main).
+        && (x.stack === undefined
+          ? !(x.remote && typeof x.remote === 'object' && (x.remote as { dispatched?: { stackPin?: unknown } }).dispatched?.stackPin !== undefined)
+          : x.kind === undefined && x.baseRefName === 'main' && isQueueStack(x.stack, x.headSha, x.baseSha, x.pr));
     }).map((x) => ({
       ...x, starvedRaised: x.starvedRaised === true,
       firstRefusedAt: Number.isFinite(x.firstRefusedAt) && (x.firstRefusedAt as number) > 0 ? x.firstRefusedAt : undefined,
@@ -7911,6 +8815,7 @@ export class LocalVerifyService {
       ruleTestsBypassRetry: x.ruleTestsBypassRetry === true ? true as const : undefined,
       interruptions: Number.isInteger(x.interruptions) && (x.interruptions as number) > 0 ? x.interruptions : undefined,
       resumeFirst: x.resumeFirst === true ? true as const : undefined,
+      stack: isQueueStack(x.stack, x.headSha, x.baseSha, x.pr) ? x.stack : undefined,
     }));
     if (valid.length !== o.entries.length) this.audit({ event: 'queue-restore-invalid-entries', skipped: o.entries.length - valid.length });
     return valid;
