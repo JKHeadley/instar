@@ -105,10 +105,23 @@ describe('Telegram reply path across an origin worker stall', () => {
     // The same store object recovered in place — no runtime reopen, no process restart.
     expect(h.runtime.store).toBe(store);
 
-    const after = await h.reply('After recovery.');
+    // Health can read ready a moment before the reply path accepts again; under load one call landed
+    // in that gap and was held (409, Studio main check 2026-12-12). Retry ONLY that expected held answer
+    // (409 telegram-origin-held), for up to 15 s. A bounded loop, not vi.waitFor: a transport error (a
+    // rejected reply) propagates at once as the direct await did, and any other status fails the 200
+    // check below. Each attempt carries its own text, and the send must carry the accepted attempt's
+    // exact text, so a replay of an earlier held attempt cannot stand in for it.
+    let attempt = 0;
+    let acceptedText = '';
+    let after = await h.reply(acceptedText = `After recovery. (attempt ${++attempt})`);
+    const holdDeadline = Date.now() + 15_000; // inside the 120 s test timeout after the 35 s ready wait
+    while (after.status === 409 && after.body?.error === 'telegram-origin-held' && Date.now() < holdDeadline) {
+      await new Promise((r) => setTimeout(r, 500));
+      after = await h.reply(acceptedText = `After recovery. (attempt ${++attempt})`);
+    }
     expect(after.status).toBe(200);
     expect(h.network).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(h.network.mock.calls[1][1].body as string).text).toContain('After recovery.');
+    expect(JSON.parse(h.network.mock.calls[1][1].body as string).text).toContain(acceptedText);
 
     const status = await request(h.app).get('/telegram/origins/status')
       .set('Authorization', 'Bearer agent-test').set('X-Instar-Operator-Session', 'operator-test');

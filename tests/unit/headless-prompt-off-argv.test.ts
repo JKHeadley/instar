@@ -108,7 +108,9 @@ describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', 
     SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/headless-prompt-off-argv.test.ts' });
   });
   const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n');
-  const ensure = () => ensureCleanTmuxServer(fakeTmux, { timeoutMs: 500 });
+  // Each fake tmux call returns as soon as the fake answers; the bound only caps a slow /bin/sh spawn
+  // under load. A fixed 500 ms bound let a slow spawn read as "no server" and fail the proven-clean tests.
+  const ensure = () => ensureCleanTmuxServer(fakeTmux, { timeoutMs: 30_000 });
 
   it('a running persistent server is proven with one read and nothing else', () => {
     fs.writeFileSync(state, 'off\n');
@@ -147,7 +149,8 @@ describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', 
   it('refuses when the server does not answer in time', () => {
     fs.writeFileSync(state, 'off\n');
     process.env.FAKE_HANG = '1';
-    expect(ensure).toThrow(TmuxCleanServerUnavailableError);
+    // Short bound on purpose: it must expire before the fake's 5 s hang to prove the timeout refusal.
+    expect(() => ensureCleanTmuxServer(fakeTmux, { timeoutMs: 500 })).toThrow(TmuxCleanServerUnavailableError);
   });
 
   it('refuses when tmux itself is missing', () => {
@@ -171,7 +174,10 @@ describe('ensureCleanTmuxServer (CMT-169): proven or refused, never fail-open', 
       const run = () => (SessionManager.prototype as unknown as { ensureCleanTmuxServer(this: unknown): void })
         .ensureCleanTmuxServer.call({ config: { tmuxPath: fakeTmux } });
       expect(run).toThrow(TmuxCleanServerUnavailableError);
-      expect(calls()[0]).toBe('show-options -gv exit-empty');
+      // The real check ran: only it ever calls start-server (the suite stub calls nothing). Not calls()[0]:
+      // src's fixed 5 s default can SIGKILL the first fake call under load before it logs; the read-first
+      // order is proven by the no-server test above, which has a generous bound.
+      expect(calls()).toContain('start-server ; set-option -g exit-empty off');
     } finally {
       setCleanTmuxServerCheckForTests(() => {}); // back to the suite-wide setting (tests/vitest-setup.ts)
     }

@@ -24,6 +24,10 @@ import { scaled } from '../helpers/loadScale.js';
 // the steps a test runs while it holds a request open (revoke, rewrite a file, release)
 // passed a fixed 1.5 s and the read answered 504 instead of the 403 under test.
 const HOLDER_TIMEOUT_MS = scaled(1_500);
+// Every other test holds the read open until the test itself releases it, so a
+// fixed limit there only adds a race a starved machine loses (504 for the 403
+// under test). They get a limit no stall reaches, still under the 120 s test timeout.
+const UNREACHED_TIMEOUT_MS = 60_000;
 import { AppConversationService } from '../../src/core/AppConversationService.js';
 import { ConversationRegistry } from '../../src/core/ConversationRegistry.js';
 import { canonicalString } from '../../src/core/MobileDeviceKeys.js';
@@ -47,7 +51,7 @@ afterAll(async () => {
 
 type Peer = { machineId: string; url: string; kind: string };
 
-async function machine(id: string, channel: string, text: string, peers: () => Peer[]) {
+async function machine(id: string, channel: string, text: string, peers: () => Peer[], timeoutMs: number) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mslackhold-'));
   dirs.push(dir);
   await new MachineIdentityManager(dir).generateIdentity({ name: id });
@@ -97,7 +101,7 @@ async function machine(id: string, channel: string, text: string, peers: () => P
   app.use(authMiddleware(() => 'tok-1', 'echo', undefined, deviceAuthenticator(pairing)));
   app.use(createMobileSlackRouter({
     config: config as never, pairing, service: svc, slack: () => bridge, machineId: () => id,
-    holderRead: buildSlackHolderRead({ peers, token: () => 'tok-1', selfMachineId: () => id, timeoutMs: HOLDER_TIMEOUT_MS, maxBytes: 200_000 }),
+    holderRead: buildSlackHolderRead({ peers, token: () => 'tok-1', selfMachineId: () => id, timeoutMs, maxBytes: 200_000 }),
   }));
   app.use(createMobilePairingRouter(pairing, deps, { config } as never));
   const server = http.createServer(app);
@@ -134,11 +138,11 @@ function signed(m: Machine, p: Phone, method: 'GET' | 'POST', route: string, bod
   return raw ? q.set('Content-Type', 'application/json').send(raw.toString()) : q;
 }
 
-async function pair() {
+async function pair(timeoutMs = UNREACHED_TIMEOUT_MS) {
   let list: Peer[] = [];
-  const a = await machine('m_a', 'C0AAAAAAA', 'only on the studio', () => list);
+  const a = await machine('m_a', 'C0AAAAAAA', 'only on the studio', () => list, timeoutMs);
   let listB: Peer[] = [];
-  const b = await machine('m_b', 'C0BBBBBBB', 'only on the laptop', () => listB);
+  const b = await machine('m_b', 'C0BBBBBBB', 'only on the laptop', () => listB, timeoutMs);
   list = [{ machineId: 'm_b', url: b.url, kind: 'lan' }];
   return { a, b, set: (p: Peer[]) => { list = p; }, setB: (p: Peer[]) => { listB = p; } };
 }
@@ -222,13 +226,14 @@ describe('owner phone reads a Slack conversation held by another machine', () =>
     const { a, set } = await pair();
     const p = await phone(a);
     let release: () => void = () => undefined;
-    const reached = new Promise<void>((go) => {
-      void fakeHolder((_q, r) => {
-        release = () => { r.setHeader('Content-Type', 'application/json'); r.end(JSON.stringify({ deviceView: true, conversationId: a.alias, messages: [{ text: 'private' }] })); };
-        go();
-      }).then((h) => set([{ ...h, machineId: 'm_b' }]));
+    let go!: () => void;
+    const reached = new Promise<void>((r) => { go = r; });
+    // Wait for the fake holder to listen before reading (was a fixed 50 ms sleep a slow machine could lose).
+    const h = await fakeHolder((_q, r) => {
+      release = () => { r.setHeader('Content-Type', 'application/json'); r.end(JSON.stringify({ deviceView: true, conversationId: a.alias, messages: [{ text: 'private' }] })); };
+      go();
     });
-    await new Promise((r) => setTimeout(r, 50));
+    set([{ ...h, machineId: 'm_b' }]);
     const pending = signed(a, p, 'GET', read(a.alias, 'm_b')).then((r) => r);
     await reached;
     a.pairing.devices.revoke(p.deviceId, new Date().toISOString());
@@ -277,7 +282,7 @@ describe('owner phone reads a Slack conversation held by another machine', () =>
     });
 
   it('refuses a redirect, an oversized body, an old holder and a slow holder; the server stays free', async () => {
-    const { a, set } = await pair();
+    const { a, set } = await pair(HOLDER_TIMEOUT_MS);
     const p = await phone(a);
     const redirect = await fakeHolder((_q, r) => { r.statusCode = 302; r.setHeader('Location', 'http://127.0.0.1:1/steal'); r.end(); });
     set([{ ...redirect, machineId: 'm_b' }]);

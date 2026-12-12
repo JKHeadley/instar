@@ -222,9 +222,11 @@ describe('runSuggestionAccept', () => {
     const g = fakeGraph();
     g.port.submit = () => new Promise(() => {});
     const started = Date.now();
-    const out = await runSuggestionAccept('sg-0123456789abcdef0ccc', svc, g.port, { budgetMs: 200, pollMs: 50 });
+    // The budget must outlast the 'checking' step on a loaded machine (a 200 ms budget ran out there first
+    // on the Studio main check of 12 Dec 2026, answering step 'checking'); the submit still never returns.
+    const out = await runSuggestionAccept('sg-0123456789abcdef0ccc', svc, g.port, { budgetMs: 2000, pollMs: 50 });
     expect(out).toMatchObject({ kind: 'working', step: 'creating' });
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   it('a group removed before the Accept finished closes the suggestion instead of waiting forever', async () => {

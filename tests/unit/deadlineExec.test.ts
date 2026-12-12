@@ -88,8 +88,10 @@ describe.skipIf(isWin)('runWithDeadline', () => {
       .then(() => null, (e) => e as DeadlineExecError);
     expect(err?.code).toBe('ETIMEDOUT');
     const grandchild = readPid(pidFile);
-    expect(await waitFor(() => !alive(grandchild), 4000), 'grandchild must be dead').toBe(true);
-  });
+    // waitFor returns as soon as the grandchild is gone; the cap only bounds a real failure. The kill is done by a
+    // separate watchdog process, which took longer than 4 s on the loaded Studio main check of 12 Dec 2026.
+    expect(await waitFor(() => !alive(grandchild), 20_000), 'grandchild must be dead').toBe(true);
+  }, 30_000);
 
   it('stops the command on time even while THIS process event loop is blocked', async () => {
     const pidFile = path.join(root, 'blocked-loop.pid');

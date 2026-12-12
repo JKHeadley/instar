@@ -237,12 +237,17 @@ function destroyMachine(machine: TestMachine): void {
 
 // ── Standard Job Definitions ─────────────────────────────────────────
 
+// Schedules are yearly (Jan 1 00:00) so a real cron tick lands mid-test only in a run crossing that minute.
+// A tick on the machine expected to skip gives it its OWN claim first; the
+// relayed peer claim is then dropped (first claimer wins) and its manual
+// trigger returns 'triggered'. The old hourly / every-5-min schedules hit
+// this whenever a slow test straddled :00 or a 5-minute boundary.
 const STANDARD_JOBS = [
   {
     slug: 'daily-sync',
     name: 'Daily Sync',
     description: 'Sync state across machines',
-    schedule: '0 * * * *',
+    schedule: '0 0 1 1 *',
     enabled: true,
     priority: 'medium',
     model: 'haiku',
@@ -253,7 +258,7 @@ const STANDARD_JOBS = [
     slug: 'health-check',
     name: 'Health Check',
     description: 'Check system health',
-    schedule: '*/5 * * * *',
+    schedule: '0 0 1 1 *',
     enabled: true,
     priority: 'high',
     model: 'haiku',
