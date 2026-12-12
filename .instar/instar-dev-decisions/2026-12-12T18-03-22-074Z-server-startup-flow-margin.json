@@ -1,0 +1,89 @@
+{
+  "ts": "2026-12-12T18:03:22.074Z",
+  "slug": "server-startup-flow-margin",
+  "headCommit": "c7c7e50e6a543e8b13f29bfa6ce6db143dcb9946",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 48,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts"
+    ],
+    "addedLines": 48,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Mechanical refactor of one file: twelve existing startup blocks are wrapped unchanged in the file's own awaited async-function pattern to restore type-checker margin; no behaviour, route, config or state change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T17-07-14-359Z-server-startup-flow-margin-83a68386.json",
+      "hash": "e5493e5fcc5e17087029aef3c277978a27e874cc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/server-startup-flow-margin.md",
+      "hash": "76bd43a548461cfd8fdbbe36f253c8a4e26020df",
+      "stagedHash": "76bd43a548461cfd8fdbbe36f253c8a4e26020df"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 5
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 263
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 157
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 34
+      },
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 399
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 5
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 39
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 11
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 591
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 48,
+        "deleted": 0,
+        "baseBlob": "2235d5dfb5c4bca2fbd134ba3433d385cd0ce227",
+        "stagedBlob": "c262d8e266cb4e67227c129f6bc7bee1cd92082b"
+      }
+    ]
+  }
+}

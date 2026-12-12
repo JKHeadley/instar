@@ -6232,6 +6232,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               stateDir: config.stateDir,
               guardWrite: (p) => state.guardJournalWrite(p),
               logger: (m) => console.log(pc.dim(`  [journal-sync] ${m}`)),
+              // The peer meta write leaves the main thread (4.5 s stall on 12 Dec 2026); shutdown flushes it.
+              asyncMetaWrite: true,
             });
           } catch (e) { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
             journalSyncApplier = undefined;
@@ -7295,6 +7297,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // (the Phase-0 scenario) must ALREADY have it so its role-change push fires.
     // Only an awake machine pulls+pushes at boot; the durable registry push is
     // driven by the RegistrySyncDebouncer below, gated on authority.
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (coordinator.enabled && coordinator.identity) {
       const idMgr = coordinator.managers.identityManager;
       const selfMachineId = coordinator.identity.machineId;
@@ -8161,6 +8166,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         console.log(pc.yellow(`  Lease/transport setup: ${err instanceof Error ? err.message : String(err)}`));
       }
     }
+    })();
 
     // Per-agent Codex threadline MCP override. Codex reads a SHARED
     // ~/.codex/config.toml whose [mcp_servers."threadline"] is last-writer-wins
@@ -11393,6 +11399,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Built OUTSIDE the Slack-configured block, so it exists on an agent with no Slack and no
     // Telegram. The gate is read once, here, at boot. AgentServer takes this instance (and shares
     // its request store with the Telegram chat route).
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (_appNativeOn) {
       try {
         const [{ AppConversationService, VOICE_TRANSCRIBE_PROVIDER_TIMEOUT_MS }, { createAppInboundDispatch, createAppSessionStarter }, { MobileChatRequestStore }, { appOwnerName }, relayMod, replMod] = await Promise.all([
@@ -11811,6 +11820,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         console.warn(`  [app-conversations] wiring failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    })();
 
     // docs/specs/conversation-graph-suggestions-replicated-decisions.md: the owner's suggestion decisions reach every
     // machine. Built wherever the journal, the emitter and the peer reader exist, outside the app-conversations
@@ -12032,6 +12042,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     };
 
     const slackConfig = config.messaging?.find(m => m.type === 'slack' && m.enabled);
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (slackConfig) {
       try {
         const { SlackAdapter } = await import('../messaging/slack/index.js');
@@ -13063,6 +13076,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         });
       }
     }
+    })();
 
     // ── iMessage adapter initialization ────────────────────────────────
     let imessageAdapter: import('../messaging/imessage/IMessageAdapter.js').IMessageAdapter | undefined;
@@ -13527,6 +13541,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // D3: the part of the queue block built once, at the first successful
     // acquire (boot or later). Closed at shutdown.
     let resumeQueueLateInit: import('../monitoring/resumeQueueLateInit.js').ResumeQueueLateInit | null = null;
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (rqCfg.enabled ?? true) {
       const { ResumeQueue } = await import('../monitoring/ResumeQueue.js');
       const {
@@ -14322,6 +14339,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (queueStarted) await resumeQueueLateInit.runAll();
       }
     }
+    })();
     // ── F7 Verify-After Topic Reachability (PURE SIGNAL, dev-gated dark/fleet) ──
     // After a destructive mutation it verifies the topic is still inbound-reachable and
     // SURFACES a genuine orphan (one NORMAL attention item). It mutates NOTHING. The
@@ -14815,6 +14833,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // quarantined for the sentinel; orphan carriers are released loudly. In
     // Phase 0 no fold can begin (no sentinel heartbeat yet), so
     // on a healthy agent this finds nothing.
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const { buildFoldCoordinator, poolLiveOwner } = await import('../monitoring/foldCoordinatorBoot.js');
       const { inboundQueuePoolGateOpen: foldPoolGateOpen } = await import('../core/inboundQueueConfig.js');
@@ -15099,6 +15120,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     } catch (err) {
       console.error(`[server] fold boot sweep failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
     }
+    })();
 
     // ── Durable Inbound Message Queue: unconditional boot sweep (§5.3) ──
     // MUST run BEFORE recoverPendingInjects (boot ordering, spec §3.4): the
@@ -19667,6 +19689,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Constructed from the existing authority owners; no credential/token is copied.
     let subscriptionReloginRuntime: import('../core/SubscriptionReloginRuntime.js').SubscriptionReloginRuntime | null = null;
     const reloginCfg = config.subscriptionPool?.assistedRelogin;
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (reloginCfg?.enabled === true && subscriptionLoginLedger && subscriptionPoolMachineId && sharedIntelligence) {
       try {
         const [{ createSubscriptionReloginRuntime, resolveReloginNavigation, takeFirstBackupCode, buildReloginHelperSessionPorts }, { PlaywrightProfileRegistry }, { SecretStore },
@@ -19921,6 +19946,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         subscriptionReloginRuntime?.close(); subscriptionReloginRuntime = null;
       }
     }
+    })();
     // sharedLlmQueue is wired into both PromiseBeacon (background lane) and
     // PresenceProxy (interactive lane) below.
 
@@ -24036,6 +24062,9 @@ export async function startServer(options: StartOptions): Promise<void> {
 
     // Pipe Session Spawner — lightweight claude -p sessions for simple queries (Phase 2)
     let pipeSpawner: import('../threadline/PipeSessionSpawner.js').PipeSessionSpawner | undefined;
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     if (config.threadline?.relayEnabled) {
       try {
         const { PipeSessionSpawner } = await import('../threadline/PipeSessionSpawner.js');
@@ -24084,6 +24113,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         console.log(pc.dim(`  Pipe sessions: not available (${err instanceof Error ? err.message : err})`));
       }
     }
+    })();
 
     console.log(pc.green(`  Inter-agent messaging: enabled (token: ${agentToken.slice(0, 8)}...)${dropSummary}`));
 
@@ -24265,6 +24295,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // through enforcePairingPolicy (this process is the only writer) with the reporter attached.
     const { assertPairingAllowedForServer } = await import('../threadline/pairingPolicyServer.js');
     const serverPairingPolicyGuard = (action: string): void => assertPairingAllowedForServer(config.stateDir, action);
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const threadline = await bootstrapThreadline({
         pairingPolicyGuard: serverPairingPolicyGuard,
@@ -25038,6 +25071,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Non-fatal — agent works without Threadline
       console.warn(pc.yellow(`  Threadline: failed to bootstrap — ${err instanceof Error ? err.message : String(err)}`));
     }
+    })();
 
     // threadline-machine-local-pairing-policy: the 5 s policy tick. Outside the Threadline try so it
     // runs with the relay off too (it then only commits pending transitions and keeps the readback
@@ -29098,6 +29132,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       return cap?.online === true;
     }
     void isOwnerReachableShared; // referenced from the late deps closures (hoisted)
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const poolMod = await import('../core/MachinePoolRegistry.js');
       const osMod = await import('node:os');
@@ -29566,6 +29603,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     } catch (err) { // @silent-fallback-ok: pool registry wiring is optional; the logged error leaves the server in explicit single-machine mode
       console.log(pc.dim(`  [pool] registry not wired: ${err instanceof Error ? err.message : String(err)}`));
     }
+    })();
 
     // trustworthy-machine-load C4: deterministic self-help on SUSTAINED overload —
     // ONE attention item per closed episode naming the top processes by CPU and
@@ -37041,6 +37079,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // stageWriteGuard token; any other write throws stage-write-not-permitted). Always
     // instantiated (cheap); inert until the pool activates past 'dark'.
     let sessionPoolE2EResultStore: import('../core/SessionPoolE2EResultStore.js').SessionPoolE2EResultStore | undefined;
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const e2eMod = await import('../core/SessionPoolE2EResultStore.js');
       const stageMod = await import('../core/StageAdvancer.js');
@@ -37307,6 +37348,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     } catch (err) {
       console.log(pc.dim(`  [session-pool] rollout gate not wired: ${err instanceof Error ? err.message : String(err)}`));
     }
+    })();
 
     // Topic Profile (§8/§5.3): the routes ctx object is shared BY REFERENCE
     // into AgentServer → routes, so the orchestrator + carrier (which late-bind
@@ -38373,6 +38415,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     activeUsageLimitWatch()?.start();
     // ── Trust journey, stage 0 part B: the account path (docs/specs/trust-journey.md decision 5) ──
     // Always on: authority replication and proof checks are never behind a flag (spec 6a).
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const { initializeTrustJourneyRuntime, journalSink } = await import('../core/trustJourney/TrustJourneyRuntime.js');
       const { createGitHubTokenResolver } = await import('../core/githubRuntime.js');
@@ -38832,6 +38877,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       console.warn(`  [trust-journey] account path unavailable: ${err instanceof Error ? err.message : String(err)}`);
       _trustJourneyRuntime = null;
     }
+    })();
 
     try {
       const { PinShareProvider, registryMembership, pinBudgetPoolWideReader } = await import('../core/PinShare.js');
@@ -40528,6 +40574,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // This is a non-negotiable requirement — the user must always be able to reach their agent remotely.
     // If autostart isn't installed, install it silently. If it uses the old /bin/bash entry point
     // (vulnerable to macOS TCC/FDA restrictions), regenerate it with the node + JS wrapper.
+    // Its own async function so its branches stay out of the startup function's flow chain, which is at the
+    // compiler's limit (TS2563). Nothing here returns early and nothing it declares escapes.
+    await (async () => {
     try {
       const hasTelegramConfigured = (config.messaging ?? []).some(
         (m) => m.type === 'telegram' && (m as { enabled?: boolean }).enabled !== false,
@@ -40608,6 +40657,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // @silent-fallback-ok — auto-start non-critical
       console.error(`  Auto-start check failed: ${err instanceof Error ? err.message : err}`);
     }
+    })();
 
     // Upgrade guide delivery — silent approach.
     // The pending guide file is preserved at .instar/state/pending-upgrade-guide.md
@@ -40683,6 +40733,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           process.exit(1);
         },
       });
+      shutdownStep = 'journal-meta'; // bounded close of the peer meta writes; never throws (JournalSyncApplier.closeForShutdown)
+      await journalSyncApplier?.closeForShutdown(3000);
       shutdownStep = 'feature-rollout';
       await rolloutStop;
       shutdownStep = 'telegram-origin';

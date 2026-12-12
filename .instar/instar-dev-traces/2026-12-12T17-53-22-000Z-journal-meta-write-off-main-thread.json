@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "journal-meta-write-off-main-thread",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T17:53:22.000Z",
+  "artifactPath": "upgrades/side-effects/journal-meta-write-off-main-thread.md",
+  "sideEffectsPath": "upgrades/side-effects/journal-meta-write-off-main-thread.md",
+  "artifactSha256": "ac0f6f1bab916c81f35edeef04f71cec4dfe3d76edd6f7ddbe559d503f5e394e",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/JournalSyncApplier.ts",
+    "tests/unit/JournalSyncApplier-async-meta.test.ts",
+    "tests/unit/timed-sync.test.ts",
+    "upgrades/next/journal-meta-write-off-main-thread.md",
+    "upgrades/side-effects/journal-meta-write-off-main-thread.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "src change in the journal applier (rung 2): the peer meta write leaves the main thread, with an incarnation fence, load-time replica reconcile and a shutdown close; default path unchanged. v9: the shutdown try/catch moved from server.ts into JournalSyncApplier.closeForShutdown for the TS2563 size limit.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no timer or retry loop is added; the per-peer write loop runs only while newer meta from real apply calls waits, and the fence and quarantine retries run only inside apply calls"
+  }
+}
