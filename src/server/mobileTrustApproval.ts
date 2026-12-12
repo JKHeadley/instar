@@ -4,7 +4,7 @@
  * mobilePermissionsRoutes.ts use. The routes own the write gate and the presence proof; the account
  * path service owns every decision.
  */
-import { approverPresenceKey, mayApprove, APPROVER_REQUIRED } from './mobileApprover.js';
+import { approverPresenceKey, isKeptApprover, mayApprove, APPROVER_REQUIRED } from './mobileApprover.js';
 import type { Request } from 'express';
 import type { AccountPathService, DeviceDirectory, DeviceSnapshot } from '../core/trustJourney/AccountPathService.js';
 import type { TrustAccountPathRuntime } from '../core/trustJourney/TrustJourneyRuntime.js';
@@ -52,6 +52,8 @@ export function deviceSnapshot(svc: MobilePairingService | null, deviceId: strin
     deviceKind: d.deviceKind === 'computer' ? 'computer' : 'phone',
     localInstall: pairedLocally(d),
     firstPairing: pairedLocally(d) || (typeof d.approvedBy === 'string' && pairedLocally(svc.devices.get(d.approvedBy))),
+    // A phone the approver-mark migration kept (mobile-approver-mark §3.6) may take the first acceptance too.
+    keptApprover: d.deviceKind !== 'computer' && typeof d.presenceKey === 'string' && d.presenceKey.length > 0 && isKeptApprover(svc, d.id, d.presenceKey),
   };
 }
 

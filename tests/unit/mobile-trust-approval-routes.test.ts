@@ -24,7 +24,7 @@ import type { TrustAccountPathRuntime } from '../../src/core/trustJourney/TrustJ
 import { proposalHashOf, type OperatorProof } from '../../src/core/TrustRaiseGuard.js';
 import { makeDevice } from '../helpers/mobileDevice.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
-import { markApproverForTest } from '../../src/server/mobileApprover.js';
+import { markApproverForTest, resetApproverStateCacheForTests } from '../../src/server/mobileApprover.js';
 
 const HOST = 'echo.example.dev';
 /** A device the Mac app paired on this computer is reached only over loopback at its stored host (#3259 localBindingOk). */
@@ -209,6 +209,64 @@ describe('mobile trust approval routes', () => {
     const late = await acceptSelf(c, phone, 'userPresence');
     expect(late.res.status, JSON.stringify(late.res.body)).toBe(200);
     expect(late.res.body).toMatchObject({ status: 'recorded', via: 'accept-device' });
+  });
+
+  it('a remotely paired phone the approver migration kept takes the first acceptance, then sees and can open an open request', async () => {
+    const c = setup();
+    const phone = c.pair(); // paired remotely, never by the app on this computer; markApproverForTest keeps it
+    const acc = await acceptSelf(c, phone, 'userPresence');
+    expect(acc.res.status, JSON.stringify(acc.res.body)).toBe(200);
+    expect(acc.res.body).toMatchObject({ status: 'recorded', via: 'kept-approver' });
+    const sent = await c.service.propose({ kind: 'trust-grant', service: 'gmail', operation: 'write', level: 'autonomous' });
+    expect(sent.status).toBe('sent');
+    const list = await send(c.app, phone, 'GET', '/mobile/trust/requests');
+    expect(list.status).toBe(200);
+    expect(list.body.approvals.thisDevice).toBeTruthy();
+    expect(list.body.approvalDelivery.state).toBe('accepted');
+    expect(list.body.requests.filter((r: { status: string }) => r.status === 'open')).toHaveLength(1);
+  });
+
+  it('a kept phone whose approval key was swapped for another (e.g. a software key) is not kept and cannot accept', async () => {
+    const c = setup();
+    const phone = c.pair();
+    // Swap the stored presence key behind the registry's back, as a process with file access could.
+    const other = makeDevice();
+    const file = path.join(c.dir, 'state', 'mobile-devices.json');
+    const reg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const d of reg.devices) if (d.id === phone.id) d.presenceKey = other.publicKey;
+    fs.writeFileSync(file, JSON.stringify(reg));
+    resetApproverStateCacheForTests();
+    const ch = await send(c.app, phone, 'POST', '/mobile/permissions/challenge', { action: 'accept-device', target: phone.id, keyFingerprint: phone.fp, disclosureHash: DHASH });
+    const acc = ch.status === 200
+      ? await send(c.app, phone, 'POST', '/mobile/trust/device-acceptance', { target: phone.id, keyFingerprint: phone.fp, disclosureHash: DHASH, disclosure: DISCLOSURE, keyPolicy: 'userPresence', challenge: ch.body.challenge, presenceSig: other.sign(permissionPresenceMessage(phone.id, phone.host, ch.body.challenge, line('accept-device', phone.id, { keyFingerprint: phone.fp, disclosureHash: DHASH }))) })
+      : ch;
+    expect(acc.status).not.toBe(200);
+    expect(await c.service.sweepDeviceAcceptances()).toHaveLength(0);
+  });
+
+  it('a kept Mac is not eligible for the first acceptance (computers stay out until the server can verify a Touch ID key)', async () => {
+    const c = setup();
+    const mac = c.pair({ computer: true });
+    const acc = await acceptSelf(c, mac, 'biometryCurrentSet');
+    expect(acc.res.status).not.toBe(200);
+    expect(acc.res.body.error).toBe('approval-needed');
+  });
+
+  it('a remotely paired phone that was not kept still cannot take the first acceptance', async () => {
+    const c = setup();
+    const phone = c.pair();
+    // Drop it from the kept list: as a phone paired after the migration is.
+    const file = path.join(c.dir, 'state', 'mobile-approver-state.json');
+    const st = JSON.parse(fs.readFileSync(file, 'utf8'));
+    st.migration.kept = st.migration.kept.filter((k: { deviceId: string }) => k.deviceId !== phone.id);
+    fs.writeFileSync(file, JSON.stringify(st));
+    resetApproverStateCacheForTests();
+    const ch = await send(c.app, phone, 'POST', '/mobile/permissions/challenge', { action: 'accept-device', target: phone.id, keyFingerprint: phone.fp, disclosureHash: DHASH });
+    const acc = ch.status === 200
+      ? await send(c.app, phone, 'POST', '/mobile/trust/device-acceptance', { target: phone.id, keyFingerprint: phone.fp, disclosureHash: DHASH, disclosure: DISCLOSURE, keyPolicy: 'userPresence', challenge: ch.body.challenge, presenceSig: phone.presence.sign(permissionPresenceMessage(phone.id, phone.host, ch.body.challenge, line('accept-device', phone.id, { keyFingerprint: phone.fp, disclosureHash: DHASH }))) })
+      : ch;
+    expect(acc.status).not.toBe(200);
+    expect(await c.service.sweepDeviceAcceptances()).toHaveLength(0);
   });
 
   it('the trust switch (not the phone-permissions switch) decides; withdrawing works with it off', async () => {
