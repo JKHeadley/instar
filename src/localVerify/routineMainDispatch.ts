@@ -1,23 +1,28 @@
 /** Bound a coordinator's intentional wait for one operator-nominated verification group. */
 export const ROUTINE_MAIN_GRACE_MS = 5 * 60_000;
+export const PREFERRED_PEER_OFFER_MS = 2_000;
 
 // Use a conservative slot estimate for each full run, including isolation retries and finalization.
 // This is an admission estimate, not a deadline that cancels a running verifier.
 const FULL_RUN_BUDGET_MS = 65 * 60_000;
 
 export interface RoutineMainDispatchPolicy {
-  groupPr: number;
+  groupPr: number | null;
+  preferredPeerMachineId: string | null;
   expectedReadyAt: number | null;
 }
 
 export function parseRoutineMainDispatchPolicy(raw: unknown): RoutineMainDispatchPolicy | null {
   if (!raw || typeof raw !== 'object') return null;
-  const value = raw as { enabled?: unknown; groupPr?: unknown; expectedReadyAt?: unknown };
-  if (value.enabled !== true || typeof value.groupPr !== 'number'
-    || !Number.isSafeInteger(value.groupPr) || value.groupPr <= 0) return null;
-  if (value.expectedReadyAt === undefined) return { groupPr: value.groupPr, expectedReadyAt: null };
+  const value = raw as { enabled?: unknown; groupPr?: unknown; expectedReadyAt?: unknown; preferredPeerMachineId?: unknown };
+  if (value.enabled !== true) return null;
+  const groupPr = typeof value.groupPr === 'number' && Number.isSafeInteger(value.groupPr) && value.groupPr > 0
+    ? value.groupPr : null;
+  const preferredPeerMachineId = typeof value.preferredPeerMachineId === 'string'
+    && /^[a-zA-Z0-9_-]+$/.test(value.preferredPeerMachineId) ? value.preferredPeerMachineId : null;
+  if (!groupPr && !preferredPeerMachineId) return null;
   const expectedReadyAt = typeof value.expectedReadyAt === 'string' ? Date.parse(value.expectedReadyAt) : NaN;
-  return Number.isFinite(expectedReadyAt) ? { groupPr: value.groupPr, expectedReadyAt } : null;
+  return { groupPr, preferredPeerMachineId, expectedReadyAt: Number.isFinite(expectedReadyAt) ? expectedReadyAt : null };
 }
 
 export function routineMainGroupLatestStart(oldestUnverifiedAt: number, mainStartLimitMs: number, suspectLimitMs: number): number {
