@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "lifeline-download-retry",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T23:48:06.123Z",
+  "artifactPath": "upgrades/side-effects/lifeline-download-retry.md",
+  "artifactSha256": "24d11ef50ed6d376e495711c605ebb9911a90f4efb6a3657348bfda7641b496a",
+  "coveredFiles": [
+    "src/lifeline/TelegramLifeline.ts",
+    "src/lifeline/telegramDownloadRetry.ts",
+    "tests/unit/lifeline-download-retry.test.ts",
+    "upgrades/next/lifeline-download-retry.md",
+    "upgrades/side-effects/lifeline-download-retry.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: on 11 Dec 2026 15:09 PT an owner photo sent to the agent was lost: the lifeline's download failed once with 'fetch failed', there was no retry, and no file id was kept, so recovery needed a forward of the message. Both lifeline downloads (photo, document) now go through the existing retryWithBackoff: 3 attempts, 1 s then 2 s; a Telegram 4xx other than 429, or a getFile with no path, stops at once. A final failure appends the file id, message and topic to a machine-local ledger, with any bot token removed from the error; the write never throws (marked @silent-fallback-ok, logged). Placeholder, forward and queueing are unchanged. Checked by unit tests on both sides (retry then success; three failures give up; 429/5xx retried; 4xx and no-path final; ledger row; token redaction; unwritable ledger; wiring), screen run-573 green, and a non-author review that concurred. No credential.",
+  "eli16Path": "upgrades/next/lifeline-download-retry.md",
+  "sideEffectsPath": "upgrades/side-effects/lifeline-download-retry.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Bounded retry: at most 3 attempts per incoming file, 1 s and 2 s apart, triggered only by a person's message; no loop of its own."
+  }
+}
