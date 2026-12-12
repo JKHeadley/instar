@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "late-merge-parent-credit",
+  "sessionId": "36724caa-de4b-4fba-bd2a-49aec45e4311",
+  "timestamp": "2026-12-12T21:31:53.923Z",
+  "artifactPath": "upgrades/side-effects/late-merge-parent-credit.md",
+  "artifactSha256": "1276b0e200ee531ec2b5524b3c9406fa7f13e1ac65388286cea8598bdd2bddf3",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/eli16/late-merge-parent-credit.md",
+    "upgrades/next/late-merge-parent-credit.md",
+    "upgrades/side-effects/late-merge-parent-credit.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The change modifies Local Verify scheduling or proof eligibility and retains the existing authority gates.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

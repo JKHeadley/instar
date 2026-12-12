@@ -1250,25 +1250,27 @@ describe('protected main equal-tree verification credit', () => {
     const tree = '841f428defa18a705c2a53a78b1f9482ff6395e2';
     const parentFinishedAt = '2026-10-21T11:50:00.000Z';
     const lvFile = (dir: string, name: string) => path.join(dir, 'state', 'local-verify', name);
-    const wireSquash = (svc: LocalVerifyService, childParent = parent) => {
+    const wireLanding = (svc: LocalVerifyService, childParent = parent,
+      merge?: { confirmed: boolean; tree?: string }) => {
       const seams = (svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
       seams.commitInfo = async (candidate) => candidate === child ? {
-        subject: 'PR #4613 squash', parents: [childParent], tree, files: [],
+        subject: merge ? 'Merge pull request #4613 from example/branch' : 'PR #4613 squash',
+        parents: merge ? [childParent, prHead] : [childParent], tree: merge?.tree ?? tree, files: [],
       } : candidate === parent ? {
         subject: 'parent main verify', parents: [priorGreen], tree: sha('f'), files: [],
       } : null;
       seams.squashLanding = async (candidate) => candidate === child ? { pr: 4613, headSha: prHead } : null;
       seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === child;
-      seams.mergedPr = async () => true;
+      seams.mergedPr = async (pr, landing, head) => !!merge?.confirmed && pr === 4613 && landing === child && head === prHead;
       seams.baseHead = async () => child;
     };
     /** Parent check starts on main, #4613 lands while it runs, the parent finishes clean. */
-    async function lateParent(opts: { childParent?: string; childRetried?: boolean; epochAtFinish?: number; holderAtFinish?: string; runNotOnObservedHead?: boolean; retainedRetry?: string; anchorWriteFails?: boolean } = {}) {
+    async function lateParent(opts: { childParent?: string; childRetried?: boolean; epochAtFinish?: number; holderAtFinish?: string; runNotOnObservedHead?: boolean; retainedRetry?: string; anchorWriteFails?: boolean; merge?: { confirmed: boolean; tree?: string } } = {}) {
       const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 4613: view({ baseRefOid: parent, headRefOid: prHead }) } });
       let epoch = 7;
       let holder = 'm1';
       s.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => epoch, holderMachineId: () => holder } });
-      wireSquash(s.svc, opts.childParent);
+      wireLanding(s.svc, opts.childParent, opts.merge);
       seed(s.svc, beforeLanding({
         pr: 4613, headSha: prHead, baseSha: parent, mergeTree: tree, machineId: 'm2',
         ...(opts.childRetried ? { flakyRetried: [{ file: 'tests/unit/x.test.ts', lane: 'unit', firstMessage: 'failed once' }] as LocalVerifyRecord['flakyRetried'] } : {}),
@@ -1298,6 +1300,18 @@ describe('protected main equal-tree verification credit', () => {
       return { s, events, trust, history };
     }
 
+    it.each([
+      { name: 'exact proof', merge: { confirmed: true }, credited: true },
+      { name: 'missing merge association', merge: { confirmed: false }, credited: false },
+      { name: 'different merge tree', merge: { confirmed: true, tree: sha('e') }, credited: false },
+    ])('rechecks a late two-parent landing with $name', async ({ merge, credited }) => {
+      const { s, events } = await lateParent({ merge });
+      try {
+        expect(events.includes('"event":"main-equal-tree-credit"')).toBe(credited);
+        expect(events.includes('"event":"main-equal-tree-queued-verify-dropped"')).toBe(credited);
+      } finally { s.svc.shutdown(); }
+    });
+
     it('credits the child, then writes the parent full anchor, the matching green and a known history; a restart restores credit and history with no check', async () => {
       const { s, events, trust, history } = await lateParent();
       try {
@@ -1313,7 +1327,7 @@ describe('protected main equal-tree verification credit', () => {
       // The install restart on the credited child, same holder, next epoch.
       const next = setup({ stateDir: s.stateDir });
       next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
-      wireSquash(next.svc);
+      wireLanding(next.svc);
       next.setDiskVersion('1.0.0');
       next.advance(5 * 60_000);
       try {
@@ -1341,7 +1355,7 @@ describe('protected main equal-tree verification credit', () => {
       }));
       const next = setup({ stateDir: s.stateDir });
       next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
-      wireSquash(next.svc);
+      wireLanding(next.svc);
       next.setDiskVersion('1.0.0');
       next.advance(5 * 60_000);
       try {

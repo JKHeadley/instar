@@ -2962,7 +2962,7 @@ export class LocalVerifyService {
    * result is recorded, and remove only the matching queued full verify if the proof fits.
    * A must-run entry (`explicitRerun`) is never removed: the credit stands and the full check runs.
    */
-  private async creditCurrentSquashAfterParentGreen(parentHead: string): Promise<void> {
+  private async creditCurrentLandingAfterParentGreen(parentHead: string): Promise<void> {
     const decline = (reason: string, headSha?: string): void => {
       this.audit({ event: 'main-equal-tree-credit-declined', parentHead, ...(headSha ? { headSha } : {}), reason,
         comparison: { condition: reason, expectedParent: parentHead, actualLastGreen: this.health.snapshot().lastGreenHead,
@@ -2977,7 +2977,7 @@ export class LocalVerifyService {
     if (this.mainSupersededAt.has(head)) { decline('child-head-superseded', head); return; }
     const info = this.seams.commitInfo ? await this.seams.commitInfo(head).catch(() => null) : null;
     if (!info) { decline('child-commit-info-unavailable', head); return; }
-    if (info.parents.length !== 1) { decline('child-not-squash-merge', head); return; }
+    if (info.parents.length !== 1 && info.parents.length !== 2) { decline('child-not-squash-or-merge', head); return; }
     if (info.parents[0] !== parentHead) { decline('child-parent-does-not-match-verified-parent', head); return; }
     if (this.mainObs.head !== head) { decline('main-head-changed-during-child-read', head); return; }
     if (!await this.maybeCreditEqualTreeMain(head, info, true)) return;
@@ -8437,7 +8437,7 @@ export class LocalVerifyService {
       if (action === 'rerun') this.enqueueMain(head, 'rerun');
       else if (action === 'cleared') { this.recoveryLift = null; if (redBefore) await this.rerunFailures(redBefore); }
       if (localParentFullEvidence && pendingCreditHead) {
-        try { await this.creditCurrentSquashAfterParentGreen(head); }
+        try { await this.creditCurrentLandingAfterParentGreen(head); }
         finally {
           if (this.mainParentCreditPendingHead === pendingCreditHead) this.mainParentCreditPendingHead = null;
           if (this.lateParentEvidence?.head === head) this.lateParentEvidence = null;
