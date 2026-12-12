@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "ratified-provenance-and-deadlines",
+  "sessionId": "4dc59c53-b882-4c8d-97e7-d81526c2e82f",
+  "timestamp": "2026-12-12T18:17:59.000Z",
+  "artifactPath": "upgrades/side-effects/ratified-provenance-and-deadlines.md",
+  "artifactSha256": "4a761f574109e2a239719b90ef9bc8e83324dcce46db5c036bb9190fb30a1d4a",
+  "sideEffectsPath": "upgrades/side-effects/ratified-provenance-and-deadlines.md",
+  "eli16Path": "upgrades/eli16/ratified-provenance-and-deadlines.md",
+  "coveredFiles": [
+    "docs/STANDARDS-REGISTRY.md",
+    "docs/audits/ratified-provenance-and-deadlines-family-audit-2026-12-12.json",
+    "docs/specs/reports/ratified-provenance-and-deadlines-family-review-2026-12-12.md",
+    "docs/standards-registry-area-audits.json",
+    "tests/unit/standards-coverage-ratchet.test.ts",
+    "upgrades/eli16/ratified-provenance-and-deadlines.md",
+    "upgrades/next/ratified-provenance-and-deadlines.md",
+    "upgrades/side-effects/ratified-provenance-and-deadlines.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Registry text, review records and one test expectation; no behaviour changes. Two articles the owner approved on 1 December 2026 are carried onto current main, replacing an earlier pull request that never landed. Ruled by the Chief of Staff: the approval lines say it in plain words. Two independent readers concurred; their fixes are in the side-effects file.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

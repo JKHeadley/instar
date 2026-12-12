@@ -52,10 +52,10 @@
       }
     },
     "The Substrate": {
-      "lastAuditedAt": "2026-12-11T16:43:00.000Z",
-      "auditRef": "docs/audits/standards-countdown-redate-family-audit-2026-12-11.json",
-      "auditSha256": "a29903f652286850ea9af052c1c38bf501388bb3b156d44640a808240eb8b055",
-      "areaSha256": "46db8d629bc4b3e610c495ff7b273ebcfa200e2e1ba3efa2893f8316daa9832a",
+      "lastAuditedAt": "2026-12-12T10:16:12.000Z",
+      "auditRef": "docs/audits/ratified-provenance-and-deadlines-family-audit-2026-12-12.json",
+      "auditSha256": "e498af2dfb45b45716be02af573c902102da954cce5f41dc42167cef386b5c16",
+      "areaSha256": "9197930f6f6f929b58d1d638cedcdc4f4b2ab7958ac248aa020f33ebe0291d6f",
       "refResolutionFloor": {
         "enforced": 16,
         "total": 26
