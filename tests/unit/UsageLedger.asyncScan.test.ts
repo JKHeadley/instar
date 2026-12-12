@@ -334,7 +334,7 @@ describe('the server runs the usage scan off its main thread', () => {
     const source = fs.readFileSync(new URL('../../src/server/AgentServer.ts', import.meta.url), 'utf8');
     expect(source).toContain('const usageTick = createUsageLedgerTick({');
     expect(source).toContain('getLedger: () => this.usageLedger,');
-    expect(source).toContain('this.usageLedgerTimer = setInterval(() => { void usageTick(); }, 60_000);');
+    expect(source).toContain("this.usageLedgerTimer = setInterval(timedTick('AgentServer:usageLedgerTimer', () => { void usageTick(); }), 60_000);");
     expect(source).not.toMatch(/usageLedger\?\.scanTick\(\)/);
     expect(source).not.toMatch(/usageLedger\?\.dropMissingCheckpoints\(\)/);
   });

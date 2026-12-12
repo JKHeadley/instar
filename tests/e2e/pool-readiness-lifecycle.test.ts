@@ -89,7 +89,7 @@ describe('pool readiness lifecycle', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'), 'utf8');
     expect(src).toContain('readinessMod.setActivePoolReadiness(poolReadinessDeps)');
     expect(src).toContain('poolReadinessLog.tick()');
-    expect(src).toContain('setInterval(poolBeat, 30_000)');
+    expect(src).toContain("setInterval(timedTick('server:poolBeat', poolBeat), 30_000)");
     expect(src).toMatch(/gitLeaseHasNoRemote\(config\.projectDir\) === true/);
   });
 

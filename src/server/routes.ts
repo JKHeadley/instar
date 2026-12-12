@@ -7378,7 +7378,7 @@ export function createRoutes(ctx: RouteContext): Router {
       // AUTHED extension of /health ONLY (same posture as ropeHealth) — a
       // live load oracle must never be handed to an unauthenticated caller.
       if (ctx.writeAdmission) {
-        base.eventLoop = ctx.writeAdmission.eventLoopStats();
+        base.eventLoop = { ...ctx.writeAdmission.eventLoopStats(), recentFreezes: ctx.writeAdmission.recentFreezes() };
       }
       // message-origin-all-platforms §6: recording counters since boot (never message content).
       {

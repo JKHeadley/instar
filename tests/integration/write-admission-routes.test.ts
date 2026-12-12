@@ -357,6 +357,9 @@ describe('/health event-loop gauge — AUTHED extension ONLY (§6: never an outs
     expect(authed.status).toBe(200);
     expect(authed.body.eventLoop).toBeDefined();
     expect(authed.body.eventLoop).toHaveProperty('p99');
+    // Freeze attribution rides the same authed block: a list, empty when no window froze.
+    expect(authed.body.eventLoop.recentFreezes).toEqual([]);
+    expect(anon.body.recentFreezes).toBeUndefined();
   });
 });
 
