@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "jobs-scriptrunners-fleet",
+  "sessionId": "a2bcc0f7-67ba-482e-bdc8-88d05bac874e",
+  "timestamp": "2026-12-09T19:56:01.785Z",
+  "artifactPath": "upgrades/side-effects/jobs-scriptrunners-fleet.md",
+  "artifactSha256": "e3561edf4267f8ce657baa6d879a8b2904f7e3af6f6008a082177aa4436af633",
+  "coveredFiles": [
+    "docs/specs/jobs-scriptrunners-fleet.eli16.md",
+    "src/config/ConfigDefaults.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/devGatedFeatures.ts",
+    "src/scheduler/JobScheduler.ts",
+    "tests/e2e/job-cost-lifecycle.test.ts",
+    "tests/integration/health-check-script-runner-route.test.ts",
+    "tests/unit/job-cost-runner/JobScheduler-post-gate-definition.test.ts",
+    "tests/unit/job-cost-runner/JobScheduler-script-runner.test.ts",
+    "upgrades/next/jobs-scriptrunners-fleet.md",
+    "upgrades/side-effects/jobs-scriptrunners-fleet.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Moves one feature flag default (jobs.scriptRunners.enabled) to on for every agent; per-job selection and audit gates are unchanged, and enabled:false restores sessions live at the next trigger.",
+  "eli16Path": "docs/specs/jobs-scriptrunners-fleet.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/jobs-scriptrunners-fleet.md",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

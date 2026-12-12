@@ -5,7 +5,8 @@
  * `runner: session-rollback` and a Haiku session ran every 5 minutes: the
  * code-owned audit gate held every first-wave slug except llm-decision-grading.
  * health-check makes no model call as a script (its triage is code-dark), so
- * it now joins the no-model allowlist. The fleet is unchanged.
+ * it now joins the no-model allowlist. On the fleet runners are on by default
+ * (F6), but the shipped first-wave exclusions still keep health-check a session.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -89,10 +90,16 @@ describe('GET /jobs — health-check runner (integration)', () => {
     expect(await runnerOf('health-check')).toBe('session-rollback');
   });
 
-  it('keeps fleet agents on the session path', async () => {
+  it('runs fleet agents\' scripts by default; the shipped exclusions and the switch still hold (F6)', async () => {
     agentConfig = {};
+    await scheduler.prepareSupervisionCensus('health-check');
+    expect(scheduler.scriptCensusUnavailable()).toBe(false);
     expect(await runnerOf('health-check')).toBe('session-rollback');
+    expect(await runnerOf('llm-decision-grading')).toBe('script');
     agentConfig = { jobs: { scriptRunners: { disabledSlugs: [] } } };
+    expect(await runnerOf('health-check')).toBe('script');
+    agentConfig = { jobs: { scriptRunners: { enabled: false, disabledSlugs: [] } } };
     expect(await runnerOf('health-check')).toBe('session-rollback');
+    expect(await runnerOf('llm-decision-grading')).toBe('session-rollback');
   });
 });

@@ -106,7 +106,7 @@ const DISABLED = (slug: string) => ({ developmentAgent: true, jobs: { scriptRunn
 describe('post-gate check: projection is not a definition change', () => {
   it.each([
     ['a slug in disabledSlugs', DISABLED('probe')],
-    ['the fleet default, where script runners are dark', {}],
+    ['the explicit rollback switch (enabled: false)', { jobs: { scriptRunners: { enabled: false } } }],
   ])('a gated script job projected by %s runs as its session', async (_label, cfg) => {
     project = createTempProject();
     addGatedScriptJob(project.stateDir, 'probe', 'true');
