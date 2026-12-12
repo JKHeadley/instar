@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "slug": "planned-gap-dispatch",
+  "timestamp": "2026-12-12T13:49:53.000Z",
+  "artifactPath": "upgrades/side-effects/planned-gap-dispatch.md",
+  "sideEffectsPath": "upgrades/side-effects/planned-gap-dispatch.md",
+  "eli16Path": "docs/specs/planned-gap-dispatch.eli16.md",
+  "artifactSha256": "aedbb9026aa451187e9491edbbec8b9ad6e2748b126ba9dd150f6661e76a3956",
+  "coveredFiles": [
+    "docs/specs/planned-gap-dispatch.eli16.md",
+    "scripts/local-verify-book-gap.mjs",
+    "src/commands/server.ts",
+    "src/data/awareness/local-verify-planned-gaps.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/PlannedGapStore.ts",
+    "src/localVerify/localVerifyMachineId.ts",
+    "src/localVerify/localVerifyWiring.ts",
+    "src/server/routes.ts",
+    "tests/e2e/local-verify-planned-gaps-alive.test.ts",
+    "tests/integration/local-verify-planned-gaps-route.test.ts",
+    "tests/unit/localVerify/PlannedGapStore.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/plannedGapDispatch.test.ts",
+    "upgrades/next/planned-gap-dispatch.md",
+    "upgrades/side-effects/planned-gap-dispatch.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Ladder car (Chief): the dispatcher half of the converged, approved planned-gap-record spec (#4322), plus the Chief's 30-minute and 10-minute booking limits and the ladder-car window-only rule. Inert until plannedGaps.bookerSession is set; revert removes it. Second pass: Increasing Throughput CONCUR 05:39 PT (static delta from f3ffbc16); Mac mini run-718 GREEN.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the only timer added is a one-shot pump at a planned gap's end (earliest pending end only; gaps are at most 30 minutes and 500 rows); the pump is the existing queue pump; no restart, spawn, kill, retry, notify or re-drive is added"
+  }
+}

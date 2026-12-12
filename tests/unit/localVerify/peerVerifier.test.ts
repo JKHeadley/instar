@@ -1988,6 +1988,34 @@ describe('a main verify on whichever host is free', () => {
       expect(c.signals).toContain('local-verify:peer-main-disagreement:peer1');
     });
 
+    // Planned gaps: an arbitration is a full main run, so a gap on the arbiter that holds main keeps it from arbitrating.
+    it.each([[true, 0], [false, 1]] as const)('an arbiter inside a planned gap that holds main: %s -> %i arbitration(s) sent', async (holdsMain, sent) => {
+      const { c } = await peerGreen();
+      c.peer.signAs('self');
+      c.svc.setPeerWiring({ peers: () => [{ machineId: 'peer1', url: 'http://peer1:4042' }, { machineId: 'peer2', url: 'http://peer2:4042' }] });
+      // A live window on peer2 for the whole test; it holds main only when holdsMain is true.
+      c.seams.plannedGapAdmission = (q) => (q.machine === 'peer2' && (!q.isMain || holdsMain)
+        ? { blocked: true, gapId: 'PG-arb', phase: 'window', startAt: new Date(c.now() - 60_000).toISOString(), endAt: new Date(c.now() + 10 * H).toISOString(), purpose: 'install' }
+        : { blocked: false });
+      c.advance(2.5 * H + 60_000);
+      await c.svc.tick();
+      c.setForeignHolders([]);
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 0, 'failure');
+      await c.flush();
+      await c.svc.tick();
+      await c.runTimers();
+      await mainRun(c, 1, 'failure');
+      await c.flush();
+      expect(c.peer.runs().filter((r) => r.kind === 'main-arbitration')).toHaveLength(sent);
+      if (sent === 0) {
+        // The one-shot behaviour is kept: no arbiter, so the owner is told once, and the episode is marked arbitrated.
+        expect(c.signals).toContain('local-verify:peer-main-disagreement:peer1');
+        expect((trustOf(c.stateDir).quarantine['peer1'] as { arbitrated?: boolean }).arbitrated).toBe(true);
+      }
+    });
+
     // Throughput's condition on amendment 1: a peer admitted only by its busy opt-in never arbitrates.
     it.each([
       ['machine-busy', true, 0], ['machine-busy-cpu', true, 0], ['load-unknown', true, 0],

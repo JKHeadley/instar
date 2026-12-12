@@ -95,6 +95,7 @@ import { SharedFailureWatch, type SharedFailure } from './sharedFailureWatch.js'
 import { MainRedNotice, type LineNotice } from './mainRedNotice.js';
 import { FirstPartGroups } from './firstPartTrial.js';
 import { FirstPartReport, observation, redMainEpisode, type FirstPartEvidence, type ObservationDetail } from './firstPartReport.js';
+import { PLANNED_GAP_DEFERRED_EVENT, type AdmissionDecision, type AdmissionQuery } from './PlannedGapStore.js';
 
 /** A verify peer's fit for a full verify (resource-aware placement §4). */
 export interface PeerFit {
@@ -434,6 +435,18 @@ export interface LocalVerifyServiceSeams {
   squashAuditInputsUnchanged?(baseSha: string, landedSha: string): Promise<boolean>;
   readMainForDispatch?(): Promise<string | null>;
   firstPartHistory?(green: string, red: string): Promise<Array<{ head: string; message: string }> | null>;
+  /**
+   * Planned gaps (PlannedGapStore.isAdmissionBlocked, binding gaps read fresh from disk): asked
+   * before a queued run starts on this machine and before one is reserved for a peer. Absent ⇒
+   * no gap holds anything.
+   */
+  plannedGapAdmission?(q: AdmissionQuery): AdmissionDecision;
+  /**
+   * The id planned gaps name this machine by, read live (localVerifyMachineId: the identity's id,
+   * else `m_host_<hostname>`), the same accessor the planned-gaps route and booking script use.
+   * Absent or throwing ⇒ `cfg.machineId`.
+   */
+  plannedGapSelfMachineId?(): string;
   now?(): number;
   setTimer?(fn: () => void, ms: number): void;
   /** The draw that assigns a pull request to the first-part trial's `with` or `without` (0..1). Absent ⇒ Math.random. */
@@ -1403,6 +1416,10 @@ export class LocalVerifyService {
   private failedFileDiagnosisPeer: FailedFileDiagnosisPeerService | null = null;
   private replayAdmissionRunning = false;
   private replayWakeAt = 0;
+  /** Planned gaps: (gap, PR, head) already audited as held back (one row each), the pending wake at a gap's end, the last error audited. */
+  private readonly plannedGapDeferred = new Set<string>();
+  private plannedGapWakeAt = 0;
+  private plannedGapErrorAudited: string | null = null;
   private replayCapacitySweepAt = 0;
   private replayCapacitySweepCursor = 0;
   /** Processes per slow lane (`monitoring.localVerify.laneShards`; absent ⇒ the policy defaults). */
@@ -3911,6 +3928,9 @@ export class LocalVerifyService {
       if (!this.peerPinned(peer.machineId, st.signerKeyHash)) continue;
       // Again at the moment of sending: the reading may have moved while an earlier candidate or this status was awaited.
       if (this.optedInWithoutRoom(peer)) continue;
+      // Planned gaps: an arbitration is a full `main` run, so a gap on this peer that holds main
+      // keeps it from arbitrating (the next candidate is tried; none ⇒ the owner is told, as before).
+      if (this.plannedGapHolds({ pr: MAIN_VERIFY_PR, headSha: head, kind: 'main', priority: QUEUE_PRIORITY.main }, peer.machineId)) continue;
       const req: PeerRunRequest = {
         attemptId: crypto.randomBytes(16).toString('hex'), pr: MAIN_VERIFY_PR, headSha: head, baseSha: head, baseRefName: 'main',
         verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash, coordinatorMachineId: this.cfg.machineId, leaseEpoch: lease.epoch, kind: 'main-arbitration',
@@ -4692,13 +4712,22 @@ export class LocalVerifyService {
           // (arbitration is chosen separately and excludes both: startArbitration).
           const busyAdmitted = this.peerBusyAllowedNow.has(peer.machineId);
           const prOnly = restartPause || !!trial || carrierScale(peer) > 1 || busyAdmitted;
-          let chosen = sorted.find((e) => (!prOnly || e.kind !== 'main') && this.dispatchable(e, held));
+          // Planned gaps: an entry a binding gap on this peer holds back is passed over, so the next
+          // eligible one (a ladder car during a drain, say) can still go to it.
+          let gapHeld = false;
+          const eligible = (e: QueueEntry) => {
+            if (!this.dispatchable(e, held)) return false;
+            if (this.plannedGapHolds(e, peer.machineId)) { gapHeld = true; return false; }
+            return true;
+          };
+          let chosen = sorted.find((e) => (!prOnly || e.kind !== 'main') && eligible(e));
           // Nothing for a pull-request-only peer ends its turn only: a later peer may still take `main`.
-          if (!chosen) return busyAdmitted || carrierScale(peer) > 1 ? 'skip-peer' : null;
+          // Nothing because a gap on this peer holds it ends this peer's turn only, too.
+          if (!chosen) return busyAdmitted || carrierScale(peer) > 1 || gapHeld ? 'skip-peer' : null;
           if (chosen.kind === 'main') {
             // A free peer takes `main` under the same fair share as the local slot (never by
             // priority alone, which would hand it every opening and starve the waiting PRs).
-            const pr = sorted.find((e) => e.kind !== 'main' && this.dispatchable(e, held));
+            const pr = sorted.find((e) => e.kind !== 'main' && eligible(e));
             const turn = pr ? decideStart({ foreignHolders: 0, queue: [chosen, pr], now: this.now(), fairShare: this.fairShareState() }) : null;
             // A peer that keeps failing to confirm main's head is offered PRs only, for a while.
             // SEC-113 D2.4: a quarantined peer is never sent `main` (it still takes PRs).
@@ -4792,6 +4821,8 @@ export class LocalVerifyService {
         }
         if (trial && (JSON.stringify(this.smallPeerPolicy(peer.machineId)) !== JSON.stringify(trial)
           || !this.peerFitFn?.(peer.machineId, peer).smallPeerHeadroom || entry.kind === 'main')) continue;
+        // Planned gaps, again at the moment of reserving (the gap may have begun during the awaits above).
+        if (this.plannedGapHolds(entry, peer.machineId)) continue;
         // The head is fixed here, before the snapshot: a reserved entry is never retargeted.
         if (mainAtDispatch !== null) {
           // A peer only accepts the current protected head. Keep an older second strike local.
@@ -6279,11 +6310,81 @@ export class LocalVerifyService {
         return null;
       }
     }
+    // Planned gaps: an entry a binding gap on this machine holds back keeps its place and waits for the gap's end.
+    if (this.seams.plannedGapAdmission) {
+      const self = this.plannedGapSelfMachineId();
+      admissible = admissible.filter((e) => !this.plannedGapHolds(e, self));
+    }
     const d = decideStart({
       foreignHolders: 0, queue: admissible, now: this.now(),
       fairShare: this.fairShareState(),
     });
     return d.kind === 'start' ? admissible[d.index] : null;
+  }
+
+  /**
+   * Does a binding planned gap on `machine` hold this entry back now? Held ⇒ one
+   * `planned-gap-deferred` audit row per (gap, PR, head) and a pump armed at the gap's end, so the
+   * entry starts when the gap ends with no other event needed. Only admission is asked: a running
+   * check is never cancelled. A ladder car (the merge-throughput label level) is held by the
+   * window only, never by the drain. A seam that throws, or a record that cannot be read, admits
+   * (a broken gap record must never stop the line) and is audited once per distinct error.
+   */
+  private plannedGapSelfMachineId(): string {
+    try {
+      const id = this.seams.plannedGapSelfMachineId?.();
+      if (typeof id === 'string' && id.length > 0) return id;
+    } catch { /* @silent-fallback-ok — the service's own id, which the fallback accessor also produces on a host without an identity */ }
+    return this.cfg.machineId;
+  }
+
+  private plannedGapHolds(entry: Pick<QueueEntry, 'pr' | 'headSha' | 'kind' | 'priority'>, machine: string): boolean {
+    const ask = this.seams.plannedGapAdmission;
+    if (!ask) return false;
+    let d: AdmissionDecision;
+    try {
+      d = ask.call(this.seams, {
+        machine, now: this.now(), isMain: entry.kind === 'main',
+        windowOnly: entry.kind !== 'main' && entry.priority === QUEUE_PRIORITY.mergeThroughput,
+      });
+    } catch (err) {
+      this.notePlannedGapError(err instanceof Error ? err.message : String(err));
+      return false; // @silent-fallback-ok — audited once above; a gap check that cannot answer admits, so the line never stops on it
+    }
+    if (!d.blocked) {
+      if (d.recordError) this.notePlannedGapError(d.recordError);
+      return false;
+    }
+    const key = `${d.gapId}:${entry.pr}:${entry.headSha}`;
+    if (!this.plannedGapDeferred.has(key)) {
+      if (this.plannedGapDeferred.size >= 2000) this.plannedGapDeferred.clear(); // bounded: at worst a repeated row, never growth
+      this.plannedGapDeferred.add(key);
+      this.audit({ event: PLANNED_GAP_DEFERRED_EVENT, gapId: d.gapId, pr: entry.pr, head: entry.headSha, machine, phase: d.phase, endAt: d.endAt });
+    }
+    const end = Date.parse(d.endAt);
+    if (Number.isFinite(end)) this.wakePlannedGapAt(end);
+    return true;
+  }
+
+  private notePlannedGapError(detail: string): void {
+    const cut = detail.slice(0, 200);
+    if (this.plannedGapErrorAudited === cut) return;
+    this.plannedGapErrorAudited = cut;
+    this.audit({ event: 'planned-gap-check-error', detail: cut, decision: 'admitted' });
+  }
+
+  /** Pump once just after a gap ends (the earliest pending end wins; a later one is re-armed by that pump). */
+  private wakePlannedGapAt(at: number): void {
+    if (this.stopped || (this.plannedGapWakeAt !== 0 && this.plannedGapWakeAt <= at)) return;
+    this.plannedGapWakeAt = at;
+    const run = () => {
+      if (this.plannedGapWakeAt !== at) return;
+      this.plannedGapWakeAt = 0;
+      if (!this.stopped) this.pump();
+    };
+    const delay = Math.max(1, at - this.now() + 1);
+    if (this.seams.setTimer) this.seams.setTimer(run, delay);
+    else { const timer = setTimeout(run, delay); timer.unref?.(); }
   }
 
   private publishSuitePriority(active: boolean): void {

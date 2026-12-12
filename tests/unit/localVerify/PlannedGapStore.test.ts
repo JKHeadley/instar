@@ -16,6 +16,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SafeFsExecutor } from '../../../src/core/SafeFsExecutor.js';
 import {
+  PLANNED_GAP_LIMITS,
   PlannedGapStore,
   bodyHasToken,
   computeDailyGapMinutes,
@@ -135,14 +136,14 @@ describe('Record: booking', () => {
     expect(r.ok && r.gap.drainBasis).toBe('default-60-minutes');
   });
 
-  it('refuses an overlapping window on the same machine, allows another machine and an adjacent window', () => {
+  it("refuses an overlapping window on the same machine, allows another machine and another booker's adjacent window", () => {
     const h = harness();
     expect(h.store.book(input()).ok).toBe(true);
     const overlap = h.store.book(input({ id: 'PG-b', startAt: iso(START + 10 * MIN), drainFrom: undefined, drainBasis: undefined }));
     expect(overlap).toMatchObject({ ok: false, reason: 'overlap', conflictWith: 'PG-20261205-1400-fixture' });
     const other = h.store.book(input({ id: 'PG-c', machine: M2, startAt: iso(START + 10 * MIN), drainFrom: undefined, drainBasis: undefined }));
     expect(other.ok).toBe(true);
-    const adjacent = h.store.book(input({ id: 'PG-d', startAt: iso(END), drainFrom: undefined, drainBasis: undefined }));
+    const adjacent = h.store.book(input({ id: 'PG-d', startAt: iso(END), drainFrom: undefined, drainBasis: undefined, bookedBy: 'other-booker' }));
     expect(adjacent.ok).toBe(true);
     const dup = h.store.book(input({ startAt: iso(START + 300 * MIN), drainFrom: undefined, drainBasis: undefined }));
     expect(dup).toMatchObject({ ok: false, reason: 'duplicate-id' });
@@ -153,7 +154,8 @@ describe('Record: booking', () => {
     const h = harness();
     expect(h.store.book(input()).ok).toBe(true);
     expect(h.store.release('PG-20261205-1400-fixture', iso(START + 5 * MIN)).ok).toBe(true);
-    expect(h.store.book(input({ id: 'PG-after', startAt: iso(START + 5 * MIN), drainFrom: undefined, drainBasis: undefined })).ok).toBe(true);
+    // Ten minutes after the release: the spacing rule counts from the effective end.
+    expect(h.store.book(input({ id: 'PG-after', startAt: iso(START + 15 * MIN), drainFrom: undefined, drainBasis: undefined })).ok).toBe(true);
   });
 
   it('refuses holdsMain without a Chief basis id', () => {
@@ -484,13 +486,20 @@ describe('Daily alarm: reported, never refused', () => {
       h.approve(msgId, id, M1, day + startMin * MIN, day + (startMin + minutes) * MIN);
       return h.store.book(input({ id, startAt: iso(day + startMin * MIN), durationMinutes: minutes, marginMinutes: 0, drainFrom: undefined, drainBasis: undefined, approvalMessageId: msgId }));
     };
-    expect(book('PG-a', 60, 120, 'a').ok).toBe(true);
-    const second = book('PG-b', 180, 120, 'b');
-    expect(second.ok && second.daily).toMatchObject({ minutes: 240, alarm: false });
-    const third = book('PG-c', 300, 10, 'c');
+    // Eight 30-minute gaps, each 10 minutes after the last (the spacing rule): 240 minutes.
+    const ids: string[] = [];
+    let last: ReturnType<typeof book> | null = null;
+    for (let i = 0; i < 8; i++) {
+      const id = `PG-a${i}`;
+      ids.push(id);
+      last = book(id, 60 + i * 40, 30, `a${i}`);
+      expect(last.ok).toBe(true);
+    }
+    expect(last && last.ok && last.daily).toMatchObject({ minutes: 240, alarm: false });
+    const third = book('PG-c', 60 + 8 * 40, 10, 'c');
     expect(third.ok).toBe(true); // never refused
     expect(third.ok && third.daily).toMatchObject({ minutes: 250, alarm: true });
-    expect(h.store.dailyGapMinutes(M1, '2026-12-06')).toMatchObject({ minutes: 250, alarm: true, gapIds: ['PG-a', 'PG-b', 'PG-c'] });
+    expect(h.store.dailyGapMinutes(M1, '2026-12-06')).toMatchObject({ minutes: 250, alarm: true, gapIds: [...ids, 'PG-c'] });
     expect(h.store.dailyGapMinutes(M2, '2026-12-06')).toMatchObject({ minutes: 0, alarm: false });
     expect(h.log().find((row) => row.event === 'booked' && (row.gap as PlannedGap).id === 'PG-c')).toMatchObject({ dailyAlarm: true });
   });
@@ -498,11 +507,11 @@ describe('Daily alarm: reported, never refused', () => {
   it('counts only binding (approved) gaps', () => {
     const h = harness();
     const day = Date.parse('2026-12-06T00:00:00.000Z');
-    const r = h.store.book(input({ id: 'PG-unapproved', startAt: iso(day + 60 * MIN), durationMinutes: 300, marginMinutes: 0, drainFrom: undefined, drainBasis: undefined, approvalMessageId: 'none' }));
+    const r = h.store.book(input({ id: 'PG-unapproved', startAt: iso(day + 60 * MIN), durationMinutes: 30, marginMinutes: 0, drainFrom: undefined, drainBasis: undefined, approvalMessageId: 'none' }));
     expect(r.ok && r.daily).toMatchObject({ minutes: 0, alarm: false });
     expect(h.store.dailyGapMinutes(M1, '2026-12-06')).toMatchObject({ minutes: 0, alarm: false, gapIds: [] });
-    h.approve('none', 'PG-unapproved', M1, day + 60 * MIN, day + 360 * MIN);
-    expect(h.store.dailyGapMinutes(M1, '2026-12-06')).toMatchObject({ minutes: 300, alarm: true });
+    h.approve('none', 'PG-unapproved', M1, day + 60 * MIN, day + 90 * MIN);
+    expect(h.store.dailyGapMinutes(M1, '2026-12-06')).toMatchObject({ minutes: 30, alarm: false });
   });
 
   it('daysOverlapped names each UTC day a gap crosses', () => {
@@ -607,10 +616,14 @@ describe('Review round 1: tighter approval, sizing and visibility', () => {
     expect(r.ok).toBe(true);
   });
 
-  it('refuses a window longer than 24 hours and overlong text instead of cutting it', () => {
+  it('refuses a window longer than 30 minutes and overlong text instead of cutting it', () => {
     const h = harness();
-    expect(h.store.book(input({ durationMinutes: 24 * 60, marginMinutes: 1 }))).toMatchObject({ ok: false, reason: 'window-too-long' });
-    expect(h.store.book(input({ durationMinutes: 24 * 60 - 5, marginMinutes: 5 })).ok).toBe(true);
+    expect(PLANNED_GAP_LIMITS.maxWindowMs).toBe(30 * MIN);
+    const long = h.store.book(input({ durationMinutes: 30, marginMinutes: 1 }));
+    expect(long).toMatchObject({ ok: false, reason: 'window-too-long' });
+    expect(long.ok === false && long.detail).toContain('30 minutes');
+    expect(h.log().some((row) => row.event === 'book-refused' && row.reason === 'window-too-long')).toBe(true);
+    expect(h.store.book(input({ durationMinutes: 25, marginMinutes: 5 })).ok).toBe(true);
     const h2 = harness();
     expect(h2.store.book(input({ purpose: 'p'.repeat(301) }))).toMatchObject({ ok: false, reason: 'text-too-long' });
     expect(h2.store.book(input({ purpose: 'p'.repeat(300) })).ok).toBe(true);
@@ -709,5 +722,71 @@ describe('Review round 1: tighter approval, sizing and visibility', () => {
     const dirLog = tmpState();
     fs.mkdirSync(path.join(dirLog, 'logs', 'local-verify.jsonl'), { recursive: true }); // a directory: exists but cannot be read as a log
     expect(readPlannedGapDeferralsWithMeta(dirLog)).toMatchObject({ rows: [], readError: 'audit-log-unreadable' });
+  });
+});
+
+describe('Size and spacing limits', () => {
+  it('a hand-written row longer than 30 minutes never binds', () => {
+    const long = gap({ endAt: iso(START + 40 * MIN), durationMinutes: 35, marginMinutes: 5 });
+    const resolver = () => ({ delivered: true, fromSession: BOOKER, fromMachine: BOOKER_MACHINE, body: bodyFor('PG-g1', M1, START, START + 40 * MIN) });
+    expect(validateGap(long, resolver, { bookerSession: BOOKER, bookerMachine: BOOKER_MACHINE })).toEqual({ binding: false, reason: 'window-too-long' });
+    const ok = gap({ endAt: iso(START + 30 * MIN), durationMinutes: 25, marginMinutes: 5 });
+    const okResolver = () => ({ delivered: true, fromSession: BOOKER, fromMachine: BOOKER_MACHINE, body: bodyFor('PG-g1', M1, START, START + 30 * MIN) });
+    expect(validateGap(ok, okResolver, { bookerSession: BOOKER, bookerMachine: BOOKER_MACHINE })).toEqual({ binding: true });
+  });
+
+  it("refuses a gap starting within 10 minutes of the end of the same booker's previous gap on the machine", () => {
+    expect(PLANNED_GAP_LIMITS.minGapBetweenOwnBookingsMs).toBe(10 * MIN);
+    const h = harness();
+    expect(h.store.book(input()).ok).toBe(true); // [START, END)
+    const soon = h.store.book(input({ id: 'PG-soon', startAt: iso(END + 9 * MIN), drainFrom: undefined, drainBasis: undefined }));
+    expect(soon).toMatchObject({ ok: false, reason: 'too-soon-after-own-gap', conflictWith: 'PG-20261205-1400-fixture' });
+    expect(soon.ok === false && soon.detail).toContain('10 minutes');
+    // Booked in the other order: the earlier gap may not end within 10 minutes of the later one's start.
+    const before = h.store.book(input({ id: 'PG-before', startAt: iso(START - 25 * MIN), drainFrom: undefined, drainBasis: undefined, durationMinutes: 15, marginMinutes: 5 }));
+    expect(before).toMatchObject({ ok: false, reason: 'too-soon-after-own-gap' });
+    // Exactly 10 minutes, another machine, or another booker: allowed.
+    expect(h.store.book(input({ id: 'PG-ten', startAt: iso(END + 10 * MIN), drainFrom: undefined, drainBasis: undefined })).ok).toBe(true);
+    expect(h.store.book(input({ id: 'PG-m2', machine: M2, startAt: iso(END), drainFrom: undefined, drainBasis: undefined })).ok).toBe(true);
+    expect(h.store.book(input({ id: 'PG-other', startAt: iso(END + 60 * MIN), drainFrom: undefined, drainBasis: undefined, bookedBy: 'other-booker' })).ok).toBe(true);
+    expect(h.log().some((row) => row.event === 'book-refused' && row.reason === 'too-soon-after-own-gap')).toBe(true);
+  });
+
+  it("a too-soon gap books with the Chief's basis id, and binds only when that basis checks out", () => {
+    const h = harness();
+    expect(h.store.book(input()).ok).toBe(true);
+    h.approve('msg-1', 'PG-20261205-1400-fixture', M1, START, END);
+    const s2 = END + 5 * MIN;
+    const e2 = s2 + 20 * MIN;
+    const r = h.store.book(input({ id: 'PG-chief', startAt: iso(s2), drainFrom: undefined, drainBasis: undefined, approvalMessageId: 'msg-2', chiefBasisMessageId: 'msg-chief' }));
+    expect(r.ok).toBe(true);
+    h.approve('msg-2', 'PG-chief', M1, s2, e2);
+    // No Chief message yet: the later gap does not bind, the earlier one does.
+    expect(h.store.list(START - MIN).gaps.map((g) => g.id)).toEqual(['PG-20261205-1400-fixture']);
+    expect(h.store.list(START - MIN).ignored).toEqual([expect.objectContaining({ id: 'PG-chief', reason: 'too-soon-after-own-gap' })]);
+    h.messages.set('msg-chief', { delivered: true, fromSession: CHIEF, fromMachine: BOOKER_MACHINE, body: bodyFor('PG-chief', M1, s2, e2, 'HOLD-MAIN', s2 - 60 * MIN) });
+    expect(h.store.list(START - MIN).gaps.map((g) => g.id)).toEqual(['PG-20261205-1400-fixture', 'PG-chief']);
+  });
+
+  it('a hand-written too-soon row from the same booker does not bind', () => {
+    const h = harness();
+    expect(h.store.book(input()).ok).toBe(true);
+    h.approve('msg-1', 'PG-20261205-1400-fixture', M1, START, END);
+    const s2 = END + 2 * MIN;
+    const row = gap({ id: 'PG-hand', startAt: iso(s2), endAt: iso(s2 + 20 * MIN), drainFrom: iso(s2 - 60 * MIN), approvalMessageId: 'msg-hand' });
+    const file = JSON.parse(fs.readFileSync(h.store.filePath, 'utf-8')) as { gaps: unknown[] };
+    fs.writeFileSync(h.store.filePath, JSON.stringify({ gaps: [...file.gaps, row] }));
+    h.approve('msg-hand', 'PG-hand', M1, s2, s2 + 20 * MIN);
+    expect(h.store.isAdmissionBlocked({ machine: M1, now: s2 + MIN })).toEqual({ blocked: false });
+    expect(h.store.isAdmissionBlocked({ machine: M1, now: START + MIN })).toMatchObject({ blocked: true, gapId: 'PG-20261205-1400-fixture' });
+  });
+
+  it('windowOnly (a ladder car): the drain never holds it, the window does', () => {
+    const g = gap();
+    expect(decideAdmission([g], { machine: M1, now: START - 10 * MIN })).toMatchObject({ blocked: true, phase: 'drain' });
+    expect(decideAdmission([g], { machine: M1, now: START - 10 * MIN, windowOnly: true })).toEqual({ blocked: false });
+    expect(decideAdmission([g], { machine: M1, now: START - 10 * MIN, windowOnly: true, expectedFinishAt: START + 30 * MIN })).toEqual({ blocked: false });
+    expect(decideAdmission([g], { machine: M1, now: START + MIN, windowOnly: true })).toMatchObject({ blocked: true, phase: 'window' });
+    expect(decideAdmission([g], { machine: M1, now: END, windowOnly: true })).toEqual({ blocked: false });
   });
 });

@@ -28,10 +28,16 @@
  *     decision; `PlannedGapStore.isAdmissionBlocked` feeds it the binding gaps read fresh from disk.
  *   - Daily alarm: more than 240 minutes of gaps on one machine in one day is REPORTED
  *     (`alarm: true`), never refused.
+ *   - Size and spacing: a window is at most 30 minutes (a longer one is refused at booking and
+ *     does not bind if written by hand), and one booker's gap may not start within 10 minutes of
+ *     the end of that booker's previous gap on the same machine unless the later gap carries the
+ *     Chief's basis message (the same check `holdsMain` uses). Both keep a booker from turning a
+ *     test machine into a standing hold that starves the queue.
  *
- * The dispatcher's own part (rechecking before spawn and before peer reservation, writing one
- * `planned-gap-deferred` audit row per gap, PR and head) lives with the dispatcher; this module
- * only reads those rows back for the visibility route (`readPlannedGapDeferrals`).
+ * The dispatcher's own part (LocalVerifyService: rechecking before a local start and before a
+ * peer reservation, writing one `planned-gap-deferred` audit row per gap, PR and head) lives with
+ * the dispatcher; this module only reads those rows back for the visibility route
+ * (`readPlannedGapDeferrals`).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,8 +58,13 @@ export const PLANNED_GAP_LIMITS = Object.freeze({
   defaultDrainLeadMs: 60 * 60_000,
   /** At most this many rows in the file; a booking past it is refused. */
   maxGaps: 500,
-  /** Longest window one booking may hold (duration plus margin); a longer one is refused. */
-  maxWindowMs: 24 * 60 * 60_000,
+  /** Longest window one booking may hold (duration plus margin); a longer one is refused and never binds. */
+  maxWindowMs: 30 * 60_000,
+  /**
+   * One booker's next gap on a machine may not start sooner than this after the end of its
+   * previous gap there, unless the later gap carries the Chief's basis message.
+   */
+  minGapBetweenOwnBookingsMs: 10 * 60_000,
   /** Text longer than this is refused at booking, never cut. */
   purposeChars: 300,
   labelChars: 200,
@@ -124,6 +135,13 @@ export interface PlannedGapPolicy {
 
 export type GapValidation = { binding: true } | { binding: false; reason: string };
 
+/** The policy from a `monitoring.localVerify.plannedGaps` config value (anything else ⇒ no gap binds). */
+export function parsePlannedGapPolicy(raw: unknown): PlannedGapPolicy {
+  const pg = raw && typeof raw === 'object' ? raw as { bookerSession?: unknown; bookerMachine?: unknown; chiefSession?: unknown } : undefined;
+  const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
+  return { bookerSession: str(pg?.bookerSession), bookerMachine: str(pg?.bookerMachine), chiefSession: str(pg?.chiefSession) };
+}
+
 export interface BookInput {
   id: string;
   machine: string;
@@ -159,6 +177,11 @@ export interface AdmissionQuery {
   expectedFinishAt?: number;
   /** A `main` verify: never blocked by a gap unless that gap holds main. */
   isMain?: boolean;
+  /**
+   * Held only during the window, never by the drain before it: a ladder car (the highest PR label
+   * level) is never held longer than the gap itself.
+   */
+  windowOnly?: boolean;
 }
 
 export type AdmissionDecision =
@@ -338,6 +361,8 @@ export function validateGap(g: unknown, resolver: ApprovalResolver, policy: Plan
   const sized = typeof g.durationMinutes === 'number' && typeof g.marginMinutes === 'number'
     ? Math.round((g.durationMinutes + g.marginMinutes) * 60_000) : NaN;
   if (ms(g.endAt)! - ms(g.startAt)! !== sized) return { binding: false, reason: 'window-size-mismatch' };
+  // A window longer than the limit (a row written by hand, or booked before the limit) never binds.
+  if (sized > PLANNED_GAP_LIMITS.maxWindowMs) return { binding: false, reason: 'window-too-long' };
   if (typeof g.approvalMessageId !== 'string' || !isSafeFileId(g.approvalMessageId)) return { binding: false, reason: 'no-approval-id' };
   const a = safeResolve(resolver, g.approvalMessageId);
   if (!a) return { binding: false, reason: 'approval-unresolved' };
@@ -346,19 +371,42 @@ export function validateGap(g: unknown, resolver: ApprovalResolver, policy: Plan
   if (policy.bookerMachine && a.fromMachine !== policy.bookerMachine) return { binding: false, reason: 'approval-wrong-machine' };
   if (!bodyNamesGap(a.body, g)) return { binding: false, reason: 'approval-body-mismatch' };
   if (g.holdsMain) {
-    // Holding `main` is the Chief of Staff's decision alone: with no Chief session configured,
-    // nobody can approve it, and the booking message can never stand in for the Chief's basis.
-    if (!policy.chiefSession) return { binding: false, reason: 'chief-not-configured' };
-    if (policy.chiefSession === policy.bookerSession) return { binding: false, reason: 'chief-same-as-booker' };
-    const basisId = g.chiefBasisMessageId;
-    if (typeof basisId !== 'string' || !isSafeFileId(basisId)) return { binding: false, reason: 'chief-basis-missing' };
-    if (basisId === g.approvalMessageId) return { binding: false, reason: 'chief-basis-same-as-approval' };
-    const c = safeResolve(resolver, basisId);
-    if (!c || c.delivered !== true) return { binding: false, reason: 'chief-basis-unresolved' };
-    if (c.fromSession !== policy.chiefSession) return { binding: false, reason: 'chief-basis-wrong-sender' };
-    if (!bodyNamesGap(c.body, g, 'HOLD-MAIN')) return { binding: false, reason: 'chief-basis-body-mismatch' };
+    const why = chiefBasisRefusal(g, resolver, policy);
+    if (why) return { binding: false, reason: why };
   }
   return { binding: true };
+}
+
+/**
+ * The Chief's basis check, shared by `holdsMain` and the spacing exception: null when the gap's
+ * `chiefBasisMessageId` resolves, was delivered from the configured Chief session (never the
+ * booking session), and its first line is `HOLD-MAIN <id>` naming the gap's machine and times.
+ */
+export function chiefBasisRefusal(g: PlannedGap, resolver: ApprovalResolver, policy: PlannedGapPolicy): string | null {
+  // The Chief of Staff's decision alone: with no Chief session configured, nobody can approve it,
+  // and the booking message can never stand in for the Chief's basis.
+  if (!policy.chiefSession) return 'chief-not-configured';
+  if (policy.chiefSession === policy.bookerSession) return 'chief-same-as-booker';
+  const basisId = g.chiefBasisMessageId;
+  if (typeof basisId !== 'string' || !isSafeFileId(basisId)) return 'chief-basis-missing';
+  if (basisId === g.approvalMessageId) return 'chief-basis-same-as-approval';
+  const c = safeResolve(resolver, basisId);
+  if (!c || c.delivered !== true) return 'chief-basis-unresolved';
+  if (c.fromSession !== policy.chiefSession) return 'chief-basis-wrong-sender';
+  if (!bodyNamesGap(c.body, g, 'HOLD-MAIN')) return 'chief-basis-body-mismatch';
+  return null;
+}
+
+/**
+ * Is `later` too close after `earlier`? Same machine, same booker, both open, and `later` starts
+ * at or after `earlier`'s effective end but less than `minGapBetweenOwnBookingsMs` after it.
+ */
+export function tooSoonAfterOwnGap(earlier: { machine: string; bookedBy: unknown; end: number; start: number }, later: { machine: string; bookedBy: unknown; start: number }): boolean {
+  if (earlier.machine !== later.machine) return false;
+  if (typeof earlier.bookedBy !== 'string' || earlier.bookedBy !== later.bookedBy) return false;
+  if (earlier.end <= earlier.start) return false; // released at or before its start: it never opened
+  const spacing = later.start - earlier.end;
+  return spacing >= 0 && spacing < PLANNED_GAP_LIMITS.minGapBetweenOwnBookingsMs;
 }
 
 /**
@@ -370,6 +418,7 @@ export function validateGap(g: unknown, resolver: ApprovalResolver, policy: Plan
  *  - At or after effectiveEnd (endAt, or an earlier releasedAt): not blocked.
  *  - A gap released at or before its startAt never opens: no window and no drain.
  *  - A `main` verify is never blocked unless the gap holds main.
+ *  - `windowOnly` (a ladder car): only the window blocks, never the drain.
  * With several gaps, the first blocking one in start order is named.
  */
 export function decideAdmission(gaps: readonly PlannedGap[], q: AdmissionQuery): AdmissionDecision {
@@ -388,6 +437,7 @@ export function decideAdmission(gaps: readonly PlannedGap[], q: AdmissionQuery):
     if (end <= start) continue;
     const blocked = { blocked: true as const, gapId: g.id, startAt: g.startAt, endAt: iso(end), purpose: g.purpose };
     if (q.now >= start) return { ...blocked, phase: 'window' as const };
+    if (q.windowOnly === true) continue;
     if (q.now >= drain && expected > start) return { ...blocked, phase: 'drain' as const };
     // Before the drain, a run the caller knows will cross into the window is held too.
     if (known !== null && known > start) return { ...blocked, phase: 'drain' as const };
@@ -640,6 +690,13 @@ export class PlannedGapStore {
         if (a.s < b.e && b.s < a.e) { overlapping.add(a.g); overlapping.add(b.g); }
       }
     }
+    // Spacing: a gap that starts too soon after its own booker's previous gap on the machine.
+    const tooSoon = new Set<unknown>();
+    for (const a of open) {
+      for (const b of open) {
+        if (a !== b && tooSoonAfterOwnGap({ machine: a.g.machine, bookedBy: a.g.bookedBy, start: a.s, end: a.e }, { machine: b.g.machine, bookedBy: b.g.bookedBy, start: b.s })) tooSoon.add(b.g);
+      }
+    }
     return rows.map((g) => {
       if (!isWellFormedGap(g)) return { row: g, gap: null, v: { binding: false, reason: 'malformed' } };
       if ((counts.get(g.id) ?? 0) > 1) {
@@ -652,7 +709,12 @@ export class PlannedGapStore {
       }
       // Rows the caller cannot use (ended, or for another machine) skip the message reads.
       if (!relevant(g)) return { row: g, gap: g, v: { binding: false, reason: 'not-relevant' } };
-      return { row: g, gap: g, v: this.validate(g) };
+      const v = this.validate(g);
+      if (v.binding && tooSoon.has(g) && chiefBasisRefusal(g, this.d.resolveApproval, this.d.policy()) !== null) {
+        this.logIgnoredOnce(g.id, 'too-soon-after-own-gap');
+        return { row: g, gap: g, v: { binding: false, reason: 'too-soon-after-own-gap' } };
+      }
+      return { row: g, gap: g, v };
     });
   }
 
@@ -741,7 +803,7 @@ export class PlannedGapStore {
     const durationSource = cleanText(input.durationSource, PLANNED_GAP_LIMITS.labelChars);
     if (!durationSource) return refuse('bad-duration-source', { detail: 'durationSource must say where the duration came from (measured or declared)' });
     const sizedEnd = start + Math.round((input.durationMinutes + input.marginMinutes) * 60_000);
-    if (sizedEnd - start > PLANNED_GAP_LIMITS.maxWindowMs) return refuse('window-too-long', { detail: 'durationMinutes + marginMinutes may not exceed 24 hours' });
+    if (sizedEnd - start > PLANNED_GAP_LIMITS.maxWindowMs) return refuse('window-too-long', { detail: `durationMinutes + marginMinutes may not exceed ${PLANNED_GAP_LIMITS.maxWindowMs / 60_000} minutes; a longer gap would not bind` });
     for (const [field, raw, max] of [
       ['purpose', input.purpose, PLANNED_GAP_LIMITS.purposeChars],
       ['bookedBy', input.bookedBy, PLANNED_GAP_LIMITS.labelChars],
@@ -789,6 +851,20 @@ export class PlannedGapStore {
       const ge = effectiveEndMs(g);
       if (ge <= gs) continue; // released at or before its start: it never opens, so it holds no time
       if (start < ge && gs < sizedEnd) return refuse('overlap', { conflictWith: g.id });
+    }
+    // Spacing, in both directions: the later of two of this booker's gaps needs the Chief's basis id
+    // (whether it binds is then the Chief basis check at validation).
+    const spacingMin = PLANNED_GAP_LIMITS.minGapBetweenOwnBookingsMs / 60_000;
+    for (const g of kept) {
+      if (!isWellFormedGap(g) || g.machine !== input.machine) continue;
+      const gs = ms(g.startAt)!;
+      const ge = effectiveEndMs(g);
+      if (!chiefBasisMessageId && tooSoonAfterOwnGap({ machine: g.machine, bookedBy: g.bookedBy, start: gs, end: ge }, { machine: input.machine, bookedBy, start })) {
+        return refuse('too-soon-after-own-gap', { conflictWith: g.id, detail: `a gap may not start within ${spacingMin} minutes of the end of the same booker's previous gap on this machine (${g.id} ends ${iso(ge)}) without the Chief's basis message` });
+      }
+      if (!g.chiefBasisMessageId && tooSoonAfterOwnGap({ machine: input.machine, bookedBy, start, end: sizedEnd }, { machine: g.machine, bookedBy: g.bookedBy, start: gs })) {
+        return refuse('too-soon-after-own-gap', { conflictWith: g.id, detail: `${g.id} would start within ${spacingMin} minutes of this gap's end; the later gap needs the Chief's basis message` });
+      }
     }
     if (kept.length >= PLANNED_GAP_LIMITS.maxGaps) return refuse('too-many-gaps');
 
