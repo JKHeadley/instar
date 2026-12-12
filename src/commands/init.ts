@@ -5430,6 +5430,13 @@ export const MACOS_BROWSER_SCRIPT_NAMES = ['chrome-launch.sh', 'chrome-js.sh', '
  * chrome-ledger.sh is called by the others with an already-resolved profile.
  */
 export const BROWSER_CARE_SCRIPT_NAMES = ['chrome-ledger.sh', 'chrome-close.sh', 'chrome-renew.sh', 'chrome-unsaved.sh'] as const;
+/**
+ * The macOS real-input helper: one OS-level click, key press or short line of text for the bound Chrome
+ * window (CGEventPost, the same class of input as the Windows driver's SendInput and the Linux driver's
+ * XTEST), behind the profile jail, an expected-origin check, the Accessibility-permission and operator-idle
+ * checks and an on-screen window check. Refuses off macOS. Installed by the same always-overwrite installer.
+ */
+export const MACOS_INPUT_SCRIPT_NAMES = ['chrome-input.sh'] as const;
 
 /**
  * Install the normal-Chrome helper scripts (.instar/scripts/browser/) used by the
@@ -5443,7 +5450,7 @@ export function installBrowserScripts(projectDir: string): string[] {
   const scriptsDir = path.join(projectDir, '.instar', 'scripts', 'browser');
   const modDir = __dirname;
   const written: string[] = [];
-  for (const name of [...BROWSER_SCRIPT_NAMES, ...BROWSER_CARE_SCRIPT_NAMES, ...BROWSER_PROVISION_SCRIPT_NAMES]) {
+  for (const name of [...BROWSER_SCRIPT_NAMES, ...BROWSER_CARE_SCRIPT_NAMES, ...MACOS_INPUT_SCRIPT_NAMES, ...BROWSER_PROVISION_SCRIPT_NAMES]) {
     if (name === 'account-page-safety.js') {
       fs.mkdirSync(scriptsDir, { recursive: true });
       const target = path.join(scriptsDir, name);

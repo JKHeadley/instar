@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "slug": "mac-real-click",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-12T03:00:10.050Z",
+  "artifactPath": "upgrades/side-effects/mac-real-click.md",
+  "artifactSha256": "13cc2cf426d7779d9fa6b59ab97b6589e321146a1a4743837ce19d2dfef89390",
+  "coveredFiles": [
+    "scripts/blocking-decision-surfaces-baseline.json",
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/data/awareness/mac-real-click.md",
+    "src/data/builtinSkillContent.ts",
+    "src/templates/scripts/browser/chrome-input.sh",
+    "tests/unit/PostUpdateMigrator-normalChromeBrowser.test.ts",
+    "tests/unit/normal-chrome-browser-skill.test.ts",
+    "tests/unit/normal-chrome-mac-input.test.ts",
+    "upgrades/next/mac-real-click.md",
+    "upgrades/side-effects/mac-real-click.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: the macOS normal-browser tools could not give a real click, so a capability gap read as a rule and produced false blockers; chrome-input.sh posts real OS input (click, allowlisted keys, one stdin line) into one bound Chrome window behind guards (profile jail, latch, Accessibility, operator idle 30 s, page origin, machine-wide lock, frontmost and coverage checks, per-character focus re-check). A live check on 11 Dec 2026 (throwaway profile and agent folder, local page, idle Mac) found the Dock and Notification Center full-display windows made every click refuse and that a lock shield did not stop typing; both fixed and the fixed script passed live. The skill text names every refusal token the script emits (screen-shielded and focus-lost added after the screen flagged the first). Unit tests through the OS stand-in on every boundary; reviewer HARM fixed and delta CONCUR recorded. Never answers a human check; no credential.",
+  "eli16Path": "upgrades/next/mac-real-click.md",
+  "sideEffectsPath": "upgrades/side-effects/mac-real-click.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-action: no loop, retry, restart or notify path added."
+  }
+}

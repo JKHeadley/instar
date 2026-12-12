@@ -1,0 +1,144 @@
+{
+  "ts": "2026-12-12T03:04:22.143Z",
+  "slug": "mac-real-click",
+  "headCommit": "1b0ecfc6156c8d20e8d85ae7991863c7986c394b",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 6,
+  "loc": 642,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/data/awareness/mac-real-click.md",
+      "src/data/builtinSkillContent.ts",
+      "src/templates/scripts/browser/chrome-input.sh"
+    ],
+    "addedLines": 637,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-action: no loop, retry, restart or notify path added."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: the macOS normal-browser tools could not give a real click, so a capability gap read as a rule and produced false blockers; chrome-input.sh posts real OS input (click, allowlisted keys, one stdin line) into one bound Chrome window behind guards (profile jail, latch, Accessibility, operator idle 30 s, page origin, machine-wide lock, frontmost and coverage checks, per-character focus re-check). A live check on 11 Dec 2026 (throwaway profile and agent folder, local page, idle Mac) found the Dock and Notification Center full-display windows made every click refuse and that a lock shield did not stop typing; both fixed and the fixed script passed live. The skill text names every refusal token the script emits (screen-shielded and focus-lost added after the screen flagged the first). Unit tests through the OS stand-in on every boundary; reviewer HARM fixed and delta CONCUR recorded. Never answers a human check; no credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T03-00-10-050Z-mac-real-click-7d60eb6e.json",
+      "hash": "f7e5e0871796ad20dc87e298599a435e387125cc",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/mac-real-click.md",
+      "hash": "0fa162ec8a33c1260f03e138ab02dcda527789f5",
+      "stagedHash": "0fa162ec8a33c1260f03e138ab02dcda527789f5"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 936
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 805
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 379
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 232
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 175
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 628
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 597
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 146
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 309
+      },
+      "6b. Operator-surface quality": {
+        "present": true,
+        "chars": 189
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 2161
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "54e40bfc464c747754bc5795cc2d92fb5577cd25",
+        "stagedBlob": "35744628e3ade333fca41e639cfcfa492dc34c37"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "c5c0cef272278ab7b6fb45ef96c9f453d3f91088",
+        "stagedBlob": "3ec6f0bcbc0b9cca3d7f9428b85c6d85ace1983f"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "2236d8c9557db28e07efda709cd2efe7e073bf0c",
+        "stagedBlob": "dbe36604d79b13cc890dfffaf838c80fb5ebc0f7"
+      },
+      {
+        "path": "src/data/awareness/mac-real-click.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4f92611d903ca533f2147194f95d7a20a8826b7f"
+      },
+      {
+        "path": "src/data/builtinSkillContent.ts",
+        "added": 56,
+        "deleted": 4,
+        "baseBlob": "8b5ba5ad1a1834fb8f1b5d982f021da07ff445a4",
+        "stagedBlob": "98e629f1777a1c6cb6292e939574ae5b8ffc5a5a"
+      },
+      {
+        "path": "src/templates/scripts/browser/chrome-input.sh",
+        "added": 531,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "da160c0e6804577fa27efb3a3929d96fe1ee2628"
+      }
+    ]
+  }
+}
