@@ -494,6 +494,7 @@ import * as agyWiring from './antigravityWiring.js';
 import { effectiveFrameworkModelDefaults } from '../core/frameworkModelDefaults.js';
 import { PrDescriptionHandover } from '../core/trustJourney/prDescriptionHandover.js';
 import { resolveBoundCaller } from '../core/trustJourney/prDescriptionCallerBinding.js';
+import { timedTick } from '../core/eventLoopSpans.js';
 
 /** Helper-death alert: the tail of the helper's last message (see the helper-failed wiring). */
 export const HELPER_DEATH_SNIPPET_CHARS = 160 + BOUNDED_INPUT_MIN_CHARS;
@@ -2307,7 +2308,7 @@ export async function spawnSessionForTopic(
   // The heartbeat (refreshResumeMappings) has a proper single-session guard and
   // will safely fill in the mapping within 60s if hooks haven't fired yet.
   if (_topicResumeMap) {
-    setTimeout(() => {
+    setTimeout(timedTick('server:resumeMapBootSave', () => {
       try {
         const sessions = sessionManager.listRunningSessions();
         const session = sessions.find(s => s.tmuxSession === newSessionName);
@@ -2318,7 +2319,7 @@ export async function spawnSessionForTopic(
       } catch (err) {
         console.error(`[spawnSessionForTopic] Proactive UUID save failed:`, err);
       }
-    }, 8000);
+    }), 8000);
   }
 
   if (contextWallForcesFresh) {
@@ -4786,7 +4787,7 @@ async function ensureChiefOfStaffTopicFor(
   // One retry chain at a time, whichever pass (boot or adoption) started it.
   if (outcome.outcome === 'held-no-owner' && attempt < 3 && (attempt > 0 || !_cosTopicRetryPending)) {
     _cosTopicRetryPending = true;
-    setTimeout(() => { void ensureChiefOfStaffTopicFor(telegram, state, live, cfg, attempt + 1).catch(() => { /* @silent-fallback-ok: the next boot or adoption pass retries */ }); }, 60_000).unref();
+    setTimeout(timedTick('server:chiefOfStaffTopicRetry', () => { void ensureChiefOfStaffTopicFor(telegram, state, live, cfg, attempt + 1).catch(() => { /* @silent-fallback-ok: the next boot or adoption pass retries */ }); }), 60_000).unref();
   } else if (outcome.outcome !== 'held-no-owner' || attempt >= 3) {
     _cosTopicRetryPending = false;
   }
@@ -4948,7 +4949,7 @@ async function wireDiskSteward(h: {
     });
     diskSteward.start(_dsInterval);
     // A multi-machine holder ensures the topic at boot, so a standby with a low disk always has one to adopt.
-    const bootTopic = setTimeout(() => {
+    const bootTopic = setTimeout(timedTick('server:bootTopic', () => {
       if (state.readOnly || !telegram || _dsPeers().length === 0) return;
       if (state.get<number>(_sysKeys.diskSpace)) return;
       void (async () => {
@@ -4968,7 +4969,7 @@ async function wireDiskSteward(h: {
           });
         }
       })();
-    }, 60_000);
+    }), 60_000);
     bootTopic.unref?.();
     console.log(pc.green('  DiskSteward enabled (disk watch on this machine)'));
     return () => ({ steward: diskSteward, runner: diskStewardRunner, machineId: _dsMachineId, peers: _dsPeers, recordRopeResult: _dsRecord, authToken: config.authToken });
@@ -5800,7 +5801,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // WhatsApp, iMessage and Slack bodies now live in this folder too, so a long-running server
     // must not keep them past the 7-day limit just because it has not restarted).
     cleanupTelegramTempFiles();
-    setInterval(cleanupTelegramTempFiles, 24 * 60 * 60 * 1000).unref();
+    setInterval(timedTick('server:cleanupTelegramTempFiles', cleanupTelegramTempFiles), 24 * 60 * 60 * 1000).unref();
 
     // Pre-flight: ensure better-sqlite3 bindings are compiled for the current Node.js version.
     // Must run before TopicMemory or SemanticMemory initialize. See ensureSqliteBindings() for rationale.
@@ -6322,7 +6323,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 }
               } catch { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */ /* skip-tick; never compounds (P19) */ }
             };
-            const cjScanTimer = setInterval(() => { void cjScan(); }, cjScannerMs);
+            const cjScanTimer = setInterval(timedTick('server:cjScanTimer', () => { void cjScan(); }), cjScannerMs);
             cjScanTimer.unref?.();
             void cjScan(); // prime at boot (re-emits dedupe via op keys)
           }
@@ -9801,7 +9802,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           } catch { /* keep the last snapshot — the guards row must never throw */ }
         };
         refreshTestRunnerGuard();
-        setInterval(refreshTestRunnerGuard, 60_000).unref();
+        setInterval(timedTick('server:refreshTestRunnerGuard', refreshTestRunnerGuard), 60_000).unref();
         guardRegistry.register('intelligence.testRunnerCap', () => testRunnerGuardSnapshot);
       } catch { /* guard registration is observability — never gates boot */ }
     }
@@ -9959,7 +9960,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       reconcileRole();
     });
     // A change inside the restart window, or a failed request, is retried until the role matches.
-    setInterval(() => { reconcileRole(); leaseLapseRecorder?.tick(); }, 60_000).unref?.();
+    setInterval(timedTick('server:reconcileRole+leaseLapseRecorder', () => { reconcileRole(); leaseLapseRecorder?.tick(); }), 60_000).unref?.();
 
     if (config.scheduler.enabled && coordinator.isAwake) { // awake-boot-ingress: scheduler
       scheduler = new JobScheduler(config.scheduler, sessionManager, state, config.stateDir);
@@ -10094,8 +10095,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
         };
         const clpInitialDelay = clpCfg.initialPassDelayMs ?? 10 * 60_000;
-        if (clpInitialDelay > 0) setTimeout(runCrashLoopPass, clpInitialDelay).unref?.();
-        const clpInterval = setInterval(runCrashLoopPass, clpCfg.intervalMs ?? 60 * 60_000);
+        if (clpInitialDelay > 0) setTimeout(timedTick('server:runCrashLoopPass(first)', runCrashLoopPass), clpInitialDelay).unref?.();
+        const clpInterval = setInterval(timedTick('server:runCrashLoopPass', runCrashLoopPass), clpCfg.intervalMs ?? 60 * 60_000);
         clpInterval.unref?.();
         // Registered as a real guard: it is no longer scheduler-internal
         // mechanics once it is constructed and running on its own cadence.
@@ -10676,11 +10677,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
         };
         // Periodic relay timeout checker (every 60s)
-        const relayPruneTimer = setInterval(() => {
+        const relayPruneTimer = setInterval(timedTick('server:relayPruneTimer', () => {
           telegram!.pruneExpiredRelays().catch(err => {
             console.error(`[PromptGate] Relay prune error: ${err instanceof Error ? err.message : err}`);
           });
-        }, 60_000);
+        }), 60_000);
         if (relayPruneTimer.unref) relayPruneTimer.unref();
         console.log(pc.green('  Prompt Gate: Telegram relay wired'));
       }
@@ -11772,7 +11773,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               try { wbRuntime.onNoteEvent(ev.conversationKey, ev.eventId, ev.at); } catch { /* @silent-fallback-ok: the boot seed scan finds it on the next takeover */ }
             });
             wbRuntime.start();
-            const wbLeaseWatch = setInterval(() => { try { wbRuntime.noteLeaseHolder(); } catch { /* @silent-fallback-ok: a lease read fault is retried on the next 15 s tick */ } }, 15_000);
+            const wbLeaseWatch = setInterval(timedTick('server:wbLeaseWatch', () => { try { wbRuntime.noteLeaseHolder(); } catch { /* @silent-fallback-ok: a lease read fault is retried on the next 15 s tick */ } }), 15_000);
             wbLeaseWatch.unref();
             // Project apps part 2: a stopped custom app's serve card reads as settled (read lazily: the
             // custom-app source is wired later in boot, and absent ⇒ no card is one).
@@ -13897,7 +13898,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         // reconstruct from the reap-log. Boot only: it does not run after a
         // runtime re-acquire (unchanged; CMT-2934).
         if (queueStarted) {
-        const reconcileTimer = setTimeout(() => {
+        const reconcileTimer = setTimeout(timedTick('server:reapQueueBootReconcile', () => {
           try {
             const ttlMs = (rqCfg.entryTtlHours ?? 24) * 3600_000;
             const cutoff = Date.now() - ttlMs;
@@ -13932,7 +13933,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           } catch (err) {
             console.warn('[resume-queue] boot reconciliation failed (non-fatal):', err);
           }
-        }, 30_000);
+        }), 30_000);
         if (typeof reconcileTimer.unref === 'function') reconcileTimer.unref();
         }
 
@@ -14370,13 +14371,13 @@ export async function startServer(options: StartOptions): Promise<void> {
         })
       : null;
     if (topicReachabilityVerifier) {
-      const _trvTick = setInterval(() => {
+      const _trvTick = setInterval(timedTick('server:_trvTick', () => {
         try {
           topicReachabilityVerifier.tick();
         } catch {
           /* @silent-fallback-ok: a verifier tick error must never crash the server. */
         }
-      }, 15_000);
+      }), 15_000);
       _trvTick.unref?.();
       guardRegistry.register('monitoring.topicReachabilityVerifier.enabled', () => ({
         enabled: true,
@@ -15092,8 +15093,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           audit: (e) => { if (e.event !== 'gate:attempt-finished') console.log(pc.dim(`  [context-budget-sentinel] ${e.event}${e.reason ? `: ${e.reason}` : ''}`)); },
         });
         const sentinelRef = _contextBudgetSentinel;
-        setTimeout(() => { void sentinelRef.tick(); }, 30_000).unref?.();
-        setInterval(() => { void sentinelRef.tick(); }, 5 * 60_000).unref?.();
+        setTimeout(timedTick('server:contextSentinel(first)', () => { void sentinelRef.tick(); }), 30_000).unref?.();
+        setInterval(timedTick('server:contextSentinel', () => { void sentinelRef.tick(); }), 5 * 60_000).unref?.();
       }
     } catch (err) {
       console.error(`[server] fold boot sweep failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`);
@@ -15187,7 +15188,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // close the handle — custody is NEVER silently stranded (§5.3), through
       // ANY non-construction path. One-shot; a no-op when the engine is live.
       if (sweepRes.store) {
-        const orphanTimer = setTimeout(() => {
+        const orphanTimer = setTimeout(timedTick('server:orphanTimer', () => {
           if (!_sweptInboundStore || _inboundQueue) return;
           try {
             const store = _sweptInboundStore;
@@ -15210,7 +15211,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           } catch (e) {
             console.warn(`[inbound-queue] orphan-store backstop failed (next boot's sweep retries): ${e instanceof Error ? e.message : String(e)}`);
           }
-        }, 90_000);
+        }), 90_000);
         orphanTimer.unref?.();
       }
     } catch (err) {
@@ -15319,7 +15320,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       // a claude-code session's transcript check never enters the Codex or
       // Gemini archive discovery (2026-10-13 server-loop freeze).
       const slackForHeartbeat = _slackAdapter;
-      const resumeHeartbeatInterval = setInterval(() => {
+      const resumeHeartbeatInterval = setInterval(timedTick('server:resumeHeartbeatInterval', () => {
         void runResumeHeartbeatTick({
           topicResumeMap: _topicResumeMap!,
           listRunningSessions: () => sessionManager.listRunningSessions(),
@@ -15334,7 +15335,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         }).catch((err) => {
           console.error('[server] Resume heartbeat error:', err);
         });
-      }, 60_000);
+      }), 60_000);
       // Don't prevent process exit
       resumeHeartbeatInterval.unref();
       console.log(pc.green('  Resume heartbeat: active (60s interval)'));
@@ -15705,7 +15706,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const scanIntervalMs = resolveSentinelScanIntervalMs(config.monitoring.episodicSentinel);
       if (scanIntervalMs !== null) {
         const scanMinutes = Math.round(scanIntervalMs / 60_000);
-        const activityScanTimer = setInterval(() => {
+        const activityScanTimer = setInterval(timedTick('server:activityScanTimer', () => {
           // Only the awake machine scans — mirrors the scheduler gating so
           // standby machines in a multi-machine setup don't double-digest.
           if (coordinator.enabled && !coordinator.isAwake) return; // awake-boot-ingress: live-role-check
@@ -15716,7 +15717,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           }).catch((err) => {
             console.error(`[ActivitySentinel] Periodic scan failed: ${err instanceof Error ? err.message : err}`);
           });
-        }, scanIntervalMs);
+        }), scanIntervalMs);
         if (activityScanTimer.unref) activityScanTimer.unref();
         console.log(pc.dim(`  Episodic memory sentinel: periodic scan every ${scanMinutes}min`));
       }
@@ -17756,7 +17757,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // with per-session re-probe. Ships DARK (default off); rollback = set it false.
     // Best-effort + non-blocking.
     if (rlsCfg.codexUsageDetection === true) {
-      const codexRateLimitPoll = setInterval(() => {
+      const codexRateLimitPoll = setInterval(timedTick('server:codexRateLimitPoll', () => {
         void (async () => {
           try {
             const codexSessions = sessionManager
@@ -17775,7 +17776,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             /* @silent-fallback-ok best-effort codex-throttle detection; never crash the poll */
           }
         })();
-      }, 60_000);
+      }), 60_000);
       codexRateLimitPoll.unref?.();
     }
     // Observability: every RateLimitSentinel lifecycle transition → the shared
@@ -18897,14 +18898,14 @@ export async function startServer(options: StartOptions): Promise<void> {
       3_600_000,
       Math.max(60_000, config.subscriptionPool?.credentialRepointing?.balancer?.passIntervalMs ?? 300_000),
     );
-    const credRebalancerTimer = setInterval(() => {
+    const credRebalancerTimer = setInterval(timedTick('server:credRebalancerTimer', () => {
       if (credRebalancerTickInFlight) return; // reentrancy guard — skip if the prior tick is still running
       credRebalancerTickInFlight = true;
       void credentialRebalancer
         .tick()
         .catch((e) => console.warn(`[CredentialRebalancer] tick error: ${e instanceof Error ? e.message : String(e)}`))
         .finally(() => { credRebalancerTickInFlight = false; });
-    }, credRebalancerPassMs);
+    }), credRebalancerPassMs);
     credRebalancerTimer.unref?.();
 
     // B3c — the periodic NON-DESTRUCTIVE identity audit. THE FIX for the inert-optimizer bug:
@@ -18970,9 +18971,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Boot one-shot (delayed so it never races the boot seed) — refreshes stale verification
     // immediately on restart so a long-running agent's rebalancer has fresh targets without
     // waiting a full cadence.
-    const credAuditBootTimer = setTimeout(() => void runCredentialIdentityAudit('boot'), 90_000);
+    const credAuditBootTimer = setTimeout(timedTick('server:credAuditBootTimer', () => void runCredentialIdentityAudit('boot')), 90_000);
     credAuditBootTimer.unref?.();
-    const credAuditTimer = setInterval(() => void runCredentialIdentityAudit('periodic'), credAuditIntervalMs);
+    const credAuditTimer = setInterval(timedTick('server:credAuditTimer', () => void runCredentialIdentityAudit('periodic')), credAuditIntervalMs);
     credAuditTimer.unref?.();
 
     // QuotaPoller — per-account live quota reader (P1.2 of the Subscription &
@@ -19451,7 +19452,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // a mismatch is HELD, never auto-enrolled) instead of waiting forever at a code
     // prompt. This makes the submit-code route's "the reissue/complete sweep finishes
     // it" contract true.
-    const enrollReissueTimer = setInterval(() => {
+    const enrollReissueTimer = setInterval(timedTick('server:enrollReissueTimer', () => {
       enrollmentWizard
         .reissueExpired(alreadySignedIn)
         .catch(() => { /* @silent-fallback-ok — one bad sweep is retried next tick */ });
@@ -19480,7 +19481,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           }
         })
         .catch(() => { /* @silent-fallback-ok — one bad sweep is retried next tick */ });
-    }, config.subscriptionPool?.enrollment?.reissueSweepMs ?? 5 * 60_000);
+    }), config.subscriptionPool?.enrollment?.reissueSweepMs ?? 5 * 60_000);
     if (enrollReissueTimer.unref) enrollReissueTimer.unref();
 
     // ── WS5.2 R12 — Account Follow-Me revocation data-plane wiring (PER-SERVER model, OQ6) ──
@@ -19535,13 +19536,13 @@ export async function startServer(options: StartOptions): Promise<void> {
     // sweepDeadlines() is a strict no-op while the feature resolves dark (the gate lives INSIDE it),
     // so the timer can always run. Reentrancy is irrelevant (synchronous); unref'd so it never holds
     // the process open. Cleared on shutdown alongside the other subscription timers.
-    const accountFollowMeRevocationSweepTimer = setInterval(() => {
+    const accountFollowMeRevocationSweepTimer = setInterval(timedTick('server:accountFollowMeRevocationSweepTimer', () => {
       try {
         accountFollowMeRevocation.sweepDeadlines();
       } catch (e) {
         console.warn(`[account-follow-me] revocation deadline sweep error: ${e instanceof Error ? e.message : String(e)}`);
       }
-    }, 5 * 60_000);
+    }), 5 * 60_000);
     accountFollowMeRevocationSweepTimer.unref?.();
 
     // Commitment Sentinel — LLM-powered scanner that finds unregistered commitments.
@@ -21186,7 +21187,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // + skipped while the breaker is open. unref()'d so it never holds the
             // process open. Only armed when the backlog is active.
             if (captureBacklog) {
-              const backlogTimer = setInterval(() => maybeDrainBacklog(), 5 * 60_000);
+              const backlogTimer = setInterval(timedTick('server:backlogTimer', () => maybeDrainBacklog()), 5 * 60_000);
               if (typeof backlogTimer.unref === 'function') backlogTimer.unref();
             }
             (globalThis as Record<string, unknown>).__instarCorrectionLearningWired = true;
@@ -21990,14 +21991,14 @@ export async function startServer(options: StartOptions): Promise<void> {
       // fully up yet. Proactive reconnect after a short delay is more reliable.
       if (slackAdapter) {
         // Wait 2s for network to stabilize after wake before reconnecting
-        setTimeout(async () => {
+        setTimeout(timedTick('server:slackReconnect', async () => {
           try {
             await slackAdapter!.reconnect();
             console.log('[SleepWake] Slack reconnected');
           } catch (err) {
             console.error('[SleepWake] Slack reconnect failed:', (err as Error).message);
           }
-        }, 2000);
+        }), 2000);
       }
 
       // Reap stuck job runs — sessions that were running when the host slept
@@ -22799,7 +22800,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const queueNotice = (closed: import('../messaging/earlierSessionCloseout.js').EarlierSessionCloseout): void => {
         pending.push({ sessionKey: closed.conversationId, deliveryId: closed.deliveryId });
         if (flush) return;
-        flush = setTimeout(() => { flush = null; sendNotices(pending.splice(0)); }, 2_000);
+        flush = setTimeout(timedTick('server:noticeFlush', () => { flush = null; sendNotices(pending.splice(0)); }), 2_000);
         flush.unref?.();
       };
       sessionManager.on('codexEarlierSessionRowClosed', (closed: import('../messaging/earlierSessionCloseout.js').EarlierSessionCloseout) => {
@@ -23092,7 +23093,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     const dropResult = await pickupDroppedMessages(config.projectName, messageStore, { mode: bootDropMode, stateDir: config.stateDir, pass: 'boot' });
     if (dropResult.held > 0) {
       console.log(`[relay-agent-signature] holding ${dropResult.held} unproven dropped message(s); second pass in 5 minutes`);
-      dropSecondPassTimer = setTimeout(() => {
+      dropSecondPassTimer = setTimeout(timedTick('server:dropSecondPassTimer', () => {
         dropSecondPassTimer = null;
         const mode = dropSignatureMode();
         console.log(`[relay-agent-signature] drop pickup (second pass) mode=${mode}`);
@@ -23111,7 +23112,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
           })
           .catch((err) => console.warn(`[relay-agent-signature] second pass failed: ${err instanceof Error ? err.message : String(err)}`));
-      }, 5 * 60_000);
+      }), 5 * 60_000);
       dropSecondPassTimer.unref();
     }
     const dropSummary = dropResult.ingested > 0
@@ -23698,7 +23699,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     });
     // Place sessions: idle end and live re-admission, on their own tick, whatever the warm flag says (§4).
     /* @self-action-controller: peer-place-session-tick */
-    const placeTick = setInterval(() => {
+    const placeTick = setInterval(timedTick('server:placeTick', () => {
       try {
         for (const rec of placeSessionRegistry.idle()) {
           if (rec.sessionName) endPlaceSession(rec.sessionName, 'idle');
@@ -23711,7 +23712,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       } catch (err) { // @silent-fallback-ok — the next tick retries; refusal still ends sessions on the next peer message
         console.warn(`[peer-place] tick failed: ${err instanceof Error ? err.message : String(err)}`);
       }
-    }, 60_000);
+    }), 60_000);
     placeTick.unref();
     // The registry is in memory and a restart revokes every mps_ token, so a place session
     // left from a previous server is ended at boot.
@@ -23726,7 +23727,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // message resumes via #746).
     let warmReapTimer: ReturnType<typeof setInterval> | null = null;
     if (warmEnabled && warmSessionPool) {
-      warmReapTimer = setInterval(() => {
+      warmReapTimer = setInterval(timedTick('server:warmReapTimer', () => {
         try {
           const expired = warmSessionPool.reapExpired();
           for (const rec of expired) {
@@ -23736,7 +23737,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         } catch (err) {
           console.warn(`[warm-session] reap tick failed: ${err instanceof Error ? err.message : String(err)}`);
         }
-      }, 60_000);
+      }), 60_000);
       warmReapTimer.unref();
     }
     sessionManager.on('sessionComplete', (session: import('../core/types.js').Session) => {
@@ -24432,7 +24433,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       if (threadline.trustManager && telegram) {
         const hbTrust = threadline.trustManager;
         const hbTelegram = telegram;
-        const hbTimer = setTimeout(() => {
+        const hbTimer = setTimeout(timedTick('server:threadlineTrustBackfill', () => {
           void (async () => {
             try {
               const { backfillPeerHomebases, displayNameCollides, peerHomebaseEnabled } = await import('../threadline/peerHomebase.js');
@@ -24459,7 +24460,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               console.warn(`[homebase] backfill skipped: ${err instanceof Error ? err.message : String(err)}`);
             }
           })();
-        }, 90_000);
+        }), 90_000);
         hbTimer.unref?.();
       }
 
@@ -26192,11 +26193,11 @@ export async function startServer(options: StartOptions): Promise<void> {
       }),
     });
     // Tick once a minute; .unref() so the timer never keeps the process alive.
-    const projectAutoAdvanceTimer = setInterval(() => {
+    const projectAutoAdvanceTimer = setInterval(timedTick('server:projectAutoAdvanceTimer', () => {
       projectAutoAdvancePoller.tick().catch((err: unknown) => {
         console.error('[ProjectAutoAdvancePoller] tick error:', err);
       });
-    }, 60_000);
+    }), 60_000);
     if (typeof projectAutoAdvanceTimer.unref === 'function') projectAutoAdvanceTimer.unref();
 
     // Post-restore reconciler — downgrade any round still flagged
@@ -26943,6 +26944,8 @@ export async function startServer(options: StartOptions): Promise<void> {
       const { agySwapTargetAdmitted: agySwapTargetAdmittedFn } = await import('../providers/adapters/antigravity-cli/transport/agySessionPlacement.js');
       _quotaAwareScheduler = new QuotaAwareScheduler({
         listAccounts: () => subscriptionPool.list(),
+        // The session's own model, so a swap skips an account whose window for that model is full.
+        sessionModel: (tmux) => state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux)?.model ?? null,
         softThresholdPct: config.subscriptionPool?.swapSoftThresholdPct,
         // Round 2: an Antigravity swap lands only on an account the gates would admit.
         agyTargetAdmitted: (acct, nowMs) => agySwapTargetAdmittedFn(acct, nowMs),
@@ -27006,6 +27009,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             // the one caller that knows its lane (proactive funnel vs reactive).
             callerClass: o.callerClass,
             beforeKill: o.beforeKill,
+            // Operator force on a repair swap only (the scheduler sets it for nothing else).
+            ...(o.force === true ? { force: true } : {}),
           });
           // Object form: surfaces the structured refusal code so the
           // anti-thrash observation layer can classify failures (§3.1/§3.6).
@@ -27093,7 +27098,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
       const wallRescue = _usageWallRescue;
       void wallRescue.refreshDefaultAccount();
-      const wallRescueDefaultTimer = setInterval(() => { void wallRescue.refreshDefaultAccount(); }, 60_000);
+      const wallRescueDefaultTimer = setInterval(timedTick('server:wallRescueDefaultTimer', () => { void wallRescue.refreshDefaultAccount(); }), 60_000);
       wallRescueDefaultTimer.unref?.();
       // The trigger: the watchdog's settled usage-wall signal.
       if (watchdog) {
@@ -27432,9 +27437,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       // triggers this tick. A thrown pass is swallowed (previous snapshot ages to
       // stale → 'unknown'); the loop is never wedged.
       const _jitter = 1 + (Math.random() * 0.2 - 0.1);
-      const _snapshotTimer = setInterval(() => {
+      const _snapshotTimer = setInterval(timedTick('server:_snapshotTimer', () => {
         void _closeoutSnapshot!.refresh().catch(() => { /* @silent-fallback-ok — bad pass ages to stale → unknown */ });
-      }, Math.round(_reaperTick * 1000 * _jitter));
+      }), Math.round(_reaperTick * 1000 * _jitter));
       if (typeof _snapshotTimer.unref === 'function') _snapshotTimer.unref();
       console.log(pc.green('  SessionReaper closeoutLivenessGate ON (post-transfer closeout liveness-gated — live)'));
     }
@@ -28058,9 +28063,9 @@ export async function startServer(options: StartOptions): Promise<void> {
       guardRegistry.register('monitoring.externalHogSentinel.enabled', () => externalHogSentinel!.guardRuntimeStatus());
       if (_externalHogEnabled) {
         const ehRef = externalHogSentinel;
-        const ehTimer = setInterval(() => {
+        const ehTimer = setInterval(timedTick('server:ehTimer', () => {
           void ehRef.tick().catch((e) => console.error('[external-hog] tick error:', e instanceof Error ? e.message : String(e))); // @silent-fallback-ok: NOT silent — every tick error is logged; an interval callback must never throw (it would crash the server for a scan hiccup)
-        }, ehScanIntervalMs);
+        }), ehScanIntervalMs);
         if (typeof ehTimer.unref === 'function') ehTimer.unref();
         console.log(pc.green(`  ExternalHogSentinel enabled (external-hog zombie auto-kill — ${ehCfg.dryRun === false ? 'config live; needs PIN arm to kill' : 'watch-only dryRun'})`));
       }
@@ -28511,13 +28516,13 @@ export async function startServer(options: StartOptions): Promise<void> {
         transport: sendTransport,
         logger: (m) => console.log(pc.dim(m)),
       });
-      const liveTailTimer = setInterval(() => {
+      const liveTailTimer = setInterval(timedTick('server:liveTailTimer', () => {
         // Only the lease holder streams (mirrors the scheduler/sentinel gating).
         if (!coordinator.holdsLease()) return;
         liveTailSource.pushTick().catch((err) => {
           console.error(`[live-tail] push tick failed: ${err instanceof Error ? err.message : err}`);
         });
-      }, seamlessness.liveTailPushRateMs);
+      }), seamlessness.liveTailPushRateMs);
       if (liveTailTimer.unref) liveTailTimer.unref();
       console.log(pc.dim(`  Live-tail streaming active (holder pushes every ${seamlessness.liveTailPushRateMs}ms when peers present)`));
 
@@ -28923,7 +28928,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             );
             // An automatic update restart waits for a running verify (a manual apply does not).
             wiring.registerLocalVerifyRestartHold(autoUpdater, svc);
-            localVerifyTimer = setInterval(() => { void svc.tick().catch(() => { /* a failed tick retries next interval */ }); }, 30_000);
+            localVerifyTimer = setInterval(timedTick('server:localVerifyTimer', () => { void svc.tick().catch(() => { /* a failed tick retries next interval */ }); }), 30_000);
             localVerifyTimer.unref();
             console.log(pc.green(svc.isPeerOnly() ? '  local-verify peer-only (runs verifies a coordinator hands this machine; never merges)' : '  local-verify enabled (server-run test verification for merges)'));
           } catch (e) {
@@ -29512,7 +29517,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // agent-sessions-placed-by-load §1b: reconcile helpers placed on peers (no-op when off).
             void agentSessionPlacementMod.getActiveAgentSessionPlacement()?.tick().catch(() => { /* @silent-fallback-ok — a failed pass changes no entry; the next tick retries */ });
           };
-          const poolTimer = setInterval(poolBeat, 30_000);
+          const poolTimer = setInterval(timedTick('server:poolBeat', poolBeat), 30_000);
           if (typeof poolTimer.unref === 'function') poolTimer.unref();
 
           // Boot-time pool-flag-coherence check (multi-machine-replicated-store-
@@ -29549,7 +29554,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
           };
           checkStateSyncCoherence();
-          const coherenceTimer = setInterval(checkStateSyncCoherence, 60_000);
+          const coherenceTimer = setInterval(timedTick('server:checkStateSyncCoherence', checkStateSyncCoherence), 60_000);
           if (typeof coherenceTimer.unref === 'function') coherenceTimer.unref();
         }
       }
@@ -30051,7 +30056,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             log: (line) => console.log(pc.dim(`  [session-priority] ${line}`)),
           });
           prioMod.setActiveSessionPriorityLowerer(lowerer);
-          const t = setInterval(() => { void lowerer.tick(); }, 15_000);
+          const t = setInterval(timedTick('server:sessionPriorityLowerer', () => { void lowerer.tick(); }), 15_000);
           t.unref?.();
         }
         const st = waConfig();
@@ -30445,11 +30450,11 @@ export async function startServer(options: StartOptions): Promise<void> {
           // remain parked forever after their first attempt. The timer is only a
           // wake-up source: tick() is single-flight and the durable episode owns
           // all attempt timing/budget decisions.
-          const identityReannounceRetryTimer = setInterval(() => {
+          const identityReannounceRetryTimer = setInterval(timedTick('server:identityReannounceRetryTimer', () => {
             void identityReannounceClaimant?.tick().catch((err) => { // @silent-fallback-ok: scheduled retry failure is logged and the durable episode retries later
               console.warn(`[identity-reannounce] scheduled retry failed: ${err instanceof Error ? err.message : String(err)}`);
             });
-          }, 30_000);
+          }), 30_000);
           if (typeof identityReannounceRetryTimer.unref === 'function') identityReannounceRetryTimer.unref();
           if (continuityBootstrap) {
             identityReannounceClaimant.openContinuityRecovery();
@@ -30476,7 +30481,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               return tryEstablishIdentityRecoveryBearer();
             },
           });
-          const recoveryBearerRetryTimer = setInterval(() => {
+          const recoveryBearerRetryTimer = setInterval(timedTick('server:recoveryBearerRetryTimer', () => {
             void (async () => {
               // Until first establishment retry every 30s. Once converged,
               // re-check the elected root only every 15 minutes so a root that
@@ -30488,7 +30493,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             })().catch((err) => { // @silent-fallback-ok: recovery-channel failure is logged; cadence retries without minting authority
               console.warn(`[identity-reannounce] recovery-channel retry failed: ${err instanceof Error ? err.message : String(err)}`);
             });
-          }, 30_000);
+          }), 30_000);
           if (typeof recoveryBearerRetryTimer.unref === 'function') recoveryBearerRetryTimer.unref();
         }
         const meshClockToleranceMs = config.multiMachine?.sessionPool?.meshRpcClockToleranceMs ?? 30000;
@@ -31216,14 +31221,14 @@ export async function startServer(options: StartOptions): Promise<void> {
                 clearInFlight: () => { SafeFsExecutor.safeRmSync(proofMarker, { force: true, operation: 'rebalance-proof: run finished' }); },
                 log: (line) => console.log(pc.dim(`  [rebalance-proof] ${line}`)),
               }));
-              _overloadShedTimer = setInterval(() => {
+              _overloadShedTimer = setInterval(timedTick('server:_overloadShedTimer', () => {
                 // The scan is cheap to skip: it only matters while this machine is a source.
                 shedTick = {};
                 try {
                   if (planner.status().isSource === true) void quietScanner.refresh(); else quietScanner.clear();
                   try { planner.tick(); } catch (err) { console.log(pc.yellow(`  [overload-shed] tick failed: ${err instanceof Error ? err.message : String(err)}`)); /* @silent-fallback-ok (logged) — the next tick retries */ }
                 } finally { shedTick = null; }
-              }, 15_000);
+              }), 15_000);
               _overloadShedTimer.unref?.();
               console.log(pc.green(`  Overload shed enabled${shedCfg().dryRun ? ' (dry-run: logs would-move, moves nothing)' : ''}`));
             }
@@ -31364,7 +31369,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               console.error('[OwnershipReconciler] tick failed:', err instanceof Error ? err.message : String(err));
             }
           };
-          const ws13Timer = setInterval(() => runWs13Tick('cadence'), tickMs);
+          const ws13Timer = setInterval(timedTick('server:ws13Timer', () => runWs13Tick('cadence')), tickMs);
           ws13Timer.unref?.();
           // U4.1 §2D — becoming placement router (lease acquisition or boot)
           // triggers ONE immediate reconciler tick: replay is a reconciler INPUT,
@@ -31377,7 +31382,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             holdsLease: () => (leaseCoordinatorRef ? leaseCoordinatorRef.holdsLease() : coordinator.holdsLease()),
             onAcquired: () => runWs13Tick('lease-acquired'),
           });
-          const ws13LeaseWatch = setInterval(() => ws13AcquisitionTrigger.poll(), 5000);
+          const ws13LeaseWatch = setInterval(timedTick('server:ws13LeaseWatch', () => ws13AcquisitionTrigger.poll()), 5000);
           ws13LeaseWatch.unref?.();
         }
         // ── Transfer fix §7.2: OwnershipApplier ─────────────────────────────────
@@ -31410,7 +31415,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         if (ownershipApplier) {
           try { ownershipApplier.tick(); } catch { /* @silent-fallback-ok — boot tick best-effort; the interval converges */ }
           _ownershipNudgeTick = () => { ownershipApplier.tick(); };
-          const applierTimer = setInterval(() => {
+          const applierTimer = setInterval(timedTick('server:applierTimer', () => {
             try {
               const r = ownershipApplier.tick();
               if (r.materialized) console.log(pc.dim(`  [OwnershipApplier] materialized ${r.materialized}/${r.examined} topic(s) from replicated placements (${r.pagesScanned ?? 1} page(s))`));
@@ -31423,7 +31428,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             } catch (err) {
               console.error('[OwnershipApplier] tick failed:', err instanceof Error ? err.message : String(err));
             }
-          }, 15000);
+          }), 15000);
           applierTimer.unref?.();
         }
         // Coherence journal §3.3: the emit is a thin wrapper at every CAS call
@@ -33180,7 +33185,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               }
             });
             // Catch up at start: take the newest membership any peer holds (§Multi-machine).
-            setTimeout(() => {
+            setTimeout(timedTick('server:orgPackCatchUp', () => {
               void (async () => {
                 const { handleOrgApply } = await import('../server/orgPackRoutes.js');
                 for (const m of meshIdMgr.getActiveMachines()) {
@@ -33197,7 +33202,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   });
                 }
               })().catch(() => { /* @silent-fallback-ok — catch-up is retried at the next start */ });
-            }, 30_000).unref?.();
+            }), 30_000).unref?.();
           }
           // ── Chief of Staff action protocol (docs/specs/chief-of-staff-topic.md §2.4) ──
           // Dev-gated: `chiefOfStaff.enabled` omitted ⇒ live on a development agent, dark on the
@@ -33608,7 +33613,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 loop.recordRenewal({ renewedVia: 'telegram', principal: `telegram:${telegramUserId}`, eventRef: `telegram:${topicId}:${messageId}`, sign: (c) => idMod.sign(c, localSigningKeyPem) });
               };
               prCache.clear();
-              setInterval(() => prCache.clear(), 60_000).unref();
+              setInterval(timedTick('server:prCacheClear', () => prCache.clear()), 60_000).unref();
               console.log(pc.dim('  [chief-of-staff] action protocol + check-in loop wired (dev-gated; renewals need the CoS topic from PR 4)'));
             }
           } catch (err) { /* @silent-fallback-ok: Chief of Staff seam read failed — the protocol resolves an unreadable seam to refuse/stand down, never to act */
@@ -34049,9 +34054,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           // The repair sweep: retries pending moves, gaps, rows a rebuild lost and accepted rows
           // nobody carried, a bounded batch per minute (only while the carrier is on).
           if (_topicRowPulls) {
-            const rowSweep = setInterval(() => {
+            const rowSweep = setInterval(timedTick('server:rowSweep', () => {
               if (_topicRowCarrier?.enabled()) void _topicRowPulls?.sweep().catch(() => { /* @silent-fallback-ok — sweep() never throws; the next pass retries */ });
-            }, 60_000);
+            }), 60_000);
             if (typeof rowSweep.unref === 'function') rowSweep.unref();
           }
           _pullRouterHistory = async (topic) => {
@@ -34340,7 +34345,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             }
           };
           void convergeSelfNickname();
-          const selfNickTimer = setInterval(() => { void convergeSelfNickname(); }, 60_000);
+          const selfNickTimer = setInterval(timedTick('server:selfNickTimer', () => { void convergeSelfNickname(); }), 60_000);
           if (typeof selfNickTimer.unref === 'function') selfNickTimer.unref();
           // ── Topic-profile transfer carrier (TOPIC-PROFILE-SPEC §5.3) ──
           // Pull-at-acquire follow: when THIS machine acquires a topic, pull
@@ -34418,9 +34423,9 @@ export async function startServer(options: StartOptions): Promise<void> {
               });
               // §5.3(e) drain: the slow retry tick (10 min) — retries pending
               // pulls whose backoff is due and drops expired (7d) records.
-              const tpcTickTimer = setInterval(() => {
+              const tpcTickTimer = setInterval(timedTick('server:tpcTickTimer', () => {
                 void _topicProfileCarrier?.tick().catch(() => {});
-              }, 600_000);
+              }), 600_000);
               if (typeof tpcTickTimer.unref === 'function') tpcTickTimer.unref();
               console.log(pc.dim('  [topic-profile-pull] transfer carrier wired'));
             } catch (err) {
@@ -34563,9 +34568,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 logger: (m) => console.log(pc.dim(`  [working-set] ${m}`)),
               });
               // The slow tick: TTL sweep + live-source re-arm (§3.4). 10 min.
-              const wsSweepTimer = setInterval(() => {
+              const wsSweepTimer = setInterval(timedTick('server:wsSweepTimer', () => {
                 void workingSetPullCoordinator?.sweep().catch(() => {});
-              }, 600_000);
+              }), 600_000);
               if (typeof wsSweepTimer.unref === 'function') wsSweepTimer.unref();
               // ── Peer-visibility guard (§3.6, the rider) ──
               // Improper revocations surface on boot + a registry recheck each
@@ -34599,7 +34604,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 visibilityGuard.checkRevocations(meshIdMgr.loadRegistry());
               } catch { /* @silent-fallback-ok: a guard boot-check failure must never block server boot; the guard-tick recheck covers it (WORKING-SET-HANDOFF-SPEC §3.6) */
               }
-              const wsGuardTimer = setInterval(() => {
+              const wsGuardTimer = setInterval(timedTick('server:wsGuardTimer', () => {
                 try {
                   const reg = meshIdMgr.loadRegistry();
                   visibilityGuard.checkRevocations(reg);
@@ -34614,7 +34619,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                   void visibilityGuard.checkDisappearances(expected, online).catch(() => {});
                 } catch { /* @silent-fallback-ok: the guard is observability — a failed tick is skipped, never compounds (WORKING-SET-HANDOFF-SPEC §3.6) */
                 }
-              }, 300_000);
+              }), 300_000);
               if (typeof wsGuardTimer.unref === 'function') wsGuardTimer.unref();
               console.log(pc.dim('  [working-set] pull coordinator wired (trigger + reflex + drain + sweep + visibility guard)'));
               // ── Commitments-coherence receive side (P1.5a §3.2) ──
@@ -34698,9 +34703,9 @@ export async function startServer(options: StartOptions): Promise<void> {
                 };
                 _commitmentReFire = reFireForOwner;
                 // TTL sweep rides the working-set 10-min timer cadence.
-                const cmtSweepTimer = setInterval(() => {
+                const cmtSweepTimer = setInterval(timedTick('server:cmtSweepTimer', () => {
                   void pendingMutationLedger?.sweepExpired().catch(() => {});
-                }, 600_000);
+                }), 600_000);
                 if (typeof cmtSweepTimer.unref === 'function') cmtSweepTimer.unref();
                 console.log(pc.dim('  [commitments-sync] replica store wired (serve + receive + advert + owner-routed mutation)'));
               } catch (e) { /* @silent-fallback-ok: commitments-sync construction failure degrades to local-only commitments — never blocks boot (COMMITMENTS-COHERENCE-SPEC §4) */
@@ -34951,7 +34956,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           // Keep the continuous-absence clock running even between inbound messages: one
           // observation per distinct non-self owner per minute (registry read is local,
           // the journal is read only for an unregistered owner).
-          const unroutableObserveTimer = setInterval(() => {
+          const unroutableObserveTimer = setInterval(timedTick('server:unroutableObserveTimer', () => {
             try {
               const owners = new Set<string>();
               for (const r of ownReg.all()) {
@@ -34962,7 +34967,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               }
               for (const o of owners) assessUnroutable(o);
             } catch { /* @silent-fallback-ok — observation only; the next tick retries */ }
-          }, 60_000);
+          }), 60_000);
           unroutableObserveTimer.unref?.();
           _isOwnerUnroutable = (m) => {
             try { if (!coordinator.holdsLease()) return false; } catch { return false; /* @silent-fallback-ok — unreadable lease ⇒ not the claimer (fail closed) */ }
@@ -35348,7 +35353,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 // the engine for the /pool/queue route via module state.
                 _inboundQueueStop = (sk: string) => { stoppedTopics.add(sk); _inboundQueue?.onOperatorStop(sk); };
                 // Backstop tick (Eternal Sentinel — declared in QueueDrainLoop).
-                const tickHandle = setInterval(() => { void _inboundQueue?.tick(); }, qcfg.drainTickMs);
+                const tickHandle = setInterval(timedTick('server:tickHandle', () => { void _inboundQueue?.tick(); }), qcfg.drainTickMs);
                 tickHandle.unref?.();
                 console.log(pc.dim(`  [inbound-queue] engine live — tick every ${qcfg.drainTickMs}ms, tenure ${_inboundQueue.currentTenure()}`));
                 // WS1.1 capability truth is late-bound to `_inboundQueue`, but the
@@ -35383,15 +35388,15 @@ export async function startServer(options: StartOptions): Promise<void> {
                       const respawnCap = Math.min(qcfg.maxFailoverRespawns, iq.topK.length);
                       for (let i = 0; i < respawnCap; i++) {
                         const sk = iq.topK[i].sessionKey;
-                        setTimeout(() => {
+                        setTimeout(timedTick('server:survivorForceReplace', () => {
                           void _sessionRouter?.forceReplace({ sessionKey: sk, messageId: `survivor-replace:${episodeKey}:${sk}`, payload: '', senderEnvelope: null })
                             .catch(() => { /* re-place best-effort; lazy respawn-on-next-message is the fallback */ });
-                        }, 2000 * i).unref?.(); // staggered
+                        }), 2000 * i).unref?.(); // staggered
                       }
                     }
                   } catch { /* survivor check is best-effort observability+recovery */ }
                 };
-                const survivorTimer = setInterval(survivorCheck, 60_000);
+                const survivorTimer = setInterval(timedTick('server:survivorCheck', survivorCheck), 60_000);
                 survivorTimer.unref?.();
               }
             } else if (_sweptInboundStore) {
@@ -35587,7 +35592,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               catch (err) { console.warn(`  [app-pool] tick failed: ${err instanceof Error ? err.message : String(err)}`); }
             };
             appPoolTick();
-            const appPoolTimer = setInterval(appPoolTick, 5_000);
+            const appPoolTimer = setInterval(timedTick('server:appPoolTick', appPoolTick), 5_000);
             appPoolTimer.unref?.();
           };
           wireAppConversationsPool();
@@ -35918,9 +35923,9 @@ export async function startServer(options: StartOptions): Promise<void> {
               },
               log: (m) => console.log(pc.dim(`  [dup-reconciler] ${m}`)),
             });
-            const dupTimer = setInterval(() => {
+            const dupTimer = setInterval(timedTick('server:dupTimer', () => {
               void _duplicateReconciler?.tick();
-            }, dupCfgResolved.reconcilerTickMs);
+            }), dupCfgResolved.reconcilerTickMs);
             dupTimer.unref?.();
             console.log(
               pc.dim(
@@ -35965,7 +35970,7 @@ export async function startServer(options: StartOptions): Promise<void> {
               if (self) handover.noteLeaseHolder(leaseCoordinatorRef?.currentHolder() ?? null, self);
             };
             noteHolder();
-            const handoverWatch = setInterval(() => { try { noteHolder(); } catch { /* @silent-fallback-ok: a lease read fault is retried on the next 15 s tick; with no predecessor known the handover stays pending until a peer exchanges, and is raised past its bound */ } }, 15_000);
+            const handoverWatch = setInterval(timedTick('server:handoverWatch', () => { try { noteHolder(); } catch { /* @silent-fallback-ok: a lease read fault is retried on the next 15 s tick; with no predecessor known the handover stays pending until a peer exchanges, and is raised past its bound */ } }), 15_000);
             handoverWatch.unref?.();
           }
           const _journalDeltaDeps =
@@ -36474,7 +36479,7 @@ export async function startServer(options: StartOptions): Promise<void> {
             // never crash the shared 30s presence tick.
             try { _missingLoginSession?.tick(); } catch { /* @silent-fallback-ok: fails toward silence */ }
           };
-          const peerPresenceTimer = setInterval(peerPresenceTick, 30_000);
+          const peerPresenceTimer = setInterval(timedTick('server:peerPresenceTick', peerPresenceTick), 30_000);
           if (typeof peerPresenceTimer.unref === 'function') peerPresenceTimer.unref();
 
           const { resolveSessionPoolStage: _resolveSessionPoolStage } = await import('../core/inboundQueueConfig.js');
@@ -36707,12 +36712,12 @@ export async function startServer(options: StartOptions): Promise<void> {
             };
             // §8/§10: with nothing held, a light check still lets re-posts and evidence flow once the holder answers.
             if (!hasUsableBotToken) {
-              const idleCheck = setInterval(() => {
+              const idleCheck = setInterval(timedTick('server:idleCheck', () => {
                 const pending = telegram.pendingHubReposts.size > 0 || (tokenlessOutbox?.pending().length ?? 0) > 0 || (heldDebtLedger?.peersOwed().length ?? 0) > 0;
                 const holder = coordinator.getSyncStatus().leaseHolder;
                 if (!pending || !holder || holder === meshSelfId) return;
                 void probeHolder(holder).then(r => { if (r.ok) { flushHeldOutcomes(); void telegram.repostPendingHubPosts(); } }).catch(() => undefined); // @silent-fallback-ok — an unreachable or failed step answers "unreachable"/"unknown", never success
-              }, 60_000);
+              }), 60_000);
               idleCheck.unref?.();
             }
             const forwardDeps = (runtime: import('../messaging/telegram-origin/TelegramOriginRuntime.js').TelegramOriginRuntime):
@@ -37152,7 +37157,7 @@ export async function startServer(options: StartOptions): Promise<void> {
           rolloutDriver,
         );
         if (promotionCfg.model === 'auto-climb') {
-          const promotionTimer = setInterval(() => {
+          const promotionTimer = setInterval(timedTick('server:promotionTimer', () => {
             try {
               pairGreenProducer?.tick();
               _sessionPoolPromotionActivation?.autoTick();
@@ -37162,7 +37167,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 err instanceof Error ? err.message : String(err),
               );
             }
-          }, promotionCfg.tickMs);
+          }), promotionCfg.tickMs);
           if (promotionTimer.unref) promotionTimer.unref();
         }
         console.log(pc.green(`  SessionPool promotion activation: ${promotionCfg.model} (ceiling ${promotionCfg.ceiling}; cadence ${promotionCfg.tickMs}ms)`));
@@ -37286,12 +37291,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       // Cheap + inert while stage is 'dark' (reconcile() no-ops at the floor). The
       // failover runner's maybeTick() rides the SAME slow tick — it self-throttles
       // to its own (far slower) tickIntervalMs, so it is NOT a hot loop here.
-      const stageReconcileTimer = setInterval(() => {
+      const stageReconcileTimer = setInterval(timedTick('server:stageReconcileTimer', () => {
         try { stageAdvancer.reconcile(); } catch { /* @silent-fallback-ok — retried next tick */ }
         // Fire-and-forget: the driver owns the in-flight guard + cadence gate; a
         // heavy E2E subprocess must never block the timer. Fail toward silence.
         try { void _sessionPoolFailoverRunnerDriver?.maybeTick(); } catch { /* @silent-fallback-ok — retried next tick */ }
-      }, 60_000);
+      }), 60_000);
       if (stageReconcileTimer.unref) stageReconcileTimer.unref();
     } catch (err) {
       console.log(pc.dim(`  [session-pool] rollout gate not wired: ${err instanceof Error ? err.message : String(err)}`));
@@ -37997,9 +38002,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           log: (line) => console.log(pc.dim(`  ${line}`)),
         });
         const outbox = _passkeyRevokeOutbox;
-        _passkeyOutboxTimer = setInterval(() => {
+        _passkeyOutboxTimer = setInterval(timedTick('server:_passkeyOutboxTimer', () => {
           void outbox.tick().catch((err) => console.warn(`[passkeys] revoke outbox tick failed: ${err instanceof Error ? err.message : String(err)}`));
-        }, 10 * 60_000);
+        }), 10 * 60_000);
         _passkeyOutboxTimer.unref?.();
       }
     } catch (err) {
@@ -38086,9 +38091,9 @@ export async function startServer(options: StartOptions): Promise<void> {
           log: (line) => console.log(pc.dim(`  ${line}`)),
         });
         const reader = _passkeyPoolReader;
-        _passkeyPoolTimer = setInterval(() => {
+        _passkeyPoolTimer = setInterval(timedTick('server:_passkeyPoolTimer', () => {
           void reader.tick().catch((err) => console.warn(`[passkeys] pool read tick failed: ${err instanceof Error ? err.message : String(err)}`));
-        }, 5 * 60_000);
+        }), 5 * 60_000);
         _passkeyPoolTimer.unref?.();
       }
     } catch (err) {
@@ -38105,11 +38110,11 @@ export async function startServer(options: StartOptions): Promise<void> {
     try {
       const pkCfg = (config as { passkeys?: { enabled?: boolean } }).passkeys;
       if (resolveDevAgentGate(pkCfg?.enabled, config)) {
-        _passkeyHealthTimer = setInterval(() => {
+        _passkeyHealthTimer = setInterval(timedTick('server:_passkeyHealthTimer', () => {
           // @silent-fallback-ok — a failed pass is LOGGED and the next tick retries; the on-demand route
           // (`POST /passkeys/health/digest/refresh`) surfaces the same error as a 500 to the operator.
           void server.runPasskeyHealthDigestTick().catch((err) => console.warn(`[passkeys] health digest tick failed: ${err instanceof Error ? err.message : String(err)}`));
-        }, 5 * 60_000);
+        }), 5 * 60_000);
         _passkeyHealthTimer.unref?.();
       }
     } catch (err) {
@@ -38796,21 +38801,21 @@ export async function startServer(options: StartOptions): Promise<void> {
         tjr.prDescription.readiness = readiness;
         tjr.prDescription.canary = canary;
         _tjDescriptionReadback = readback;
-        const readbackTimer = setInterval(() => { void readback.tick().catch(() => {}); }, 30_000); // @silent-fallback-ok: a failed pass leaves the dispatch pending; the next pass retries it
+        const readbackTimer = setInterval(timedTick('server:readbackTimer', () => { void readback.tick().catch(() => {}); }), 30_000); // @silent-fallback-ok: a failed pass leaves the dispatch pending; the next pass retries it
         readbackTimer.unref?.();
-        const readinessTimer = setInterval(() => { void readiness.tick().catch(() => {}); }, 15 * 60_000); // @silent-fallback-ok: a failed check keeps the last published state; the guard's 7-hour freshness bounds it
+        const readinessTimer = setInterval(timedTick('server:readinessTimer', () => { void readiness.tick().catch(() => {}); }), 15 * 60_000); // @silent-fallback-ok: a failed check keeps the last published state; the guard's 7-hour freshness bounds it
         // K: every machine with a local canary source, holder or standby, pulls over its own loopback; the records replicate.
         const { tuned: _tjTuned } = await import('../core/trustJourney/prDescriptionTuning.js');
-        const canaryPullTimer = setInterval(() => {
+        const canaryPullTimer = setInterval(timedTick('server:canaryPullTimer', () => {
           if (canaryRunsHere()) return;
           const listed = (config as { github?: { prDescriptionGuard?: { repositories?: unknown; enabled?: unknown } } }).github?.prDescriptionGuard;
           if (listed?.enabled !== true) return;
           const extra = Array.isArray(listed.repositories) ? listed.repositories.filter((r): r is string => typeof r === 'string' && /^[^/\s]+\/[^/\s]+$/.test(r)) : [];
           void canaryPull.pullAll([...new Set(['JKHeadley/instar', ...extra].map((r) => r.toLowerCase()))]).catch(() => {});
-        }, _tjTuned('canaryPullEveryMs')); // @silent-fallback-ok: a failed pull leaves readiness not ready with its reason; the next pass retries
+        }), _tjTuned('canaryPullEveryMs')); // @silent-fallback-ok: a failed pull leaves readiness not ready with its reason; the next pass retries
         canaryPullTimer.unref?.();
         readinessTimer.unref?.();
-        setTimeout(() => { void readiness.tick().catch(() => {}); }, 60_000).unref?.(); // @silent-fallback-ok: the 15-minute timer retries
+        setTimeout(timedTick('server:readinessTimer(first)', () => { void readiness.tick().catch(() => {}); }), 60_000).unref?.(); // @silent-fallback-ok: the 15-minute timer retries
       }
       const { narrowed, legacy } = initializedTrust;
       console.log(pc.dim(`  [trust-journey] legacy import: ${legacy.imported} kind(s) recorded; hook fallback file ${legacy.fileWritten ? 'written' : `NOT written${legacy.skipped ? ` (${legacy.skipped})` : ''}`}`));
@@ -39176,12 +39181,12 @@ export async function startServer(options: StartOptions): Promise<void> {
       },
     }) : null;
     if (identityAckPropagation) {
-      const identityAckTimer = setInterval(() => {
+      const identityAckTimer = setInterval(timedTick('server:identityAckTimer', () => {
         if (!identityMutationCoherenceAllowed) return;
         void identityAckPropagation.tick().catch((err) => {
           console.warn(`[identity-ack] scheduled propagation failed: ${err instanceof Error ? err.message : String(err)}`);
         });
-      }, 30_000);
+      }), 30_000);
       if (typeof identityAckTimer.unref === 'function') identityAckTimer.unref();
       if (identityMutationCoherenceAllowed) {
         void identityAckPropagation.tick().catch((err) => {
@@ -39261,12 +39266,12 @@ export async function startServer(options: StartOptions): Promise<void> {
         );
         await tickIdentityRootPropagation();
       };
-      const identityRootTimer = setInterval(() => {
+      const identityRootTimer = setInterval(timedTick('server:identityRootTimer', () => {
         if (!identityMutationCoherenceAllowed) return;
         void tickIdentityRootPropagation().catch((err) => {
           console.warn(`[identity-recovery-root] scheduled propagation failed: ${err instanceof Error ? err.message : String(err)}`);
         });
-      }, 30_000);
+      }), 30_000);
       if (typeof identityRootTimer.unref === 'function') identityRootTimer.unref();
       if (identityMutationCoherenceAllowed) {
         void reconcileIdentityRootPropagation().catch((err) => {
@@ -39559,11 +39564,11 @@ export async function startServer(options: StartOptions): Promise<void> {
       });
       guardRegistry.register('multiMachine.identityReannounce.identityDivergenceMonitor', () =>
         identityDivergenceMonitor.guardStatus(config.multiMachine?.identityReannounce?.dryRun !== false));
-      const identityDivergenceTimer = setInterval(() => {
+      const identityDivergenceTimer = setInterval(timedTick('server:identityDivergenceTimer', () => {
         void identityDivergenceMonitor.tick().catch((err) => {
           console.warn(`[identity-divergence] scheduled check failed: ${err instanceof Error ? err.message : String(err)}`);
         });
-      }, 120_000);
+      }), 120_000);
       if (typeof identityDivergenceTimer.unref === 'function') identityDivergenceTimer.unref();
       void identityDivergenceMonitor.tick().catch((err) => {
         console.warn(`[identity-divergence] boot check failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -39592,7 +39597,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       const ownId = cjOwnMachineId;
       const catchUp = (tries: number): void => {
         const outbox = _agentServerRef?.emailOutbox;
-        if (!outbox) { if (tries < 30) setTimeout(() => catchUp(tries + 1), 1000).unref?.(); return; }
+        if (!outbox) { if (tries < 30) setTimeout(timedTick('server:emailOutboxCatchUp', () => catchUp(tries + 1)), 1000).unref?.(); return; }
         try {
           const EMAIL_OUTBOX_STORE_KEY = 'emailOutbox';
           for (const rk of reader.listRecordKeys(EMAIL_OUTBOX_STORE_KEY)) {
@@ -40061,9 +40066,9 @@ export async function startServer(options: StartOptions): Promise<void> {
         // §8(4): periodic tick — retries busy-aborted (deferred) respawns and
         // re-checks the §14 dry-run flip lever. Piggybacks no per-topic poller;
         // a single slow interval beside the reaper/watchdog cadence (~30s).
-        const tpOrchTickTimer = setInterval(() => {
+        const tpOrchTickTimer = setInterval(timedTick('server:tpOrchTickTimer', () => {
           try { _topicProfileOrchestrator?.tick(); } catch { /* @silent-fallback-ok: a tick fault is best-effort retry of deferred respawns — the next tick re-attempts; never throws from a timer (TOPIC-PROFILE-SPEC §8) */ }
-        }, 30_000);
+        }), 30_000);
         if (typeof tpOrchTickTimer.unref === 'function') tpOrchTickTimer.unref();
         console.log(pc.dim('  [topic-profile] §8 orchestrator wired'));
       } catch (err) {
@@ -40286,7 +40291,7 @@ export async function startServer(options: StartOptions): Promise<void> {
         } finally { stuckRecoveryRunning = false; }
       };
       void runStuckRecovery(); // boot: re-run anything a prior crash left mid-turn
-      const stuckTimer = setInterval(() => { void runStuckRecovery(); }, Math.max(30_000, seamlessness.maxProcessingMs));
+      const stuckTimer = setInterval(timedTick('server:stuckTimer', () => { void runStuckRecovery(); }), Math.max(30_000, seamlessness.maxProcessingMs));
       if (stuckTimer.unref) stuckTimer.unref();
       console.log(pc.dim('  Stuck-message recovery active (no-loss half, spec §8 G3a)'));
     }
@@ -40328,10 +40333,10 @@ export async function startServer(options: StartOptions): Promise<void> {
         maxOpen: nsCfg?.maxOpen,
       });
       if (nsEnabled) {
-        const nsSweepTimer = setInterval(() => {
+        const nsSweepTimer = setInterval(timedTick('server:nsSweepTimer', () => {
           try { degradationReporter.sweepOpenDegradations(); }
           catch { /* @silent-fallback-ok: the never-silent sweep is best-effort level-triggered housekeeping; a single failed tick must not stall the timer (the next tick re-sweeps the same open map). */ }
-        }, 60_000);
+        }), 60_000);
         nsSweepTimer.unref?.();
       }
     }
@@ -40386,12 +40391,12 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Periodic housekeeping — calls orphaned cleanup methods every 6 hours.
     // These methods exist on their respective classes but were never scheduled.
     const HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1000;
-    setInterval(() => {
+    setInterval(timedTick('server:housekeeping6h', () => {
       try { triageOrchestrator?.cleanup(); } catch { /* best-effort */ }
       try { sessionRecovery?.cleanup(); } catch { /* best-effort */ }
       try { messageStore?.cleanup(); } catch { /* best-effort */ }
       console.log('[Housekeeping] Periodic cleanup completed');
-    }, HOUSEKEEPING_INTERVAL_MS);
+    }), HOUSEKEEPING_INTERVAL_MS);
 
     // Start tunnel AFTER server is listening.
     //
@@ -40859,7 +40864,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     restartWatcher.on('restartDetected', shutdown);
     // The normal shutdown owner is installed before observations can launch Git.
     runRolloutReconcile();
-    _rolloutReconcileTimer = setInterval(runRolloutReconcile, 6 * 60 * 60 * 1000);
+    _rolloutReconcileTimer = setInterval(timedTick('server:runRolloutReconcile', runRolloutReconcile), 6 * 60 * 60 * 1000);
     _rolloutReconcileTimer.unref?.();
 
 
@@ -40869,7 +40874,7 @@ export async function startServer(options: StartOptions): Promise<void> {
     // autostart (locked, idempotent), and exits through graceful shutdown. A
     // quarantined teardown is honoured by the NEXT start (startup decision
     // 'idle'), which is the single outcome handler.
-    const throwawayExpiryTimer = setInterval(() => {
+    const throwawayExpiryTimer = setInterval(timedTick('server:throwawayExpiryTimer', () => {
       try {
         const check = checkThrowawayExpiry(config.projectName, config.projectDir);
         if (!check.expired) return;
@@ -40883,7 +40888,7 @@ export async function startServer(options: StartOptions): Promise<void> {
       } catch (err) {
         console.error(`[throwaway-expiry] check failed: ${err instanceof Error ? err.message : String(err)}`);
       }
-    }, 5 * 60 * 1000);
+    }), 5 * 60 * 1000);
     throwawayExpiryTimer.unref?.();
   } else {
     // Run in tmux background session

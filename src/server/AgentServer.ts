@@ -1,6 +1,7 @@
 import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { PR_DESCRIPTION_SPLIT_MAX_BODY_BYTES } from '../core/trustJourney/prDescriptionTuning.js';
 import { performance } from 'node:perf_hooks';
+import { timedTick, spanMiddleware } from '../core/eventLoopSpans.js';
 import { purposeReviewHub } from './purposeReviewRuntime.js';
 import { RingBuffer } from '../messaging/slack/RingBuffer.js';
 import { publishRestartRequestUnderLock, readRestartRequestFile, withRestartRequestFileAsync } from '../core/restartRequestFile.js';
@@ -822,7 +823,7 @@ export class AgentServer {
       })),
     );
     if (!(options.mobileRoutes?.start ?? !process.env.VITEST)) return;
-    this.documentPullTimer = setInterval(() => { void this.documentPuller?.tick(); }, PULL_INTERVAL_MS);
+    this.documentPullTimer = setInterval(timedTick('AgentServer:documentPullTimer', () => { void this.documentPuller?.tick(); }), PULL_INTERVAL_MS);
     this.documentPullTimer.unref();
   }
 
@@ -879,7 +880,7 @@ export class AgentServer {
     if (!(options.mobileRoutes?.start ?? !process.env.VITEST)) return;
     void svc.teamPuller.tick();
     // Requests a machine missed (asleep, no address, an older build) are tried again on the same tick.
-    this.teamPullTimer = setInterval(() => { void svc.teamPuller?.tick(); void this.teamSwitchApplier?.retryPending(); }, PULL_INTERVAL_MS);
+    this.teamPullTimer = setInterval(timedTick('AgentServer:teamPullTimer', () => { void svc.teamPuller?.tick(); void this.teamSwitchApplier?.retryPending(); }), PULL_INTERVAL_MS);
     this.teamPullTimer.unref();
   }
 
@@ -900,8 +901,8 @@ export class AgentServer {
       }));
     };
     people.onNewSender = pass;
-    const boot = setTimeout(pass, 3 * 60_000); boot.unref();
-    const hourly = setInterval(pass, 60 * 60_000); hourly.unref();
+    const boot = setTimeout(timedTick('AgentServer:reachNoticePass(first)', pass), 3 * 60_000); boot.unref();
+    const hourly = setInterval(timedTick('AgentServer:reachNoticePass', pass), 60 * 60_000); hourly.unref();
   }
 
   /** With Telegram, an attention item keyed by condition; without, the local list and a push. */
@@ -2121,9 +2122,9 @@ export class AgentServer {
     // SEC-045: scheduled sweep so a dst_ family's streams close at its absolute deadline without
     // waiting for the next unlock to run prune(). Cheap no-op on an empty store; unref'd so it never
     // holds the event loop open.
-    this.dashboardSessionPruneTimer = setInterval(() => {
+    this.dashboardSessionPruneTimer = setInterval(timedTick('AgentServer:dashboardSessionPruneTimer', () => {
       try { this.dashboardSessionStore.prune(); } catch { /* @silent-fallback-ok: housekeeping sweep is best-effort */ }
-    }, 60_000);
+    }), 60_000);
     this.dashboardSessionPruneTimer.unref?.();
     this.transcriptCheckpointTick = options.transcriptCheckpointTick ?? null;
     this.syncDashboardPinVersion();
@@ -3436,6 +3437,9 @@ export class AgentServer {
       options.config.requestTimeoutMs,
       buildRequestTimeoutOverrides({ paritySourceTotalTimeoutMs, followMeRemoteScrapeTimeoutMs, defaultTimeoutMs: options.config.requestTimeoutMs }),
     ));
+    // Freeze attribution: the last middleware before the routes, so the synchronous part of
+    // every handler mounted below is attributed to its method and route pattern (observation only).
+    this.app.use(spanMiddleware());
 
     // ── Token Ledger ──────────────────────────────────────────────────
     // Read-only token-usage observability. Reads Claude Code's per-session
@@ -3647,7 +3651,7 @@ export class AgentServer {
         this.usagePuller.start();
         // First pull a minute after boot (not at boot): keeps startup light and gives
         // the lease a moment to settle before the holder decides to pull.
-        const firstPull = setTimeout(() => { void this.usagePuller?.pullAll(); }, 60_000);
+        const firstPull = setTimeout(timedTick('AgentServer:usagePuller(first)', () => { void this.usagePuller?.pullAll(); }), 60_000);
         if (typeof firstPull.unref === 'function') firstPull.unref();
         this.usageRouteDeps = {
           ledger,
@@ -3693,7 +3697,7 @@ export class AgentServer {
             featureEvidence.recordAtMostEvery('usage.ledger', 'tick-stuck', 60 * 60 * 1000, { kind: 'error', reason: 'ingest-tick-stuck', context: { skipped, runningMs } });
           },
         });
-        this.usageLedgerTimer = setInterval(() => { void usageTick(); }, 60_000);
+        this.usageLedgerTimer = setInterval(timedTick('AgentServer:usageLedgerTimer', () => { void usageTick(); }), 60_000);
         if (typeof this.usageLedgerTimer.unref === 'function') this.usageLedgerTimer.unref();
       }
     } catch (err) { /* @silent-fallback-ok: a dev-gated observational store; the server runs fully without it. */
@@ -3792,9 +3796,9 @@ export class AgentServer {
         // Cadence (default 15 min). Lease-gating for multi-machine is a refinement;
         // shipping dark + single-machine common, so the tick runs when enabled.
         const cadenceMs = (options.config.monitoring?.parallelWorkSentinel?.cadenceMinutes ?? 15) * 60 * 1000;
-        this.parallelWorkSentinelTimer = setInterval(() => {
+        this.parallelWorkSentinelTimer = setInterval(timedTick('AgentServer:parallelWorkSentinelTimer', () => {
           try { this.parallelWorkSentinel?.tick(Date.now()); } catch { /* never throw from the cadence */ }
-        }, cadenceMs);
+        }), cadenceMs);
         if (typeof this.parallelWorkSentinelTimer.unref === 'function') this.parallelWorkSentinelTimer.unref();
         // CMT-810 (Defect 2): make the sentinel VERIFIABLE. Register its runtime
         // getter so GET /guards grades it on-confirmed from a real lastTickAt instead
@@ -3804,9 +3808,9 @@ export class AgentServer {
           this.parallelWorkSentinel?.guardStatus() ?? { enabled: false });
         const initialDelaySec = options.config.monitoring?.parallelWorkSentinel?.initialTickDelaySeconds ?? 30;
         if (initialDelaySec > 0) {
-          const first = setTimeout(() => {
+          const first = setTimeout(timedTick('AgentServer:parallelWorkSentinel(first)', () => {
             try { this.parallelWorkSentinel?.tick(Date.now()); } catch { /* never throw from the cadence */ }
-          }, initialDelaySec * 1000);
+          }), initialDelaySec * 1000);
           if (typeof first.unref === 'function') first.unref();
           this.parallelWorkSentinelInitialTimer = first;
         }
@@ -3977,7 +3981,7 @@ export class AgentServer {
               driftAlertPct: rsCfg?.reconciliation?.driftAlertPct ?? 10,
             });
             const sweepMs = Math.max(1, rsCfg?.reconciliation?.sweepIntervalHours ?? 6) * 60 * 60 * 1000;
-            this.reconSweepTimer = setInterval(() => void sweep.run(), sweepMs);
+            this.reconSweepTimer = setInterval(timedTick('AgentServer:reconSweepTimer', () => void sweep.run()), sweepMs);
             this.reconSweepTimer.unref?.();
           } catch (err) {
             // @silent-fallback-ok: loud warn — a broken provider-report layer
@@ -4073,7 +4077,7 @@ export class AgentServer {
             // un-expired reserves only ever OVER-count committed (the safe direction).
             const sweep = () => void this.meteredSpendLedger?.sweepExpired().catch(() => {});
             sweep();
-            this.meteredSweepTimer = setInterval(sweep, 5 * 60 * 1000);
+            this.meteredSweepTimer = setInterval(timedTick('AgentServer:meteredSpendSweep', sweep), 5 * 60 * 1000);
             this.meteredSweepTimer.unref?.();
 
             // Stale-price / observed-drift alerts ride Increment B (C5-5: stale pricing
@@ -4114,7 +4118,7 @@ export class AgentServer {
               };
               const staleIntervalMs = Math.max(1, alertsCfg?.money?.priceStaleCheckIntervalHours ?? 6) * 60 * 60 * 1000;
               staleCheck();
-              this.spendAlertTimer = setInterval(staleCheck, staleIntervalMs);
+              this.spendAlertTimer = setInterval(timedTick('AgentServer:spendAlertStaleCheck', staleCheck), staleIntervalMs);
               this.spendAlertTimer.unref?.();
             }
           } catch (err) {
@@ -4290,8 +4294,8 @@ export class AgentServer {
           };
           // First pass a minute after start, not in the constructor: it held the main
           // thread before listen, repeating the fold the ledger constructor just ran.
-          setTimeout(prune, 60_000).unref?.();
-          this.featureMetricsPruneTimer = setInterval(prune, 6 * 60 * 60 * 1000);
+          setTimeout(timedTick('AgentServer:featureMetricsPrune(first)', prune), 60_000).unref?.();
+          this.featureMetricsPruneTimer = setInterval(timedTick('AgentServer:featureMetricsPrune', prune), 6 * 60 * 60 * 1000);
           // Don't keep the event loop alive solely for retention housekeeping.
           this.featureMetricsPruneTimer.unref?.();
         }
@@ -4483,7 +4487,7 @@ export class AgentServer {
       }
       this.geminiPaygGoLive.notices.start();
       const goLive = this.geminiPaygGoLive;
-      this.geminiPaygTimer = setInterval(() => { void goLive.checkMonth().catch(() => undefined); } /* @silent-fallback-ok: retried every 5 minutes */, 5 * 60_000);
+      this.geminiPaygTimer = setInterval(timedTick('AgentServer:geminiPaygTimer', () => { void goLive.checkMonth().catch(() => undefined); } /* @silent-fallback-ok: retried every 5 minutes */), 5 * 60_000);
       this.geminiPaygTimer.unref?.();
     } catch (err) {
       // @silent-fallback-ok: NOT silent — logged; the lane's routes are then absent and
@@ -5474,8 +5478,8 @@ export class AgentServer {
             }).then((r) => { if (r.checked > 0) console.log(`[feedback-factory] executor not built: disarm sweep checked=${r.checked} disarmed=${r.disarmed} failed=${r.failed}`); })
               .catch((error) => console.warn('[feedback-factory] executor disarm sweep failed (retried hourly):', error instanceof Error ? error.message : error)); // @silent-fallback-ok: logged; retried hourly, and a PR it cannot disarm raises its own HIGH Attention line
           };
-          setTimeout(sweep, 60_000).unref?.();
-          this.feedbackExecuteDisarmTimer = setInterval(sweep, 60 * 60_000);
+          setTimeout(timedTick('AgentServer:feedbackExecuteDisarm(first)', sweep), 60_000).unref?.();
+          this.feedbackExecuteDisarmTimer = setInterval(timedTick('AgentServer:feedbackExecuteDisarmTimer', sweep), 60 * 60_000);
           this.feedbackExecuteDisarmTimer.unref?.();
         }
         if (options.config.stateDir && sourceCheckout) {
@@ -5525,9 +5529,9 @@ export class AgentServer {
             }
           };
           setImmediate(() => { try { backupTick(); } catch (error) { /* @silent-fallback-ok: loud checkpoint warning; the next bounded cadence retries */ console.warn('[feedback-factory] hourly checkpoint failed:', error); } });
-          this.feedbackDrainBackupTimer = setInterval(() => {
+          this.feedbackDrainBackupTimer = setInterval(timedTick('AgentServer:feedbackDrainBackupTimer', () => {
             try { backupTick(); } catch (error) { /* @silent-fallback-ok: loud checkpoint warning; the next bounded cadence retries */ console.warn('[feedback-factory] hourly checkpoint failed:', error); }
-          }, 15 * 60 * 1000);
+          }), 15 * 60 * 1000);
           this.feedbackDrainBackupTimer.unref?.();
         }
         this.feedbackDrainPosture = resolveFeedbackDrainPosture({ drainEnabled: true, developmentAgent: options.config.developmentAgent === true,
@@ -6050,9 +6054,9 @@ export class AgentServer {
           bootId: randomUUID(),
         });
         this.completionClaimVerifier.recordRetentionFailures(housekeeper.sweep().failures);
-        this.claimObservationHousekeeperTimer = setInterval(() => {
+        this.claimObservationHousekeeperTimer = setInterval(timedTick('AgentServer:claimObservationHousekeeperTimer', () => {
           this.completionClaimVerifier?.recordRetentionFailures(housekeeper.sweep().failures);
-        }, 6 * 60 * 60 * 1000);
+        }), 6 * 60 * 60 * 1000);
         this.claimObservationHousekeeperTimer.unref?.();
         const completionVerifier = this.completionClaimVerifier;
         runTurnEvidenceBootCanary((reason) => {
@@ -6790,7 +6794,7 @@ export class AgentServer {
           },
         );
         const intervalMs = sweepCfg.intervalMs ?? 5 * 60 * 1000;
-        this.mcpIdleOffloadSweepTimer = setInterval(() => { void sweep.tick().catch(() => undefined); }, intervalMs);
+        this.mcpIdleOffloadSweepTimer = setInterval(timedTick('AgentServer:mcpIdleOffloadSweepTimer', () => { void sweep.tick().catch(() => undefined); }), intervalMs);
         if (typeof this.mcpIdleOffloadSweepTimer.unref === 'function') this.mcpIdleOffloadSweepTimer.unref();
       }
     } catch { /* sweep is best-effort; a wiring fault never breaks boot */ }
@@ -8041,7 +8045,7 @@ export class AgentServer {
     // waits one interval: Telegram may not be up yet at this point in boot.
     const checkInReminderTicker = routeCtx.checkInReminderTicker;
     if (checkInReminderTicker) {
-      this.checkInReminderTimer = setInterval(() => { void checkInReminderTicker.tick(); }, checkInReminderTicker.status().intervalMs);
+      this.checkInReminderTimer = setInterval(timedTick('AgentServer:checkInReminderTimer', () => { void checkInReminderTicker.tick(); }), checkInReminderTicker.status().intervalMs);
       this.checkInReminderTimer.unref?.();
       checkInReminderTicker.setArmed(true);
     }
@@ -8049,7 +8053,7 @@ export class AgentServer {
     // Each tick re-reads followThrough.enabled; only the lease holder sends.
     const followThroughTicker = routeCtx.orderRuntime?.ticker;
     if (followThroughTicker) {
-      this.followThroughTimer = setInterval(() => { void followThroughTicker.tick(); }, followThroughTicker.status().intervalMs);
+      this.followThroughTimer = setInterval(timedTick('AgentServer:followThroughTimer', () => { void followThroughTicker.tick(); }), followThroughTicker.status().intervalMs);
       this.followThroughTimer.unref?.();
       followThroughTicker.setArmed(true);
     }
@@ -8231,9 +8235,9 @@ export class AgentServer {
         },
         auditPath: triageAuditPath,
       });
-      this.jobTriageBackupTimer = setInterval(() => {
+      this.jobTriageBackupTimer = setInterval(timedTick('AgentServer:jobTriageBackupTimer', () => {
         void backup.tick().catch(error => console.error('[job-triage-backup] tick failed:', error));
-      }, 60_000);
+      }), 60_000);
       this.jobTriageBackupTimer.unref?.();
     }
     if (options.scheduler && anomalyStore && options.telegram && options.jobAnomalySendAutomationReply) {
@@ -8278,9 +8282,9 @@ export class AgentServer {
           await delivery;
         },
       });
-      this.jobAnomalyTimer = setInterval(() => {
+      this.jobAnomalyTimer = setInterval(timedTick('AgentServer:jobAnomalyTimer', () => {
         void anomalyPusher.tick().catch(error => console.error('[job-anomaly] tick failed:', error));
-      }, 60_000);
+      }), 60_000);
       this.jobAnomalyTimer.unref?.();
     } else if (options.scheduler && triage) {
       options.scheduler.addScriptRunObserver(triage);
@@ -8318,13 +8322,13 @@ export class AgentServer {
           return verdict.needsSession ? 'needs_session' : 'routine';
         },
       });
-      this.scriptCanaryTimer = setInterval(() => {
+      this.scriptCanaryTimer = setInterval(timedTick('AgentServer:scriptCanaryTimer', () => {
         if (!scheduler.listScriptJobs().some(job => scheduler.scriptRunnersActiveFor(job.slug))) return;
         void canaryRunner.tick().catch(error => {
           // @silent-fallback-ok — this timer logs the failure; the next tick retries the independent canary.
           console.error('[script-canary] tick failed:', error);
         });
-      }, 60_000);
+      }), 60_000);
       this.scriptCanaryTimer.unref?.();
     }
     mountJobTriageRoutes(this.app, {
@@ -8383,7 +8387,7 @@ export class AgentServer {
         }
       };
       reconcileSupervision();
-      this.jobSupervisionReconcileTimer = setInterval(reconcileSupervision, 30_000);
+      this.jobSupervisionReconcileTimer = setInterval(timedTick('AgentServer:reconcileSupervision', reconcileSupervision), 30_000);
       this.jobSupervisionReconcileTimer.unref?.();
     }
     if (options.scheduler && !options.scheduler.isReadOnlyStandby()
@@ -8407,9 +8411,9 @@ export class AgentServer {
           });
         },
       });
-      this.jobSupervisionWorkerTimer = setInterval(() => {
+      this.jobSupervisionWorkerTimer = setInterval(timedTick('AgentServer:jobSupervisionWorkerTimer', () => {
         void worker.drain().catch(error => console.error('[job-supervision] worker failed:', error));
-      }, 5000);
+      }), 5000);
       this.jobSupervisionWorkerTimer.unref?.();
     }
     const scriptSupervisor = JOB_COST_AUDIT_READY.dailySupervision && options.scheduler && options.intelligence && options.telegram
@@ -8448,7 +8452,7 @@ export class AgentServer {
     });
     if (options.config.projectName === 'echo' && routeCtx.windowLifecycleTick) {
       try { routeCtx.windowLifecycleTick(); } catch (error) { /* @silent-fallback-ok — failure is surfaced loudly and the periodic retry remains armed */ console.warn('[window-lifecycle] initial tick failed:', error); }
-      this.windowLifecycleTimer = setInterval(() => { try { routeCtx.windowLifecycleTick?.(); } catch (error) { /* @silent-fallback-ok — failure is surfaced loudly and retried on the next tick */ console.warn('[window-lifecycle] periodic tick failed:', error); } }, 60_000);
+      this.windowLifecycleTimer = setInterval(timedTick('AgentServer:windowLifecycleTimer', () => { try { routeCtx.windowLifecycleTick?.(); } catch (error) { /* @silent-fallback-ok — failure is surfaced loudly and retried on the next tick */ console.warn('[window-lifecycle] periodic tick failed:', error); } }), 60_000);
       this.windowLifecycleTimer.unref?.();
     }
     if (windowRunLivenessAuthority) {
@@ -8457,9 +8461,9 @@ export class AgentServer {
         try { await windowRunCadenceExecutor?.tick(); } catch (error) { console.warn(`[window-run-cadence] ${phase} tick failed:`, error); }
       };
       void tickWindowRun('initial');
-      this.windowRunLivenessTimer = setInterval(() => {
+      this.windowRunLivenessTimer = setInterval(timedTick('AgentServer:windowRunLivenessTimer', () => {
         void tickWindowRun('periodic');
-      }, 60_000);
+      }), 60_000);
       this.windowRunLivenessTimer.unref?.();
     }
     if (options.telegram && options.config.autonomousSessions?.preparingWatchdog?.enabled !== false) {
@@ -8472,9 +8476,9 @@ export class AgentServer {
           .map(state => ({ topicId: String(state.topicId), runId: state.autonomousRunId, boundAt: state.registeredAt })),
       });
       this.preparingRunWatchdog = watchdog;
-      this.preparingRunWatchdogTimer = setInterval(() => {
+      this.preparingRunWatchdogTimer = setInterval(timedTick('AgentServer:preparingRunWatchdogTimer', () => {
         void watchdog.tick().catch((error) => console.warn('[preparing-run-watchdog] tick failed:', error));
-      }, 60_000);
+      }), 60_000);
       this.preparingRunWatchdogTimer.unref?.();
     }
     this.app.use(createThroughputRoutes({ stateDir: options.config.stateDir }));
@@ -10778,11 +10782,11 @@ export class AgentServer {
           // .unref() both timers so they NEVER keep the event loop alive — otherwise a
           // test (or any short-lived boot) that constructs AgentServer hangs waiting for
           // these handles to drain (the CI shard-4/4 hang). Matches the sibling pollers.
-          const bootSweep = setTimeout(() => { void this.driveDeliveredFollowMeEnrollments(); }, 8_000);
+          const bootSweep = setTimeout(timedTick('AgentServer:followMeConsumer(first)', () => { void this.driveDeliveredFollowMeEnrollments(); }), 8_000);
           if (typeof bootSweep.unref === 'function') bootSweep.unref();
-          this.followMeConsumerTimer = setInterval(() => {
+          this.followMeConsumerTimer = setInterval(timedTick('AgentServer:followMeConsumerTimer', () => {
             void this.driveDeliveredFollowMeEnrollments();
-          }, 60_000);
+          }), 60_000);
           if (typeof this.followMeConsumerTimer.unref === 'function') this.followMeConsumerTimer.unref();
         }
 
@@ -10798,7 +10802,7 @@ export class AgentServer {
         // §3f: with no token-ledger poller to ride, the copy pass keeps the same 60 s cadence itself.
         if (this.transcriptCheckpointTick && !this.tokenLedger) {
           const tick = this.transcriptCheckpointTick;
-          this.transcriptCheckpointTimer = setInterval(() => { void tick().catch(() => { /* @silent-fallback-ok — the pass records its own errors as evidence */ }); }, 60_000);
+          this.transcriptCheckpointTimer = setInterval(timedTick('AgentServer:transcriptCheckpointTimer', () => { void tick().catch(() => { /* @silent-fallback-ok — the pass records its own errors as evidence */ }); }), 60_000);
           if (typeof this.transcriptCheckpointTimer.unref === 'function') this.transcriptCheckpointTimer.unref();
         }
         if (this.tokenLedger) {
@@ -10823,7 +10827,7 @@ export class AgentServer {
             // §3f: the copy pass must not stop with the poller; it keeps the same cadence itself.
             if (this.transcriptCheckpointTick && !this.transcriptCheckpointTimer) {
               const tick = this.transcriptCheckpointTick;
-              this.transcriptCheckpointTimer = setInterval(() => { void tick().catch(() => { /* @silent-fallback-ok — the pass records its own errors as evidence */ }); }, 60_000);
+              this.transcriptCheckpointTimer = setInterval(timedTick('AgentServer:transcriptCheckpointTimer(retimed)', () => { void tick().catch(() => { /* @silent-fallback-ok — the pass records its own errors as evidence */ }); }), 60_000);
               if (typeof this.transcriptCheckpointTimer.unref === 'function') this.transcriptCheckpointTimer.unref();
             }
           }
@@ -11261,7 +11265,7 @@ export class AgentServer {
     const svc = this.conversationUnread;
     if (!svc) return null;
     svc.start();
-    const t = setTimeout(() => { void svc.catchUp().catch(() => { /* @silent-fallback-ok — the 5-minute retry resumes it */ }); }, delayMs);
+    const t = setTimeout(timedTick('AgentServer:conversationUnreadCatchUp', () => { void svc.catchUp().catch(() => { /* @silent-fallback-ok — the 5-minute retry resumes it */ }); }), delayMs);
     t.unref?.();
     return svc;
   }
@@ -11689,25 +11693,25 @@ export class AgentServer {
         s?.on?.('sentinel:tone-gated', ({ delivery_id }) => service.relayFailed(delivery_id));
         (s as unknown as { on?: (e: string, l: (p: { topicIds: number[] }) => void) => void } | null)?.on?.('sentinel:stale-retired', ({ topicIds }) => service.relayRetiredForTopics(topicIds));
       };
-      if (sentinel) hookSentinel(); else setTimeout(hookSentinel, 30_000).unref?.();
+      if (sentinel) hookSentinel(); else setTimeout(timedTick('AgentServer:emailReportHookSentinel', hookSentinel), 30_000).unref?.();
       // Boot: recover live rows and reconcile unmarked runs, then the hourly sweep (checkpoint, tombstones, reconcile).
       // The reconciliation floor is when email delivery was first wired on this machine, kept on disk, so a run that
       // finished just before a restart is still found.
       const wiredAt = service.wiredSince();
-      setTimeout(() => {
+      setTimeout(timedTick('AgentServer:emailReportRecover', () => {
         try {
           service.recover();
           if (holdsLease()) options.scheduler?.reconcileEmailReports(wiredAt);
         } catch (err) { DegradationReporter.getInstance().report({ feature: 'Email.recover', primary: 'Recover email rows at boot', fallback: 'The hourly sweep tries again.', reason: err instanceof Error ? err.message : String(err), impact: 'A report may wait an hour.' }); }
-      }, 5_000).unref?.();
-      setInterval(() => {
+      }), 5_000).unref?.();
+      setInterval(timedTick('AgentServer:emailReportHourly', () => {
         try {
           service.hourly();
           if (holdsLease()) options.scheduler?.reconcileEmailReports(wiredAt);
         } catch (err) {
           DegradationReporter.getInstance().report({ feature: 'Email.hourly', primary: 'Checkpoint the email outbox', fallback: 'The next hour tries again.', reason: err instanceof Error ? err.message : String(err), impact: 'A live email row may not reach another machine until then.' });
         }
-      }, 60 * 60_000).unref?.();
+      }), 60 * 60_000).unref?.();
     })().catch((err) => {
       DegradationReporter.getInstance().report({ feature: 'Email', primary: 'Build the email sender', fallback: 'Every report goes to its conversation; the email routes answer 503.', reason: err instanceof Error ? err.message : String(err), impact: 'Email cannot be used on this machine.' });
     });
@@ -11741,9 +11745,9 @@ export class AgentServer {
       if ('service' in built) {
         const service = built.service;
         const tick = () => { void service.tick(); };
-        const first = setTimeout(tick, 5 * 60_000);
+        const first = setTimeout(timedTick('AgentServer:ecosystemIdeas(first)', tick), 5 * 60_000);
         first.unref?.();
-        const hourly = setInterval(tick, 60 * 60_000);
+        const hourly = setInterval(timedTick('AgentServer:ecosystemIdeas', tick), 60 * 60_000);
         hourly.unref?.();
         this.ecosystemTimers.push(hourly, first as unknown as ReturnType<typeof setInterval>);
       }
@@ -11858,12 +11862,12 @@ export class AgentServer {
     // Rows waiting for a device binding or a team row are re-checked on a timer, so this works on a
     // one-machine agent too (the puller re-checks after each page on a pool).
     if (!this.documentRecheckTimer) {
-      this.documentRecheckTimer = setInterval(() => {
+      this.documentRecheckTimer = setInterval(timedTick('AgentServer:documentRecheckTimer', () => {
         // Bind any newly active device (whatever path approved it), then re-check waiting rows.
         try { this.mobilePairing?.bindTeamPhones(); } catch { /* @silent-fallback-ok — bound on the next tick */ }
         try { if (this.mobilePairing) sweepLinkedBrowsers(this.mobilePairing, Date.now()); } catch { /* @silent-fallback-ok — swept on the next tick */ }
         try { this.documents?.store.recheckPending(); } catch { /* @silent-fallback-ok — retried next tick; GET /docs/health shows what is waiting */ }
-      }, 60_000);
+      }), 60_000);
       this.documentRecheckTimer.unref();
     }
     return this.documents;
@@ -12532,7 +12536,7 @@ export class AgentServer {
       // A pass can be up to six hours away; the numbers should not read empty until then.
       // Skipped when the scorer's own first pass (10s after boot) already read them: a second
       // read five seconds later held the starting server about 3s more for the same numbers.
-      setTimeout(() => { if (!ladder.hasRefreshed) void ladder.refresh().catch(() => { /* @silent-fallback-ok — the next pass reads again */ }); }, 15_000).unref?.();
+      setTimeout(timedTick('AgentServer:maturationLadderFirstRefresh', () => { if (!ladder.hasRefreshed) void ladder.refresh().catch(() => { /* @silent-fallback-ok — the next pass reads again */ }); }), 15_000).unref?.();
     } catch (err) { // @silent-fallback-ok: logged; the ladder stays null and its route reports it unavailable
       console.warn('[maturation-ladder] init failed (non-fatal):', err);
       this.maturationLadder = null;
@@ -12627,11 +12631,11 @@ export class AgentServer {
       this.queuePaceLedger = ledger;
       this.queuePaceTuner = tuner;
       const runLedger = () => { void ledger.tick().catch((e) => console.warn('[queue-pace] tick failed:', e instanceof Error ? e.message : e)); };
-      const first = setTimeout(runLedger, 60_000); first.unref?.();
+      const first = setTimeout(timedTick('AgentServer:queuePaceLedger(first)', runLedger), 60_000); first.unref?.();
       this.queuePaceTimers.push(first as unknown as ReturnType<typeof setInterval>);
-      const every = setInterval(runLedger, 5 * 60_000); every.unref?.();
+      const every = setInterval(timedTick('AgentServer:queuePaceLedger', runLedger), 5 * 60_000); every.unref?.();
       this.queuePaceTimers.push(every);
-      const pump = setInterval(() => { void tuner!.pump(); }, 60_000); pump.unref?.();
+      const pump = setInterval(timedTick('AgentServer:queuePaceTunerPump', () => { void tuner!.pump(); }), 60_000); pump.unref?.();
       this.queuePaceTimers.push(pump);
     } catch (error) { // @silent-fallback-ok: logged; the ledger stays null so GET /queue-pace answers 503 and nothing else is affected
       console.warn('[queue-pace] init failed (non-fatal):', error instanceof Error ? error.message : error);

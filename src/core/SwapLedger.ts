@@ -177,6 +177,8 @@ export function manualSwapRow(args: {
   from: string;
   result: { swapped: boolean; toAccountId: string | null; reason: string } | { thrown: string };
   machineId?: string | null;
+  /** The caller sent force:true (an operator repair swap past a busy session). */
+  force?: boolean;
 }): SwapLedgerRow {
   const r = args.result;
   const decision: SwapDecision = 'thrown' in r ? 'failed'
@@ -192,6 +194,7 @@ export function manualSwapRow(args: {
     from: args.from,
     ...(to ? { to } : {}),
     resultReason: 'thrown' in r ? r.thrown : r.reason,
+    ...(args.force === true ? { force: true } : {}),
   };
 }
 

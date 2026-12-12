@@ -30,7 +30,7 @@ import type {
   SubscriptionFramework,
 } from './SubscriptionPool.js';
 import { isLocallyExecutable, requiresOwnerRelogin } from './SubscriptionPool.js';
-import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework, firstCreditExpiryMs } from './windowAwareChoice.js';
+import { rankAccounts, windowAwareBindingPct, windowNow, isValidState, compareWeeklyReset, singleFramework, firstCreditExpiryMs, classifyLaunchModel } from './windowAwareChoice.js';
 import {
   AGY_POOL_FRAMEWORK,
   placeAntigravityWork,
@@ -66,7 +66,9 @@ export interface SelectionOptions {
    * stands now and rank in two tiers. Absent/false = today's selection, unchanged.
    */
   windowAware?: boolean;
-  /** The model the session will launch (window-aware only; Fable binds the Fable window). */
+  /** The model the session runs or will launch. A Fable model binds the Fable window on both
+   *  paths: window-aware ranks by it; the plain path skips accounts whose Fable window is at or
+   *  over the soft threshold while any account with Fable room exists. */
   model?: string | null;
   /** Fire-and-forget request for an out-of-cycle reading (window-aware only). */
   requestRead?: (accountId: string) => void;
@@ -151,6 +153,13 @@ export function scoreAccount(a: SubscriptionAccount, nowMs: number): number {
  * no eligible account exists. `excludeId` lets a reactive swap avoid re-picking
  * the account that just hit its limit.
  */
+/** A known Fable window reading at or over the threshold (an unknown or absent reading is not full). */
+function fableWindowFull(a: SubscriptionAccount, threshold: number): boolean {
+  const q = a.lastQuota;
+  const pct = q?.fable?.utilizationPct;
+  return !!q?.fable && q.fableUnknown !== true && typeof pct === 'number' && Number.isFinite(pct) && pct >= threshold;
+}
+
 export function selectAccount(
   accounts: SubscriptionAccount[],
   opts: SelectionOptions = {},
@@ -178,8 +187,17 @@ export function selectAccount(
       bindingUtilization(a.lastQuota) < soft,
   );
   if (eligible.length === 0) return null;
-  const sameFramework = singleFramework(eligible);
-  return eligible
+  // A Fable session placed on an account whose Fable window is full walls on its first call
+  // (2026-12-12: an exhausted-account swap put a Fable session on an account at Fable 100%,
+  // weekly 83%). Skip those while any account with Fable room exists; when none has room, the
+  // pick stays as before, the same fallback the window-aware ranking uses.
+  let pool = eligible;
+  if (classifyLaunchModel(opts.model) === 'fable') {
+    const withRoom = eligible.filter((a) => !fableWindowFull(a, soft));
+    if (withRoom.length > 0) pool = withRoom;
+  }
+  const sameFramework = singleFramework(pool);
+  return pool
     .map((a) => ({ a, s: scoreAccount(a, nowMs) }))
     .sort((x, y) => (sameFramework ? compareWeeklyReset(x.a, y.a, nowMs) : 0) || y.s - x.s)[0].a;
 }
@@ -322,6 +340,9 @@ export type RefreshFn = (opts: {
   callerClass?: 'proactive-swap' | 'reactive-swap' | 'interactive-refresh' | 'recovery';
   /** Final synchronous consistency check after refresh work gates and before any kill. */
   beforeKill?: () => boolean;
+  /** Operator force on an interactive-refresh (repair) swap: a busy session is restarted with the
+   *  mitigation payload instead of refused session-busy. Never set for automatic swaps. */
+  force?: true;
   /** swap-verify-resume: this call restarts a session whose resume just failed
    *  (it may already have exited); routed to SessionRefresh.restoreAfterFailedResume. */
   restore?: true;
@@ -417,6 +438,9 @@ export interface QuotaAwareSchedulerConfig {
     failedReads?: (accountId: string) => number;
     pollIntervalMs?: () => number;
   };
+  /** The model a running session uses (its session record), so a swap picks an account with room
+   *  on that model's own window. Absent or throwing = no model is known, today's pick. */
+  sessionModel?: (sessionName: string) => string | null | undefined;
   logger?: { log: (m: string) => void; warn: (m: string) => void };
   /**
    * Round 2: would the Antigravity gates admit a session on this account right now (spawn
@@ -563,6 +587,13 @@ export class QuotaAwareScheduler {
      * active, locally executable, freshly read and below the soft threshold.
      */
     repairTargetAccountId?: string;
+    /**
+     * Operator force, honoured only with repairTargetAccountId (POST /subscription-pool/swap
+     * force:true): the work gate restarts a busy session with the mitigation payload instead of
+     * refusing it. Exists because a stale or walled subagent can keep a walled session "busy"
+     * with no way out (2026-12-12: a session walled at 100% refused every minute for 33 minutes).
+     */
+    force?: boolean;
     manualBalanceSourceCurrent?: () => boolean;
   }): Promise<SwapResult> {
     const { sessionName, exhaustedAccountId, nowMs, targetAccountId } = args;
@@ -655,10 +686,13 @@ export class QuotaAwareScheduler {
         }
       }
     } else {
-      // ── Reactive semantics — byte-identical to v1.3.722 (I6) ──
+      // ── Reactive semantics (I6), plus the session's model so a Fable session is never moved
+      // onto an account whose Fable window is full (2026-12-12) ──
+      let sessionModel: string | null = null;
+      try { sessionModel = this.cfg.sessionModel?.(sessionName) ?? null; } catch { sessionModel = null; } // @silent-fallback-ok: no model known = today's pick
       next = selectAccount(
         selectable,
-        { softThresholdPct: this.cfg.softThresholdPct, nowMs, framework, ...this.windowAwareOpts() },
+        { softThresholdPct: this.cfg.softThresholdPct, nowMs, framework, model: sessionModel, ...this.windowAwareOpts() },
         exhaustedAccountId,
       );
       if (!next) {
@@ -684,6 +718,7 @@ export class QuotaAwareScheduler {
         accountId: next.id,
         callerClass,
         ...(isManual ? { beforeKill: args.manualBalanceSourceCurrent } : {}),
+        ...(isRepair && args.force === true ? { force: true as const } : {}),
       });
     } catch (err) {
       // §3.1/§3.6 fix-alongside: reactive execution failures were previously a

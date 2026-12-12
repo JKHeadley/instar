@@ -7,7 +7,7 @@ const server = fs.readFileSync(path.join(process.cwd(), 'src/commands/server.ts'
 
 describe('role restart wiring in server.ts', () => {
   const start = server.indexOf('const reconcileRole = (): void => {');
-  const block = server.slice(start, start + 3200);
+  const block = server.slice(start, start + 3400);
   it('subscribes to the role change', () => expect(start).toBeGreaterThan(-1));
   it('reads the role this process booted with, before the scheduler is built', () => {
     expect(start).toBeLessThan(server.indexOf('scheduler = new JobScheduler('));
@@ -22,7 +22,7 @@ describe('role restart wiring in server.ts', () => {
   it('only reconciles immediately if the role changed during publication', () => {
     expect(block).toMatch(/\.finally\(\(\) => \{\s*roleRestartInFlight = false;\s*if \(coordinator\.isAwake !== nowAwake\) reconcileRole\(\);/);
   });
-  it('a throttled or failed restart is retried', () => expect(block).toMatch(/setInterval\(\(\) => \{ reconcileRole\(\);[^\n]*\}, 60_000\)/));
+  it('a throttled or failed restart is retried', () => expect(block).toMatch(/setInterval\(timedTick\('[^']+', \(\) => \{ reconcileRole\(\);[^\n]*\}\), 60_000\)/));
   it('follows every scheduler-enabled lease transition, independent of optional self-heal policy', () => {
     expect(block).toContain('applies: config.scheduler.enabled');
     expect(block).not.toContain('soloCaptainHold?.enabled');

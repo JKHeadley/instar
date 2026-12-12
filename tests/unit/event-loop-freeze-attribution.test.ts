@@ -1,0 +1,216 @@
+/**
+ * Event-loop freeze attribution: when a 5 s gauge window holds a main-thread
+ * freeze of 1 s or more, the server names the longest wrapped synchronous span
+ * that ran in it (a periodic callback or an HTTP handler), logs one capped
+ * line, and keeps the last 50 for the authed /health eventLoop block.
+ *
+ * Both sides of the boundary: a 1.2 s block inside a named tick is named; a
+ * fast tick logs nothing.
+ */
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import { WriteAdmission } from '../../src/core/WriteAdmission.js';
+import { buildWriteDomainRegistry } from '../../src/core/WriteDomainRegistry.js';
+import { FreezeLog, noteSpan, spanMiddleware, takeLongestSpan, timedTick } from '../../src/core/eventLoopSpans.js';
+
+const SELF = 'm_self';
+
+/** A WriteAdmission with its real event-loop histogram running (timers on). */
+function makeGaugedWA(): WriteAdmission {
+  return new WriteAdmission({
+    thisMachineId: SELF,
+    isReadOnly: () => false,
+    isPoolActive: () => true,
+    registry: buildWriteDomainRegistry({ machineId: SELF }),
+    dryRun: false,
+  });
+}
+
+/** Hold the main thread for `ms` without yielding. */
+function block(ms: number): void {
+  const end = performance.now() + ms;
+  while (performance.now() < end) { /* busy */ }
+}
+
+const yieldLoop = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const sample = (wa: WriteAdmission) => (wa as unknown as { sampleGauge(): void }).sampleGauge();
+const freezeLines = (spy: ReturnType<typeof vi.spyOn>) =>
+  spy.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[event-loop]'));
+
+describe('event-loop freeze attribution', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    takeLongestSpan();
+  });
+
+  it('a 1.2 s block inside a named tick is logged once and kept in recentFreezes', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const wa = makeGaugedWA();
+    try {
+      await yieldLoop(60); // let the histogram start ticking
+      takeLongestSpan(); // a clean window
+      await new Promise<void>((resolve) => {
+        setTimeout(timedTick('test:slow-tick', () => { block(1200); resolve(); }), 0);
+      });
+      await yieldLoop(60); // the histogram's late timer records the delay
+      sample(wa);
+
+      const lines = freezeLines(warn);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^\[event-loop\] freeze \d+ ms; longest span test:slow-tick \d+ ms$/);
+
+      const recent = wa.recentFreezes();
+      expect(recent).toHaveLength(1);
+      expect(recent[0].spanName).toBe('test:slow-tick');
+      expect(recent[0].spanMs).toBeGreaterThanOrEqual(1150);
+      expect(recent[0].maxMs).toBeGreaterThanOrEqual(1000);
+      expect(Number.isNaN(Date.parse(recent[0].at))).toBe(false);
+      // The existing gauge is unchanged: the window still counts as starved.
+      expect(wa.eventLoopStats().starvedWindows24h).toBe(1);
+
+      // The next window starts clean: the old span is not carried over.
+      expect(takeLongestSpan()).toBeNull();
+    } finally {
+      wa.stop();
+    }
+  }, 15_000);
+
+  it('a fast tick logs nothing and records no freeze', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const wa = makeGaugedWA();
+    try {
+      await yieldLoop(60);
+      takeLongestSpan();
+      let ran = false;
+      await new Promise<void>((resolve) => {
+        setTimeout(timedTick('test:fast-tick', () => { ran = true; resolve(); }), 0);
+      });
+      await yieldLoop(60);
+      sample(wa);
+      expect(ran).toBe(true);
+      expect(freezeLines(warn)).toHaveLength(0);
+      expect(wa.recentFreezes()).toEqual([]);
+      expect(wa.eventLoopStats().starvedWindows24h).toBe(0);
+    } finally {
+      wa.stop();
+    }
+  }, 15_000);
+
+  it('a freeze with no wrapped span says "none", so an unwrapped cause is visible as such', () => {
+    const lines: string[] = [];
+    const log = new FreezeLog((l) => lines.push(l));
+    log.sample(2400, 1000, 1_000_000, null);
+    expect(lines).toEqual(['[event-loop] freeze 2400 ms; longest span none 0 ms']);
+    expect(log.recentFreezes()[0]).toMatchObject({ maxMs: 2400, spanName: null, spanMs: 0 });
+  });
+
+  it('a window under the threshold is not a freeze; exactly the threshold is', () => {
+    const lines: string[] = [];
+    const log = new FreezeLog((l) => lines.push(l));
+    log.sample(999, 1000, 1_000_000, { name: 'a', ms: 900 });
+    expect(lines).toHaveLength(0);
+    log.sample(1000, 1000, 1_005_000, { name: 'a', ms: 990 });
+    expect(lines).toEqual(['[event-loop] freeze 1000 ms; longest span a 990 ms']);
+  });
+
+  it('logs at most 60 lines an hour, then one summary line; memory keeps the last 50', () => {
+    const lines: string[] = [];
+    const log = new FreezeLog((l) => lines.push(l));
+    const t0 = 10_000_000;
+    for (let i = 0; i < 70; i++) log.sample(1500, 1000, t0 + i * 5000, { name: `tick-${i}`, ms: 1400 });
+    expect(lines).toHaveLength(60);
+    expect(log.recentFreezes()).toHaveLength(50);
+    expect(log.recentFreezes()[49].spanName).toBe('tick-69'); // capped lines are still kept in memory
+    expect(log.recentFreezes()[0].spanName).toBe('tick-20');
+
+    // A quiet window after the hour ends writes the one summary line, and nothing else.
+    log.sample(3, 1000, t0 + 60 * 60 * 1000, null);
+    expect(lines).toHaveLength(61);
+    expect(lines[60]).toMatch(/^\[event-loop\] 10 more freezes in the last hour were not logged/);
+
+    // The new hour logs again.
+    log.sample(1500, 1000, t0 + 60 * 60 * 1000 + 5000, { name: 'next-hour', ms: 1400 });
+    expect(lines).toHaveLength(62);
+    // An hour with no capped freeze writes no summary.
+    log.sample(3, 1000, t0 + 2 * 60 * 60 * 1000 + 5000, null);
+    expect(lines).toHaveLength(62);
+  });
+
+  it('timedTick changes nothing about the callback: same return value, same thrown error', () => {
+    expect(timedTick('t', () => 42)()).toBe(42);
+    const boom = new Error('boom');
+    expect(() => timedTick('t', () => { throw boom; })()).toThrow(boom);
+    const p = Promise.resolve('x');
+    expect(timedTick('t', () => p)()).toBe(p);
+  });
+
+  it('keeps only the longest span of a window, and an async callback counts up to its first await', async () => {
+    takeLongestSpan();
+    timedTick('short', () => block(5))();
+    timedTick('long', () => block(40))();
+    timedTick('short-again', () => block(5))();
+    const longest = takeLongestSpan();
+    expect(longest?.name).toBe('long');
+    expect(longest!.ms).toBeGreaterThanOrEqual(35);
+
+    await timedTick('async', async () => { block(20); await yieldLoop(80); })();
+    const asyncSpan = takeLongestSpan();
+    expect(asyncSpan?.name).toBe('async');
+    expect(asyncSpan!.ms).toBeLessThan(70); // the 80 ms spent awaiting is not counted
+
+    noteSpan('direct', 12);
+    expect(takeLongestSpan()).toEqual({ name: 'direct', ms: 12 });
+    expect(takeLongestSpan()).toBeNull();
+  });
+
+  it('the HTTP middleware names the route pattern, never the request URL', async () => {
+    const app = express();
+    app.use(spanMiddleware());
+    app.get('/jobs/:slug/history', (_req, res) => { block(30); res.json({ ok: true }); });
+
+    takeLongestSpan();
+    const res = await request(app).get('/jobs/private-job-id/history?token=not-for-logs');
+    expect(res.status).toBe(200);
+    const span = takeLongestSpan();
+    expect(span?.name).toBe('GET /jobs/:slug/history');
+    expect(span!.ms).toBeGreaterThanOrEqual(25);
+
+    const miss = await request(app).get('/nothing-here/private-id?token=not-for-logs');
+    expect(miss.status).toBe(404);
+    expect(takeLongestSpan()?.name).toBe('GET (no route)');
+  });
+
+  it('a parameterised router mount never puts its concrete path into the span name', async () => {
+    const app = express();
+    app.use(spanMiddleware());
+    const inner = express.Router({ mergeParams: true });
+    inner.get('/history', (_req, res) => { block(30); res.json({ ok: true }); });
+    app.use('/agents/:agentId', inner);
+
+    takeLongestSpan();
+    const res = await request(app).get('/agents/private-agent-id/history');
+    expect(res.status).toBe(200);
+    const span = takeLongestSpan();
+    expect(span?.name).toBe('GET /history (mounted router)');
+    expect(span!.name).not.toContain('private-agent-id');
+  });
+
+  it('timedTick passes the receiver and arguments through to the callback', () => {
+    const receiver = { k: 7 };
+    const wrapped = timedTick('t', function (this: { k: number }, a: number, b: string) { return `${this.k}:${a}:${b}`; });
+    expect(wrapped.call(receiver, 3, 'x')).toBe('7:3:x');
+  });
+
+  it('the middleware passes a handler error through unchanged', async () => {
+    const app = express();
+    app.use(spanMiddleware());
+    app.get('/explode', () => { throw new Error('handler failed'); });
+    app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      res.status(500).json({ error: err.message });
+    });
+    const res = await request(app).get('/explode');
+    expect(res.status).toBe(500);
+    expect(res.body.error).toBe('handler failed');
+  });
+});

@@ -1,0 +1,4 @@
+---
+title: What froze the server's main thread
+---
+When my server's main thread is held for a second or more, the server now names what ran: it writes one log line `[event-loop] freeze <ms> ms; longest span <name> <ms> ms` and keeps the last 50 freezes. Read them with `curl -H "Authorization: Bearer $AUTH" http://localhost:{{port}}/health` under `eventLoop.recentFreezes` (each entry has `at`, `maxMs`, `spanName`, `spanMs`). A name starting `server:` or `AgentServer:` is a periodic task; a name like `GET /jobs/:slug/history` is a request handler. `spanName: null`, or a span much shorter than the freeze, means the cause ran outside the named tasks and handlers (a timer in another module, a file or socket callback, work after an await), which is itself the finding. The log is capped at 60 lines an hour with one summary line after that; the list on `/health` is not capped by it. Read it before guessing why the server was slow.

@@ -200,7 +200,7 @@ describe('server-boot wiring: Topic Profile orchestrator + carrier (TOPIC-PROFIL
       const tickIdx = src.indexOf('const tpOrchTickTimer = setInterval(');
       expect(tickIdx).toBeGreaterThan(0);
       const block = src.slice(tickIdx, tickIdx + 400);
-      expect(block).toContain('}, 30_000);');
+      expect(block).toContain('}), 30_000);');
       expect(block).toContain('tpOrchTickTimer.unref');
     });
 

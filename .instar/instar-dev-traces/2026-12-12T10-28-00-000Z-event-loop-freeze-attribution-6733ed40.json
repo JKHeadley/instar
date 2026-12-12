@@ -1,0 +1,40 @@
+{
+  "version": 2,
+  "slug": "event-loop-freeze-attribution",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T10:28:00.000Z",
+  "artifactPath": "upgrades/side-effects/event-loop-freeze-attribution.md",
+  "sideEffectsPath": "upgrades/side-effects/event-loop-freeze-attribution.md",
+  "eli16Path": "docs/specs/event-loop-freeze-attribution.eli16.md",
+  "artifactSha256": "058f1b951a3a29b8d2b6cbb750243fbd73bf677a10b032771c876ef9f5c25554",
+  "coveredFiles": [
+    "docs/specs/event-loop-freeze-attribution.eli16.md",
+    "src/commands/server.ts",
+    "src/core/WriteAdmission.ts",
+    "src/core/eventLoopSpans.ts",
+    "src/data/awareness/event-loop-freeze-attribution.md",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/context-budget-sentinel-lifecycle.test.ts",
+    "tests/e2e/pool-readiness-lifecycle.test.ts",
+    "tests/e2e/role-restart-wiring.test.ts",
+    "tests/integration/write-admission-routes.test.ts",
+    "tests/unit/UsageLedger.asyncScan.test.ts",
+    "tests/unit/event-loop-freeze-attribution.test.ts",
+    "tests/unit/peer-presence-wiring.test.ts",
+    "tests/unit/slack-socket-reconnect.test.ts",
+    "tests/unit/topic-profile-server-wiring.test.ts",
+    "upgrades/next/event-loop-freeze-attribution.md",
+    "upgrades/side-effects/event-loop-freeze-attribution.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car (Chief 8ef69a1e, 588e6527): small, capped log. Reviewer Throughput CONCUR 52781a61 on the source; run-640 GREEN.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "observation only: the wrappers time existing timer callbacks and HTTP handlers and change no call; the only output is one log line per 5 s gauge window whose max is 1000 ms or more, capped at 60 lines an hour plus one summary line, and a bounded list of the last 50 on the authed /health; no timer, retry, kill, restart, notify or re-drive is added"
+  }
+}
