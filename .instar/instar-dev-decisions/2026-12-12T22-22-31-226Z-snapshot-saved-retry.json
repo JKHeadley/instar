@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-12T22:22:31.226Z",
+  "slug": "snapshot-saved-retry",
+  "headCommit": "5d0d5fc249584b088d232df0fe8e884ddc6c52e1",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 15,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/unhandledErrorsReporter.ts"
+    ],
+    "addedLines": 13,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "closed",
+    "reason": "at most one retry per verify inside the original unit deadline (unchanged)"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Local Verify: the existing one-time unit retry also accepts the snapshotSaved worker RPC timeout.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T22-17-43-000Z-snapshot-saved-retry.json",
+      "hash": "9346d8233b0106abfa1b4c734216008c765cba5f",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/snapshot-saved-retry.md",
+      "hash": "2c8efba8a27155c4740dd97c54756dc5989e6e48",
+      "stagedHash": "2c8efba8a27155c4740dd97c54756dc5989e6e48"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 33
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 35
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1211
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/unhandledErrorsReporter.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "6dec067ea0d6decbf8b4ff39c17d8d6d02c05778",
+        "stagedBlob": "db6130a9a23bdb2f745a4d07ddd401b8cdafa383"
+      }
+    ]
+  }
+}

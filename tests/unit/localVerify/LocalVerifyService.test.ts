@@ -1250,25 +1250,27 @@ describe('protected main equal-tree verification credit', () => {
     const tree = '841f428defa18a705c2a53a78b1f9482ff6395e2';
     const parentFinishedAt = '2026-10-21T11:50:00.000Z';
     const lvFile = (dir: string, name: string) => path.join(dir, 'state', 'local-verify', name);
-    const wireSquash = (svc: LocalVerifyService, childParent = parent) => {
+    const wireLanding = (svc: LocalVerifyService, childParent = parent,
+      merge?: { confirmed: boolean; tree?: string }) => {
       const seams = (svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
       seams.commitInfo = async (candidate) => candidate === child ? {
-        subject: 'PR #4613 squash', parents: [childParent], tree, files: [],
+        subject: merge ? 'Merge pull request #4613 from example/branch' : 'PR #4613 squash',
+        parents: merge ? [childParent, prHead] : [childParent], tree: merge?.tree ?? tree, files: [],
       } : candidate === parent ? {
         subject: 'parent main verify', parents: [priorGreen], tree: sha('f'), files: [],
       } : null;
       seams.squashLanding = async (candidate) => candidate === child ? { pr: 4613, headSha: prHead } : null;
       seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === child;
-      seams.mergedPr = async () => true;
+      seams.mergedPr = async (pr, landing, head) => !!merge?.confirmed && pr === 4613 && landing === child && head === prHead;
       seams.baseHead = async () => child;
     };
     /** Parent check starts on main, #4613 lands while it runs, the parent finishes clean. */
-    async function lateParent(opts: { childParent?: string; childRetried?: boolean; epochAtFinish?: number; holderAtFinish?: string; runNotOnObservedHead?: boolean; retainedRetry?: string; anchorWriteFails?: boolean } = {}) {
+    async function lateParent(opts: { childParent?: string; childRetried?: boolean; epochAtFinish?: number; holderAtFinish?: string; runNotOnObservedHead?: boolean; retainedRetry?: string; anchorWriteFails?: boolean; merge?: { confirmed: boolean; tree?: string } } = {}) {
       const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 4613: view({ baseRefOid: parent, headRefOid: prHead }) } });
       let epoch = 7;
       let holder = 'm1';
       s.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => epoch, holderMachineId: () => holder } });
-      wireSquash(s.svc, opts.childParent);
+      wireLanding(s.svc, opts.childParent, opts.merge);
       seed(s.svc, beforeLanding({
         pr: 4613, headSha: prHead, baseSha: parent, mergeTree: tree, machineId: 'm2',
         ...(opts.childRetried ? { flakyRetried: [{ file: 'tests/unit/x.test.ts', lane: 'unit', firstMessage: 'failed once' }] as LocalVerifyRecord['flakyRetried'] } : {}),
@@ -1298,6 +1300,18 @@ describe('protected main equal-tree verification credit', () => {
       return { s, events, trust, history };
     }
 
+    it.each([
+      { name: 'exact proof', merge: { confirmed: true }, credited: true },
+      { name: 'missing merge association', merge: { confirmed: false }, credited: false },
+      { name: 'different merge tree', merge: { confirmed: true, tree: sha('e') }, credited: false },
+    ])('rechecks a late two-parent landing with $name', async ({ merge, credited }) => {
+      const { s, events } = await lateParent({ merge });
+      try {
+        expect(events.includes('"event":"main-equal-tree-credit"')).toBe(credited);
+        expect(events.includes('"event":"main-equal-tree-queued-verify-dropped"')).toBe(credited);
+      } finally { s.svc.shutdown(); }
+    });
+
     it('credits the child, then writes the parent full anchor, the matching green and a known history; a restart restores credit and history with no check', async () => {
       const { s, events, trust, history } = await lateParent();
       try {
@@ -1313,7 +1327,7 @@ describe('protected main equal-tree verification credit', () => {
       // The install restart on the credited child, same holder, next epoch.
       const next = setup({ stateDir: s.stateDir });
       next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
-      wireSquash(next.svc);
+      wireLanding(next.svc);
       next.setDiskVersion('1.0.0');
       next.advance(5 * 60_000);
       try {
@@ -1341,7 +1355,7 @@ describe('protected main equal-tree verification credit', () => {
       }));
       const next = setup({ stateDir: s.stateDir });
       next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
-      wireSquash(next.svc);
+      wireLanding(next.svc);
       next.setDiskVersion('1.0.0');
       next.advance(5 * 60_000);
       try {
@@ -4215,7 +4229,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   const inputOf = (s: S, i: number) => JSON.parse(fs.readFileSync(s.spawned[i].args[s.spawned[i].args.indexOf('--input') + 1], 'utf-8')) as { baseSha: string; headSha: string; pr: number };
   const auditLines = (s: S) => fs.readFileSync(path.join(s.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
   const flushMergeProof = async (s: S) => {
-    const terminalEvents = new Set(['merge-handoff', 'merge-handoff-skipped', 'merge-handoff-stale-base']);
+    const terminalEvents = new Set(['merge-handoff', 'merge-handoff-skipped', 'merge-handoff-stale-base', 'merge-handoff-main-unhealthy']);
     for (let attempt = 0; attempt < 100; attempt++) {
       await s.flush();
       const logPath = path.join(s.stateDir, 'logs', 'local-verify.jsonl');
@@ -4311,6 +4325,38 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     return { ...s, captured, testedBase, currentBase, sourceHead, baseTree, testedMergeTree, setRemoteBase: (base: string | null) => { remoteBase = base; } };
   }
 
+  it.each([false, true])('gives a marked manual merge a bounded routine-main grace (mustRun=%s)', async (mustRun) => {
+    const head = sha('b');
+    const s = setupWithMainObservation({ views: { 1: view() } });
+    const internals = s.svc as unknown as {
+      mainObs: { oldestUnverifiedAt: number | null };
+      enqueueMain(head: string, reason: 'head-changed', mustRun?: boolean): void;
+    };
+    internals.mainObs.oldestUnverifiedAt = s.now() - 10 * 60_000;
+    s.svc.setQueueControlsEnabled(() => true);
+    s.svc.setMergeHandoff(async () => ({ acted: false, reason: 'handoff-not-eligible:held' }));
+    withBaseHead(s, async () => head);
+    try {
+      await s.svc.request(1);
+      expect(inputOf(s, 0)).toMatchObject({ pr: 1 });
+      await s.svc.operatorHold({ pr: 1, by: 'operator', reason: 'manual merge trial' });
+      expect(s.svc.operatorNoteMergeMarker(1, '[HOLD: manual merge trial] ')).toBe(true);
+      internals.enqueueMain(head, 'head-changed', mustRun);
+      await s.finish(0, ok(greenHandoffRecord()));
+      await flushMergeProof(s);
+      await vi.waitFor(() => expect(auditLines(s)).toContainEqual(expect.objectContaining({ event: 'manual-merge-main-grace' })));
+      expect(s.spawned).toHaveLength(mustRun ? 2 : 1);
+      if (!mustRun) {
+        await s.svc.operatorRelease({ pr: 1, by: 'operator' });
+        expect(s.spawned).toHaveLength(1);
+        s.advance(60_001);
+        await s.svc.tick();
+        await vi.waitFor(() => expect(s.spawned).toHaveLength(2));
+        expect(inputOf(s, 1)).toMatchObject({ pr: 0, headSha: head });
+      }
+    } finally { s.svc.shutdown(); }
+  });
+
   it('replays the 45-second stale-cache window and accepts only the fresh equal prospective tree', async () => {
     const s = await stackedCandidate({ staleCacheAgeMs: 45_000 });
     try {
@@ -4320,6 +4366,58 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
       expect(JSON.stringify(s.captured[0].context)).toContain(s.testedMergeTree);
       expect(s.spawned).toHaveLength(1); // no second full run for the exact stacked tree
       expect(auditLines(s).some((line) => line.event === 'merge-handoff-stacked-tree-accepted')).toBe(true);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each(['current', 'moved'] as const)('distinguishes unhealthy main from a %s base on handoff', async (base) => {
+    const s = setupWithMainObservation({ views: { 1: view() } });
+    const handoff = vi.fn(async () => ({ acted: false, reason: 'handoff-not-eligible:held' }));
+    let main = sha('b');
+    withBaseHead(s, async () => main);
+    s.svc.setMergeHandoff(handoff);
+    try {
+      await s.svc.request(1);
+      expect(inputOf(s, 0)).toMatchObject({ pr: 1, baseSha: sha('b') });
+      const { health } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'failure'): Promise<unknown> } };
+      await health.onVerify(main, 'failure');
+      if (base === 'moved') main = sha('e');
+      await s.finish(0, ok(greenHandoffRecord({ pr: 1, headSha: sha('a'), baseSha: sha('b') })));
+      await flushMergeProof(s);
+      expect(handoff).not.toHaveBeenCalled();
+      const refusals = auditLines(s).filter((line) => line.event === 'merge-handoff-main-unhealthy' || line.event === 'merge-handoff-stale-base');
+      expect(refusals).toEqual([expect.objectContaining(base === 'current'
+        ? { event: 'merge-handoff-main-unhealthy', recordedBase: sha('b'), currentMainHead: sha('b'), mainHealth: 'main-suspect' }
+        : { event: 'merge-handoff-stale-base', recordedBase: sha('b') })]);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each(['unchanged', 'advanced'] as const)('reoffers a retained green after health recovers with %s main', async (base) => {
+    const s = setupWithMainObservation({ views: { 1: view() } });
+    const handoff = vi.fn(async () => ({ acted: true, reason: 'merged' }));
+    let main = sha('b');
+    withBaseHead(s, async () => main);
+    s.svc.setMergeHandoff(handoff);
+    const { health } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> } };
+    try {
+      await s.svc.request(1);
+      expect(inputOf(s, 0)).toMatchObject({ pr: 1, baseSha: main });
+      await health.onVerify(main, 'failure');
+      await s.finish(0, ok(greenHandoffRecord({ pr: 1, headSha: sha('a'), baseSha: main })));
+      await flushMergeProof(s);
+      expect(handoff).not.toHaveBeenCalled();
+      expect(auditLines(s)).toContainEqual(expect.objectContaining({
+        event: 'merge-handoff-main-unhealthy', action: 'retained-until-main-healthy',
+      }));
+      expect(s.spawned).toHaveLength(1);
+      await health.onVerify(main, 'success');
+      if (base === 'advanced') main = sha('e');
+      await s.svc.tick();
+      await vi.waitFor(() => {
+        if (base === 'unchanged') expect(handoff).toHaveBeenCalledTimes(1);
+        else expect(auditLines(s)).toContainEqual(expect.objectContaining({ event: 'merge-handoff-stale-base-reverify' }));
+      });
+      await s.svc.tick();
+      expect(handoff).toHaveBeenCalledTimes(base === 'unchanged' ? 1 : 0);
     } finally { s.svc.shutdown(); }
   });
 

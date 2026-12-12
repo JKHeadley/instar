@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "merge-handoff-main-unhealthy",
+  "sessionId": "36724caa-de4b-4fba-bd2a-49aec45e4311",
+  "timestamp": "2026-12-12T20:46:34.821Z",
+  "artifactPath": "upgrades/side-effects/merge-handoff-main-unhealthy.md",
+  "artifactSha256": "30ecd27d950b31e3b508cca046d7813282fd9cc4f26f6fcab4d62c71e3cffd0b",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/eli16/merge-handoff-main-unhealthy.md",
+    "upgrades/next/merge-handoff-main-unhealthy.md",
+    "upgrades/side-effects/merge-handoff-main-unhealthy.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change classifies an existing merge refusal and keeps the same verification fallback.",
+  "eli16Path": "upgrades/eli16/merge-handoff-main-unhealthy.md",
+  "sideEffectsPath": "upgrades/side-effects/merge-handoff-main-unhealthy.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

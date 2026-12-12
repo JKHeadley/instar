@@ -893,6 +893,7 @@ export interface FairShareState {
  * 90 min + one PR verify + its own verify stays under it); before that, PRs go first.
  */
 export const MAIN_FAIR_SHARE_MS = 90 * 60_000;
+const MANUAL_MERGE_MAIN_GRACE_MS = 60_000;
 
 export interface InFlightIntent {
   pr: number;
@@ -1336,6 +1337,9 @@ export class LocalVerifyService {
    */
   private readonly strandedGreens = new Map<number, LocalVerifyRecord>();
   private strandedRetry: LocalVerifyRecord[] = [];
+  private readonly healthDeclinedGreens = new Map<number, {
+    record: LocalVerifyRecord; leaseEpoch: number | null; leaseHolder: string | null;
+  }>();
   /** One automatic retry per exact PR/head for transient CI-context read failures. */
   private readonly transientHandoffRetried = new Set<string>();
   private readonly transientHandoffReady = new Set<string>();
@@ -2962,7 +2966,7 @@ export class LocalVerifyService {
    * result is recorded, and remove only the matching queued full verify if the proof fits.
    * A must-run entry (`explicitRerun`) is never removed: the credit stands and the full check runs.
    */
-  private async creditCurrentSquashAfterParentGreen(parentHead: string): Promise<void> {
+  private async creditCurrentLandingAfterParentGreen(parentHead: string): Promise<void> {
     const decline = (reason: string, headSha?: string): void => {
       this.audit({ event: 'main-equal-tree-credit-declined', parentHead, ...(headSha ? { headSha } : {}), reason,
         comparison: { condition: reason, expectedParent: parentHead, actualLastGreen: this.health.snapshot().lastGreenHead,
@@ -2977,7 +2981,7 @@ export class LocalVerifyService {
     if (this.mainSupersededAt.has(head)) { decline('child-head-superseded', head); return; }
     const info = this.seams.commitInfo ? await this.seams.commitInfo(head).catch(() => null) : null;
     if (!info) { decline('child-commit-info-unavailable', head); return; }
-    if (info.parents.length !== 1) { decline('child-not-squash-merge', head); return; }
+    if (info.parents.length !== 1 && info.parents.length !== 2) { decline('child-not-squash-or-merge', head); return; }
     if (info.parents[0] !== parentHead) { decline('child-parent-does-not-match-verified-parent', head); return; }
     if (this.mainObs.head !== head) { decline('main-head-changed-during-child-read', head); return; }
     if (!await this.maybeCreditEqualTreeMain(head, info, true)) return;
@@ -4704,6 +4708,7 @@ export class LocalVerifyService {
   }
 
   private dispatchable(e: QueueEntry, heldPrs: Set<number>): boolean {
+    if (this.manualMergeDefersMain(e)) return false;
     if (e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead) return false;
     if (e.kind !== 'main' && this.mergeConflictCheckHead !== null) return false;
     // The replay marker is coordinator-owned and changes state at local child
@@ -6129,6 +6134,7 @@ export class LocalVerifyService {
     this.sweepOperatorHeld(); // queue controls: a queue entry of a held change goes to held before anything is chosen
     this.persistQueue();
     this.scheduleReplayAdmission();
+    this.reofferHealthDeclinedGreen();
     if (this.inFlight && !this.inFlight.suiteSlotAcquired &&
         this.seams.foreignSuiteHolders().some((h) => h.pid === this.inFlight!.pgid)) {
       // The child's own holder is an acknowledgement that it has the suite
@@ -6388,6 +6394,52 @@ export class LocalVerifyService {
     this.publishSuitePriority(this.nextRunnableQueuedEntry() !== null);
   }
 
+  // Keep the completed grace on its head so another held handoff cannot renew it.
+  private manualMergeMainGrace: { proof: CurrentMainBaseProof; until: number; deferred: boolean } | null = null;
+
+  private manualMergeMainDeadline(): number | null {
+    const share = this.fairShareState();
+    const oldest = share.oldestUnverifiedMainAt;
+    return share.mainHealthy && this.health.snapshot().redHead === null
+      && !this.mainBaselineRequired() && !share.oldestUnverifiedMainUnknown
+      && oldest !== null && oldest <= this.now() ? oldest + MAIN_FAIR_SHARE_MS : null;
+  }
+
+  private manualMergeDefersMain(entry: QueueEntry): boolean {
+    const grace = this.manualMergeMainGrace;
+    if (entry.kind !== 'main' || entry.explicitRerun || !grace
+      || this.now() >= grace.until || this.mainObs.head !== grace.proof.expectedBaseSha
+      || entry.headSha !== grace.proof.expectedBaseSha) return false;
+    const lease = this.leaseState();
+    if (!lease.holds || lease.epoch !== grace.proof.leaseEpoch || lease.holder !== grace.proof.leaseHolder
+      || this.mainCreditGeneration !== grace.proof.generation) return false;
+    const deadline = this.manualMergeMainDeadline();
+    if (deadline === null || this.now() >= deadline) return false;
+    grace.deferred = true;
+    return true;
+  }
+
+  private holdMainForManualMerge(pr: number, proof: CurrentMainBaseProof): void {
+    const head = proof.expectedBaseSha;
+    if (!this.operatorHeld(pr) || !this.operatorMergeMarker(pr)
+      || this.mainObs.head !== head || this.manualMergeMainGrace?.proof.expectedBaseSha === head) return;
+    const deadline = this.manualMergeMainDeadline();
+    const now = this.now();
+    if (deadline === null || deadline <= now) return;
+    const until = Math.min(now + MANUAL_MERGE_MAIN_GRACE_MS, deadline);
+    const grace = { proof, until, deferred: false };
+    this.manualMergeMainGrace = grace;
+    this.audit({ event: 'manual-merge-main-grace', pr, headSha: head, until: new Date(until).toISOString() });
+    const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const timer = setTimeout(fn, ms); timer.unref?.(); });
+    setTimer(() => {
+      if (this.stopped) return;
+      if (this.manualMergeMainGrace === grace && grace.deferred && this.mainObs.head === head && this.now() >= until) {
+        this.audit({ event: 'manual-merge-main-grace-expired-unused', pr, headSha: head });
+      }
+      this.pump();
+    }, until - now);
+  }
+
   private routineMainDispatchSetting: (() => unknown) | null = null;
   private routineMainGrace: { anchorAt: string; groupPr: number; until: number } | null = null;
 
@@ -6421,6 +6473,7 @@ export class LocalVerifyService {
     // One `main` verify at a time: a pending one waits while a peer runs another.
     const mainOnPeer = !!this.remoteMain();
     let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching
+      && !this.manualMergeDefersMain(e)
       && !(mainOnPeer && e.kind === 'main')
       && !(e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead));
     // Queue controls, the start check: a change the operator holds never starts (its entry is
@@ -6618,7 +6671,7 @@ export class LocalVerifyService {
    * latches, breaker, holds, code owners, independent review, safe-merge) stays the
    * watcher's. One transient CI-context read refusal may be retried once through that watcher.
    */
-  private offerMerge(record: LocalVerifyRecord): void {
+  private offerMerge(record: LocalVerifyRecord, requireCurrentBase = false): void {
     const currentMainHead = this.mainObs.head;
     const d = decideMergeHandoff({ outcome: record.outcome, kind: record.kind, wired: this.mergeHandoff !== null, enabled: this.mergeLineOn(), stopped: this.stopped, holdOpen: this.mergeHold !== null });
     const needsMainBaseProof = record.baseRefName === 'main';
@@ -6634,16 +6687,34 @@ export class LocalVerifyService {
     if (needsMainBaseProof) {
       const key = `${record.pr}:${record.headSha}`;
       const existing = this.stackedCandidatesByLandingKey.get(key);
-      if (existing && this.now() - existing.preparedAt < MERGE_LINE.handoffMaxMs) {
+      if (!requireCurrentBase && existing && this.now() - existing.preparedAt < MERGE_LINE.handoffMaxMs) {
         this.startMergeHandoff(record, existing, currentMainHead);
         return;
       }
       if (existing) this.stackedCandidatesByLandingKey.delete(key);
       const hold = { pr: record.pr, headSha: record.headSha, since: this.now() };
       this.mergeHold = hold;
+      const leaseAtHandoff = this.leaseState();
       this.writeMergeHold('handoff');
-      void this.prepareMainBaseHandoff(record, hold).then((prepared) => {
-        if (!prepared || this.mergeHold !== hold) {
+      void this.prepareMainBaseHandoff(record, hold, requireCurrentBase).then((prepared) => {
+        if (prepared && 'unhealthyMain' in prepared && this.mergeHold === hold) {
+          this.mergeHold = null;
+          this.clearMergeHold();
+          const retain = !requireCurrentBase
+            && (this.healthDeclinedGreens.has(record.pr) || this.healthDeclinedGreens.size < this.queueCap());
+          if (retain) {
+            this.healthDeclinedGreens.set(record.pr, {
+              record, leaseEpoch: leaseAtHandoff.epoch ?? null, leaseHolder: leaseAtHandoff.holder ?? null,
+            });
+          }
+          this.audit({ event: 'merge-handoff-main-unhealthy', pr: record.pr, headSha: record.headSha,
+            recordedBase: record.baseSha, currentMainHead: record.baseSha,
+            mainHealth: prepared.unhealthyMain, action: retain ? 'retained-until-main-healthy' : 'fresh-verify-requested' });
+          if (!retain) this.requestFreshStaleBase(record, record.baseSha, 'main-unhealthy');
+          this.pump();
+          return;
+        }
+        if (!prepared || 'unhealthyMain' in prepared || this.mergeHold !== hold) {
           if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
           this.audit({ event: 'merge-handoff-stale-base', pr: record.pr, headSha: record.headSha,
             recordedBase: record.baseSha, currentMainHead, action: 'fresh-verify-requested',
@@ -6688,23 +6759,31 @@ export class LocalVerifyService {
     this.startMergeHandoff(record, null, currentMainHead, hold);
   }
 
-  private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<
-    { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate } | null> {
+  private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number },
+    requireCurrentBase: boolean): Promise<
+    { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate }
+    | { unhealthyMain: MainHealthSnapshot['state'] } | null> {
     if (!this.seams.baseHead || record.baseRefName !== 'main' || record.outcome !== 'success'
       || record.pr < 1 || !isValidSha(record.baseSha) || !isValidSha(record.headSha)) return null;
     const lease = this.leaseState();
-    if (this.stopped || this.mergeHold !== hold || !this.health.isHealthy() || this.health.snapshot().redHead !== null || !lease.holds) return null;
+    if (this.stopped || this.mergeHold !== hold || !lease.holds) return null;
+    const healthBefore = this.health.snapshot();
+    const wasUnhealthy = healthBefore.state !== 'healthy' || healthBefore.redHead !== null;
     const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable authoritative base refuses hand-off and requests a full verification.
     if (!freshBase || !isValidSha(freshBase)) return null;
     if (freshBase !== record.baseSha) {
+      if (wasUnhealthy || requireCurrentBase) return null;
       const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
       return stackedCandidate ? { stackedCandidate } : null;
     }
     const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof.
     const afterLease = this.leaseState();
-    if (stableBase !== freshBase || this.mergeHold !== hold || this.stopped || !this.health.isHealthy()
-      || this.health.snapshot().redHead !== null || !afterLease.holds || afterLease.epoch !== lease.epoch
-      || afterLease.holder !== lease.holder) return null;
+    if (stableBase !== freshBase || this.mergeHold !== hold || this.stopped || !afterLease.holds
+      || afterLease.epoch !== lease.epoch || afterLease.holder !== lease.holder) return null;
+    const healthAfter = this.health.snapshot();
+    if (wasUnhealthy || healthAfter.state !== 'healthy' || healthAfter.redHead !== null) {
+      return { unhealthyMain: wasUnhealthy ? healthBefore.state : healthAfter.state };
+    }
     return { currentBaseProof: { expectedBaseSha: freshBase, generation: this.mainCreditGeneration,
       leaseEpoch: lease.epoch, leaseHolder: lease.holder } };
   }
@@ -7462,16 +7541,18 @@ export class LocalVerifyService {
       since: new Date(i.at).toISOString(), provisional: this.stackProvisional.has(key) }));
   }
 
-  private requestFreshStaleBase(record: LocalVerifyRecord, observedMainHead: string | null): void {
+  private requestFreshStaleBase(record: LocalVerifyRecord, observedMainHead: string | null,
+    cause: 'stale-base' | 'main-unhealthy' = 'stale-base'): void {
     if (this.strandedGreens.get(record.pr) === record) this.strandedGreens.delete(record.pr);
     this.strandedRetry = this.strandedRetry.filter((candidate) => candidate.pr !== record.pr || candidate.headSha !== record.headSha);
     if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
     this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
+    const event = cause === 'main-unhealthy' ? 'merge-handoff-main-unhealthy-reverify' : 'merge-handoff-stale-base-reverify';
     void this.request(record.pr, { explicit: true, staleRepair: true }).then((result) => {
-      this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha,
+      this.audit({ event, pr: record.pr, headSha: record.headSha,
         currentMainHead: observedMainHead, result: result.ok ? result.status : result.code });
     }, () => {
-      this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha,
+      this.audit({ event, pr: record.pr, headSha: record.headSha,
         currentMainHead: observedMainHead, result: 'request-error' });
     });
   }
@@ -7500,7 +7581,13 @@ export class LocalVerifyService {
         return;
       }
       settled = true;
-      if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+      if (this.mergeHold === hold) {
+        if (!acted && outcome === 'handoff-not-eligible:held' && currentBaseProof) {
+          this.holdMainForManualMerge(record.pr, currentBaseProof);
+        }
+        this.mergeHold = null;
+        this.clearMergeHold();
+      }
       this.mergeLineStats.lastOutcome = outcome;
       if (acted) {
         this.mergeLineStats.merged++;
@@ -7593,6 +7680,29 @@ export class LocalVerifyService {
         (r) => finish(r && typeof r.reason === 'string' ? r.reason : 'unknown', r?.acted === true, r?.detail),
         () => finish('error:handoff', false, 'unclassified-read-error'),
       );
+  }
+
+  private reofferHealthDeclinedGreen(): void {
+    if (this.healthDeclinedGreens.size === 0 || this.stopped || this.restoring || this.cfg.peerOnly
+      || this.blockedBy || this.verifierHold || this.mergeHold || !this.mergeHandoff || !this.mergeLineOn()
+      || !this.health.isHealthy() || this.health.snapshot().redHead !== null
+      || this.inFlight || this.starting || this.dispatching || this.queue.some((entry) => entry.remote)) return;
+    const lease = this.leaseState();
+    if (!lease.holds) return;
+    for (const [pr, waiting] of this.healthDeclinedGreens) {
+      if (this.operatorHeld(pr)) continue;
+      this.healthDeclinedGreens.delete(pr);
+      const { record } = waiting;
+      const newer = [...this.index.values()].some((r) => r.pr === pr && r !== record && Date.parse(r.finishedAt) > Date.parse(record.finishedAt));
+      if (newer) continue;
+      if ((lease.epoch ?? null) !== waiting.leaseEpoch || (lease.holder ?? null) !== waiting.leaseHolder) {
+        this.requestFreshStaleBase(record, this.mainObs.head);
+        return;
+      }
+      this.audit({ event: 'merge-handoff-main-healthy-reoffer', pr, headSha: record.headSha, testedBase: record.baseSha });
+      this.offerMerge(record, true);
+      return;
+    }
   }
 
   /** Re-offer the next stranded green (one hold at a time), only while main is healthy and it is still its PR's latest record. */
@@ -8437,7 +8547,7 @@ export class LocalVerifyService {
       if (action === 'rerun') this.enqueueMain(head, 'rerun');
       else if (action === 'cleared') { this.recoveryLift = null; if (redBefore) await this.rerunFailures(redBefore); }
       if (localParentFullEvidence && pendingCreditHead) {
-        try { await this.creditCurrentSquashAfterParentGreen(head); }
+        try { await this.creditCurrentLandingAfterParentGreen(head); }
         finally {
           if (this.mainParentCreditPendingHead === pendingCreditHead) this.mainParentCreditPendingHead = null;
           if (this.lateParentEvidence?.head === head) this.lateParentEvidence = null;
