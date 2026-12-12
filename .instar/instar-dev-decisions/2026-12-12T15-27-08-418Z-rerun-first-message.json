@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-12T15:27:08.418Z",
+  "slug": "rerun-first-message",
+  "headCommit": "96fbc182064ee01118919aacfbd82ad538fb944b",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 4,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one log write per retried unnamed file inside the existing bounded retry loop"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "record-only: one bounded run-log line on the passed-on-rerun path; no decision reads it.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T14-44-03-000Z-rerun-first-message.json",
+      "hash": "21ded6fc2f46f67ba4ca54afa69b2c668e658edf",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/rerun-first-message.md",
+      "hash": "766c62bdfa98ef42a2968aeb1c740eec48e8a0f1",
+      "stagedHash": "766c62bdfa98ef42a2968aeb1c740eec48e8a0f1"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 69
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 60
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 608
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "2141b8308483e9773627dfdcbfd0c54e8b51683a",
+        "stagedBlob": "be3e2ca2b90a0811b7b6fa142adce636d56056ce"
+      }
+    ]
+  }
+}

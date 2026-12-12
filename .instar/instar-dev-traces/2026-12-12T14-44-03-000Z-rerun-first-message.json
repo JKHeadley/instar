@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "rerun-first-message",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T14:44:03.000Z",
+  "artifactPath": "upgrades/side-effects/rerun-first-message.md",
+  "sideEffectsPath": "upgrades/side-effects/rerun-first-message.md",
+  "artifactSha256": "204cd085d0b34907dc5c01332d1eb67ee3937c8f0ab5a8dda9efc98319bcc33e",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/orchestrator.test.ts",
+    "upgrades/next/rerun-first-message.md",
+    "upgrades/side-effects/rerun-first-message.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "record-only: one bounded run-log line on the passed-on-rerun path; no decision reads it.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one log write per retried unnamed file inside the existing bounded retry loop"
+  }
+}
