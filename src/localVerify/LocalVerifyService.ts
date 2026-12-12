@@ -6643,7 +6643,17 @@ export class LocalVerifyService {
       this.mergeHold = hold;
       this.writeMergeHold('handoff');
       void this.prepareMainBaseHandoff(record, hold).then((prepared) => {
-        if (!prepared || this.mergeHold !== hold) {
+        if (prepared && 'unhealthyMain' in prepared && this.mergeHold === hold) {
+          this.mergeHold = null;
+          this.clearMergeHold();
+          this.audit({ event: 'merge-handoff-main-unhealthy', pr: record.pr, headSha: record.headSha,
+            recordedBase: record.baseSha, currentMainHead: record.baseSha,
+            mainHealth: prepared.unhealthyMain, action: 'fresh-verify-requested' });
+          this.requestFreshStaleBase(record, record.baseSha, 'main-unhealthy');
+          this.pump();
+          return;
+        }
+        if (!prepared || 'unhealthyMain' in prepared || this.mergeHold !== hold) {
           if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
           this.audit({ event: 'merge-handoff-stale-base', pr: record.pr, headSha: record.headSha,
             recordedBase: record.baseSha, currentMainHead, action: 'fresh-verify-requested',
@@ -6689,22 +6699,29 @@ export class LocalVerifyService {
   }
 
   private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<
-    { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate } | null> {
+    { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate }
+    | { unhealthyMain: MainHealthSnapshot['state'] } | null> {
     if (!this.seams.baseHead || record.baseRefName !== 'main' || record.outcome !== 'success'
       || record.pr < 1 || !isValidSha(record.baseSha) || !isValidSha(record.headSha)) return null;
     const lease = this.leaseState();
-    if (this.stopped || this.mergeHold !== hold || !this.health.isHealthy() || this.health.snapshot().redHead !== null || !lease.holds) return null;
+    if (this.stopped || this.mergeHold !== hold || !lease.holds) return null;
+    const healthBefore = this.health.snapshot();
+    const wasUnhealthy = healthBefore.state !== 'healthy' || healthBefore.redHead !== null;
     const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable authoritative base refuses hand-off and requests a full verification.
     if (!freshBase || !isValidSha(freshBase)) return null;
     if (freshBase !== record.baseSha) {
+      if (wasUnhealthy) return null;
       const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
       return stackedCandidate ? { stackedCandidate } : null;
     }
     const stableBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: a failed second read cannot establish a stable current-base proof.
     const afterLease = this.leaseState();
-    if (stableBase !== freshBase || this.mergeHold !== hold || this.stopped || !this.health.isHealthy()
-      || this.health.snapshot().redHead !== null || !afterLease.holds || afterLease.epoch !== lease.epoch
-      || afterLease.holder !== lease.holder) return null;
+    if (stableBase !== freshBase || this.mergeHold !== hold || this.stopped || !afterLease.holds
+      || afterLease.epoch !== lease.epoch || afterLease.holder !== lease.holder) return null;
+    const healthAfter = this.health.snapshot();
+    if (wasUnhealthy || healthAfter.state !== 'healthy' || healthAfter.redHead !== null) {
+      return { unhealthyMain: wasUnhealthy ? healthBefore.state : healthAfter.state };
+    }
     return { currentBaseProof: { expectedBaseSha: freshBase, generation: this.mainCreditGeneration,
       leaseEpoch: lease.epoch, leaseHolder: lease.holder } };
   }
@@ -7462,16 +7479,18 @@ export class LocalVerifyService {
       since: new Date(i.at).toISOString(), provisional: this.stackProvisional.has(key) }));
   }
 
-  private requestFreshStaleBase(record: LocalVerifyRecord, observedMainHead: string | null): void {
+  private requestFreshStaleBase(record: LocalVerifyRecord, observedMainHead: string | null,
+    cause: 'stale-base' | 'main-unhealthy' = 'stale-base'): void {
     if (this.strandedGreens.get(record.pr) === record) this.strandedGreens.delete(record.pr);
     this.strandedRetry = this.strandedRetry.filter((candidate) => candidate.pr !== record.pr || candidate.headSha !== record.headSha);
     if (this.strandedStatusKeys.delete(`${record.pr}:${record.headSha}`)) this.writeStrandedKeys();
     this.transientHandoffReady.delete(`${record.pr}:${record.headSha}`);
+    const event = cause === 'main-unhealthy' ? 'merge-handoff-main-unhealthy-reverify' : 'merge-handoff-stale-base-reverify';
     void this.request(record.pr, { explicit: true, staleRepair: true }).then((result) => {
-      this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha,
+      this.audit({ event, pr: record.pr, headSha: record.headSha,
         currentMainHead: observedMainHead, result: result.ok ? result.status : result.code });
     }, () => {
-      this.audit({ event: 'merge-handoff-stale-base-reverify', pr: record.pr, headSha: record.headSha,
+      this.audit({ event, pr: record.pr, headSha: record.headSha,
         currentMainHead: observedMainHead, result: 'request-error' });
     });
   }

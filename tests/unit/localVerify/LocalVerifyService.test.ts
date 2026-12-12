@@ -4215,7 +4215,7 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
   const inputOf = (s: S, i: number) => JSON.parse(fs.readFileSync(s.spawned[i].args[s.spawned[i].args.indexOf('--input') + 1], 'utf-8')) as { baseSha: string; headSha: string; pr: number };
   const auditLines = (s: S) => fs.readFileSync(path.join(s.stateDir, 'logs', 'local-verify.jsonl'), 'utf-8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
   const flushMergeProof = async (s: S) => {
-    const terminalEvents = new Set(['merge-handoff', 'merge-handoff-skipped', 'merge-handoff-stale-base']);
+    const terminalEvents = new Set(['merge-handoff', 'merge-handoff-skipped', 'merge-handoff-stale-base', 'merge-handoff-main-unhealthy']);
     for (let attempt = 0; attempt < 100; attempt++) {
       await s.flush();
       const logPath = path.join(s.stateDir, 'logs', 'local-verify.jsonl');
@@ -4320,6 +4320,28 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
       expect(JSON.stringify(s.captured[0].context)).toContain(s.testedMergeTree);
       expect(s.spawned).toHaveLength(1); // no second full run for the exact stacked tree
       expect(auditLines(s).some((line) => line.event === 'merge-handoff-stacked-tree-accepted')).toBe(true);
+    } finally { s.svc.shutdown(); }
+  });
+
+  it.each(['current', 'moved'] as const)('distinguishes unhealthy main from a %s base on handoff', async (base) => {
+    const s = setupWithMainObservation({ views: { 1: view() } });
+    const handoff = vi.fn(async () => ({ acted: false, reason: 'handoff-not-eligible:held' }));
+    let main = sha('b');
+    withBaseHead(s, async () => main);
+    s.svc.setMergeHandoff(handoff);
+    try {
+      await s.svc.request(1);
+      expect(inputOf(s, 0)).toMatchObject({ pr: 1, baseSha: sha('b') });
+      const { health } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'failure'): Promise<unknown> } };
+      await health.onVerify(main, 'failure');
+      if (base === 'moved') main = sha('e');
+      await s.finish(0, ok(greenHandoffRecord({ pr: 1, headSha: sha('a'), baseSha: sha('b') })));
+      await flushMergeProof(s);
+      expect(handoff).not.toHaveBeenCalled();
+      const refusals = auditLines(s).filter((line) => line.event === 'merge-handoff-main-unhealthy' || line.event === 'merge-handoff-stale-base');
+      expect(refusals).toEqual([expect.objectContaining(base === 'current'
+        ? { event: 'merge-handoff-main-unhealthy', recordedBase: sha('b'), currentMainHead: sha('b'), mainHealth: 'main-suspect' }
+        : { event: 'merge-handoff-stale-base', recordedBase: sha('b') })]);
     } finally { s.svc.shutdown(); }
   });
 
