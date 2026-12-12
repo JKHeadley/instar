@@ -1,5 +1,5 @@
-// This suite and recovery-installation-lifecycle.test.ts intentionally own
-// independent hoisted mocks and fresh per-case runtimes. Keep fixture setup identical.
+// This suite, recovery-installation-lifecycle.test.ts, recovery-installation-control-lifecycle.test.ts and recovery-installation-refusal-lifecycle.test.ts
+// intentionally own independent hoisted mocks and fresh per-case runtimes. Keep fixture setup identical.
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';import {pathToFileURL} from 'node:url';
 
@@ -129,44 +129,6 @@ describe('production recovery enrollment and persistent installation lifecycle',
   for(const label of [sidecar,restorer])expect(host.loaded.get(label)!.content).toContain(config.runtimeSlot!.entrypoint);
   expect(host.calls.filter(c=>c.args[0]==='bootout')).toHaveLength(2);expect(grantLines()).toContain(operatorLine);
  });
- it('preserves the supervisor intentional sleep authority in signed diagnostics and refuses autonomous start or hold',async()=>{
-  await enrollment.install(certificate,checkpoint,[advert]);config=loadRecoveryConfig(configFile);
-  const state=path.join(config.mainStateDir!,'state');fs.mkdirSync(state,{recursive:true,mode:0o700});
-  const marker=path.join(state,'slept-marker.json');fs.writeFileSync(marker,JSON.stringify({sleptAt:new Date().toISOString(),reason:'deep-idle'}),{mode:0o600});
-  const control=new LaunchdRecoveryControl(config);host.calls=[];
-  expect(await control.repairDisposition()).toEqual({allowed:false,reason:'intentional-sleep'});
-  await expect(control.start()).rejects.toThrow('recovery-intentional-stop');
-  await expect(control.holdWatchdog()).rejects.toThrow('recovery-intentional-stop');
-  expect(host.calls).toHaveLength(0);expect(fs.existsSync(marker)).toBe(true);
-  const store=admission(),now=Date.now();
-  try {
-   const engine=new RecoveryEngine(config,store,'installation-host-boot',control);
-   const request=signRecovery<RecoveryEnvelope>({domain:'instar-recovery-operation-v1',agentId,sourceMachineId:'peer',targetMachineId:machineId,targetBootId:'installation-host-boot',pairingEpoch:42,generation:1,route:'ssh',operationId:crypto.randomUUID(),nonce:crypto.randomBytes(32).toString('hex'),issuedAt:now,expiresAt:now+30000,fencingEpoch:1,verb:'status'},peerSsh.privateKey);
-   const response=await engine.execute(request,'ssh') as {payload:{result:string;detail:Record<string,unknown>}};
-   expect(response.payload.result).toBe('ok');expect(response.payload.detail).toMatchObject({serverHealthy:false,repairSuppressed:true,repairSuppressionReason:'intentional-sleep'});
-  } finally {store.close();}
-  SafeFsExecutor.safeUnlinkSync(marker,{operation:'recovery-lifecycle.test:supervisor-wake-fixture'});
-  const pending=path.join(state,'sleep-requested.json');
-  fs.writeFileSync(pending,JSON.stringify({requestedBy:'SleepController',expiresAt:new Date(Date.now()+60000).toISOString()}),{mode:0o600});
-  expect(await control.repairDisposition()).toEqual({allowed:false,reason:'sleep-request-pending'});
-  await expect(control.start()).rejects.toThrow('recovery-intentional-stop');
-  fs.writeFileSync(pending,JSON.stringify({expiresAt:new Date(Date.now()-1).toISOString()}));
-  expect(await control.repairDisposition()).toEqual({allowed:true,reason:null});
-  await control.start();expect(host.loaded.has(config.serviceLabel)).toBe(true);
- });
- it.each([
-  {name:'authentication refusal',response:()=>new Response('{}',{status:401}),reason:'main-identity-authentication-failed'},
-  {name:'foreign identity',response:()=>new Response(JSON.stringify({agentId:'another-agent'}),{status:200}),reason:'main-identity-mismatch'},
-  {name:'unreadable identity',response:()=>new Response('not JSON',{status:200}),reason:'main-identity-unavailable'},
- ])('treats $name as unverifiable rather than a down main server',async({response,reason})=>{
-  await enrollment.install(certificate,checkpoint,[advert]);config=loadRecoveryConfig(configFile);
-  host.loaded.set(config.serviceLabel,{file:config.mainService!.plist,content:fs.readFileSync(config.mainService!.plist,'utf8')});
-  vi.spyOn(globalThis,'fetch').mockImplementation(async()=>response());
-  const control=new LaunchdRecoveryControl(config);expect(await control.status()).toBe(false);
-  expect(await control.repairDisposition()).toEqual({allowed:false,reason});host.calls=[];
-  await expect(control.start()).rejects.toThrow('recovery-main-inspection-unverified');
-  expect(host.calls.some(call=>['bootout','bootstrap','kickstart'].includes(call.args[0]))).toBe(false);
- });
  it('refreshes only the trusted local main binding and reloads the sidecar when that protected config changes',async()=>{
   await enrollment.install(certificate,checkpoint,[advert]);const old=fs.readFileSync(planFile(sidecar),'utf8');host.calls=[];
   const refreshed=new RecoveryEnrollment({...((enrollment as unknown as {o:ConstructorParameters<typeof RecoveryEnrollment>[0]}).o),mainAuthToken:'rotated-own-main-token',mainHealthPort:4456});
@@ -182,18 +144,5 @@ describe('production recovery enrollment and persistent installation lifecycle',
   await enrollment.install(certificate,checkpoint,[advert]);const old=fs.readFileSync(planFile(sidecar),'utf8'),other=fs.readFileSync(planFile(restorer),'utf8');host.failBootstrap=sidecar;
   const next=stageRuntime('broken-update');await prepareNext(next);await expect(installRecoveryServices(config,configFile,next)).rejects.toThrow('injected launchctl');
   expect(fs.readFileSync(planFile(sidecar),'utf8')).toBe(old);expect(host.loaded.get(sidecar)!.content).toBe(old);expect(fs.readFileSync(planFile(restorer),'utf8')).toBe(other);expect(host.loaded.get(restorer)!.content).toBe(other);expect(grantLines()).toContain(operatorLine);
- });
- it('keeps the persistent independent restorer when uninstall cannot compensate a hold, then resumes safely',async()=>{
-  await enrollment.install(certificate,checkpoint,[advert]);activeHold();const marker=fs.readFileSync(host.holdFile,'utf8');fs.writeFileSync(host.holdFile,JSON.stringify({...JSON.parse(marker),label:'ai.instar.other'}));
-  await expect(stopRecoveryServices(agentId,machineId,{configFile})).rejects.toThrow('recovery-watchdog-ownership-invalid');
-  expect(host.loaded.has(restorer)).toBe(true);expect(fs.existsSync(planFile(restorer))).toBe(true);expect(host.loaded.has(sidecar)).toBe(false);expect(grantLines()).toBe(operatorLine+'\n');
-  const store=admission();try{expect(store.hold()).not.toBe(null);}finally{store.close();}
-  fs.writeFileSync(host.holdFile,marker);await stopRecoveryServices(agentId,machineId,{configFile});expect(host.loaded.has(restorer)).toBe(false);expect(fs.existsSync(host.holdFile)).toBe(false);
- });
- it('refuses an untrusted root or forged MachineAuth advert before changing any SSH admission or host service',async()=>{
-  const forgedRoot=signRecovery(certificate.payload,foreignRoot.privateKey);
-  await expect(enrollment.install(forgedRoot,checkpoint,[advert])).rejects.toThrow('recovery-certificate-invalid');
-  expect(grantLines()).toBe(operatorLine+'\n');expect(host.calls).toHaveLength(0);expect(fs.existsSync(path.join(enrollment.directory,'runtime.json'))).toBe(false);
-  await expect(enrollment.install(certificate,checkpoint,[signRecovery(advert.payload,machine.privateKey)])).rejects.toThrow('recovery-peer-advert-invalid');expect(grantLines()).toBe(operatorLine+'\n');expect(host.loaded.size).toBe(0);
  });
 });
