@@ -140,6 +140,7 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
     setHolders: (h: number[]) => { holders = h; },
     setDiskVersion: (v: string | null) => { diskVersion = v; },
     advance: (ms: number) => { t += ms; },
+    now: () => t,
     finish, flush,
   };
 }
@@ -4994,6 +4995,11 @@ describe('a deferred restart is a pending update (the applied-but-not-restarted 
       const requestFile = path.join(tmp, 'state', 'restart-requested.json');
       for (let waited = 0; waited < 5000 && !fs.existsSync(requestFile); waited += 25) await new Promise((r) => setTimeout(r, 25));
       expect(fs.existsSync(requestFile)).toBe(true);
+      // The updater stamped the request with the real clock; bring the verifier's clock up to it before judging.
+      // Left frozen at the test's start, a request stamped more than FUTURE_CLOCK_SKEW_MS (5 s) later reads as
+      // from the future and pauses nothing (seen on the loaded Studio main check of 12 Dec 2026). In production
+      // both read Date.now(), so the request is never ahead.
+      s.advance(Math.max(0, Date.now() - s.now()));
       // The old process still runs stale code, so the new marker keeps the queue
       // paused until a fresh process replaces its updater and restarts admission.
       await s.svc.tick();

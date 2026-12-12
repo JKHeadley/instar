@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "slug": "verifier-test-one-clock",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T18:57:26.000Z",
+  "artifactPath": "upgrades/side-effects/verifier-test-one-clock.md",
+  "sideEffectsPath": "upgrades/side-effects/verifier-test-one-clock.md",
+  "artifactSha256": "a88df7a2aa3cad38073e2f0e7c51cdbbab149bda6c890119bb91baca2389a0aa",
+  "coveredFiles": [
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/side-effects/verifier-test-one-clock.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "test-only: one test in LocalVerifyService.test.ts re-syncs the fake verifier clock to the real clock before the tick it judges; no src change.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test-only change; no src file, timer, retry or action is added"
+  }
+}
