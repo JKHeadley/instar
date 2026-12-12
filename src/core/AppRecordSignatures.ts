@@ -17,18 +17,20 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { MachineIdentityManager, pemToBase64, sign as edSign, verify as edVerify } from './MachineIdentity.js';
+import { MachineIdentityManager, pemToBase64, sign as edSign } from './MachineIdentity.js';
 import { IdentityStore } from './IdentityStore.js';
 import { DEVICE_SIG_VERSION, DEVICE_TIME_WINDOW_MS, isStrictLowSDer, parseDevicePublicKey } from './MobileDeviceKeys.js';
 import { isAppConversationKey } from './appConversationText.js';
 import { attachmentProjection, canonicalJson, type AttachmentProjection } from './appMediaTypes.js';
+import { verifyMachineSignature } from './machineSignatureVerify.js';
+import type { MachineKeyLookup, MachineSignature, MachineSigner, SignedMachinePayload } from './machineSignatureVerify.js';
+
+// The single-signature check and its types live in a leaf file so Local Verify can import them
+// without this file's identity and app-record imports. Re-exported: callers are unchanged.
+export { verifyMachineSignature } from './machineSignatureVerify.js';
+export type { MachineKeyLookup, MachineSignature, MachineSigner, SignedMachinePayload } from './machineSignatureVerify.js';
 
 export type OriginVerdict = 'none' | 'unknown' | 'failed' | 'verified' | 'redacted';
-
-/** A machine signature as stored on a record. */
-export interface MachineSignature { machineId: string; signerKeyHash: string; sig: string }
-
-export interface SignedMachinePayload extends MachineSignature {}
 
 /**
  * A machine receipt. `v: 2` (Slack, mobile-native-conversations §4.9) also signs the canonical
@@ -36,19 +38,6 @@ export interface SignedMachinePayload extends MachineSignature {}
  * what binds the signed request to the conversation it was stored under.
  */
 export interface ReceiptSignature extends MachineSignature { v?: 2; conversationKey?: string }
-
-/** This machine's identity signer. `sign` reads the identity fresh, so a key rotation is picked up. */
-export interface MachineSigner {
-  machineId(): string;
-  /** The hash of the key `sign` would use right now. */
-  signerKeyHash(): string;
-  sign(payload: string): SignedMachinePayload;
-}
-
-/** Resolve the public key a machine signed with: by machine and key hash, at a signing time. */
-export type MachineKeyLookup = (machineId: string, signerKeyHash: string, atMs: number) =>
-  | { status: 'ok'; publicKeyPem: string }
-  | { status: 'unknown' };
 
 export const sha256Hex = (data: Buffer | string): string => crypto.createHash('sha256').update(data).digest('hex');
 
@@ -98,14 +87,6 @@ export function ledgerRowPayload(row: Readonly<Record<string, unknown>>): string
   const obj: Record<string, unknown> = {};
   for (const k of keys) obj[k] = row[k];
   return `instar-device-key-ledger-v1\n${JSON.stringify(obj)}`;
-}
-
-/** Verify one machine signature: `ok`, `bad` (the key is known and the signature is wrong), or `unknown`. */
-export function verifyMachineSignature(lookup: MachineKeyLookup, sig: MachineSignature, payload: string, atMs: number): 'ok' | 'bad' | 'unknown' {
-  let key: ReturnType<MachineKeyLookup>;
-  try { key = lookup(sig.machineId, sig.signerKeyHash, atMs); } catch { return 'unknown'; } // @silent-fallback-ok — unreadable history is "couldn't check", never a failure
-  if (key.status !== 'ok') return 'unknown';
-  try { return edVerify(payload, sig.sig, key.publicKeyPem) ? 'ok' : 'bad'; } catch { return 'bad'; } // @silent-fallback-ok — a malformed signature under a known key is a failed check
 }
 
 // ── Production signer and key lookup (this machine's identity) ─────────────────────────

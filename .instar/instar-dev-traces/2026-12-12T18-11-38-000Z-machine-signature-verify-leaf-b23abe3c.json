@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "machine-signature-verify-leaf",
+  "sessionId": "d0c26376-8a2d-42b3-8ac0-da750f42857e",
+  "timestamp": "2026-12-12T18:11:38.000Z",
+  "artifactPath": "upgrades/side-effects/machine-signature-verify-leaf.md",
+  "artifactSha256": "5d51b42b21316dcebc4d3daa149de8ee30468069d4d9d775409bcfdfa5e67880",
+  "coveredFiles": [
+    "src/core/AppRecordSignatures.ts",
+    "src/core/machineSignatureVerify.ts",
+    "src/data/stageBCertifiedSet.ts",
+    "src/localVerify/peerResultSignature.ts",
+    "src/localVerify/smallPeerReceipts.ts",
+    "tests/unit/machine-signature-verify.test.ts",
+    "upgrades/eli16/machine-signature-verify-leaf.md",
+    "upgrades/next/machine-signature-verify-leaf.md",
+    "upgrades/side-effects/machine-signature-verify-leaf.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "A move of one pure function and four types into a leaf file with a re-export; no behaviour change, no route, config or stored state.",
+  "eli16Path": "upgrades/eli16/machine-signature-verify-leaf.md",
+  "sideEffectsPath": "upgrades/side-effects/machine-signature-verify-leaf.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
