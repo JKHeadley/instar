@@ -1,0 +1,85 @@
+{
+  "ts": "2026-12-12T18:29:58.946Z",
+  "slug": "watchdog-active-tree",
+  "headCommit": "d9f00083569cf58f38033acefc2414411e9a2f0f",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 74,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/monitoring/SessionWatchdog.ts",
+      "src/monitoring/processTreeActivity.ts"
+    ],
+    "addedLines": 74,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no action is added; the change only withholds an interrupt, bounded at 6 h per process"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "src change to the watchdog's stuck-child selection: withholds an interrupt while a command's process tree started a process or used CPU since the previous poll, bounded at 6 h from the process's own start; no new action.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T18-24-33-000Z-watchdog-active-tree.json",
+      "hash": "3f4536e2b0b4beef3c1e30e5d2cdb48edbb0e216",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/watchdog-active-tree.md",
+      "hash": "63e7498306de33d5752ddf7b9b60fea4d2f93ee2",
+      "stagedHash": "63e7498306de33d5752ddf7b9b60fea4d2f93ee2"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 51
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 86
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 802
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "d4962962cfa4e003d2db98e6913705287f0988a0",
+        "stagedBlob": "07b753a7dba73c3565e9e3c877827986d7657c4b"
+      },
+      {
+        "path": "src/monitoring/processTreeActivity.ts",
+        "added": 54,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8359dd6c5619e868738538a67d52590e901abf37"
+      }
+    ]
+  }
+}
