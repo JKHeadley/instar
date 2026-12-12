@@ -2962,6 +2962,38 @@ describe('protected-main read immediately before dispatch', () => {
     },
   );
 
+  it.each([true, false])('uses exact local evidence before offering a retargeted main to the peer (tree matches: %s)', async (matches) => {
+    const parent = sha('b');
+    const c = coordinator({ mainOnPeers: true, watermark: { lastGreenHead: parent } });
+    const fixture = JSON.parse(fs.readFileSync(path.join(__dirname,
+      '../../fixtures/local-verify-equal-tree/pr4339-4346.json'), 'utf8')) as { records: LocalVerifyRecord[] };
+    const local = record({ machineId: 'coord', baseSha: parent, mergeTree: matches ? sha('f') : sha('0'),
+      startedAt: '2026-10-21T11:00:00.000Z', finishedAt: '2026-10-21T11:50:00.000Z',
+      lanes: fixture.records[1].lanes });
+    fs.appendFileSync(c.svc.journalPath, JSON.stringify({ v: 1, writtenAt: local.finishedAt, source: 'run', record: local }) + '\n');
+    try {
+      c.setForeignHolders([9001]);
+      c.seams.readMainForDispatch = async () => newHead;
+      c.svc.noteMainHead(oldHead);
+      expect(c.svc.snapshot().queue.map(entry => entry.headSha)).toEqual([oldHead]);
+      c.seams.commitInfo = async head => head === newHead
+        ? { subject: 'Squash landing', parents: [parent], tree: sha('f'), files: [] } : null;
+      c.seams.squashLanding = async () => ({ pr: local.pr, headSha: local.headSha });
+      c.seams.squashAuditInputsUnchanged = async () => true;
+      c.seams.baseHead = async () => newHead;
+      await c.runTimers();
+      expect(c.spawned).toHaveLength(0);
+      if (matches) {
+        expect(c.svc.mainHealth().lastGreenHead).toBe(newHead);
+        expect(c.peer.runs()).toEqual([]);
+        expect(c.svc.snapshot().queue).toEqual([]);
+      } else {
+        expect(c.svc.mainHealth().lastGreenHead).toBe(parent);
+        expect(c.peer.runs()).toEqual([expect.objectContaining({ kind: 'main', headSha: newHead, baseSha: newHead })]);
+      }
+    } finally { c.svc.shutdown(); }
+  });
+
   it('keeps work pending after an unreadable ref and only offers the freshly read head to the peer', async () => {
     const c = coordinator({ mainOnPeers: true });
     c.setForeignHolders([9001]);

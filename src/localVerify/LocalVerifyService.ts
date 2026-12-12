@@ -149,6 +149,12 @@ const NAMED_FLAKE_OWNER = 'Scaling the Test Line';
 const NAMED_FLAKE_HISTORY_LIMIT = 500;
 /** A test file retried in a local main or an accepted PR credit blocks a repeat retry for one day. */
 export const EQUAL_TREE_REPEAT_RETRY_WINDOW_MS = 24 * 60 * 60_000;
+/**
+ * A queued main check retargeted at start to a fresh landing tries the existing exact-tree proof
+ * for at most this long before the full run starts anyway (Throughput, #4603). The proof is a few
+ * GitHub reads; a slow or hung read must not hold the main run.
+ */
+export const RETARGET_CREDIT_LIMITS = Object.freeze({ proofMs: 30_000 });
 
 interface NamedFlakeHistory {
   file: string;
@@ -497,6 +503,14 @@ export interface QueueEntry {
   kind?: 'main';
   /** Not started before this time (backoff of a `main` error re-run). */
   notBefore?: number;
+  /**
+   * A `main` entry that must run in full: an explicit rerun (`enqueueMain(…, 'rerun')`: a red-main
+   * second strike, a re-arm, a failed retry-history write) or a deliberate full check queued as
+   * `head-changed` (a shared failure, a local corroboration). `enqueueMain` carries the mark across
+   * coalescing and replacement. It never takes equal-tree credit when it is retargeted at start.
+   * In memory only: a persisted `main` entry is peer-reserved and never retargeted.
+   */
+  explicitRerun?: true;
   /** Time spent paused for a pending update; subtracted from the starved clock. */
   pausedMs?: number;
   /** When `baseSha` was last read from the base branch (request, in-place update or pre-start refresh). */
@@ -1200,6 +1214,8 @@ export class LocalVerifyService {
   private equalTreeRepeatRetryFallback: { headSha: string; generation: number } | null = null;
   /** Heads already credited in this process, so a late noteMainHead lookup cannot re-queue them. */
   private equalTreeMainCreditedHeads = new Set<string>();
+  /** The retarget credit bound (#4603); an instance field so a test can shorten it. */
+  private retargetProofMs = RETARGET_CREDIT_LIMITS.proofMs;
   private readonly equalTreeMainCreditPending = new Map<string, Promise<boolean>>();
   /** Hold only this queued main head while its completed local parent is checked for equal-tree credit. */
   private mainParentCreditPendingHead: string | null = null;
@@ -2334,7 +2350,12 @@ export class LocalVerifyService {
     return null;
   }
 
-  private async maybeCreditEqualTreeMain(sha: string, info: CommitInfo | null, freshParentGreen = false): Promise<boolean> {
+  /**
+   * `owner` (a retargeted queued main, #4603): whether the caller still owns this proof. It is read at
+   * the last async boundary and again in the synchronous health-commit guard, so a proof whose caller
+   * timed out or whose queue entry was replaced during an inner read never commits health.
+   */
+  private async maybeCreditEqualTreeMain(sha: string, info: CommitInfo | null, freshParentGreen = false, owner?: () => boolean): Promise<boolean> {
     if (this.equalTreeMainCreditedHeads.has(sha)) return true;
     const pendingCredit = this.equalTreeMainCreditPending.get(sha);
     if (pendingCredit) return pendingCredit;
@@ -2504,6 +2525,7 @@ export class LocalVerifyService {
     const current = await this.seams.baseHead('main').catch(() => null);
     const live = this.leaseState();
     if (this.stopped) return decline('service-stopped', pr);
+    if (owner && !owner()) return decline('retarget-proof-not-owned', pr);
     if (this.mainObs.head !== sha) return decline('main-head-changed-during-proof', pr);
     if (this.mainSupersededAt.has(sha)) return decline('head-superseded-during-proof', pr);
     if (generation !== this.mainCreditGeneration) return decline('credit-generation-changed', pr);
@@ -2545,7 +2567,7 @@ export class LocalVerifyService {
           localRunExpiredAtCommit = true;
           return false;
         }
-        return !this.stopped && this.mainObs.head === sha && generation === this.mainCreditGeneration
+        return !this.stopped && (!owner || owner()) && this.mainObs.head === sha && generation === this.mainCreditGeneration
           && beforeWriteLease.holds && beforeWriteLease.epoch === lease.epoch && beforeWriteLease.holder === lease.holder
           && this.health.isHealthy() && this.health.snapshot().lastGreenHead === baseSha;
       });
@@ -2721,10 +2743,16 @@ export class LocalVerifyService {
       });
     } catch { /* @silent-fallback-ok: a signal sink failure never changes the line */ }
     const snap = this.health.snapshot();
-    if (snap.state === 'healthy' || (snap.state === 'main-suspect' && snap.redHead === null)) this.enqueueMain(head, 'head-changed');
+    if (snap.state === 'healthy' || (snap.state === 'main-suspect' && snap.redHead === null)) this.enqueueMain(head, 'head-changed', true);
   }
 
-  private enqueueMain(sha: string, why: 'head-changed' | 'rerun'): void {
+  /**
+   * `mustRun`: the request is a deliberate full check (every rerun; a shared failure or a local
+   * corroboration queued as `head-changed`). The entry that ends up covering it is marked
+   * `explicitRerun`, so a later retarget to an already-proven landing cannot credit it away.
+   * Harm prevented: a suspicion-driven main check cancelled by evidence older than the suspicion.
+   */
+  private enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun = why === 'rerun'): void {
     const f = this.inFlight;
     // A `main` verify running on a peer counts as in flight: it is never replaced (that would
     // cancel it), and a newer head queues behind it exactly as behind a local run.
@@ -2736,15 +2764,23 @@ export class LocalVerifyService {
       inFlightMain: f?.entry.kind === 'main' ? { headSha: f.entry.headSha, cancelled: f.cancelled } : remote ? { headSha: remote.headSha, cancelled: false } : null,
       pendingMainHead: i >= 0 ? this.queue[i].headSha : null,
     });
-    if (d.action === 'skip') return;
+    if (d.action === 'skip') {
+      // The pending entry covers this request, so it inherits "run in full": a rerun (also one for
+      // another head, which the newer pending head covers) or a deliberate check of the pending head.
+      if (mustRun && i >= 0 && (why === 'rerun' || this.queue[i].headSha === sha)) this.queue[i].explicitRerun = true;
+      return;
+    }
+    let carried = false;
     if (d.action === 'replace') {
       const old = this.queue[i];
+      carried = old.explicitRerun === true; // the replaced entry's must-run intent moves to its replacement
       this.queue.splice(i, 1); // a newer head replaces a pending one; a running one is never cancelled
       this.audit({ event: 'main-replaced', oldHead: old.headSha, newHead: sha });
     }
     this.queue.push({
       id: crypto.randomBytes(6).toString('hex'), pr: MAIN_VERIFY_PR, headSha: sha, baseSha: sha, baseRefName: 'main',
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: MAIN_VERIFY_LIMITS.priority, kind: 'main',
+      ...(mustRun || carried ? { explicitRerun: true as const } : {}),
     });
     if (this.mainBaselineRequired()) this.lastMainBaselineRequestAt = this.now();
     this.audit({ event: 'main-queued', headSha: sha, why });
@@ -3595,7 +3631,7 @@ export class LocalVerifyService {
     if (this.queue.some((e) => e.kind === 'main') || this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main') return;
     this.corroborationFiredFor = key;
     this.audit({ event: 'main-local-corroboration', headSha: head, notLocallyVerifiedSinceMs: this.now() - t.notLocallyVerifiedAt });
-    this.enqueueMain(head, 'head-changed');
+    this.enqueueMain(head, 'head-changed', true);
   }
 
   /**
@@ -4440,9 +4476,14 @@ export class LocalVerifyService {
         let mainAtDispatch: string | null = null;
         if (entry.kind === 'main' && this.seams.readMainForDispatch) {
           this.dispatching = entry;
-          try { mainAtDispatch = await this.readQueuedMainTarget(entry); }
-          finally { this.dispatching = null; }
-          if (mainAtDispatch === null) continue;
+          let retarget: 'credited' | 'start' | 'stale' = 'start';
+          try {
+            mainAtDispatch = await this.readQueuedMainTarget(entry);
+            // The same bounded exact-tree try as a local start (#4603): a credited landing sends nothing.
+            // Asked only when eligible, so an ordinary dispatch gains no extra turn before it is sent.
+            if (mainAtDispatch !== null && this.retargetCreditEligible(entry, mainAtDispatch)) retarget = await this.creditRetargetedMainBeforeStart(entry, mainAtDispatch);
+          } finally { this.dispatching = null; }
+          if (mainAtDispatch === null || retarget !== 'start') continue;
         }
         // Stacked: the same start-time pin check a local start uses (the peer checks them again).
         if (entry.stack && (this.stackPinsStale(entry) || decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt }))) {
@@ -5783,13 +5824,110 @@ export class LocalVerifyService {
     this.mainObs.firstUnverifiedAt = null;
   }
 
+  /**
+   * Whether a queued `main` entry about to be retargeted to `fresh` may first try equal-tree credit.
+   * Only an ordinary retarget does: a must-run entry (an explicit rerun, a shared-failure check, a
+   * local corroboration) and a pinned red-main second strike always run in full, a due independent
+   * baseline is run in full, and a
+   * peer-only service never credits main.
+   */
+  private retargetCreditEligible(entry: QueueEntry, fresh: string): boolean {
+    return entry.kind === 'main' && !entry.remote && entry.explicitRerun !== true
+      && entry.headSha !== fresh && !this.isPinnedMainSecondStrike(entry, fresh)
+      && !this.cfg.peerOnly && !!this.seams.commitInfo && this.health.isHealthy() && !this.mainBaselineRequired();
+  }
+
+  /**
+   * Throughput (#4603): a queued `main` check whose start-time protected read finds a newer landing
+   * is retargeted to it, and that retarget marks the landing handled, so the head observation's
+   * equal-tree credit never runs for it. Before the retarget, give the landing one bounded try of
+   * the existing exact proof (maybeCreditEqualTreeMain: same tree, same verifier, policy and node,
+   * complete green gating lanes, lease and baseline rules unchanged).
+   * Harm prevented: a full main run spent on a landing whose exact tree already passed.
+   * 'credited': the landing is green and the entry was dropped. 'start': run the entry on `fresh`.
+   * 'stale': the head, lease or entry moved during the proof; the caller starts nothing on `fresh`.
+   * 'stale' wins over a credit: a landing credited by a shared proof stays green, but this caller
+   * drops nothing and marks nothing once its entry, head or lease moved.
+   */
+  private async creditRetargetedMainBeforeStart(entry: QueueEntry, fresh: string): Promise<'credited' | 'start' | 'stale'> {
+    if (!this.retargetCreditEligible(entry, fresh)) return 'start';
+    const oldHead = entry.headSha;
+    const lease = this.leaseState();
+    // The proof requires the observed head to be the landing; the retarget would record it anyway.
+    if (this.mainObs.head !== fresh) this.noteMainHead(fresh, false);
+    const stillCurrent = (): boolean => {
+      const live = this.leaseState();
+      return !this.stopped && this.queue.includes(entry) && entry.headSha === oldHead && !entry.remote
+        && this.mainObs.head === fresh && live.holds && live.epoch === lease.epoch && live.holder === lease.holder;
+    };
+    // Live eligibility (#4603 review 33518d21): enqueueMain(..., 'rerun') can mark this same queued
+    // object an explicit rerun while the proof awaits, and a baseline can come due; either keeps the
+    // full run. The credit cap is not rechecked: while this entry is current only this landing can be
+    // credited, and its own credit may reach the cap.
+    const stillEligible = (): boolean => {
+      const baseline = this.mainBaselineRequiredReason();
+      return entry.explicitRerun !== true && !this.isPinnedMainSecondStrike(entry, fresh)
+        && (baseline === null || baseline === 'equal-tree-credit-cap-reached');
+    };
+    let timedOut = false;
+    const proofMs = this.retargetProofMs;
+    const deadline = this.now() + proofMs;
+    // Live ownership, read inside the proof at its last await and at the health commit: the race
+    // below times out only this caller, so a late proof must see that it no longer owns the start.
+    const owned = (): boolean => !timedOut && this.now() < deadline && stillCurrent() && stillEligible();
+    const proof = (async (): Promise<boolean> => {
+      const info = await this.seams.commitInfo!(fresh).catch(() => null); // @silent-fallback-ok: no commit info declines the proof; the full run stays
+      if (!owned()) return false;
+      return this.maybeCreditEqualTreeMain(fresh, info, false, owned);
+    })().catch((): boolean => false); // @silent-fallback-ok: a failed proof keeps the full main run
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const bounded = Promise.race([proof, new Promise<boolean>((resolve) => {
+      const t = setTimeout(() => { timedOut = true; resolve(false); }, proofMs);
+      t.unref?.();
+      timer = t;
+    })]).finally(() => { if (timer) clearTimeout(timer); });
+    this.pendingMainWork.push(bounded);
+    void bounded.finally(() => { const i = this.pendingMainWork.indexOf(bounded); if (i >= 0) this.pendingMainWork.splice(i, 1); });
+    const credited = await bounded;
+    // Guard first (#4603 hold 00088ea9): a shared credit of the landing can resolve true after the
+    // observed main moved or this coordinator lost its lease. Nothing below touches the queue or the
+    // observation unless this caller still holds the same entry, head and lease.
+    if (!stillCurrent()) {
+      this.audit({ event: 'main-retarget-credit-missed', oldHead, headSha: fresh, reason: 'moved-during-proof' });
+      return 'stale';
+    }
+    // A shared proof (an observation's pending or finished credit of the same head) never read
+    // `owned`, so eligibility is read again here before the entry is dropped.
+    if (credited && this.equalTreeMainCreditedHeads.has(fresh) && stillEligible()) {
+      // stillCurrent() held just above, with no await since: the entry is queued on its old head,
+      // not peer-reserved, and the observed head is the landing.
+      this.queue.splice(this.queue.indexOf(entry), 1);
+      this.persistQueue();
+      this.mainObs.handled = fresh;
+      this.mainObs.immediate = false;
+      this.mainObs.firstUnverifiedAt = null;
+      this.audit({ event: 'main-retarget-credited', oldHead, headSha: fresh });
+      return 'credited';
+    }
+    const reason = !stillEligible() ? 'not-eligible-after-proof' : timedOut ? 'proof-timeout' : 'proof-declined';
+    this.audit({ event: 'main-retarget-credit-missed', oldHead, headSha: fresh, reason });
+    return 'start';
+  }
+
   private async refreshMainThenStart(entry: QueueEntry): Promise<void> {
     const lease = this.leaseState();
     let fresh: string | null;
-    try { fresh = await this.readQueuedMainTarget(entry); }
-    finally { this.starting = null; }
+    let retarget: 'credited' | 'start' | 'stale' = 'start';
+    try {
+      fresh = await this.readQueuedMainTarget(entry);
+      // `starting` stays set through the proof so no other start overtakes this one. The proof is
+      // awaited only when eligible: an ordinary start (same head, must-run, baseline due) keeps the
+      // turn it had before #4603, with no added yield between the protected read and the start.
+      if (fresh !== null && this.retargetCreditEligible(entry, fresh)) retarget = await this.creditRetargetedMainBeforeStart(entry, fresh);
+    } finally { this.starting = null; }
     const currentLease = this.leaseState();
     if (!currentLease.holds || currentLease.epoch !== lease.epoch) return;
+    if (retarget !== 'start') { this.pump(); return; }
     if (fresh !== null && this.nextRunnableQueuedEntry() === entry &&
       this.seams.foreignSuiteHolders().length === 0 &&
       !this.failedFileDiagnosisPeer?.busy()) {

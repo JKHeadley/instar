@@ -319,6 +319,205 @@ describe('protected main equal-tree verification credit', () => {
     return { ...s, checkedLineage, landingRuns: s.spawned.slice(initialBaseline ? 1 : 0), trustPath };
   }
 
+  describe('queued main retarget credit', () => {
+    const old = sha('9');
+    const fresh = landed.mergeCommit;
+    const parent = landed.parents[0];
+
+    function queued(options: { baselineDue?: boolean; secondStrike?: boolean; wrongTree?: boolean } = {}) {
+      const s = setup({ watermark: { lastGreenHead: parent, ...(options.secondStrike
+        ? { state: 'main-suspect', redHead: old, reason: 'first-failure' } : {}) } });
+      const state = s.svc as unknown as {
+        seams: LocalVerifyServiceSeams;
+        localMainBaselineAt: number | null;
+        enqueueMain(head: string, why: 'head-changed' | 'rerun'): void;
+        queue: Array<{ id: string; headSha: string }>;
+      };
+      state.localMainBaselineAt = options.baselineDue ? null : independentSince;
+      const retained = beforeLanding({ machineId: 'm1', attempt: undefined,
+        finishedAt: '2026-10-21T11:50:00.000Z', startedAt: '2026-10-21T11:00:00.000Z',
+        mergeTree: options.wrongTree ? sha('0') : landed.tree });
+      seed(s.svc, retained, false, 'run');
+      state.seams.readMainForDispatch = async () => fresh;
+      state.seams.baseHead = async () => fresh;
+      state.seams.commitInfo = async (head) => head === fresh
+        ? { parents: [parent], tree: landed.tree, files: [], subject: 'Squash landing' } : null;
+      state.seams.squashLanding = async () => ({ pr: landed.pr, headSha: landed.parents[1] });
+      state.seams.squashAuditInputsUnchanged = async () => true;
+      const start = (why: 'head-changed' | 'rerun' = 'head-changed') => {
+        s.svc.noteMainHead(old, false);
+        state.enqueueMain(old, why);
+        expect(s.svc.snapshot().queue.map(entry => entry.headSha)).toEqual([old]);
+      };
+      return { ...s, state, start };
+    }
+
+    it('spares a local main run when the freshly read landing has exact local evidence', async () => {
+      const s = queued();
+      try {
+        s.start();
+        await s.flush();
+        expect(s.svc.mainHealth().lastGreenHead).toBe(fresh);
+        expect(s.spawned).toHaveLength(0);
+        expect(s.svc.snapshot().queue).toHaveLength(0);
+        const rows = fs.readFileSync(s.svc.auditPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+        expect(rows).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit',
+          headSha: fresh, evidenceSource: 'local-run' }));
+      } finally { s.svc.shutdown(); }
+    });
+
+    it.each(['wrong tree', 'failed lookup', 'required baseline', 'explicit rerun', 'pinned second strike'] as const)(
+      'keeps the full main check for %s', async (reason) => {
+        const s = queued({ wrongTree: reason === 'wrong tree', baselineDue: reason === 'required baseline',
+          secondStrike: reason === 'pinned second strike' });
+        let lookupFailed = false;
+        if (reason === 'failed lookup') s.state.seams.squashLanding = async () => {
+          lookupFailed = true;
+          throw new Error('lookup unavailable');
+        };
+        try {
+          s.start(reason === 'explicit rerun' || reason === 'pinned second strike' ? 'rerun' : 'head-changed');
+          await s.flush();
+          if (reason === 'failed lookup') expect(lookupFailed).toBe(true);
+          const expected = reason === 'pinned second strike' ? old : fresh;
+          expect(s.spawned.map(run => run.inputAtSpawn)).toEqual([
+            expect.objectContaining({ kind: 'main', headSha: expected, baseSha: expected }),
+          ]);
+          expect(s.svc.mainHealth().lastGreenHead).toBe(parent);
+        } finally { s.svc.shutdown(); }
+      },
+    );
+
+    // Fable review finding 2: both triggers queue a deliberate full check as `head-changed`.
+    it.each(['shared failure', 'local corroboration'] as const)(
+      'keeps the full main check asked for by a %s when a creditable landing arrives', async (trigger) => {
+        const s = queued();
+        const internals = s.svc as unknown as {
+          queue: Array<{ headSha: string; explicitRerun?: true }>;
+          pump(): void;
+          trust(): { notLocallyVerifiedAt: number | null };
+          onSharedFailure(shared: { kind: 'shared' | 'stale-head'; file: string; prs: number[] }): void;
+          maybeEnqueueLocalCorroboration(): void;
+        };
+        try {
+          // A busy suite slot keeps the check queued so its mark can be read before it starts.
+          s.setHolders([999]);
+          s.svc.noteMainHead(old, false);
+          if (trigger === 'shared failure') {
+            internals.onSharedFailure({ kind: 'shared', file: 'tests/unit/example.test.ts', prs: [11, 12] });
+          } else {
+            // Only peers have checked main for longer than any refresh age.
+            internals.trust().notLocallyVerifiedAt = 1;
+            internals.maybeEnqueueLocalCorroboration();
+          }
+          expect(internals.queue.map(entry => [entry.headSha, entry.explicitRerun])).toEqual([[old, true]]);
+          const rows = () => fs.readFileSync(s.svc.auditPath, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+          expect(rows()).toContainEqual(expect.objectContaining({
+            event: trigger === 'shared failure' ? 'main-shared-failure' : 'main-local-corroboration', headSha: old }));
+          s.setHolders([]);
+          internals.pump();
+          await s.flush();
+          // The landing has exact local evidence and main is healthy: only the mark keeps the full run.
+          expect(s.spawned.map(run => run.inputAtSpawn)).toEqual([
+            expect.objectContaining({ kind: 'main', headSha: fresh, baseSha: fresh }),
+          ]);
+          expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: parent });
+          expect(rows().filter(row => row.event === 'main-equal-tree-credit' || row.event === 'main-retarget-credited')).toEqual([]);
+        } finally { s.svc.shutdown(); }
+      },
+    );
+
+    it.each([
+      'a deliberate check of the pending head',
+      'a rerun asked for another head',
+      'a head-changed request that replaces a rerun entry',
+    ] as const)('retains the must-run mark through %s, and the entry then runs in full on a creditable landing', async (route) => {
+      const s = queued();
+      const internals = s.svc as unknown as {
+        queue: Array<{ id: string; headSha: string; explicitRerun?: true }>;
+        pump(): void;
+        enqueueMain(head: string, why: 'head-changed' | 'rerun', mustRun?: boolean): void;
+      };
+      const next = sha('8');
+      try {
+        s.setHolders([999]);
+        s.svc.noteMainHead(old, false);
+        if (route === 'a deliberate check of the pending head') {
+          internals.enqueueMain(old, 'head-changed');
+          const [pending] = internals.queue;
+          expect(pending.explicitRerun).toBeUndefined();
+          internals.enqueueMain(old, 'head-changed', true);
+          expect(internals.queue).toHaveLength(1);
+          expect(internals.queue[0]).toBe(pending); // coalesced into the same entry
+        } else if (route === 'a rerun asked for another head') {
+          internals.enqueueMain(old, 'head-changed');
+          const [pending] = internals.queue;
+          internals.enqueueMain(next, 'rerun');
+          expect(internals.queue).toHaveLength(1);
+          expect(internals.queue[0]).toBe(pending); // the pending head covers the rerun
+        } else {
+          internals.enqueueMain(old, 'rerun');
+          const [pending] = internals.queue;
+          internals.enqueueMain(next, 'head-changed');
+          expect(internals.queue).toHaveLength(1);
+          expect(internals.queue[0]).not.toBe(pending); // a new entry replaced the rerun
+        }
+        const kept = route === 'a head-changed request that replaces a rerun entry' ? next : old;
+        expect(internals.queue.map(entry => [entry.headSha, entry.explicitRerun])).toEqual([[kept, true]]);
+        s.setHolders([]);
+        internals.pump();
+        await s.flush();
+        expect(s.spawned.map(run => run.inputAtSpawn)).toEqual([
+          expect.objectContaining({ kind: 'main', headSha: fresh, baseSha: fresh }),
+        ]);
+        expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: parent });
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('carries no must-run mark when an ordinary head-changed request replaces an ordinary entry', async () => {
+      const s = queued();
+      const internals = s.svc as unknown as {
+        queue: Array<{ headSha: string; explicitRerun?: true }>;
+        enqueueMain(head: string, why: 'head-changed' | 'rerun', mustRun?: boolean): void;
+      };
+      const next = sha('8');
+      try {
+        s.setHolders([999]);
+        s.svc.noteMainHead(old, false);
+        internals.enqueueMain(old, 'head-changed');
+        internals.enqueueMain(next, 'head-changed');
+        expect(internals.queue.map(entry => [entry.headSha, entry.explicitRerun])).toEqual([[next, undefined]]);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it.each(['head', 'lease', 'queue identity'] as const)('discards in-flight proof after a change of %s', async (change) => {
+      const s = queued();
+      let release!: (value: boolean) => void;
+      const proof = new Promise<boolean>(resolve => { release = resolve; });
+      let proving = false;
+      wireLease(s.svc, 7);
+      s.state.seams.squashAuditInputsUnchanged = () => { proving = true; return proof; };
+      try {
+        s.start();
+        await s.flush();
+        expect(proving).toBe(true);
+        // Keep replacement work pending so only the original proof can affect health.
+        s.setHolders([9001]);
+        if (change === 'head') s.svc.noteMainHead(sha('8'), false);
+        if (change === 'lease') wireLease(s.svc, 8);
+        if (change === 'queue identity') {
+          const [entry] = s.state.queue;
+          s.state.queue.splice(0, 1, { ...entry, id: 'replacement' });
+        }
+        release(true);
+        await s.flush();
+        expect(s.svc.mainHealth().lastGreenHead).toBe(parent);
+        expect(s.spawned).toHaveLength(0);
+        if (change === 'queue identity') expect(s.state.queue.map(entry => entry.id)).toEqual(['replacement']);
+      } finally { release(true); s.svc.shutdown(); }
+    });
+  });
+
   it('credits the exact protected landing while retaining the independent proof clock', async () => {
     const s = await observe();
     try {
@@ -933,6 +1132,267 @@ describe('protected main equal-tree verification credit', () => {
       expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: Date.parse('2026-10-21T11:50:00.000Z'), credits: 0 });
       expect(fs.readFileSync(s.svc.auditPath, 'utf8')).toContain('"evidenceSource":"local-run"');
     } finally { s.svc.shutdown(); }
+  });
+
+  describe('a queued main check retargeted at start to a fresh landing (#4603)', () => {
+    // The #4558 landing: its exact tree passed in a Studio run before it landed.
+    const parent = '9422fb051dea52b34d60809da9da5493a3cfbc71';
+    const child = 'ccbe7dbc541b72a3d1c46ec55c7afc4acfa2a45c';
+    const prHead = '58b9b6fa5784504c5f0118ca5ef5b40aa5d93eb8';
+    const tree = '5988c19ef68326ca2c0573a16ebf0b91a8cc5f97';
+    const queuedHead = sha('7');
+
+    async function retargetAtStart(opts: {
+      withRun?: boolean; why?: 'head-changed' | 'rerun'; duringAuditInputs?: (svc: LocalVerifyService) => void;
+      // Deferred inner read: the proof waits here (after its first await) until the test releases it.
+      holdAuditInputs?: Promise<void>; proofMs?: number; noSettle?: boolean; baselineDue?: boolean;
+      beforePump?: (internals: { equalTreeMainCreditPending: Map<string, Promise<boolean>> }, svc: LocalVerifyService) => void;
+    } = {}) {
+      const s = setup({ watermark: { lastGreenHead: parent }, views: { 4558: view({ baseRefOid: parent, headRefOid: prHead }) } });
+      const internals = s.svc as unknown as {
+        seams: LocalVerifyServiceSeams;
+        enqueueMain(sha: string, why: 'head-changed' | 'rerun'): void;
+        pump(): void;
+        retargetProofMs: number;
+        localMainBaselineAt: number | null;
+        starting: unknown;
+        queue: Array<{ id: string; headSha: string }>;
+        equalTreeMainCreditPending: Map<string, Promise<boolean>>;
+        equalTreeMainCreditedHeads: Set<string>;
+      };
+      const seams = internals.seams;
+      if (opts.proofMs !== undefined) internals.retargetProofMs = opts.proofMs;
+      let proving = false;
+      let protectedMain = child;
+      seams.commitInfo = async (candidate) => candidate === child ? { subject: 'PR #4558 squash', parents: [parent], tree, files: [] } : null;
+      seams.squashLanding = async (candidate) => candidate === child ? { pr: 4558, headSha: prHead } : null;
+      seams.squashAuditInputsUnchanged = async (base, candidate) => {
+        proving = true;
+        if (opts.holdAuditInputs) await opts.holdAuditInputs;
+        if (opts.duringAuditInputs) { protectedMain = sha('6'); opts.duringAuditInputs(s.svc); }
+        return base === parent && candidate === child;
+      };
+      seams.baseHead = async () => protectedMain;
+      seams.readMainForDispatch = async () => protectedMain;
+      if (opts.withRun !== false) {
+        seed(s.svc, beforeLanding({ pr: 4558, headSha: prHead, baseSha: parent, mergeTree: tree, machineId: 'm1',
+          startedAt: '2026-10-21T11:00:00.000Z', finishedAt: '2026-10-21T11:50:00.000Z' }), false, 'run');
+      }
+      await s.svc.boot();
+      // An independent baseline is in place unless the test makes one due (a due baseline always runs in full).
+      internals.localMainBaselineAt = opts.baselineDue ? null : independentSince;
+      // A busy suite slot keeps the queued main check waiting while main moves under it.
+      s.setHolders([999]);
+      internals.enqueueMain(queuedHead, opts.why ?? 'head-changed');
+      await s.flush();
+      expect(s.spawned).toHaveLength(0);
+      s.setHolders([]);
+      opts.beforePump?.(internals, s.svc);
+      internals.pump();
+      if (!opts.noSettle) {
+        await s.svc.settle();
+        await s.flush();
+      }
+      const rows = () => fs.readFileSync(s.svc.auditPath, 'utf8').split('\n').filter(Boolean)
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      return { ...s, rows, internals, proving: () => proving };
+    }
+
+    it('credits the landing from its exact Studio run instead of starting a full main run', async () => {
+      const s = await retargetAtStart();
+      try {
+        expect(s.spawned).toHaveLength(0);
+        expect(s.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: child });
+        expect(s.svc.snapshot().queue.filter((entry) => entry.kind === 'main')).toEqual([]);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit', headSha: child, pr: 4558, evidenceSource: 'local-run' }));
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-retarget-credited', oldHead: queuedHead, headSha: child }));
+        // One head, one credit: exactly one credit row and one retarget row.
+        expect(s.rows().filter((row) => row.event === 'main-equal-tree-credit' && row.headSha === child)).toHaveLength(1);
+        expect(s.rows().filter((row) => row.event === 'main-retarget-credited')).toHaveLength(1);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('runs a due independent baseline in full, even with an exact local run on record', async () => {
+      const s = await retargetAtStart({ baselineDue: true });
+      try {
+        await waitFor(() => s.spawned.length === 1, 2000, 10);
+        expect(s.rows().filter((row) => String(row.event).startsWith('main-retarget-credit'))).toEqual([]);
+        expect(s.rows().filter((row) => row.event === 'main-equal-tree-credit' && row.headSha === child)).toEqual([]);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-replaced', oldHead: queuedHead, newHead: child, why: 'protected-read-at-start' }));
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('refuses a late credit once the proof timeout has started the full run (deferred inner read)', async () => {
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      const s = await retargetAtStart({ holdAuditInputs: hold, proofMs: 20, noSettle: true });
+      try {
+        await waitFor(() => s.spawned.length === 1, 2000, 10);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-retarget-credit-missed', oldHead: queuedHead, headSha: child, reason: 'proof-timeout' }));
+        // The inner read returns only now, after the full run started: it must not commit health.
+        release();
+        await waitFor(() => s.rows().some((row) => row.event === 'main-equal-tree-credit-declined' && row.headSha === child), 2000, 10);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: child, reason: 'retarget-proof-not-owned' }));
+        expect(s.rows().filter((row) => row.event === 'main-equal-tree-credit')).toEqual([]);
+        expect(s.svc.mainHealth().lastGreenHead).toBe(parent);
+        expect(s.spawned).toHaveLength(1);
+      } finally { release(); s.svc.shutdown(); }
+    });
+
+    it('holds the start slot through the proof and refuses credit when the entry is replaced during an inner read', async () => {
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      const s = await retargetAtStart({ holdAuditInputs: hold, noSettle: true });
+      try {
+        await waitFor(() => s.proving(), 2000, 10);
+        // A second pump during the proof starts nothing: the start slot is still held.
+        expect(s.internals.starting).not.toBeNull();
+        s.internals.pump();
+        await s.flush();
+        expect(s.spawned).toHaveLength(0);
+        // Keep replacement work pending so only the original proof could touch health.
+        s.setHolders([9001]);
+        const [entry] = s.internals.queue;
+        s.internals.queue.splice(0, 1, { ...entry, id: 'replacement' });
+        release();
+        await s.svc.settle();
+        await s.flush();
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: child, reason: 'retarget-proof-not-owned' }));
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-retarget-credit-missed', oldHead: queuedHead, headSha: child, reason: 'moved-during-proof' }));
+        expect(s.rows().filter((row) => row.event === 'main-equal-tree-credit')).toEqual([]);
+        expect(s.svc.mainHealth().lastGreenHead).toBe(parent);
+        expect(s.spawned).toHaveLength(0);
+        expect(s.internals.queue.map((e) => e.id)).toEqual(['replacement']);
+      } finally { release(); s.svc.shutdown(); }
+    });
+
+    it('runs the full check when the entry is marked an explicit rerun during its own proof', async () => {
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      const s = await retargetAtStart({ holdAuditInputs: hold, noSettle: true });
+      try {
+        await waitFor(() => s.proving(), 2000, 10);
+        // enqueueMain upgrades the same queued object in place while the proof awaits.
+        s.internals.enqueueMain(queuedHead, 'rerun');
+        release();
+        await waitFor(() => s.spawned.length === 1, 2000, 10);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: child, reason: 'retarget-proof-not-owned' }));
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-retarget-credit-missed', oldHead: queuedHead, headSha: child, reason: 'not-eligible-after-proof' }));
+        expect(s.rows().filter((row) => row.event === 'main-retarget-credited')).toEqual([]);
+        expect(s.rows().filter((row) => row.event === 'main-equal-tree-credit')).toEqual([]);
+        expect(s.spawned.map((run) => run.inputAtSpawn)).toEqual([expect.objectContaining({ kind: 'main', headSha: child, baseSha: child })]);
+        expect(s.svc.mainHealth().lastGreenHead).toBe(parent);
+      } finally { release(); s.svc.shutdown(); }
+    });
+
+    it('does not drop a newly explicit rerun when an existing shared proof of the landing resolves', async () => {
+      let resolveShared!: (value: boolean) => void;
+      const shared = new Promise<boolean>((resolve) => { resolveShared = resolve; });
+      // An observation's credit of the same head is already pending: the retarget proof shares it
+      // and never reads its own ownership check.
+      const s = await retargetAtStart({ noSettle: true, beforePump: (internals) => internals.equalTreeMainCreditPending.set(child, shared) });
+      try {
+        await s.flush();
+        expect(s.spawned).toHaveLength(0);
+        s.internals.enqueueMain(queuedHead, 'rerun');
+        s.internals.equalTreeMainCreditedHeads.add(child);
+        resolveShared(true);
+        await waitFor(() => s.spawned.length === 1, 2000, 10);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-retarget-credit-missed', oldHead: queuedHead, headSha: child, reason: 'not-eligible-after-proof' }));
+        expect(s.rows().filter((row) => row.event === 'main-retarget-credited')).toEqual([]);
+        expect(s.spawned.map((run) => run.inputAtSpawn)).toEqual([expect.objectContaining({ kind: 'main', headSha: child, baseSha: child })]);
+      } finally { resolveShared(false); s.svc.shutdown(); }
+    });
+
+    // Throughput hold 00088ea9: the shared credit was committed by its own caller; this caller's
+    // entry, head or lease moved before the shared promise answered true.
+    it.each(['head', 'lease'] as const)('drops nothing when a shared prior credit of the landing resolves true after a change of %s', async (change) => {
+      let resolveShared!: (value: boolean) => void;
+      const shared = new Promise<boolean>((resolve) => { resolveShared = resolve; });
+      const newer = sha('6');
+      const s = await retargetAtStart({ noSettle: true, beforePump: (internals, svc) => {
+        wireLease(svc, 7);
+        internals.equalTreeMainCreditPending.set(child, shared);
+      } });
+      try {
+        // The retarget read main, took the shared pending proof and now waits on it.
+        await s.flush();
+        await s.flush();
+        expect(s.spawned).toHaveLength(0);
+        expect(s.internals.starting).not.toBeNull();
+        const [entry] = s.internals.queue;
+        expect(entry.headSha).toBe(queuedHead);
+        // Keep follow-up work pending so only this retarget's own decision can touch the queue.
+        s.setHolders([9001]);
+        if (change === 'head') {
+          s.internals.seams.baseHead = async () => newer;
+          s.internals.seams.readMainForDispatch = async () => newer;
+          s.svc.noteMainHead(newer, false);
+        }
+        if (change === 'lease') wireLease(s.svc, 8);
+        s.internals.equalTreeMainCreditedHeads.add(child);
+        resolveShared(true);
+        await waitFor(() => s.rows().some((row) => row.event === 'main-retarget-credit-missed'), 2000, 10);
+        await s.flush();
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-retarget-credit-missed', oldHead: queuedHead, headSha: child, reason: 'moved-during-proof' }));
+        expect(s.rows().filter((row) => row.event === 'main-retarget-credited')).toEqual([]);
+        // The same queued object is still there, on its old head: nothing was spliced or retargeted.
+        expect(s.internals.queue).toHaveLength(1);
+        expect(s.internals.queue[0]).toBe(entry);
+        expect(entry.headSha).toBe(queuedHead);
+        expect(s.spawned).toHaveLength(0);
+      } finally { resolveShared(false); s.svc.shutdown(); }
+    });
+
+    it('runs a baseline that comes due during the proof in full, even with an exact local run on record', async () => {
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => { release = resolve; });
+      const s = await retargetAtStart({ holdAuditInputs: hold, noSettle: true });
+      try {
+        await waitFor(() => s.proving(), 2000, 10);
+        // The baseline was in place at start and is due by the time the proof would commit.
+        s.internals.localMainBaselineAt = null;
+        release();
+        await waitFor(() => s.spawned.length === 1, 2000, 10);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: child, reason: 'retarget-proof-not-owned' }));
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-retarget-credit-missed', oldHead: queuedHead, headSha: child, reason: 'not-eligible-after-proof' }));
+        expect(s.rows().filter((row) => row.event === 'main-equal-tree-credit')).toEqual([]);
+        expect(s.spawned.map((run) => run.inputAtSpawn)).toEqual([expect.objectContaining({ kind: 'main', headSha: child, baseSha: child })]);
+        expect(s.svc.mainHealth().lastGreenHead).toBe(parent);
+      } finally { release(); s.svc.shutdown(); }
+    });
+
+    it('still runs the full main check on the landing when the proof fails', async () => {
+      const s = await retargetAtStart({ withRun: false });
+      try {
+        await waitFor(() => s.spawned.length === 1, 2000, 10);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-equal-tree-credit-declined', headSha: child, reason: 'signed-import-proof-missing' }));
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-retarget-credit-missed', oldHead: queuedHead, headSha: child, reason: 'proof-declined' }));
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-replaced', oldHead: queuedHead, newHead: child, why: 'protected-read-at-start' }));
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('never credits an explicit rerun, even with an exact proof on record', async () => {
+      const s = await retargetAtStart({ why: 'rerun' });
+      try {
+        await waitFor(() => s.spawned.length === 1, 2000, 10);
+        expect(s.rows().filter((row) => String(row.event).startsWith('main-retarget-credit'))).toEqual([]);
+        expect(s.rows().filter((row) => row.event === 'main-equal-tree-credit' && row.headSha === child)).toEqual([]);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-replaced', oldHead: queuedHead, newHead: child, why: 'protected-read-at-start' }));
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('starts nothing on the landing when main moves during the proof, and runs the newer head', async () => {
+      const newer = sha('6');
+      const s = await retargetAtStart({ duringAuditInputs: (svc) => svc.noteMainHead(newer, false) });
+      try {
+        await waitFor(() => s.spawned.length === 1, 2000, 10);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-retarget-credit-missed', oldHead: queuedHead, headSha: child, reason: 'moved-during-proof' }));
+        expect(s.rows().filter((row) => row.event === 'main-replaced' && row.newHead === child)).toEqual([]);
+        expect(s.rows()).toContainEqual(expect.objectContaining({ event: 'main-replaced', oldHead: queuedHead, newHead: newer, why: 'protected-read-at-start' }));
+        expect(s.svc.mainHealth().lastGreenHead).toBe(parent);
+      } finally { s.svc.shutdown(); }
+    });
   });
 
   it('does not treat a stopped 715-test local run with missing gating lanes as proof', async () => {
