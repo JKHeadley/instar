@@ -1833,6 +1833,19 @@ export class SessionManager extends EventEmitter {
           );
         },
         onSustainedFailure: (episode) => this.emit('codexObserverSustainedFailure', episode),
+        // A rollout that grows while its cursor cannot move leaves every
+        // delivery to that session waiting out its deadline, yet the sweep
+        // itself succeeds; report it so it can never stay silent again.
+        onRolloutStalled: (stall) => {
+          DegradationReporter.getInstance().report({
+            feature: 'CodexDeliveryObserver',
+            primary: 'Read each Codex transcript forward to confirm inbound messages were taken in',
+            fallback: 'Deliveries to that session are marked unknown and wait out their deadline',
+            reason: `A Codex transcript grew but could not be read past its cursor (${stall.reason})`,
+            impact: 'Messages to Codex sessions are slow to confirm until the observer learns the new record',
+          });
+          this.emit('codexObserverRolloutStalled', stall);
+        },
         capturePane: (delivery) => {
           const session = this.state.listSessions({ status: 'running' })
             .find((candidate) => candidate.tmuxSession === delivery.incarnation);
