@@ -215,6 +215,94 @@ describe('evaluateRun', () => {
     });
   });
 
+  describe('a lane killed by a signal the runner did not send (Studio reboot 2026-12-11)', () => {
+    type Lane = 'unit' | 'integration' | 'e2e';
+    const killed = (rs: LaneRunInput[], lanes: Lane[], signal = 'SIGTERM'): LaneRunInput[] =>
+      rs.map((r) => (lanes.includes(r.lane as Lane) ? { ...r, exitCode: null, killedBySignal: signal } : r));
+
+    it('every lane killed: only killed reasons, no file-not-run, and the run is marked killed-only (never a pass)', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: null, integration: null, e2e: null }), ['unit', 'integration', 'e2e']));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:unit:SIGTERM', 'lane-killed-by-signal:integration:SIGTERM', 'lane-killed-by-signal:e2e:SIGTERM']);
+      expect(r.killedBySignalOnly).toBe(true);
+      expect(r.outcome).toBe('failure');
+    });
+    it('one lane killed and the others clean: killed-only', () => {
+      const r = evaluateRun(inv, killed(runs({ e2e: null }), ['e2e'], 'SIGKILL'));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:e2e:SIGKILL']);
+      expect(r.killedBySignalOnly).toBe(true);
+    });
+    it('MIXED: a killed lane next to a lane missing with no signal is not killed-only; the missing lane leads', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: null, integration: null }), ['unit']));
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons[0]).toBe('lane-report-missing:integration');
+      expect(r.reasons).toContain('file-not-run:tests/integration/b.test.ts');
+      expect(r.reasons).toContain('lane-killed-by-signal:unit:SIGTERM');
+      expect(r.reasons).not.toContain('file-not-run:tests/unit/a.test.ts');
+    });
+    it('a reported failed file next to a killed lane is not killed-only; the failure leads', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: null, e2e: [file('tests/e2e/c.test.ts', ['failed', 'passed'])] }), ['unit']));
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons[0]).toBe('lane-failed:e2e:1');
+      expect(r.reasons).toContain('file-failed:tests/e2e/c.test.ts:1');
+      expect(r.reasons[r.reasons.length - 1]).toBe('lane-killed-by-signal:unit:SIGTERM');
+    });
+    it('a non-zero exit in a reporting lane next to a killed lane is not killed-only', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: null }, { integration: 1 }), ['unit']));
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons).toContain('lane-exit-nonzero:integration:1');
+    });
+    it('G3: lanes the runner stopped after a killed lane are allowed: still killed-only', () => {
+      const rs = killed(runs({ unit: null, e2e: null }), ['unit']).map((r) => (r.lane === 'e2e' ? { ...r, stoppedEarly: true } : r));
+      const r = evaluateRun(inv, rs);
+      expect(r.killedBySignalOnly).toBe(true);
+      expect(r.reasons).toEqual(['lane-killed-by-signal:unit:SIGTERM', 'lane-stopped-early:e2e']);
+      expect(r.outcome).toBe('failure');
+    });
+    it('G3: a stopped lane next to a killed lane AND a real failure is not killed-only', () => {
+      const rs = killed(runs({ unit: null, e2e: null, integration: [file('tests/integration/b.test.ts', ['failed'])] }), ['unit'])
+        .map((r) => (r.lane === 'e2e' ? { ...r, stoppedEarly: true } : r));
+      const r = evaluateRun(inv, rs);
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons[0]).toBe('lane-failed:integration:1');
+    });
+    it('G2: a killed lane keeps the report of its finished processes: those files count, the rest are not "not run"', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: [file('tests/unit/a.test.ts', ['passed'])] }), ['unit']));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:unit:SIGTERM']);
+      expect(r.killedBySignalOnly).toBe(true);
+      expect(r.lanes.find((l) => l.name === 'unit')).toMatchObject({ files: 1, passed: 1, failed: 0 });
+      expect(r.perFile['tests/unit/a.test.ts']).toMatchObject({ lane: 'unit', passed: 1 });
+    });
+    it('G2: a kept report with no file at all is not "zero passed"', () => {
+      const r = evaluateRun(inv, killed(runs({ e2e: [] }), ['e2e']));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:e2e:SIGTERM']);
+      expect(r.killedBySignalOnly).toBe(true);
+    });
+    it('G2: a failed file in a kept report is a real failure and leads (the orchestrator never marks such a lane; this is the second guard)', () => {
+      const r = evaluateRun(inv, killed(runs({ unit: [file('tests/unit/a.test.ts', ['failed'])] }), ['unit']));
+      expect(r.killedBySignalOnly).toBe(false);
+      expect(r.reasons[0]).toBe('lane-failed:unit:1');
+      expect(r.reasons).toContain('file-failed:tests/unit/a.test.ts:1');
+      expect(r.reasons[r.reasons.length - 1]).toBe('lane-killed-by-signal:unit:SIGTERM');
+    });
+    it('a killed lane is never part of a pass, even when its kept report names every file', () => {
+      const r = evaluateRun(inv, killed(runs(), ['unit']));
+      expect(r.reasons).toEqual(['lane-killed-by-signal:unit:SIGTERM']);
+      expect(r.outcome).toBe('failure');
+      expect(r.killedBySignalOnly).toBe(true);
+    });
+    it('a clean run and a plain missing report are not killed-only', () => {
+      expect(evaluateRun(inv, runs()).killedBySignalOnly).toBe(false);
+      expect(evaluateRun(inv, runs({ integration: null })).killedBySignalOnly).toBe(false);
+    });
+    it('a killed NON-gating lane changes nothing: its files are still not run, and the run is not killed-only', () => {
+      const lanes: LaneDefinition[] = [...LANES, { name: 'flaky' as never, config: 'vitest.flaky.config.ts', include: ['tests/flaky/**'], gating: false }];
+      const inv2 = computeInventory([...tree, 'tests/flaky/f.test.ts'], lanes);
+      const r = evaluateRun(inv2, [...runs(), { lane: 'flaky' as never, seconds: 3, exitCode: null, report: null, killedBySignal: 'SIGTERM' }], lanes);
+      expect(r.reasons).toEqual(['file-not-run:tests/flaky/f.test.ts']);
+      expect(r.killedBySignalOnly).toBe(false);
+    });
+  });
+
   it('rejects a report for a lane that is not defined', () => {
     const r = evaluateRun(inv, [...runs(), { lane: 'bogus' as never, seconds: 0, report: null }]);
     expect(r.reasons).toContain('unknown-lane:bogus');

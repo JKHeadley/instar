@@ -395,6 +395,17 @@ export interface LaneRunInput {
    * `lane-stopped-without-failure` when nothing else failed). Only meaningful with a report.
    */
   cutShort?: boolean;
+  /**
+   * The machine took the lane down (a reboot's SIGTERM): every process of the lane that wrote no
+   * report ended on a stop signal with no exit code, the runner sent none itself (no deadline
+   * kill, no fail-fast stop), and every process that did finish exited 0 with no failed test.
+   * `report` is then null, or only the finished processes' files. Such a lane says nothing about
+   * the tests it did not run. A run whose only reasons are killed lanes (plus lanes the runner
+   * stopped because of them) is an error to re-run, not a red (Studio reboot 2026-12-11 23:09 PT:
+   * main run 1a0e8b63 lost all three lanes in one second and held main red about 40 minutes with
+   * no failed test).
+   */
+  killedBySignal?: string;
 }
 
 export interface LaneTotals {
@@ -415,6 +426,14 @@ export interface RunEvaluation {
   lanes: LaneTotals[];
   /** Per-file counts keyed by path, for the record's audit detail. */
   perFile: Record<string, FileCounts & { lane: LaneName }>;
+  /**
+   * True only when at least one gating lane was killed by the machine and the run has no other
+   * reason than those lanes and lanes the runner stopped early (a killed lane stops its siblings
+   * on a fail-fast run). Any failed file, missing report, non-zero exit or file that did not run
+   * outside a killed lane makes it false. The outcome here stays 'failure' (never a pass); the
+   * orchestrator records such a run as an error, which is re-run and never counts as a red.
+   */
+  killedBySignalOnly: boolean;
 }
 
 export function evaluateRun(
@@ -426,6 +445,9 @@ export function evaluateRun(
   /** Appended last, so the run's first reason is always a real failure, never a stopped lane. */
   const stopped: string[] = [];
   const stoppedLanes = new Set<LaneName>();
+  /** Appended after the real failures too, so a killed lane never hides a failed file as the first reason. */
+  const killed: string[] = [];
+  const killedLanes = new Set<LaneName>();
   const gatingOf = new Map(lanes.map((l) => [l.name, l.gating]));
   const runs = new Map<LaneName, LaneRunInput>();
   for (const r of laneRuns) {
@@ -464,8 +486,15 @@ export function evaluateRun(
       totals.push(t);
       continue;
     }
+    // Gating lanes only: the killed reason is always pushed, so skipping this lane's
+    // `file-not-run` entries can never turn the run into a pass.
+    const killedLane = def.gating && !!run?.killedBySignal;
+    if (killedLane) {
+      killedLanes.add(def.name);
+      killed.push(`lane-killed-by-signal:${def.name}:${run!.killedBySignal}`);
+    }
     if (!run || !run.report) {
-      if (def.gating) reasons.push(`lane-report-missing:${def.name}`);
+      if (def.gating && !killedLane) reasons.push(`lane-report-missing:${def.name}`);
       totals.push(t);
       continue;
     }
@@ -487,7 +516,8 @@ export function evaluateRun(
     if (def.gating) {
       if (t.failed > 0) reasons.push(`lane-failed:${def.name}:${t.failed}`);
       // A lane cut short after its first part is judged on what ran; "nothing passed" needs the whole lane.
-      if (t.passed === 0 && !run.cutShort) reasons.push(`lane-zero-passed:${def.name}`);
+      // The same for a killed lane's kept report: it holds only the processes that finished.
+      if (t.passed === 0 && !run.cutShort && !killedLane) reasons.push(`lane-zero-passed:${def.name}`);
       if (t.failed === 0 && run.exitCode != null && run.exitCode !== 0) {
         reasons.push(`lane-exit-nonzero:${def.name}:${run.exitCode}`);
       }
@@ -499,6 +529,7 @@ export function evaluateRun(
     const where = appearances.get(f.path) ?? [];
     if (where.length === 0) {
       if (stoppedLanes.has(f.lane)) continue; // its lane was stopped after another lane failed
+      if (killedLanes.has(f.lane)) continue; // its lane was killed by a signal: the lane's own reason covers it
       reasons.push(`file-not-run:${f.path}`);
       continue;
     }
@@ -514,9 +545,11 @@ export function evaluateRun(
   }
 
   // A stopped lane only exists because another lane failed; it is never the run's only reason.
-  if (stopped.length > 0 && reasons.length === 0) reasons.push('lane-stopped-without-failure');
-  reasons.push(...stopped);
-  return { outcome: reasons.length === 0 ? 'success' : 'failure', reasons, lanes: totals, perFile };
+  if (stopped.length > 0 && reasons.length === 0 && killed.length === 0) reasons.push('lane-stopped-without-failure');
+  // Stopped lanes are allowed: with no other reason, only a killed lane can have stopped them.
+  const killedBySignalOnly = killed.length > 0 && reasons.length === 0;
+  reasons.push(...killed, ...stopped);
+  return { outcome: reasons.length === 0 ? 'success' : 'failure', reasons, lanes: totals, perFile, killedBySignalOnly };
 }
 
 // ── Isolation re-run of failed files (the evidence-per-run "known-flaky") ──

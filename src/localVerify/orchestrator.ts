@@ -486,6 +486,13 @@ class Requeue extends Error {
 
 // ── The run ────────────────────────────────────────────────────────────
 
+/**
+ * Signals a machine sends to stop a process (shutdown, reboot, a session ending). Only these make
+ * a lane "killed by the machine"; a crash signal (SIGSEGV, SIGABRT, ...) can come from the change
+ * under test and stays a failure.
+ */
+const STOP_SIGNALS: ReadonlySet<string> = new Set(['SIGTERM', 'SIGKILL', 'SIGHUP', 'SIGINT', 'SIGQUIT']);
+
 export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams): Promise<VerifyRunResult> {
   const d = input.deadlines ?? LOCAL_VERIFY_DEADLINES;
   const p = verifyPaths(input.agentHome, input.headSha);
@@ -607,7 +614,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       ...(captureUnitOutput ? { captureUnitOutput } : {}),
     });
     // Per-step timing (metadata only): the Acceptance measurement reads these.
-    seams.log({ event: 'step', step, ms: seams.now() - t0, status: r.status ?? null, deadlineKilled: r.deadlineKilled, ...(r.aborted ? { stoppedEarly: true } : {}) });
+    seams.log({ event: 'step', step, ms: seams.now() - t0, status: r.status ?? null, deadlineKilled: r.deadlineKilled, ...(r.signal ? { signal: r.signal } : {}), ...(r.aborted ? { stoppedEarly: true } : {}) });
     if (sampleLoad) logStepLoad(step, 'end');
     if (r.deadlineKilled) throw new RunError(deadline.capped ? 'deadline:total' : `deadline:${step}`, `${command} hit its deadline`);
     return r;
@@ -984,7 +991,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       }
       const t = seams.now();
       const laneDeadlineAt = t + d.lanes[lane.name];
-      type Part = { report: ParsedLaneReport | null; status: number | null; unhandled: number | null; aborted: boolean; taskUpdateTimeouts?: number };
+      type Part = { report: ParsedLaneReport | null; status: number | null; signal: string | null; unhandled: number | null; aborted: boolean; taskUpdateTimeouts?: number };
       /**
        * One vitest process of this lane. `afterFirst`: it runs the rest of a lane whose first part
        * already ran, so it gets what is left of the lane's deadline (the deadline covers both parts).
@@ -1039,7 +1046,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           }
           throw e;
         }
-        if (r.aborted) return { report: null, status: null, unhandled: null, aborted: true };
+        if (r.aborted) return { report: null, status: null, signal: null, unhandled: null, aborted: true };
         const errors = reporter ? seams.fs.readFile(errorsPath) : null;
         const unhandled = readUnhandledErrors(errors, !!input.namedFlakeRetry || key === 'unit-task-update-retry');
         const taskUpdateTimeouts = lane.name === 'unit' && r.status === 1 && !r.signal
@@ -1076,7 +1083,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
             failureEvidence.captureUnitExit({ step: key, status: r.status, signal: r.signal, stdout: r.stdout, stderr: r.stderr }, errors);
           } catch { seams.log({ event: 'failure-evidence-capture-failed' }); }
         }
-        return { report, status: r.status, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
+        return { report, status: r.status, signal: r.signal, unhandled, aborted: false, ...(taskUpdateTimeouts === null ? {} : { taskUpdateTimeouts }) };
       };
       /** The lane's usual processes, side by side. allSettled: every process has exited before the lane settles, even when one hits its deadline (nothing is left running outside the slot or the cleanup). */
       const runProcs = async (afterFirst: boolean): Promise<Part[]> => {
@@ -1211,6 +1218,28 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       const combineExit = (codes: ReadonlyArray<number | null>): number | null => {
         const nonZero = codes.find((x) => typeof x === 'number' && x !== 0);
         return nonZero !== undefined ? nonZero : codes.some((x) => x === null) ? null : 0;
+      };
+      /**
+       * A lane the machine took down (a reboot). Every process WITHOUT a report must have ended on
+       * a stop signal with no exit code, none of them stopped by this runner (a deadline kill
+       * throws before a part exists; a fail-fast stop is `aborted`). Every process WITH a report
+       * must have exited 0 with no failed test: a red inside a half-killed lane stays a missing
+       * report and a failure. Crash signals (SIGSEGV, SIGABRT, any other) are not in the class:
+       * the change under test can cause those. The finished processes' reports are kept as the
+       * lane's report, so the record and `evaluateRun` still see every file that did run.
+       */
+      const killedMark = (report: ParsedLaneReport | null, parts: readonly Part[]): { killedBySignal?: string; report?: ParsedLaneReport } => {
+        if (report) return {};
+        const lost = parts.filter((x) => !x.report);
+        if (lost.length === 0) return {}; // every process reported: the lane report is untrusted for another reason
+        if (!lost.every((x) => !x.aborted && x.status === null && x.signal !== null && STOP_SIGNALS.has(x.signal))) return {};
+        const finished = parts.filter((x) => x.report);
+        if (!finished.every((x) => x.status === 0 && [...x.report!.files.values()].every((c) => c.failed === 0))) return {};
+        const kept = finished.length > 0 ? mergeParts(finished) : null;
+        if (finished.length > 0 && !kept) return {}; // the finished reports disagree (a file in two shards): untrusted
+        const signal = lost[0].signal as string;
+        seams.log({ event: 'lane-killed-by-signal', lane: lane.name, signal, killedParts: lost.length, finishedParts: finished.length });
+        return { killedBySignal: signal, ...(kept ? { report: kept } : {}) };
       };
       /** Whether any file of this lane was re-run alone (marks the unit wall-factor row, below). */
       let reran = false;
@@ -1353,7 +1382,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
         }
         noteUnitWallFactor(report, false);
         noteSuccessfulFileTimings(report, exitCode);
-        return { lane: lane.name, report, seconds: seconds(), exitCode };
+        return { lane: lane.name, report, seconds: seconds(), exitCode, ...killedMark(report, parts) };
       }
 
       // ── A lane in two parts (spec local-verify-likely-failing-first.md A, C, D) ──
@@ -1383,14 +1412,14 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
           stopLanes.abort();
         }
         // A first part with no readable report is a missing lane report, as for any lane.
-        return firstReport ? cutShort() : { lane: lane.name, report: null, seconds: seconds(), exitCode: firstExit };
+        return firstReport ? cutShort() : { lane: lane.name, report: null, seconds: seconds(), exitCode: firstExit, ...killedMark(null, [fp]) };
       }
       seams.log({ event: 'first-part', lane: lane.name, files: first.files.length, ms: note.ms, failedFinally: firstFinal, endedHere: false });
       // The whole lane fitted in its first part: the lane is completed from that one report.
       if (restFiles.length === 0) {
         noteUnitWallFactor(firstReport, true);
         noteSuccessfulFileTimings(firstReport, firstExit);
-        return { lane: lane.name, report: firstReport, seconds: seconds(), exitCode: firstExit };
+        return { lane: lane.name, report: firstReport, seconds: seconds(), exitCode: firstExit, ...killedMark(firstReport, [fp]) };
       }
       if (stopLanes.signal.aborted) {
         seams.log({ event: 'lane-stopped-early', lane: lane.name, part: 'rest' });
@@ -1425,7 +1454,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       }
       noteUnitWallFactor(report, true);
       noteSuccessfulFileTimings(report, exitCode);
-      return { lane: lane.name, report, seconds: seconds(), exitCode };
+      return { lane: lane.name, report, seconds: seconds(), exitCode, ...killedMark(report, [fp, ...rest]) };
     }
 
     /** Invalid settings fall back to the lane default. */
@@ -1457,6 +1486,15 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
 
     const ev = evaluateRun(inventory, laneRuns);
     evaluationReasons = ev.reasons;
+    // Every lane without a full report was taken down by a stop signal this runner did not send,
+    // and nothing else is wrong (lanes the runner stopped after a killed lane are allowed): the
+    // run says nothing about the tests. An error is re-run with backoff and never counts as a
+    // red; a failure here held main red for about 40 minutes after the Studio reboot of
+    // 2026-12-11 with no failed test. A dirty tree keeps the failure.
+    if (ev.killedBySignalOnly && !dirty) {
+      seams.log({ event: 'lanes-killed-by-signal', lanes: laneRuns.filter((r) => r.killedBySignal).map((r) => `${r.lane}:${r.killedBySignal}`) });
+      throw new RunError('lanes-killed-by-signal', `the machine ended these lanes with a stop signal the runner did not send: ${ev.reasons.join(', ')}`.slice(0, 500));
+    }
     failures = Object.entries(ev.perFile)
       .filter(([, c]) => c.failed > 0)
       .slice(0, FAILURE_DETAILS_MAX)

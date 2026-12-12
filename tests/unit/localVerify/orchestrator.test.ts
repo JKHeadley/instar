@@ -1042,7 +1042,11 @@ describe('runVerify — single flight', () => {
     const r = await runVerify(input(), f.seams);
     expect(r.kind === 'record' && r.record.outcome).toBe('success');
   });
-  it('a shard killed by a signal (no report) fails the run even though the other shard passed', async () => {
+  // Changed on purpose (lanes-killed-by-signal, decision D-1): this used to assert `failure`.
+  // A shard the machine killed (a stop signal, no exit code, no report) beside shards that
+  // finished clean says nothing about the tests, so the run is an error to re-run, not a red.
+  // A crash signal in the same place keeps the failure (second case).
+  it('a shard killed by a stop signal (no report) beside shards that passed is an error to re-run, never a pass', async () => {
     const f = fake();
     const exec = f.seams.exec;
     f.seams.exec = async (c, a, o) => {
@@ -1052,7 +1056,20 @@ describe('runVerify — single flight', () => {
       return { ...res, status: null, signal: 'SIGKILL' };
     };
     const r = await runVerify(input(), f.seams);
+    expect(r.kind === 'record' && r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+  });
+  it('a shard that crashed (SIGSEGV, no report) fails the run even though the other shard passed', async () => {
+    const f = fake();
+    const exec = f.seams.exec;
+    f.seams.exec = async (c, a, o) => {
+      const res = await exec(c, a, o);
+      if (!(isE2e(a) && a.includes(`--shard=1/${E2E_N}`))) return res;
+      f.files.delete(a.find((x) => x.startsWith('--outputFile='))!.slice('--outputFile='.length));
+      return { ...res, status: null, signal: 'SIGSEGV' };
+    };
+    const r = await runVerify(input(), f.seams);
     expect(r.kind === 'record' && r.record.outcome).toBe('failure');
+    expect(r.kind === 'record' && r.reasons).toContain('lane-report-missing:e2e');
   });
 });
 
@@ -2068,6 +2085,297 @@ describe('runVerify — a lane deadline (brainstorm 2026-11-12 E2)', () => {
     const r = await runVerify(input({ laneShards: { integration: 1, e2e: 1 } }), f.seams);
     expect(r.kind === 'record' && r.record.errorStep).toBe('deadline:integration');
     expect(f.logs.find((l) => l.event === 'deadline-in-flight')).toMatchObject({ unknown: true });
+  });
+});
+
+describe('runVerify — lanes killed by a signal the runner did not send (Studio reboot 2026-12-11)', () => {
+  type Lane = 'unit' | 'integration' | 'e2e';
+  /** The lane of a lane process or of an isolation re-run; null for any other command. */
+  const laneOf = (c: string, a: string[]): Lane | null => {
+    if (!c.endsWith('vitest') || a.includes('vitest.push.config.ts') || !a.some((x) => x.startsWith('--outputFile='))) return null;
+    const cfg = a[a.indexOf('--config') + 1];
+    return cfg === 'vitest.config.ts' ? 'unit' : cfg.includes('integration') ? 'integration' : 'e2e';
+  };
+  const reportOf = (a: string[]) => a.find((x) => x.startsWith('--outputFile='))!.slice('--outputFile='.length);
+  /** The shard number of a lane process (0: not sharded). */
+  const shardNo = (a: string[]) => { const s = a.find((x) => x.startsWith('--shard=')); return s ? Number(s.slice('--shard='.length).split('/')[0]) : 0; };
+  /**
+   * KILL(sig) of the design matrix: the machine takes these processes down. No report, no exit
+   * code, a signal. A process the runner stopped itself (deadline, fail-fast) is left as it was.
+   */
+  const killWhere = (f: ReturnType<typeof fake>, pick: (lane: Lane, a: string[]) => boolean, signal: string | ((lane: Lane) => string) = 'SIGTERM') => {
+    const exec = f.seams.exec;
+    f.seams.exec = async (c, a, o) => {
+      const res = await exec(c, a, o);
+      const lane = laneOf(c, a);
+      if (!lane || !pick(lane, a) || res.aborted || res.deadlineKilled) return res;
+      f.files.delete(reportOf(a));
+      return { ...res, status: null, signal: typeof signal === 'string' ? signal : signal(lane) };
+    };
+  };
+  const killLanes = (f: ReturnType<typeof fake>, lanes: Lane[], signal: string | ((lane: Lane) => string) = 'SIGTERM') => killWhere(f, (lane) => lanes.includes(lane), signal);
+  /** Change what these processes return after they ran (their report stays unless `drop`). */
+  const alter = (f: ReturnType<typeof fake>, pick: (lane: Lane, a: string[]) => boolean, over: Partial<ExecResult>, drop = false) => {
+    const exec = f.seams.exec;
+    f.seams.exec = async (c, a, o) => {
+      const res = await exec(c, a, o);
+      const lane = laneOf(c, a);
+      if (!lane || !pick(lane, a)) return res;
+      if (drop) f.files.delete(reportOf(a));
+      return { ...res, ...over };
+    };
+  };
+  const main = (over: Partial<VerifyRunInput> = {}) => input({ kind: 'main', pr: 0, baseSha: HEAD, isolation: undefined, ...over });
+  const ALL: Lane[] = ['unit', 'integration', 'e2e'];
+  const rec = (r: VerifyRunResult) => { if (r.kind !== 'record') throw new Error(`not a record: ${r.kind}`); return r; };
+  const killedRows = (f: ReturnType<typeof fake>) => f.logs.filter((l) => l.event === 'lane-killed-by-signal');
+
+  // ── A. OS signals at reboot ──
+  it('A1/A8: every lane killed by SIGTERM in a main verify: an error to re-run, never a red; the log names the signal', async () => {
+    const f = fake();
+    killLanes(f, ALL);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(r.reasons).toHaveLength(1);
+    for (const lane of ALL) expect(r.reasons[0]).toContain(`lane-killed-by-signal:${lane}:SIGTERM`);
+    expect(r.reasons[0]).not.toContain('lane-report-missing');
+    expect(r.reasons[0]).not.toContain('file-not-run');
+    expect(killedRows(f).map((l) => l.lane).sort()).toEqual([...ALL].sort());
+    // A8: each killed lane process's step row carries the signal; one row names the killed lanes.
+    const killedSteps = f.logs.filter((l) => l.event === 'step' && l.status === null);
+    expect(killedSteps).toHaveLength(LANE_PROCS);
+    for (const s of killedSteps) expect(s.signal).toBe('SIGTERM');
+    for (const s of f.logs.filter((l) => l.event === 'step' && l.status !== null)) expect('signal' in s).toBe(false);
+    const rows = f.logs.filter((l) => l.event === 'lanes-killed-by-signal');
+    expect(rows).toHaveLength(1);
+    expect([...(rows[0].lanes as string[])].sort()).toEqual(['e2e:SIGTERM', 'integration:SIGTERM', 'unit:SIGTERM']);
+  });
+  it('A2/D3: the same for a pull request verify with fail-fast, every lane killed by SIGKILL', async () => {
+    const f = fake();
+    killLanes(f, ALL, 'SIGKILL');
+    const r = rec(await runVerify(input({ failFast: true }), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(r.reasons[0]).toContain(':SIGKILL');
+  });
+  it('A3: stop signals mixed per lane (SIGTERM, SIGKILL, SIGHUP): still the error', async () => {
+    const f = fake();
+    killLanes(f, ALL, (lane) => ({ unit: 'SIGTERM', integration: 'SIGKILL', e2e: 'SIGHUP' })[lane]);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(r.reasons[0]).toContain('lane-killed-by-signal:e2e:SIGHUP');
+  });
+  it.each(['SIGINT', 'SIGQUIT'])('A3: %s is a stop signal too', async (sig) => {
+    const f = fake();
+    killLanes(f, ALL, sig);
+    expect(rec(await runVerify(main(), f.seams)).record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+  });
+  it('A4: one lane killed late while the others passed: still the error', async () => {
+    const f = fake();
+    killLanes(f, ['e2e']);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(killedRows(f).map((l) => l.lane)).toEqual(['e2e']);
+  });
+  it('A5: a lane killed after writing a clean report is still not a failure (unchanged)', async () => {
+    const f = fake({ laneExit: { unit: null } });
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('success');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it.each(['SIGSEGV', 'SIGABRT', 'SIGBUS'])('A6 (G1): a crash signal (%s) on every lane stays a failure: the change under test can cause it', async (sig) => {
+    const f = fake();
+    killLanes(f, ALL, sig);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons[0]).toBe('lane-report-missing:unit');
+    expect(r.reasons).toContain('file-not-run:tests/unit/a.test.ts');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it('A7: no exit code and no signal (a process that could not start) stays a failure', async () => {
+    const f = fake();
+    alter(f, () => true, { status: null, signal: null }, true);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:unit');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it('a lane that exits with a code and no report is missing, not killed: a failure', async () => {
+    const f = fake();
+    alter(f, (lane) => lane === 'unit', { status: 1, signal: null }, true);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:unit');
+  });
+
+  // ── B. Reported reds stay red ──
+  it('B1: a genuine red (a reported failed file) alongside killed lanes: a failure, and the first reason is the real one', async () => {
+    const f = fake({ laneStatuses: { e2e: ['failed'] }, rerun: { 'tests/e2e/c.test.ts': ['failed'] } });
+    killLanes(f, ['unit', 'integration']);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons[0]).toMatch(/^lane-failed:e2e/);
+    expect(r.reasons).toContain('file-failed:tests/e2e/c.test.ts:1');
+    expect(r.reasons).toContain('lane-killed-by-signal:unit:SIGTERM');
+  });
+  it('B2: a lane that reported clean but exited 1 (an unhandled error) alongside killed lanes: a failure', async () => {
+    const f = fake({ unhandled: { unit: 1 }, laneExit: { unit: 1 } });
+    killLanes(f, ['integration', 'e2e']);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons.some((x) => x.startsWith('lane-exit-nonzero:unit'))).toBe(true);
+  });
+  it('B3 (G2): a shard that reported a failed file beside killed sibling shards: the lane is not killed: a failure', async () => {
+    const f = fake({ laneStatuses: { integration: ['failed'] } });
+    killWhere(f, (lane, a) => lane === 'integration' && shardNo(a) > 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons).toContain('lane-report-missing:integration');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it('B4 (G2): a shard with a clean report but exit 1 beside killed sibling shards: a failure', async () => {
+    const f = fake();
+    alter(f, (lane, a) => lane === 'integration' && shardNo(a) === 1, { status: 1 });
+    killWhere(f, (lane, a) => lane === 'integration' && shardNo(a) > 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:integration');
+    expect(killedRows(f)).toEqual([]);
+  });
+  it('B5: a file that failed in its lane, whose re-run alone was killed, beside killed lanes: a failure', async () => {
+    const f = fake({ laneStatuses: { unit: ['failed'] } });
+    killWhere(f, (lane, a) => lane !== 'unit' || reportOf(a).includes('-rerun-'));
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons).toContain('file-failed:tests/unit/a.test.ts:1');
+  });
+  it('B6: a dirty tree keeps the failure even when every lane was killed', async () => {
+    const f = fake({ porcelain: '?? tests/unit/leftover.txt\n' });
+    killLanes(f, ALL);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('dirty-tree');
+  });
+
+  // ── C. Runner deadlines ──
+  it('C2: the runner\'s own deadline kill is a deadline error, also next to a killed lane (unchanged)', async () => {
+    const f = fake({ durations: { integration: LOCAL_VERIFY_DEADLINES.lanes.integration + 1 }, hang: ['e2e'] });
+    killLanes(f, ['unit']);
+    const r = rec(await runVerify(input({ laneShards: { integration: 1, e2e: 1 } }), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'deadline:integration' });
+  });
+
+  // ── D. Fail-fast (pull request verifies) ──
+  it('D1: a real red stops the other lanes, one of them killed by the machine: still a failure, the real reason first', async () => {
+    const f = fake({ laneStatuses: { unit: ['failed'] }, rerun: { 'tests/unit/a.test.ts': ['failed'] }, hang: ['e2e'] });
+    killLanes(f, ['integration']);
+    const r = rec(await runVerify(input({ failFast: true }), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons[0]).toMatch(/^lane-failed:unit/);
+  });
+  it('D2 (G3): a killed lane stops its siblings on a fail-fast run: stopped-early lanes are allowed, the run is the error', async () => {
+    const f = fake({ hang: ['integration', 'e2e'] });
+    killLanes(f, ['unit']);
+    const r = rec(await runVerify(input({ failFast: true }), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(r.reasons[0]).toContain('lane-killed-by-signal:unit:SIGTERM');
+    expect(r.reasons[0]).toContain('lane-stopped-early:integration');
+    expect(r.reasons[0]).toContain('lane-stopped-early:e2e');
+    expect(r.reasons[0]).not.toContain('lane-stopped-without-failure');
+    expect(killedRows(f).map((l) => l.lane)).toEqual(['unit']);
+  });
+  it('D7: fail-fast in the input of a main verify changes nothing: every lane killed is the error', async () => {
+    const f = fake();
+    killLanes(f, ALL);
+    expect(rec(await runVerify(main({ failFast: true }), f.seams)).record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+  });
+  describe('a lane in two parts', () => {
+    const UNIT = { 'tests/unit/a.test.ts': ['passed'], 'tests/unit/b.test.ts': ['passed'], 'tests/unit/c.test.ts': ['passed'] };
+    const twoParts = () => input({ failFast: true, likelyFailingFirst: { setting: 'on', previous: [], list: ['tests/unit/b.test.ts'] } });
+    it('D4: the first part killed: the error', async () => {
+      const f = fake({ laneFiles: { unit: UNIT }, diff: 'M\tsrc/index.ts\n' });
+      killWhere(f, (_lane, a) => reportOf(a).endsWith('/unit-first.json'));
+      const r = rec(await runVerify(twoParts(), f.seams));
+      expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    });
+    it('D6: the first part green, the rest killed: the error, and the first part\'s report is kept', async () => {
+      const f = fake({ laneFiles: { unit: UNIT }, diff: 'M\tsrc/index.ts\n' });
+      killWhere(f, (lane, a) => lane === 'unit' && a.some((x) => x.startsWith('--exclude=')));
+      const r = rec(await runVerify(twoParts(), f.seams));
+      expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+      expect(killedRows(f)).toEqual([expect.objectContaining({ lane: 'unit', killedParts: 1, finishedParts: 1 })]);
+    });
+  });
+
+  // ── E. Mixed missing reports ──
+  it('E1: MIXED missing: one lane killed by a signal, one lane missing its report with no signal: a failure', async () => {
+    const f = fake();
+    killLanes(f, ['unit']);
+    alter(f, (lane) => lane === 'integration', {}, true);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.record.errorStep).toBeUndefined();
+    expect(r.reasons[0]).toBe('lane-report-missing:integration');
+    expect(r.reasons).toContain('file-not-run:tests/integration/b.test.ts');
+    expect(r.reasons).toContain('lane-killed-by-signal:unit:SIGTERM');
+    expect(r.reasons).not.toContain('file-not-run:tests/unit/a.test.ts');
+  });
+  it('E2: a killed lane next to a lane whose report cannot be parsed (exit 1): a failure', async () => {
+    const f = fake();
+    killLanes(f, ['unit']);
+    const exec = f.seams.exec;
+    f.seams.exec = async (c, a, o) => {
+      const res = await exec(c, a, o);
+      if (laneOf(c, a) !== 'integration') return res;
+      f.files.set(reportOf(a), '{not json');
+      return { ...res, status: 1 };
+    };
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:integration');
+  });
+  it('E4: a lane killed by SIGTERM next to a lane that crashed (SIGSEGV): a failure', async () => {
+    const f = fake();
+    killLanes(f, ['unit', 'integration'], (lane) => (lane === 'unit' ? 'SIGTERM' : 'SIGSEGV'));
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons[0]).toBe('lane-report-missing:integration');
+    expect(r.reasons).toContain('lane-killed-by-signal:unit:SIGTERM');
+  });
+  it('E6: a killed lane next to a lane that passed zero tests: a failure', async () => {
+    const f = fake({ laneStatuses: { integration: ['skipped'] } });
+    killLanes(f, ['unit']);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-zero-passed:integration');
+  });
+  it('E7 (D-1): one shard killed while its sibling shards finished clean (exit 0, no failed test): the lane is killed: the error', async () => {
+    const f = fake();
+    killWhere(f, (lane, a) => lane === 'e2e' && shardNo(a) === 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(killedRows(f)).toEqual([expect.objectContaining({ lane: 'e2e', signal: 'SIGTERM', killedParts: 1, finishedParts: E2E_N - 1 })]);
+  });
+  it('E7 (D-1): the shard that ran the files finished clean, the other shards were killed: the error', async () => {
+    const f = fake();
+    killWhere(f, (lane, a) => lane === 'e2e' && shardNo(a) > 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record).toMatchObject({ outcome: 'error', errorStep: 'lanes-killed-by-signal' });
+    expect(killedRows(f)).toEqual([expect.objectContaining({ lane: 'e2e', killedParts: E2E_N - 1, finishedParts: 1 })]);
+  });
+  it('E7 (D-1), the strict side: a finished shard that did not exit 0 (killed after its report) beside a killed shard: a failure', async () => {
+    const f = fake();
+    alter(f, (lane, a) => lane === 'e2e' && shardNo(a) === 1, { status: null, signal: 'SIGTERM' });
+    killWhere(f, (lane, a) => lane === 'e2e' && shardNo(a) > 1);
+    const r = rec(await runVerify(main(), f.seams));
+    expect(r.record.outcome).toBe('failure');
+    expect(r.reasons).toContain('lane-report-missing:e2e');
+    expect(killedRows(f)).toEqual([]);
   });
 });
 
