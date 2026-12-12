@@ -31,6 +31,7 @@ import { assembleChunks, hashFile } from './appMediaWorker.js';
 import {
   CHUNK_BYTES, MAX_FILE_BYTES, isSha256Hex, safeFileName, sniffMediaType, type AppAttachment, type MediaKind,
 } from './appMediaTypes.js';
+import { readFreeSpace } from '../monitoring/diskSteward/freeSpace.js';
 
 export const DEFAULT_MAX_STORE_BYTES = 21_474_836_480;
 const DEVICE_MAX_OPEN = 4;
@@ -245,10 +246,11 @@ export class AppMediaStore {
 
   private diskSpace(): { free: number; total: number } | null {
     if (this.opts.diskSpace) return this.opts.diskSpace();
-    try {
-      const s = fs.statfsSync(this.root);
-      return { free: Number(s.bavail) * Number(s.bsize), total: Number(s.blocks) * Number(s.bsize) };
-    } catch { return null; } // @silent-fallback-ok — an unreadable volume is reported by the sweep; the write itself still fails loudly
+    // On macOS this counts purgeable space (local snapshots, system caches) as free; it falls back to
+    // plain statfs free space when the system reading is unavailable. null = unreadable volume, which
+    // the sweep reports; the write itself still fails loudly.
+    const r = readFreeSpace(this.root);
+    return r ? { free: r.free, total: r.total } : null;
   }
 
   belowDiskFloor(): boolean {

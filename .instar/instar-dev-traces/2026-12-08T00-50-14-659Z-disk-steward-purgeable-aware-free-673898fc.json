@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "slug": "disk-steward-purgeable-aware-free",
+  "sessionId": "ccb125d5-474f-4f52-bc89-7b384e152baa",
+  "timestamp": "2026-12-08T00:50:14.659Z",
+  "artifactPath": "upgrades/side-effects/disk-steward-purgeable-aware-free.md",
+  "artifactSha256": "83938d11a6c4438d80b8bf28ef02cba876661c10812039311b6b6b4e32171615",
+  "coveredFiles": [
+    ".instar/instar-dev-traces/2026-12-08T00-50-02-043Z-disk-steward-purgeable-aware-free-e9823881.json",
+    "docs/specs/disk-steward-purgeable-aware-free.eli16.md",
+    "src/core/AppMediaStore.ts",
+    "src/monitoring/DiskSteward.ts",
+    "src/monitoring/diskSteward/freeSpace.ts",
+    "src/monitoring/diskSteward/wiring.ts",
+    "tests/unit/diskSteward-freeSpace.test.ts",
+    "upgrades/next/disk-steward-purgeable-aware-free.md",
+    "upgrades/side-effects/disk-steward-purgeable-aware-free.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small reversible correction: one measurement reader feeding existing thresholds; a revert restores the old reading exactly; no state, config or migration.",
+  "eli16Path": "docs/specs/disk-steward-purgeable-aware-free.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/disk-steward-purgeable-aware-free.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "read-only measurement probe: single-flight per volume, at most once per 10-minute freshness window, 5 s timeout; nothing acts on its result beyond choosing which number to report; never restarts, retries in a loop, notifies or kills"
+  }
+}
