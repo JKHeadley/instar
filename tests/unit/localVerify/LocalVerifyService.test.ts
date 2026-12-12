@@ -4345,6 +4345,36 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     } finally { s.svc.shutdown(); }
   });
 
+  it.each(['unchanged', 'advanced'] as const)('reoffers a retained green after health recovers with %s main', async (base) => {
+    const s = setupWithMainObservation({ views: { 1: view() } });
+    const handoff = vi.fn(async () => ({ acted: true, reason: 'merged' }));
+    let main = sha('b');
+    withBaseHead(s, async () => main);
+    s.svc.setMergeHandoff(handoff);
+    const { health } = s.svc as unknown as { health: { onVerify(head: string, outcome: 'success' | 'failure'): Promise<unknown> } };
+    try {
+      await s.svc.request(1);
+      expect(inputOf(s, 0)).toMatchObject({ pr: 1, baseSha: main });
+      await health.onVerify(main, 'failure');
+      await s.finish(0, ok(greenHandoffRecord({ pr: 1, headSha: sha('a'), baseSha: main })));
+      await flushMergeProof(s);
+      expect(handoff).not.toHaveBeenCalled();
+      expect(auditLines(s)).toContainEqual(expect.objectContaining({
+        event: 'merge-handoff-main-unhealthy', action: 'retained-until-main-healthy',
+      }));
+      expect(s.spawned).toHaveLength(1);
+      await health.onVerify(main, 'success');
+      if (base === 'advanced') main = sha('e');
+      await s.svc.tick();
+      await vi.waitFor(() => {
+        if (base === 'unchanged') expect(handoff).toHaveBeenCalledTimes(1);
+        else expect(auditLines(s)).toContainEqual(expect.objectContaining({ event: 'merge-handoff-stale-base-reverify' }));
+      });
+      await s.svc.tick();
+      expect(handoff).toHaveBeenCalledTimes(base === 'unchanged' ? 1 : 0);
+    } finally { s.svc.shutdown(); }
+  });
+
   it('reads authoritative main when the cached head still matches the tested base', async () => {
     const s = await stackedCandidate({ cachedMainHead: sha('b'), remoteAfterRead: sha('e') });
     try {

@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "retain-health-declined-green",
+  "sessionId": "36724caa-de4b-4fba-bd2a-49aec45e4311",
+  "timestamp": "2026-12-12T20:46:35.045Z",
+  "artifactPath": "upgrades/side-effects/retain-health-declined-green.md",
+  "artifactSha256": "7cf0671b7eb9cbb97fb4d823369bf5cbe9a4d5c25bd68caf51d954cc16a51e26",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/eli16/retain-health-declined-green.md",
+    "upgrades/next/retain-health-declined-green.md",
+    "upgrades/side-effects/retain-health-declined-green.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The dispatcher re-offers a previously declined result once under the existing exact-base merge proof.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

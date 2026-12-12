@@ -1336,6 +1336,9 @@ export class LocalVerifyService {
    */
   private readonly strandedGreens = new Map<number, LocalVerifyRecord>();
   private strandedRetry: LocalVerifyRecord[] = [];
+  private readonly healthDeclinedGreens = new Map<number, {
+    record: LocalVerifyRecord; leaseEpoch: number | null; leaseHolder: string | null;
+  }>();
   /** One automatic retry per exact PR/head for transient CI-context read failures. */
   private readonly transientHandoffRetried = new Set<string>();
   private readonly transientHandoffReady = new Set<string>();
@@ -6129,6 +6132,7 @@ export class LocalVerifyService {
     this.sweepOperatorHeld(); // queue controls: a queue entry of a held change goes to held before anything is chosen
     this.persistQueue();
     this.scheduleReplayAdmission();
+    this.reofferHealthDeclinedGreen();
     if (this.inFlight && !this.inFlight.suiteSlotAcquired &&
         this.seams.foreignSuiteHolders().some((h) => h.pid === this.inFlight!.pgid)) {
       // The child's own holder is an acknowledgement that it has the suite
@@ -6618,7 +6622,7 @@ export class LocalVerifyService {
    * latches, breaker, holds, code owners, independent review, safe-merge) stays the
    * watcher's. One transient CI-context read refusal may be retried once through that watcher.
    */
-  private offerMerge(record: LocalVerifyRecord): void {
+  private offerMerge(record: LocalVerifyRecord, requireCurrentBase = false): void {
     const currentMainHead = this.mainObs.head;
     const d = decideMergeHandoff({ outcome: record.outcome, kind: record.kind, wired: this.mergeHandoff !== null, enabled: this.mergeLineOn(), stopped: this.stopped, holdOpen: this.mergeHold !== null });
     const needsMainBaseProof = record.baseRefName === 'main';
@@ -6634,22 +6638,30 @@ export class LocalVerifyService {
     if (needsMainBaseProof) {
       const key = `${record.pr}:${record.headSha}`;
       const existing = this.stackedCandidatesByLandingKey.get(key);
-      if (existing && this.now() - existing.preparedAt < MERGE_LINE.handoffMaxMs) {
+      if (!requireCurrentBase && existing && this.now() - existing.preparedAt < MERGE_LINE.handoffMaxMs) {
         this.startMergeHandoff(record, existing, currentMainHead);
         return;
       }
       if (existing) this.stackedCandidatesByLandingKey.delete(key);
       const hold = { pr: record.pr, headSha: record.headSha, since: this.now() };
       this.mergeHold = hold;
+      const leaseAtHandoff = this.leaseState();
       this.writeMergeHold('handoff');
-      void this.prepareMainBaseHandoff(record, hold).then((prepared) => {
+      void this.prepareMainBaseHandoff(record, hold, requireCurrentBase).then((prepared) => {
         if (prepared && 'unhealthyMain' in prepared && this.mergeHold === hold) {
           this.mergeHold = null;
           this.clearMergeHold();
+          const retain = !requireCurrentBase
+            && (this.healthDeclinedGreens.has(record.pr) || this.healthDeclinedGreens.size < this.queueCap());
+          if (retain) {
+            this.healthDeclinedGreens.set(record.pr, {
+              record, leaseEpoch: leaseAtHandoff.epoch ?? null, leaseHolder: leaseAtHandoff.holder ?? null,
+            });
+          }
           this.audit({ event: 'merge-handoff-main-unhealthy', pr: record.pr, headSha: record.headSha,
             recordedBase: record.baseSha, currentMainHead: record.baseSha,
-            mainHealth: prepared.unhealthyMain, action: 'fresh-verify-requested' });
-          this.requestFreshStaleBase(record, record.baseSha, 'main-unhealthy');
+            mainHealth: prepared.unhealthyMain, action: retain ? 'retained-until-main-healthy' : 'fresh-verify-requested' });
+          if (!retain) this.requestFreshStaleBase(record, record.baseSha, 'main-unhealthy');
           this.pump();
           return;
         }
@@ -6698,7 +6710,8 @@ export class LocalVerifyService {
     this.startMergeHandoff(record, null, currentMainHead, hold);
   }
 
-  private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number }): Promise<
+  private async prepareMainBaseHandoff(record: LocalVerifyRecord, hold: { pr: number; headSha: string; since: number },
+    requireCurrentBase: boolean): Promise<
     { currentBaseProof: CurrentMainBaseProof } | { stackedCandidate: StackedMergeCandidate }
     | { unhealthyMain: MainHealthSnapshot['state'] } | null> {
     if (!this.seams.baseHead || record.baseRefName !== 'main' || record.outcome !== 'success'
@@ -6710,7 +6723,7 @@ export class LocalVerifyService {
     const freshBase = await this.seams.baseHead('main').catch(() => null); // @silent-fallback-ok: an unreadable authoritative base refuses hand-off and requests a full verification.
     if (!freshBase || !isValidSha(freshBase)) return null;
     if (freshBase !== record.baseSha) {
-      if (wasUnhealthy) return null;
+      if (wasUnhealthy || requireCurrentBase) return null;
       const stackedCandidate = await this.prepareStackedMergeCandidate(record, hold);
       return stackedCandidate ? { stackedCandidate } : null;
     }
@@ -7612,6 +7625,29 @@ export class LocalVerifyService {
         (r) => finish(r && typeof r.reason === 'string' ? r.reason : 'unknown', r?.acted === true, r?.detail),
         () => finish('error:handoff', false, 'unclassified-read-error'),
       );
+  }
+
+  private reofferHealthDeclinedGreen(): void {
+    if (this.healthDeclinedGreens.size === 0 || this.stopped || this.restoring || this.cfg.peerOnly
+      || this.blockedBy || this.verifierHold || this.mergeHold || !this.mergeHandoff || !this.mergeLineOn()
+      || !this.health.isHealthy() || this.health.snapshot().redHead !== null
+      || this.inFlight || this.starting || this.dispatching || this.queue.some((entry) => entry.remote)) return;
+    const lease = this.leaseState();
+    if (!lease.holds) return;
+    for (const [pr, waiting] of this.healthDeclinedGreens) {
+      if (this.operatorHeld(pr)) continue;
+      this.healthDeclinedGreens.delete(pr);
+      const { record } = waiting;
+      const newer = [...this.index.values()].some((r) => r.pr === pr && r !== record && Date.parse(r.finishedAt) > Date.parse(record.finishedAt));
+      if (newer) continue;
+      if ((lease.epoch ?? null) !== waiting.leaseEpoch || (lease.holder ?? null) !== waiting.leaseHolder) {
+        this.requestFreshStaleBase(record, this.mainObs.head);
+        return;
+      }
+      this.audit({ event: 'merge-handoff-main-healthy-reoffer', pr, headSha: record.headSha, testedBase: record.baseSha });
+      this.offerMerge(record, true);
+      return;
+    }
   }
 
   /** Re-offer the next stranded green (one hold at a time), only while main is healthy and it is still its PR's latest record. */
