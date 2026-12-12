@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "slug": "package-template-shape-pack-once",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-12T03:40:05.000Z",
+  "artifactPath": "upgrades/side-effects/package-template-shape-pack-once.md",
+  "artifactSha256": "09ebfb89601cdc5932931ee6d6b799be70d45420d9e8b91039b0593304d570af",
+  "coveredFiles": [
+    "tests/integration/PostUpdateMigrator-packageTemplateShape.test.ts",
+    "upgrades/next/package-template-shape-pack-once.md",
+    "upgrades/side-effects/package-template-shape-pack-once.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Scaling the Test Line CONCUR a70a2421-fb6c-47c9-a1bf-637fcdb968b4",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -230,6 +230,7 @@ import { readRegistryHighWater, setRegistryHighWater } from './registryHighWater
 import { ITERATIVE_CONVERGING_AUDIT_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { SUBSCRIPTION_SIGNIN_SKILL_CONTENT } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_WINDOWS_PICKER_MARKER, NORMAL_CHROME_BROWSER_WINDOWS_PICKER_NOTE } from '../data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING, NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION, NORMAL_CHROME_BROWSER_MAC_INPUT_REPLACEMENTS, NORMAL_CHROME_BROWSER_WINDOWS_SECTION } from '../data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_LINUX_SECTION, NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../data/builtinSkillContent.js';
 import { ensureAgentOwnedMemoryAllHomes } from './AgentOwnedMemory.js';
 import { migrateStageBReleaseConfig, verifyBundledStageBReleaseEvidence } from './StageBActivationGate.js';
@@ -3493,6 +3494,7 @@ export class PostUpdateMigrator {
     this.migrateAccountActionSafetySkill(result);
     this.migrateNormalChromeWindowsBlankPageNote(result);
     this.migrateNormalChromeWindowsPickerNote(result);
+    this.migrateNormalChromeMacInput(result);
     this.migrateAgentOwnedMemory(result);
     this.migrateTestAsSelfSkill(result);
     this.migrateInstarDevBuildLocationRegrounding(result);
@@ -8017,6 +8019,37 @@ export class PostUpdateMigrator {
       result.upgraded.push('skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)');
     } catch (err) {
       result.errors.push(`skills/normal-chrome-browser/SKILL.md picker note: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  /**
+   * Add the macOS real-input section (chrome-input.sh; the owner's ruling on 11 Dec 2026) once to an
+   * installed /normal-chrome-browser skill that lacks it: the section just before the Windows section
+   * heading (appended at the end when that heading is gone), and each previous shipped sentence that said
+   * the Mac tools cannot click replaced by its current wording wherever it still appears verbatim (an edited
+   * copy's appendix included). Edits elsewhere are kept, in the file's own line endings. An untouched copy
+   * of the previous shipped text ends byte-identical to a fresh install. Runs after the other skill
+   * migrations, so a copy replaced whole already carries the section and is left alone. Idempotent on the
+   * section heading; scoped to the built-in skill; a missing file is left to installBuiltinSkills.
+   */
+  private migrateNormalChromeMacInput(result: MigrationResult): void {
+    const file = path.join(this.config.projectDir, '.claude', 'skills', 'normal-chrome-browser', 'SKILL.md');
+    try {
+      if (!fs.existsSync(file)) return;
+      const current = fs.readFileSync(file, 'utf8');
+      if (!current.includes('name: normal-chrome-browser') || current.includes(NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING)) return;
+      const crlf = current.includes('\r\n');
+      let next = crlf ? current.replace(/\r\n/g, '\n') : current;
+      for (const [oldText, newText] of NORMAL_CHROME_BROWSER_MAC_INPUT_REPLACEMENTS) next = next.split(oldText).join(newText);
+      const windowsHeading = NORMAL_CHROME_BROWSER_WINDOWS_SECTION.slice(0, NORMAL_CHROME_BROWSER_WINDOWS_SECTION.indexOf('\n'));
+      const at = next.indexOf('\n' + windowsHeading);
+      next = at >= 0
+        ? next.slice(0, at + 1) + NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION + '\n\n' + next.slice(at + 1)
+        : next.replace(/\n*$/, '') + '\n\n' + NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION + '\n';
+      fs.writeFileSync(file, crlf ? next.replace(/\n/g, '\r\n') : next);
+      result.upgraded.push('skills/normal-chrome-browser/SKILL.md (macOS real click and key press: chrome-input.sh)');
+    } catch (err) {
+      result.errors.push(`skills/normal-chrome-browser/SKILL.md macOS input: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -10,30 +10,18 @@ import { npmPackJson } from '../helpers/npmPackJson.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
 
+type PackEntry = { filename: string; files: Array<{ path: string }> };
+
 describe('PostUpdateMigrator package template shape', () => {
   const tempDirs: string[] = [];
+  // One real `npm pack` serves both cases: its --json entry carries the same
+  // file list a --dry-run prints, plus the tarball the migrator case extracts.
+  // Packing twice walked and listed the whole package twice.
+  let packDir = '';
+  let packEntry: PackEntry | undefined;
 
-  afterEach(() => {
-    for (const dir of tempDirs.splice(0)) {
-      SafeFsExecutor.safeRmSync(dir, {
-        recursive: true,
-        force: true,
-        operation: 'tests/integration/PostUpdateMigrator-packageTemplateShape.test.ts cleanup',
-      });
-    }
-  });
-
-  it('publishes free-text guard under src/templates even when dist/templates is absent', () => {
-    const parsed = npmPackJson<Array<{ files: Array<{ path: string }> }>>(repoRoot, ['--dry-run']);
-    const files = new Set(parsed[0]?.files.map(file => file.path) ?? []);
-
-    expect(files.has('src/templates/hooks/free-text-guard.sh')).toBe(true);
-    expect([...files].some(file => file.startsWith('dist/templates/'))).toBe(false);
-  });
-
-  it('runs the packed compiled migrator with only the packaged source-template layout', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-pack-template-shape-'));
-    tempDirs.push(tmp);
+  beforeAll(() => {
+    packDir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-pack-template-shape-pack-'));
 
     const builtMigrator = path.join(repoRoot, 'dist', 'core', 'PostUpdateMigrator.js');
     if (process.env.LOCAL_VERIFY_PROGRESS_FILE) {
@@ -48,13 +36,45 @@ describe('PostUpdateMigrator package template shape', () => {
       });
     }
 
-    const parsed = npmPackJson<Array<{ filename: string }>>(repoRoot, ['--pack-destination', tmp]);
-    const tarball = parsed[0]?.filename;
+    packEntry = npmPackJson<PackEntry[]>(repoRoot, ['--pack-destination', packDir])[0];
+  }, 120_000);
+
+  afterAll(() => {
+    if (!packDir) return;
+    SafeFsExecutor.safeRmSync(packDir, {
+      recursive: true,
+      force: true,
+      operation: 'tests/integration/PostUpdateMigrator-packageTemplateShape.test.ts cleanup',
+    });
+  });
+
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      SafeFsExecutor.safeRmSync(dir, {
+        recursive: true,
+        force: true,
+        operation: 'tests/integration/PostUpdateMigrator-packageTemplateShape.test.ts cleanup',
+      });
+    }
+  });
+
+  it('publishes free-text guard under src/templates even when dist/templates is absent', () => {
+    const files = new Set(packEntry?.files.map(file => file.path) ?? []);
+
+    expect(files.has('src/templates/hooks/free-text-guard.sh')).toBe(true);
+    expect([...files].some(file => file.startsWith('dist/templates/'))).toBe(false);
+  });
+
+  it('runs the packed compiled migrator with only the packaged source-template layout', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-pack-template-shape-'));
+    tempDirs.push(tmp);
+
+    const tarball = packEntry?.filename;
     expect(tarball).toBeTruthy();
 
     const extractDir = path.join(tmp, 'extract');
     fs.mkdirSync(extractDir, { recursive: true });
-    execFileSync('tar', ['-xzf', path.join(tmp, tarball), '-C', extractDir], {
+    execFileSync('tar', ['-xzf', path.join(packDir, tarball!), '-C', extractDir], {
       cwd: repoRoot,
       stdio: 'ignore',
     });

@@ -2,101 +2,22 @@ import { TelegramAdapter } from '../../src/messaging/TelegramAdapter.js';
 import { AutoUpdater } from '../../src/core/AutoUpdater.js';
 import { NotificationBatcher } from '../../src/messaging/NotificationBatcher.js';
 import { wireTelegramSendSide } from '../../src/messaging/telegramSendSideComposition.js';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto';
-import express from 'express';
+import { describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import request from 'supertest';
-import { createRoutes } from '../../src/server/routes.js';
-import { TelegramOriginRuntime } from '../../src/messaging/telegram-origin/TelegramOriginRuntime.js';
-import type { OriginSessionLifecycle } from '../../src/messaging/telegram-origin/OriginSessionRegistry.js';
 import { telegramFetch } from '../../src/messaging/telegram-egress.js';
 import { OriginAuthorCall, deterministicAutomationAuthor } from '../../src/messaging/telegram-origin/OriginAutomationAuthor.js';
 import { createA2ACheckInScheduler } from '../../src/threadline/A2ACheckInScheduler.js';
-import { compileOriginWorker, temporaryState } from '../helpers/telegramOriginStore.js';
+import { temporaryState } from '../helpers/telegramOriginStore.js';
+import { appHarness, browserHarness, registerOriginRoutesHooks } from '../helpers/telegramOriginRoutesHarness.js';
 import { wireDigest } from '../../src/messaging/telegram-origin/CanonicalOrigin.js';
 import { PendingRelayStore } from '../../src/messaging/pending-relay-store.js';
-import { OriginBrowserExecutor } from '../../src/messaging/telegram-origin/OriginBrowserExecutor.js';
-import { generateIdentityKeyPair } from '../../src/threadline/ThreadlineCrypto.js';
-import { signMessage } from '../../src/core/agentSignatureProvenance.js';
 import { originToolGuardDigest } from '../../src/messaging/telegram-origin/OriginToolGuard.js';
-import { listenOriginNotices, originCapacityClient } from '../../src/messaging/telegram-origin/OriginNoticeIpc.js';
 import { CommitmentTracker } from '../../src/monitoring/CommitmentTracker.js';
 import { LiveConfig } from '../../src/config/LiveConfig.js';
 import { recordRecoveredSessionDelivery } from '../../src/messaging/telegram-origin/SessionDeliveryReporter.js';
-import { NEEDS_CANARY_FIRST_DELAY_MS } from '../../src/server/needsRoutes.js';
-import { unixSocketPath } from '../../src/core/unixSocketPath.js';
 
-let worker: URL;
-const runtimes: TelegramOriginRuntime[] = [];
-const privateKey = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-beforeAll(async () => { worker = await compileOriginWorker(); });
-afterEach(async () => { for (const runtime of runtimes.splice(0)) await runtime.close(); vi.unstubAllGlobals(); });
-async function appHarness(extra: Record<string, unknown> = {}, configExtra: Record<string, unknown> = {}) {
-  const stateDir = temporaryState(), botToken = `123:${randomUUID()}`;
-  let lifecycle: OriginSessionLifecycle | undefined;
-  const network = vi.fn(async (_url: string, init: RequestInit) => {
-    const body = JSON.parse(init.body as string);
-    return new Response(JSON.stringify({ ok: true, result: { message_id: 27, chat: { id: -100123 }, message_thread_id: body.message_thread_id } }));
-  });
-  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
-    const target = new URL(url);
-    if (target.origin === 'https://api.telegram.org') return network(url, init);
-    const nonce = target.pathname === '/needs' && target.hostname === '127.0.0.1'
-      ? target.searchParams.get('canary') : null;
-    if (nonce) return Promise.resolve(Response.json({ items: [{ id: `canary:${nonce}` }], count: 1 }));
-    throw new Error(`Unexpected fixture fetch to ${target.origin}${target.pathname}`);
-  });
-  const runtime = await TelegramOriginRuntime.open({ storage: { stateDir, agentId: 'echo' }, workerUrl: worker,
-    identity: { agentId: 'echo', agentName: 'Echo', originMachineId: 'studio', originMachineName: 'Mac Studio' },
-    signingKey: { privateKey, keyId: 'studio-1', keyEpoch: 1 }, bot: { token: botToken, accountId: 'bot-1', chatId: '-100123' },
-    isSessionLive: () => true, attachSessionLifecycle: l => { lifecycle = l; }, display: () => ({}),
-    authorize: () => true, diagnoseUnknown: async () => undefined, alertDestinations: () => [],
-    getAlertPolicy: () => null, onNoticeState: () => undefined,
-  });
-  runtimes.push(runtime);
-  const sessionToken = await lifecycle!.issue({ sessionId: 'source-session', harnessId: 'codex-cli',
-    projectDir: process.cwd(), configuredModel: 'gpt-6-astra' });
-  const app = express(); app.use(express.json());
-  app.use((req, res, next) => { if (req.get('Authorization') !== 'Bearer agent-test') { res.sendStatus(401); return; } next(); });
-  // Router construction schedules the recurring Needs You check. This Telegram
-  // fixture has no listening app port and must not leave that timer behind.
-  const timeout = vi.spyOn(globalThis, 'setTimeout');
-  try {
-    app.use(createRoutes({ state: { getSession: () => undefined }, config: { authToken: 'agent-test', stateDir, port: 0, projectName: 'echo',
-      messaging: [{ type: 'telegram', enabled: true, config: { token: botToken, chatId: '-100123', lifelineTopicId: 7848 } }], ...configExtra },
-      telegramOrigin: runtime, verifyDashboardOperatorSession: (proof: string) => proof === 'operator-test',
-      telegram: { sendToTopic: async (topicId: number, text: string) => {
-        const response = await telegramFetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: '-100123', message_thread_id: topicId, text }),
-        });
-        const json = await response.json() as { result: { message_id: number } };
-        return { messageId: json.result.message_id, timestamp: new Date().toISOString() };
-      } }, sessionManager: { clearInjectionTracker: () => undefined }, ...extra,
-    } as never));
-  } finally {
-    for (const [index, [, delayMs]] of timeout.mock.calls.entries()) {
-      const result = timeout.mock.results[index];
-      if (delayMs === NEEDS_CANARY_FIRST_DELAY_MS && result?.type === 'return') clearTimeout(result.value);
-    }
-    timeout.mockRestore();
-  }
-  return { app, runtime, sessionToken, network, stateDir, botToken, lifecycle: lifecycle! };
-}
-async function browserHarness(extra: Record<string, unknown> = {}) {
-  const h = await appHarness(extra), asp = generateIdentityKeyPair();
-  const invoke = vi.fn(async () => ({ _: 'updateShortSentMessage', id: 83 }));
-  const executor = new OriginBrowserExecutor({ service: h.runtime.service, store: () => h.runtime.store,
-    accountId: '7812716706', transport: 'telegram-web', authorize: () => true,
-    signBody: (body, topicId, timestamp) => signMessage({ agentId: 'echo', body, topicId, timestamp, privateKey: asp.privateKey }).text,
-    driverFactory: async () => ({ canary: async () => ({ transport: 'web-k', accountId: '7812716706', buildId: 'fixture', supported: true }),
-      readSnapshot: async () => ({ text: 'fixture', accountId: '7812716706' }), invoke, close: async () => undefined }),
-    resolveAgentPublicKey: () => asp.publicKey, clockSkewMs: () => 0, isProfileExclusivelyOwned: () => true });
-  h.runtime.browsers.set('operator', { executor, resolvePeer: async () => ({ _: 'inputPeerChannel', channel_id: '123', access_hash: '456' }) });
-  const send = (text: string, metadata?: Record<string, unknown>) => request(h.app).post('/telegram/browser/operator/send')
-    .set('Authorization', 'Bearer agent-test').set('X-Instar-Origin-Session', h.sessionToken)
-    .send({ text, destination: { kind: 'channel', id: '123', topicId: 42 }, ...(metadata ? { metadata } : {}) });
-  return { ...h, invoke, executor, send };
-}
+registerOriginRoutesHooks();
 describe('Telegram origin through the complete reply HTTP pipeline', () => {
   it.each([
     ['session', false], ['session', true], ['automation', false], ['automation', true],
@@ -506,56 +427,6 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
       .set('X-Instar-Origin-Session', h.sessionToken)).status).toBe(403);
     expect(h.network).not.toHaveBeenCalled();
   });
-  it('paces an uncharged local refusal, then recovers the same operation within its original bounds', async () => {
-    const h = await appHarness();
-    const socketPath = unixSocketPath(h.runtime.options.storage.stateDir, 'test-capacity.sock'); // deep state dir must not exceed the socket limit
-    const close = await listenOriginNotices(socketPath, h.runtime.notifier, () => [], h.runtime.capacity);
-    h.runtime.service.options.capacity = originCapacityClient(socketPath);
-    try {
-    for (let i = 0; i < 10; i++) expect(await h.runtime.capacity.reserve('bot-1')).not.toBeNull();
-    const response = await request(h.app).post('/telegram/reply/42').set('Authorization', 'Bearer agent-test')
-      .set('X-Instar-Origin-Session', h.sessionToken).send({ text: 'Here is the result you requested.' });
-    expect(response.status).toBe(409); expect(h.network).not.toHaveBeenCalled();
-    const rows = (await h.runtime.store.listOrigins()).records;
-    expect(rows).toHaveLength(1); expect(rows[0].attempts).toHaveLength(1);
-    expect(rows[0].attempts[0]).toMatchObject({ phase: 'dispatched', outcome: 'known-failed', reason: 'credential-capacity-unavailable' });
-    expect(rows[0].children[0].state).toBe('queued');
-    expect(rows[0].operation?.operationId).toEqual(expect.any(String));
-    expect(rows[0].operation?.operationId).not.toBe('');
-    expect(rows[0].operation?.maxAttempts).toBe(9);
-    expect(rows[0].children[0].attempts).toBe(0);
-    const retryAt = rows[0].attempts[0].nextAttemptAt!;
-    expect(retryAt).toEqual(expect.any(Number));
-    expect(retryAt).toBeGreaterThan(rows[0].attempts[0].resolvedAt!);
-    await new Promise(resolve => setTimeout(resolve, 1251));
-    // Free capacity does not erase the local refusal's retry backoff.
-    expect(await h.runtime.recoverHeld()).toEqual({ processed: 0, recovered: 0 });
-    expect(h.network).not.toHaveBeenCalled();
-    expect(await h.runtime.store.reserveRecoveryAttempt({ operationId: rows[0].operation!.operationId, now: retryAt - 1 })).toBe(false);
-    await new Promise(resolve => setTimeout(resolve, Math.max(0, retryAt - Date.now()) + 10));
-    // A busy SQLite writer can legitimately defer one recovery pass. Wait for
-    // recovery without relaxing the original deadline or transport budget.
-    const recoveryUntil = Math.min(Date.now() + 5_000, rows[0].operation!.deadlineAt);
-    let recoveredCount = 0;
-    while (recoveredCount === 0 && Date.now() < recoveryUntil) {
-      recoveredCount = (await h.runtime.recoverHeld()).recovered;
-      if (recoveredCount === 0) await new Promise(resolve => setTimeout(resolve, 25));
-    }
-    expect(recoveredCount).toBe(1); expect(h.network).toHaveBeenCalledOnce();
-    const recovered = (await h.runtime.store.listOrigins()).records;
-    expect(recovered).toHaveLength(1);
-    expect(recovered[0].operation?.operationId).toBe(rows[0].operation!.operationId);
-    expect(recovered[0].record.originId).toBe(rows[0].record.originId);
-    expect(recovered[0].operation?.deadlineAt).toBe(rows[0].operation!.deadlineAt);
-    expect(recovered[0].operation?.maxAttempts).toBe(rows[0].operation!.maxAttempts);
-    expect(recovered[0].attempts).toHaveLength(2);
-    expect(recovered[0].children[0].attempts).toBe(1);
-    expect(recovered[0].attempts[0]).toEqual(rows[0].attempts[0]);
-    expect(recovered[0].attempts[1]).toMatchObject({ phase: 'dispatched', outcome: 'accepted' });
-    expect(recovered[0].children[0].state).toBe('accepted');
-    } finally { await close(); }
-  // This exercises the real 30-second retry backoff; test:push defaults to 10 seconds.
-  }, 45_000);
   it('reuses an actual local review once and never treats caller proxy flags as a prepared-send exemption', async () => {
     const review = vi.fn(async (_text: string) => ({ pass: true, latencyMs: 1 }));
     const h = await appHarness({ messagingToneGate: { review } });
@@ -729,19 +600,5 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
       expect((await request(h.app).get(path).set('Authorization', 'Bearer agent-test')).status).toBe(403);
       expect((await request(h.app).get(path).set('Authorization', `Bearer ${h.sessionToken}`)).status).toBe(401);
     }
-  });
-  it('refuses missing or spoofed session identity before the Telegram adapter runs', async () => {
-    const h = await appHarness();
-    const result = await request(h.app).post('/telegram/reply/78').set('Authorization', 'Bearer agent-test')
-      .send({ text: 'Spoofed attribution.', metadata: { sessionId: 'source-session', machine: 'studio', model: 'gpt-6-astra' } });
-    expect(result.status).toBe(409); expect(result.body.retryable).toBe(false);
-    expect(h.network).not.toHaveBeenCalled();
-  });
-  it('keeps an uncertain accepted send terminal for generic HTTP callers', async () => {
-    const h = await appHarness(); h.network.mockRejectedValueOnce(new Error('socket closed after upload'));
-    const result = await request(h.app).post('/telegram/reply/79').set('Authorization', 'Bearer agent-test')
-      .set('X-Instar-Origin-Session', h.sessionToken).send({ text: 'Do not resend this uncertain operation.' });
-    expect(result.status).toBe(409); expect(result.body).toMatchObject({ outcome: 'outcome-unknown', retryable: false });
-    expect(h.network).toHaveBeenCalledOnce();
   });
 });
