@@ -86,7 +86,7 @@ function breakerCard(b, refresh) {
     el('span', { class: 'need-sub', text: [b.why, b.since].filter(Boolean).join(' ') }),
   ];
   if (b.ackHere) {
-    const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: b.state === 'armed' ? 'Keep repair running' : 'Restart repair' });
+    const go = el('button', { class: 'btn-primary btn-inline', type: 'button', text: 'Restart repair' });
     go.addEventListener('click', () => acknowledge(b, go, status, refresh));
     kids.push(el('span', { class: 'need-sub breaker-action', text: b.actionLine }), go, status);
   } else {
@@ -97,7 +97,7 @@ function breakerCard(b, refresh) {
 }
 
 async function acknowledge(b, button, status, refresh) {
-  const auth = await askPin({ title: `Let repair resume on ${b.name}`, explain: `Automatic repair on ${b.name} ${b.state === 'armed' ? 'keeps going' : 'starts again'}. A recent PIN unlock is needed; it is kept in this page only until it expires.`, adapter: 'session' });
+  const auth = await askPin({ title: `Let repair resume on ${b.name}`, explain: `Automatic repair on ${b.name} starts again. A recent PIN unlock is needed; it is kept in this page only until it expires.`, adapter: 'session' });
   if (!auth) return;
   button.disabled = true;
   status.textContent = 'Acknowledging…';

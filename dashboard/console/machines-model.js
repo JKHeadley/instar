@@ -70,7 +70,7 @@ export function buildMachinesPage(poolRes, healthRes, now = Date.now(), extras =
   else if (struggling.length) headline = struggling.length === 1 ? `${struggling[0].name} is struggling.` : `${struggling.length} machines are struggling.`;
   else if (unclear.length) headline = unclear.length === 1 ? `I can't see ${unclear[0].name} clearly right now.` : `I can't see ${unclear.length} machines clearly right now.`;
   else headline = total === 2 ? 'Both machines are answering.' : `All ${total} machines are answering.`;
-  // A stopped or armed test-line repair waits on one tap: the headline says so, so it never reads as all fine.
+  // A stopped test-line repair waits on one tap: the headline says so, so it never reads as all fine.
   const taps = Array.isArray(extras.breakers) ? extras.breakers : [];
   if (taps.length) headline = `${headline} ${taps.length === 1 ? `${taps[0].name} needs one tap.` : `${taps.length} machines need one tap each.`}`;
   const subParts = [];
@@ -295,23 +295,17 @@ function forHowLong(ts, now) {
   return a === 'just now' ? 'for under a minute' : `for ${a.replace(/ ago$/, '')}`;
 }
 
-/** Breakers the flapping check re-arms from: an episode in the window that carried one trips the next episode at once. */
-const REARMING = new Set(['flapping', 'lead-unstable']);
-
 /**
- * Machines whose automatic test-line repair is stopped, or will stop at once the next time they fall behind
- * the lead's version, until a person acknowledges it (docs/specs/test-machine-version-self-heal.md B5). Read from GET
- * /local-verify/skew?scope=pool. Only the lease holder's file counts: a former lead keeps a stale copy.
+ * Machines whose automatic test-line repair is stopped until a person acknowledges it
+ * (docs/specs/test-machine-version-self-heal.md B5). Read from GET /local-verify/skew?scope=pool. Only the
+ * lease holder's file counts: a former lead keeps a stale copy.
  *
- * A machine gets a row when no ack is in force for it AND either (a) its open row carries a breaker
- * (`state: 'stopped'`), or (b) it is armed (`state: 'armed'`): an episode inside the flapping window carried
- * 'flapping' or 'lead-unstable', AND the trip check (LineSteward.ts, the flapping and lead-unstable checks)
- * would fire on the next episode. That check counts the non-superseded episodes opened inside the window
- * plus the one being opened, and trips when that is more than `flappingEpisodes`; the lead-unstable check
- * trips when the superseded closures inside the window are more than `flappingEpisodes`. The ack is
- * machine-level, so an armed machine stays armed until acknowledged.
+ * A machine gets a row (`state: 'stopped'`) when no ack is in force for it and its open row carries a breaker.
+ * There is no "about to stop" row: the flapping and lead-unstable trips now acknowledge themselves and repairs
+ * continue (tell-after, LineSteward.ts), so only a 'permanent-failure' breaker, or one set by an older build,
+ * still stops a repair.
  * Returns [] when the steward is off or nothing applies, and null when it cannot be told: a failed read, an
- * unread lead, or acks / window length / episode limit the server did not send (never "nothing stopped").
+ * unread lead, or acks the server did not send (never "nothing stopped").
  * `leadName` is the lead machine's display name (the version a machine falls behind). `ackHere`: this server
  * holds the lease, so its ack route is the one that counts; elsewhere `leadName` also says
  * which machine's dashboard can.
@@ -321,31 +315,16 @@ export function openBreakers(res, names = {}, now = Date.now()) {
   if (!res.ok) return res.status === 503 || /switched off/.test(String(res.reason || '')) ? [] : null;
   const d = res.data;
   if (!d || typeof d !== 'object' || !d.skew || typeof d.skew !== 'object') return null;
-  const windowMs = typeof d.flappingWindowMs === 'number' && Number.isFinite(d.flappingWindowMs) ? d.flappingWindowMs : null;
-  const limit = typeof d.flappingEpisodes === 'number' && Number.isFinite(d.flappingEpisodes) ? d.flappingEpisodes : null;
   const files = [{ machineId: d.machineId, ok: true, skew: d.skew, acks: d.acks }, ...(Array.isArray(d.machines) ? d.machines : [])];
   const isObj = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
   /** Candidate rows in one file, before acks: { id, state, at } per machine. Null when the file is misshapen. */
   const candidates = (skew) => {
     if (!isObj(skew) || !isObj(skew.open)) return null;
-    const closed = isObj(skew.closed) ? skew.closed : {};
     const out = [];
-    const ids = new Set([...Object.keys(skew.open), ...Object.keys(closed)]);
-    for (const id of ids) {
+    for (const id of Object.keys(skew.open)) {
       if (!BREAKER_MACHINE_ID.test(id)) continue;
       const open = skew.open[id];
       if (open && typeof open.breaker === 'string' && !open.closedAt) { out.push({ id, state: 'stopped', at: open.openedAt, kind: open.breaker }); continue; }
-      if (windowMs === null || limit === null) continue;
-      const since = now - windowMs;
-      const closedRows = (Array.isArray(closed[id]) ? closed[id] : []).filter(Boolean);
-      const rows = [...closedRows, ...(open ? [open] : [])].filter((r) => REARMING.has(r.breaker) && Date.parse(r.openedAt) >= since);
-      if (!rows.length) continue;
-      // As the trip check counts: the non-superseded episodes opened in the window, plus the next one (an open row is that one).
-      const flapCount = closedRows.filter((r) => r.outcome !== 'superseded' && Date.parse(r.openedAt) >= since).length + 1;
-      const supersededCount = closedRows.filter((r) => r.outcome === 'superseded' && Date.parse(r.closedAt || r.openedAt) >= since).length;
-      if (flapCount <= limit && supersededCount <= limit) continue;
-      const first = rows.map((r) => Date.parse(r.openedAt)).sort((a, b) => a - b)[0];
-      out.push({ id, state: 'armed', at: new Date(first).toISOString(), kind: rows[0].breaker });
     }
     return out;
   };
@@ -353,11 +332,11 @@ export function openBreakers(res, names = {}, now = Date.now()) {
   const lead = here ? files[0] : typeof d.leaseHolder === 'string' ? files.find((f) => f && f.machineId === d.leaseHolder) || null : null;
   if (!lead || !lead.ok) {
     // Without the lead's own file, only "every machine answered and none shows a breaker" is certain.
-    return windowMs !== null && limit !== null && files.every((f) => f && f.ok) && files.every((f) => { const c = candidates(f.skew); return c !== null && c.length === 0; }) ? [] : null;
+    return files.every((f) => f && f.ok) && files.every((f) => { const c = candidates(f.skew); return c !== null && c.length === 0; }) ? [] : null;
   }
   const found = candidates(lead.skew);
-  // Unknown acks in force or window length: an acknowledged machine and an armed one look the same, so can't tell.
-  if (found === null || windowMs === null || limit === null || !isObj(lead.acks)) return null;
+  // Unknown acks in force: an acknowledged machine and a stopped one look the same, so can't tell.
+  if (found === null || !isObj(lead.acks)) return null;
   const nameOf = (id) => names[id] || 'a machine with no name yet';
   const leadName = nameOf(lead.machineId);
   // How long an ack lasts, when the server says; without it the action line names no length.
@@ -365,18 +344,17 @@ export function openBreakers(res, names = {}, now = Date.now()) {
   const forHours = hours ? ` for the next ${hours} ${hours === 1 ? 'hour' : 'hours'}` : '';
   return found.filter((c) => !lead.acks[c.id]).map((c) => {
     const name = nameOf(c.id);
-    const stopped = c.state === 'stopped';
-    const long = stopped ? forHowLong(c.at, now) : ago(c.at, now);
+    const long = forHowLong(c.at, now);
     return {
       key: `test-line:${c.id}`,
       machineId: c.id,
       name,
       state: c.state,
       kind: c.kind,
-      title: stopped ? `Automatic repair is stopped on ${name}` : `Automatic repair will stop on ${name} the next time it falls behind ${leadName}’s version`,
-      why: stopped ? BREAKER_WHY[c.kind] || 'Automatic repair stopped for a safety reason.' : `It fell behind ${leadName}’s version several times today.`,
-      since: !long ? null : stopped ? `Behind ${leadName}’s version ${long}.` : `First fell behind ${long}.`,
-      actionLine: stopped ? `Tap to let automatic repair start again on ${name}${forHours}.` : `Tap to let automatic repair keep running on ${name}${forHours}.`,
+      title: `Automatic repair is stopped on ${name}`,
+      why: BREAKER_WHY[c.kind] || 'Automatic repair stopped for a safety reason.',
+      since: long ? `Behind ${leadName}’s version ${long}.` : null,
+      actionLine: `Tap to let automatic repair start again on ${name}${forHours}.`,
       ackHere: here,
       leadName,
     };

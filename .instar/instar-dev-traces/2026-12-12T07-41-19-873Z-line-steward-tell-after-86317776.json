@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "line-steward-tell-after",
+  "sessionId": "0bdcbab8-239f-46ab-ac08-9636cf2f9986",
+  "timestamp": "2026-12-12T07:41:19.873Z",
+  "artifactPath": "upgrades/side-effects/line-steward-tell-after.md",
+  "artifactSha256": "a68b9354e090a9737a9b623d44191be0b43061b1b0443eb11ba0ab6608a7dca4",
+  "coveredFiles": [
+    "dashboard/console/machines-model.js",
+    "dashboard/console/machines.js",
+    "dashboard/console/needs-model.js",
+    "docs/specs/line-steward-tell-after.eli16.md",
+    "src/data/awareness/test-line-repair-acknowledge.md",
+    "src/localVerify/lineSteward/LineSteward.ts",
+    "tests/unit/console-machines.test.ts",
+    "tests/unit/line-steward-lead.test.ts",
+    "upgrades/next/line-steward-tell-after.md",
+    "upgrades/side-effects/line-steward-tell-after.md",
+    "upgrades/side-effects/shots/line-steward-tell-after-after-1280x728.png",
+    "upgrades/side-effects/shots/line-steward-tell-after-after-390x844.png"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The Line Steward acknowledges its own flapping and lead-unstable trips (existing 24 h ack) so test-machine repairs continue at the unchanged retry spacing and the person is told after; permanent-failure unchanged; the dashboard drops the about-to-stop card; revert is one commit.",
+  "eli16Path": "docs/specs/line-steward-tell-after.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/line-steward-tell-after.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
