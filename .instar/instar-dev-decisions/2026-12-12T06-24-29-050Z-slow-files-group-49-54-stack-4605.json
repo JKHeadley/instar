@@ -1,0 +1,115 @@
+{
+  "ts": "2026-12-12T06:24:29.050Z",
+  "slug": "slow-files-group-49-54-stack-4605",
+  "headCommit": "41065bb9a77fdf99d015f0324993ec01f015de1d",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)",
+    "new capability: new config key added"
+  ],
+  "belowFloor": true,
+  "files": 9,
+  "loc": 698,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/blocking-decision-surfaces-baseline.json",
+      "src/commands/init.ts",
+      "src/commands/server.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/core/SessionManager.ts",
+      "src/core/baselineProcessPatterns.ts",
+      "src/data/awareness/mac-real-click.md",
+      "src/data/builtinSkillContent.ts",
+      "src/templates/scripts/browser/chrome-input.sh"
+    ],
+    "addedLines": 688,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group union trace for cars 49 to 54 on f1a45195 (Chief faa0fbf9, group of six, each screened alone and concurred by Scaling the Test Line): car 49 graph member-loss split (CONCUR cd878694, run-580), car 50 recovery-install lifecycle split (CONCUR c2d5cc6b, run-581), car 51 v2 fold-call gate split (CONCUR 9070ee5f, run-582), car 52 exact-count observation windows (CONCUR 2812c2f0, run-583), car 53 recovery-update lifecycle split (CONCUR 71c6eb37, run-584), car 54 origin notice policy split (CONCUR 76ca1294, run-585). All six GREEN-FOCUSED (Turns a76001d0). Combined by applying each finished car tree to f1a45195; no file overlaps and no content change beyond the combination. Tests only. Stacked on #4605 (64968a02); union of #4605 staged coverage and group 49-54 v2 paths (Turns 14fe87d0).",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T06-19-49-000Z-slow-files-group-49-54-stack-4605.json",
+      "hash": "8b4824fd18ca8f353522613381cc2e76f2089ace",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": null,
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": null,
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/blocking-decision-surfaces-baseline.json",
+        "added": 5,
+        "deleted": 0,
+        "baseBlob": "54e40bfc464c747754bc5795cc2d92fb5577cd25",
+        "stagedBlob": "7544fe3bf7a8737a2daeba95354208890a29b6b0"
+      },
+      {
+        "path": "src/commands/init.ts",
+        "added": 8,
+        "deleted": 1,
+        "baseBlob": "c5c0cef272278ab7b6fb45ef96c9f453d3f91088",
+        "stagedBlob": "3ec6f0bcbc0b9cca3d7f9428b85c6d85ace1983f"
+      },
+      {
+        "path": "src/commands/server.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "71f6299336e9e3260a3e59a6552e0d2501b2b4ba",
+        "stagedBlob": "6f378fd8dccbfcf37f02b4bd568d4d90fb2c7595"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 33,
+        "deleted": 0,
+        "baseBlob": "2236d8c9557db28e07efda709cd2efe7e073bf0c",
+        "stagedBlob": "dbe36604d79b13cc890dfffaf838c80fb5ebc0f7"
+      },
+      {
+        "path": "src/core/SessionManager.ts",
+        "added": 18,
+        "deleted": 4,
+        "baseBlob": "e972734905c34f659b93ce9449d7be72e5fa6b69",
+        "stagedBlob": "22e43ed85161533b163c9938e3ef7bebe833e17d"
+      },
+      {
+        "path": "src/core/baselineProcessPatterns.ts",
+        "added": 25,
+        "deleted": 0,
+        "baseBlob": "db7f918f7efb65077df93213b5e0f55c8892069b",
+        "stagedBlob": "070302b508225476e9f23bbd15941666a4abe7fa"
+      },
+      {
+        "path": "src/data/awareness/mac-real-click.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "4f92611d903ca533f2147194f95d7a20a8826b7f"
+      },
+      {
+        "path": "src/data/builtinSkillContent.ts",
+        "added": 56,
+        "deleted": 4,
+        "baseBlob": "8b5ba5ad1a1834fb8f1b5d982f021da07ff445a4",
+        "stagedBlob": "98e629f1777a1c6cb6292e939574ae5b8ffc5a5a"
+      },
+      {
+        "path": "src/templates/scripts/browser/chrome-input.sh",
+        "added": 535,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ca0664eab00f233219bc6855798de544526d02b3"
+      }
+    ]
+  }
+}

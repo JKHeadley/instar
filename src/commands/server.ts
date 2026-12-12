@@ -26406,7 +26406,10 @@ export async function startServer(options: StartOptions): Promise<void> {
       // 15 min = the QuotaPoller's default cadence (pollIntervalMs ?? 15*60_000).
       for (const w of crossKnobWarnings(antiThrashKnobsGetter(), 15 * 60_000)) console.warn(w);
       _swapWorkGate = new SwapWorkGate({
-        checkSessionWorkState: (tmux) => sessionManager.checkSessionWorkState(tmux),
+        // Only the swap gate counts a framework's resident helper as idle: an
+        // idle Codex session otherwise always read busy and could never move
+        // off a walled account. The kill-side readers keep the shared list.
+        checkSessionWorkState: (tmux) => sessionManager.checkSessionWorkState(tmux, { residentHelpersIdle: true }),
         getClaudeSessionId: (tmux) =>
           state.listSessions({ status: 'running' }).find((s) => s.tmuxSession === tmux)?.claudeSessionId ?? null,
         hasActiveSubagents: (id) => subagentTracker.hasActiveSubagents(id),

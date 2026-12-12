@@ -57,7 +57,10 @@ async function scenario(editConfigOff: boolean) {
     }
     const afterEdit = updater.getStatus();
     if (editConfigOff) await sleep(1_800); // fixed-wait-ok: observe no apply after the coalescing delay
-    else await waitFor(() => applied === 1, 5000);
+    else {
+      await waitFor(() => applied === 1, 5000);
+      await sleep(1_200); // fixed-wait-ok: observe one more coalescing window so a late second apply would be counted
+    }
     return { applied, queued, afterEdit, final: updater.getStatus() };
   } finally {
     updater.stop();

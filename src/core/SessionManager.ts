@@ -60,7 +60,7 @@ import { captureOriginHookSettings } from '../messaging/telegram-origin/OriginNa
 import { paneShowsClaudeWorking } from './claudeActivityIndicators.js';
 // ONE definition, imported by both this probe and the stand-down drain predicate
 // (a leaf module, so no load-order cycle — see baselineProcessPatterns.ts).
-import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
+import { BASELINE_PROCESS_PATTERNS, CLAUDE_TOOL_SHELL_PATTERN, FRAMEWORK_RESIDENT_HELPER_PATTERNS, isMcpLauncherShell, isToolShellCommand } from './baselineProcessPatterns.js';
 import { chunkLiteralForTmux, buildLiteralSendArgs } from './tmuxLiteralSend.js';
 import { classifyTmuxFailure, describeTmuxFailure, formatExitValues, safeErrorDetail } from './safeErrorDetail.js';
 import { isReadyPromptTail, classifyPaneReadiness, type PaneReadiness } from './claudeReadinessProbe.js';
@@ -7670,8 +7670,12 @@ rm()  { "${shimRunner}" rm  "$@"; }
    * drift between paths (Map 2 risk #5). Given the pane shell PID and raw
    * `ps -eo pid,ppid,command` output, returns whether any non-baseline,
    * non-Claude descendant process is running.
+   *
+   * `extraBaseline` adds patterns counted as idle for ONE caller only. The swap
+   * work gate passes FRAMEWORK_RESIDENT_HELPER_PATTERNS; every other caller
+   * passes nothing, so the kill-side readers keep the shared list unchanged.
    */
-  private computeHasActiveProcesses(panePid: string, psOutput: string): boolean {
+  private computeHasActiveProcesses(panePid: string, psOutput: string, extraBaseline: readonly RegExp[] = []): boolean {
     // Build a map of PID → { ppid, command }
     const processes = new Map<string, { ppid: string; command: string }>();
     for (const line of psOutput.split('\n').slice(1)) { // skip header
@@ -7701,6 +7705,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     const activeProcesses = descendants.filter(p => {
       if (isMcpLauncherShell(p.command, processes.get(processes.get(p.pid)?.ppid ?? '')?.command)) return false;
       if (isToolShellCommand(p.command)) return true;
+      if (extraBaseline.some(pattern => pattern.test(p.command))) return false;
       return !BASELINE_PROCESS_PATTERNS.some(pattern => pattern.test(p.command));
     });
 
@@ -8121,7 +8126,15 @@ rm()  { "${shimRunner}" rm  "$@"; }
    *                      definitely-absent tmux session is affirmatively idle).
    *  - 'indeterminate' — a leg was attempted and could not be read.
    */
-  async checkSessionWorkState(tmuxSession: string): Promise<'working' | 'idle' | 'indeterminate'> {
+  async checkSessionWorkState(
+    tmuxSession: string,
+    opts?: {
+      /** Count a framework's resident helper (Codex's code-mode host) as idle.
+       *  Only the swap work gate sets it; see FRAMEWORK_RESIDENT_HELPER_PATTERNS
+       *  for why the other readers of this probe do not. */
+      residentHelpersIdle?: boolean;
+    },
+  ): Promise<'working' | 'idle' | 'indeterminate'> {
     // Footer leg (the extended-think discriminator: a long think shows the
     // footer but spawns no child process and writes nothing to JSONL).
     let footer: 'working' | 'idle' | 'indeterminate';
@@ -8165,7 +8178,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
         proc = 'idle';
       } else {
         const ps = await this.getPsSnapshotShared();
-        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps) ? 'working' : 'idle';
+        const extraBaseline = opts?.residentHelpersIdle ? FRAMEWORK_RESIDENT_HELPER_PATTERNS : [];
+        proc = ps === null ? 'indeterminate' : this.computeHasActiveProcesses(panePid, ps, extraBaseline) ? 'working' : 'idle';
       }
     }
     if (proc === 'working') return 'working';

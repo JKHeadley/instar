@@ -7,7 +7,7 @@
  * parsed family has a content-bound audit fact + independent ratio floor; the floor
  * is committed rather than read from generated output; and recording never lowers it.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -308,8 +308,18 @@ function writeFixtureEnforcementProof(): void {
   }, null, 2)}\n`);
 }
 
-beforeEach(() => {
-  repo = fs.mkdtempSync(path.join(os.tmpdir(), 'std-ratchet-'));
+// The healthy fixture is built ONCE (four real script runs) and copied per test. Every
+// file it writes is path-free (relative refs, content hashes, fixed timestamps), and the
+// one generated output (.instar/standards-coverage.json) is never read back by the script,
+// so each test starts from the same bytes the per-test build produced. Rebuilding it per
+// test spent four node spawns per case and could exceed the 10 s default hook timeout
+// under load.
+let fixtureTemplate = '';
+let templateAuditCounter: number;
+beforeAll(() => {
+  repo = fs.mkdtempSync(path.join(os.tmpdir(), 'std-ratchet-template-'));
+  // Recorded before any script runs, so afterAll removes a partly built template too.
+  fixtureTemplate = repo;
   auditCounter = 0;
   // A repo whose ONLY standard is guarded by a real ratchet test on disk → ratio 1,
   // zero dangling. src/ present so resolveRoot picks the repo.
@@ -327,6 +337,13 @@ beforeEach(() => {
   ].join('\n'));
   writeFixtureEnforcementProof();
   refreshAreaAudits();
+  templateAuditCounter = auditCounter;
+}, 120_000);
+afterAll(() => { if (fixtureTemplate) fs.rmSync(fixtureTemplate, { recursive: true, force: true }); });
+beforeEach(() => {
+  repo = fs.mkdtempSync(path.join(os.tmpdir(), 'std-ratchet-'));
+  fs.cpSync(fixtureTemplate, repo, { recursive: true });
+  auditCounter = templateAuditCounter;
 });
 afterEach(() => { fs.rmSync(repo, { recursive: true, force: true }); });
 

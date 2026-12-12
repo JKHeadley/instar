@@ -14,9 +14,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import {
   BASELINE_PROCESS_PATTERNS,
+  FRAMEWORK_RESIDENT_HELPER_PATTERNS,
   MCP_STACK_ROOT_PATTERNS,
   isMcpLauncherShell,
   isToolShellCommand,
@@ -35,6 +38,9 @@ const CODEX = '70298  5021 /opt/homebrew/lib/node_modules/@openai/codex/node_mod
 const CODEX_THREADLINE = '72860 70298 node /Users/justin/.instar/agents/sagemind/.instar/shadow-install/node_modules/instar/dist/threadline/mcp-stdio-entry.js --state-dir /Users/justin/.instar/agents/sagemind/.instar --agent-name sagemind';
 const CODEX_SHELL_MCP = "72900 70298 /bin/zsh -lc 'npx vitest run tests/unit/mcp-stdio.test.ts'";
 const CODEX_SHELL_GREP = '72901 70298 /bin/zsh -lc grep -rn mcp src/';
+// Codex's resident helper: started beside the Codex process and alive for the whole
+// session, including while the prompt sits empty.
+const CODEX_MODE_HOST = '72861 70298 /opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex-code-mode-host --listen /tmp/codex-code-mode-host-0.sock';
 const PYTHON_WORK = '85710 83924 python3 /Users/justin/Projects/train.py --epochs 3';
 
 const ps = (...lines: string[]): string => [HEADER, ...lines].join('\n');
@@ -173,5 +179,90 @@ describe('a shell under an MCP root is its launcher, not work (Mama PC, Linux, 2
     ['sh -c mcp=1 read value', 'npm exec mcp=1 read value', false],
   ])('isMcpLauncherShell(%s, %s) is %s', (cmd, parent, want) => {
     expect(isMcpLauncherShell(cmd, parent)).toBe(want);
+  });
+});
+
+describe("Codex's resident code-mode host: idle for the swap work gate only", () => {
+  // The swap gate's reading (FRAMEWORK_RESIDENT_HELPER_PATTERNS passed as extra baseline).
+  const swapActive = (panePid: string, out: string): boolean =>
+    (SessionManager.prototype as unknown as {
+      computeHasActiveProcesses(p: string, o: string, extra?: readonly RegExp[]): boolean;
+    }).computeHasActiveProcesses.call({}, panePid, out, FRAMEWORK_RESIDENT_HELPER_PATTERNS);
+  const MODE_HOST_CHILD = '72950 72861 node /tmp/some-script.js --run';
+
+  it('the helper is in no shared baseline list and is not an MCP root', () => {
+    expect(FRAMEWORK_RESIDENT_HELPER_PATTERNS.some((p) => p.test(CODEX_MODE_HOST))).toBe(true);
+    expect(BASELINE_PROCESS_PATTERNS.some((p) => p.test(CODEX_MODE_HOST))).toBe(false);
+    expect(MCP_STACK_ROOT_PATTERNS.some((p) => p.test(CODEX_MODE_HOST))).toBe(false);
+    expect(isToolShellCommand(CODEX_MODE_HOST)).toBe(false);
+  });
+
+  it('swap gate: an idle Codex tree (threadline MCP + mode host only) reads idle', () => {
+    expect(swapActive('70298', ps(CODEX, CODEX_THREADLINE, CODEX_MODE_HOST))).toBe(false);
+  });
+
+  it('swap gate: the mode host plus a `zsh -lc` tool shell reads working', () => {
+    expect(swapActive('70298', ps(CODEX, CODEX_THREADLINE, CODEX_MODE_HOST, CODEX_SHELL_GREP))).toBe(true);
+    expect(swapActive('70298', ps(CODEX, CODEX_THREADLINE, CODEX_MODE_HOST, CODEX_SHELL_MCP))).toBe(true);
+  });
+
+  it('swap gate: a non-baseline process started under the mode host still reads working', () => {
+    expect(swapActive('70298', ps(CODEX, CODEX_THREADLINE, CODEX_MODE_HOST, MODE_HOST_CHILD))).toBe(true);
+  });
+
+  it('kill-side readers are unchanged: with no extra baseline the same idle tree still reads working', () => {
+    // hasActiveProcesses / hasActiveProcessesAsync (reap guard, wake reaper, update
+    // gate, recovery veto, idle-zombie gate) call computeHasActiveProcesses with no
+    // third argument.
+    expect(hasActive('70298', ps(CODEX, CODEX_THREADLINE, CODEX_MODE_HOST))).toBe(true);
+  });
+
+  it('drainProcessShape is unchanged: the mode host still reads working for the stand-down drain', () => {
+    expect(drainProcessShape('70298', ps(CODEX, CODEX_THREADLINE, CODEX_MODE_HOST))).toEqual({ working: true });
+  });
+
+  describe('checkSessionWorkState: only the residentHelpersIdle caller sees idle', () => {
+    // A stand-in `this` for the async probe: tmux answers with an empty Codex
+    // composer pane and the pane pid; ps answers with the idle Codex tree. No real
+    // tmux or ps runs.
+    const fakeManager = (psText: string) => ({
+      tmuxExecCoalesced: async (op: string) =>
+        op === 'list-panes'
+          ? { state: 'success' as const, stdout: '70298\n' }
+          : { state: 'success' as const, stdout: '›\n\n  gpt-5.6-sol · 100% context left\n' },
+      getPsSnapshotShared: async () => psText,
+      computeHasActiveProcesses: (SessionManager.prototype as unknown as {
+        computeHasActiveProcesses: (...a: unknown[]) => boolean;
+      }).computeHasActiveProcesses,
+    });
+    const check = (self: unknown, opts?: { residentHelpersIdle?: boolean }) =>
+      (SessionManager.prototype.checkSessionWorkState as (
+        this: unknown, t: string, o?: { residentHelpersIdle?: boolean },
+      ) => Promise<string>).call(self, 'codex-idle-session', opts);
+    const IDLE_TREE = ps(CODEX, CODEX_THREADLINE, CODEX_MODE_HOST);
+
+    it('with residentHelpersIdle (the swap gate) an idle Codex session reads idle', async () => {
+      expect(await check(fakeManager(IDLE_TREE), { residentHelpersIdle: true })).toBe('idle');
+    });
+
+    it('without it (every other caller) the same session still reads working', async () => {
+      expect(await check(fakeManager(IDLE_TREE))).toBe('working');
+    });
+
+    it('with residentHelpersIdle a running tool shell still reads working', async () => {
+      const busy = ps(CODEX, CODEX_THREADLINE, CODEX_MODE_HOST, CODEX_SHELL_GREP);
+      expect(await check(fakeManager(busy), { residentHelpersIdle: true })).toBe('working');
+    });
+  });
+
+  it('server.ts: only the swap work gate passes residentHelpersIdle', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../../src/commands/server.ts'), 'utf-8');
+    expect(src).toContain('checkSessionWorkState: (tmux) => sessionManager.checkSessionWorkState(tmux, { residentHelpersIdle: true }),');
+    expect(src.split('residentHelpersIdle').length - 1).toBe(1);
+    const swapGateAt = src.indexOf('_swapWorkGate = new SwapWorkGate({');
+    const flagAt = src.indexOf('residentHelpersIdle');
+    expect(swapGateAt).toBeGreaterThan(-1);
+    expect(flagAt - swapGateAt).toBeGreaterThan(0);
+    expect(flagAt - swapGateAt).toBeLessThan(600);
   });
 });

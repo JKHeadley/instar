@@ -34,6 +34,7 @@ import {
 } from '../../src/core/PostUpdateMigrator.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import { BROWSER_SCRIPT_NAMES } from '../../src/commands/init.js';
+import { NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING, NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION, NORMAL_CHROME_BROWSER_MAC_INPUT_REPLACEMENTS, NORMAL_CHROME_BROWSER_MAC_FOCUS_OLD, NORMAL_CHROME_BROWSER_MAC_FOCUS_NEW } from '../../src/data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SHARED_RULES, NORMAL_CHROME_BROWSER_WINDOWS_SECTION, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../../src/data/builtinSkillContent.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -42,7 +43,7 @@ const HEADING = NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING;
 const HEADING_V1 = NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING_V1;
 const V1_FIXTURE = path.resolve(process.cwd(), 'tests/fixtures/skills/normal-chrome-browser-v1.md');
 
-function call(m: PostUpdateMigrator, method: 'migrateClaudeMd' | 'migrateScripts' | 'migrateNormalChromeBrowserSkill' | 'migrateNormalChromeWindowsBlankPageNote' | 'migrateNormalChromeWindowsPickerNote' | 'migrateAccountActionSafetySkill' | 'migrateFrameworkShadowCapabilities'): MigrationResult {
+function call(m: PostUpdateMigrator, method: 'migrateClaudeMd' | 'migrateScripts' | 'migrateNormalChromeBrowserSkill' | 'migrateNormalChromeWindowsBlankPageNote' | 'migrateNormalChromeWindowsPickerNote' | 'migrateNormalChromeMacInput' | 'migrateAccountActionSafetySkill' | 'migrateFrameworkShadowCapabilities'): MigrationResult {
   const result: MigrationResult = { upgraded: [], skipped: [], errors: [] };
   (m as unknown as Record<string, (r: MigrationResult) => void>)[method](result);
   return result;
@@ -301,18 +302,22 @@ describe('PostUpdateMigrator — normal-Chrome browser', () => {
     });
 
     const PICKER_LABEL = 'skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)';
+    const MAC_INPUT_LABEL = 'skills/normal-chrome-browser/SKILL.md (macOS real click and key press: chrome-input.sh)';
 
     it('the Windows skill migrations bring an untouched previous copy to fresh-install parity (LF and CRLF), once', () => {
       fs.mkdirSync(path.dirname(skillPath()), { recursive: true });
       fs.writeFileSync(skillPath(), previous());
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([NOTE_LABEL]);
       expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([PICKER_LABEL]);
+      expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([MAC_INPUT_LABEL]);
       expect(fs.readFileSync(skillPath(), 'utf-8')).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT);
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([]);
       expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([]);
+      expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([]);
       fs.writeFileSync(skillPath(), previous().replace(/\n/g, '\r\n'));
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([NOTE_LABEL]);
       expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([PICKER_LABEL]);
+      expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([MAC_INPUT_LABEL]);
       expect(fs.readFileSync(skillPath(), 'utf-8')).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(/\n/g, '\r\n'));
     });
 
@@ -321,6 +326,7 @@ describe('PostUpdateMigrator — normal-Chrome browser', () => {
       fs.writeFileSync(skillPath(), previous() + '\n## My notes\n\nkeep me\n');
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([NOTE_LABEL]);
       expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([PICKER_LABEL]);
+      expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([MAC_INPUT_LABEL]);
       const after = fs.readFileSync(skillPath(), 'utf-8');
       expect(after).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT + '\n## My notes\n\nkeep me\n');
       expect(after.indexOf(NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING)).toBeLessThan(after.indexOf(NORMAL_CHROME_BROWSER_SKILL_MARKER));
@@ -358,6 +364,74 @@ describe('PostUpdateMigrator — normal-Chrome browser', () => {
       call(m, 'migrateAccountActionSafetySkill');
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([]);
       expect(count(fs.readFileSync(skillPath(), 'utf-8'), NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING)).toBe(1);
+    });
+  });
+
+  describe('migrateNormalChromeMacInput (macOS real click and key press)', () => {
+    const LABEL = 'skills/normal-chrome-browser/SKILL.md (macOS real click and key press: chrome-input.sh)';
+    /** The shipped text just before this change: the section removed and each new sentence put back to its old wording. */
+    const previousShipped = (): string => {
+      let t = NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION + '\n\n', '');
+      for (const [oldText, newText] of NORMAL_CHROME_BROWSER_MAC_INPUT_REPLACEMENTS) t = t.split(newText).join(oldText);
+      return t;
+    };
+    const write = (text: string) => { fs.mkdirSync(path.dirname(skillPath()), { recursive: true }); fs.writeFileSync(skillPath(), text); };
+
+    it('the previous shipped text has no section and every old sentence once; the current text has none of the old sentences', () => {
+      const prev = previousShipped();
+      expect(prev).not.toContain(NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING);
+      expect(prev).not.toContain('chrome-input.sh');
+      for (const [oldText, newText] of NORMAL_CHROME_BROWSER_MAC_INPUT_REPLACEMENTS) {
+        expect(count(prev, oldText), oldText).toBe(1);
+        expect(NORMAL_CHROME_BROWSER_SKILL_CONTENT).not.toContain(oldText);
+        expect(count(NORMAL_CHROME_BROWSER_SKILL_CONTENT, newText), newText).toBe(1);
+      }
+      expect(NORMAL_CHROME_BROWSER_SKILL_CONTENT).not.toContain('the tools cannot, and must not fake it');
+    });
+
+    it('brings an untouched previous copy to fresh-install parity (LF and CRLF), once', () => {
+      write(previousShipped());
+      expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([LABEL]);
+      expect(fs.readFileSync(skillPath(), 'utf-8')).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT);
+      expect(call(m, 'migrateNormalChromeMacInput')).toEqual({ upgraded: [], skipped: [], errors: [] });
+      write(previousShipped().replace(/\n/g, '\r\n'));
+      expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([LABEL]);
+      expect(fs.readFileSync(skillPath(), 'utf-8')).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(/\n/g, '\r\n'));
+    });
+
+    it('an edited copy keeps its edits; the old focus sentence is replaced in its appendix too; no Windows heading = appended', () => {
+      write(previousShipped() + '\n## My notes\n\nkeep me\n\n' + NORMAL_CHROME_BROWSER_MAC_FOCUS_OLD + '\n');
+      call(m, 'migrateNormalChromeMacInput');
+      const after = fs.readFileSync(skillPath(), 'utf-8');
+      expect(after).toContain('## My notes\n\nkeep me');
+      expect(after).not.toContain(NORMAL_CHROME_BROWSER_MAC_FOCUS_OLD);
+      expect(count(after, NORMAL_CHROME_BROWSER_MAC_FOCUS_NEW)).toBe(2);
+      expect(count(after, NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING)).toBe(1);
+
+      const noWindows = '---\nname: normal-chrome-browser\n---\n# my own copy\n';
+      write(noWindows);
+      expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([LABEL]);
+      expect(fs.readFileSync(skillPath(), 'utf-8')).toBe(noWindows.replace(/\n*$/, '') + '\n\n' + NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION + '\n');
+    });
+
+    it('leaves the current shipped text, another skill and a missing file alone', () => {
+      write(NORMAL_CHROME_BROWSER_SKILL_CONTENT);
+      expect(call(m, 'migrateNormalChromeMacInput')).toEqual({ upgraded: [], skipped: [], errors: [] });
+      write('---\nname: something-else\n---\nmine');
+      expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([]);
+      expect(fs.readFileSync(skillPath(), 'utf-8')).toBe('---\nname: something-else\n---\nmine');
+      SafeFsExecutor.safeRmSync(skillPath(), { force: true, operation: 'tests/unit/PostUpdateMigrator-normalChromeBrowser.test.ts mac-input' });
+      expect(call(m, 'migrateNormalChromeMacInput')).toEqual({ upgraded: [], skipped: [], errors: [] });
+    });
+
+    it('in the real order, a first-shipped copy is replaced whole and does not get the section twice', () => {
+      write(fs.readFileSync(V1_FIXTURE, 'utf-8'));
+      call(m, 'migrateNormalChromeBrowserSkill');
+      call(m, 'migrateAccountActionSafetySkill');
+      call(m, 'migrateNormalChromeWindowsBlankPageNote');
+      call(m, 'migrateNormalChromeWindowsPickerNote');
+      expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([]);
+      expect(count(fs.readFileSync(skillPath(), 'utf-8'), NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING)).toBe(1);
     });
   });
 
