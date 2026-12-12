@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-12T15:02:49.112Z",
+  "slug": "episode-index-warm-at-boot",
+  "headCommit": "6c03b98f0372bf7718786ff6b410760638697456",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 88,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/memory/EpisodicMemory.ts"
+    ],
+    "addedLines": 79,
+    "deletedLines": 9
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one bounded pass over the folders present at boot, with a 2-minute bound; no retry loop"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "src change in EpisodicMemory (rung 2): the digest index is built in the background at boot; one boot line; warm behaviour unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T13-56-27-000Z-episode-index-warm-at-boot.json",
+      "hash": "1282f130e25a834b993db9c8829304c408a99269",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/episode-index-warm-at-boot.md",
+      "hash": "07eac01baca22380ad5193954c1b46501af5e09a",
+      "stagedHash": "07eac01baca22380ad5193954c1b46501af5e09a"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 56
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 72
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 680
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "95eb8c5d5731acfe6c2b79d29e4d2e69a818b308",
+        "stagedBlob": "191839162b81702b70fc2dcd0252c27721dde575"
+      },
+      {
+        "path": "src/memory/EpisodicMemory.ts",
+        "added": 76,
+        "deleted": 9,
+        "baseBlob": "08c6d5cc343b5a7067f79baef213beb85b52d26b",
+        "stagedBlob": "e87aab3adecd01935123393d13430efb6e914205"
+      }
+    ]
+  }
+}

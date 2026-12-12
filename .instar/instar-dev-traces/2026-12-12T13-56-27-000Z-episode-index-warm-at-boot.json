@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "episode-index-warm-at-boot",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T13:56:27.000Z",
+  "artifactPath": "upgrades/side-effects/episode-index-warm-at-boot.md",
+  "sideEffectsPath": "upgrades/side-effects/episode-index-warm-at-boot.md",
+  "artifactSha256": "6019cd801ed8f98acb7b58705411557efab20e12bd68944d134174c4a9250286",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/memory/EpisodicMemory.ts",
+    "tests/unit/episodic-memory-index-warmup.test.ts",
+    "upgrades/next/episode-index-warm-at-boot.md",
+    "upgrades/side-effects/episode-index-warm-at-boot.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "src change in EpisodicMemory (rung 2): the digest index is built in the background at boot; one boot line; warm behaviour unchanged.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "one bounded pass over the folders present at boot, with a 2-minute bound; no retry loop"
+  }
+}
