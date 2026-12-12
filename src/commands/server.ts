@@ -36109,6 +36109,7 @@ export async function startServer(options: StartOptions): Promise<void> {
                 if (!res.ok || !res.result || typeof res.result !== 'object') return;
                 const page = res.result as import('../core/CommitmentsSync.js').CommitmentsSyncPage;
                 if (!page.incarnation) return; // 'disabled' answer shape
+                if (page.tiedGroupTooLarge) return; // refused without advancing; retried next pass
                 commitmentReplicaStore.applyPage(machineId, page);
                 if (page.incarnationChanged) {
                   inc = page.incarnation;

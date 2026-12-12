@@ -502,6 +502,8 @@ export interface CommitmentStore {
    *  replica wholesale on incarnation change instead of stranding behind a
    *  higher remembered seq (the journal §3.4 rule 3 cure). */
   storeIncarnation?: string;
+  /** 1 once the one-time tied-seq paging repair re-minted the incarnation. */
+  tiedPagingRepair?: number;
   /** Content-free daily missing-sample counters, bounded to 30 UTC days. */
   blockerEpisodeDropBuckets?: Record<string, { request: number; clear: number }>;
 }
@@ -686,6 +688,7 @@ export class CommitmentTracker extends EventEmitter {
     this.rulesPath = path.join(config.stateDir, 'state', 'commitment-rules.md');
     this.autoExpiryLedger = new AutoExpiryLedger({ stateDir: config.stateDir, feature: 'commitments' });
     this.store = this.loadStore();
+    this.applyTiedPagingRepair();
     this.nextId = this.computeNextId();
     this.backfillUnverifiableOneTimeActions();
     this.rebuildThreadIdIndex();
@@ -2987,7 +2990,28 @@ export class CommitmentTracker extends EventEmitter {
       lastModified: new Date().toISOString(),
       replicationSeq: 1,
       storeIncarnation: randomUUID(),
+      tiedPagingRepair: 1,
     };
+  }
+
+  /**
+   * One-time repair: before tied-seq paging was fixed, a pull from 0 ended a
+   * page inside the group of records sharing lastMutatedSeq 1 and skipped the
+   * rest, so peers hold incomplete copies whose cursors already passed those
+   * records. A fresh incarnation makes every peer replay from 0 once. It is
+   * written to disk BEFORE anything can advertise it (the constructor runs
+   * before any sync handler reads getReplicationAdvert), and a failed write
+   * keeps the old incarnation, so a restart never re-mints repeatedly.
+   */
+  private applyTiedPagingRepair(): void {
+    if (this.store.tiedPagingRepair === 1) return;
+    const before = { incarnation: this.store.storeIncarnation, marker: this.store.tiedPagingRepair };
+    this.store.storeIncarnation = randomUUID();
+    this.store.tiedPagingRepair = 1;
+    if (this.saveStore().state !== 'committed') {
+      this.store.storeIncarnation = before.incarnation;
+      if (before.marker === undefined) delete this.store.tiedPagingRepair; else this.store.tiedPagingRepair = before.marker;
+    }
   }
 
   private beginSaveBatch(): void {

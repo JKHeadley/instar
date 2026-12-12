@@ -34,6 +34,8 @@ import { redactForLiveTail } from './liveTailRedaction.js';
 import type { Commitment } from '../monitoring/CommitmentTracker.js';
 
 export const DEFAULT_SYNC_PAGE_BYTES = 256 * 1024;
+/** A tied-seq group may exceed the page cap (it must ship whole) up to this. */
+export const MAX_TIED_GROUP_PAGE_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_REPLICA_STALE_WARN_MS = 10 * 60 * 1000;
 
 /** The free-text fields scanned + redacted per §3.2. */
@@ -71,6 +73,8 @@ export interface CommitmentsSyncPage {
   done: boolean;
   /** Set when the requester's incarnation is stale — re-pull from 0. */
   incarnationChanged?: boolean;
+  /** Set when one tied-seq group exceeds MAX_TIED_GROUP_PAGE_BYTES: nothing served, cursor not advanced. */
+  tiedGroupTooLarge?: boolean;
 }
 
 /** A commitment as it travels: always origin-stamped, possibly redacted. */
@@ -111,19 +115,37 @@ export function buildCommitmentsSyncPage(
     });
 
   const cap = deps.syncPageBytes ?? DEFAULT_SYNC_PAGE_BYTES;
+  const ceiling = Math.max(cap, MAX_TIED_GROUP_PAGE_BYTES);
   const out: ReplicatedCommitment[] = [];
   let bytes = 0;
   let cursor = sinceSeq;
-  for (const c of eligible) {
-    const served = serveRecord(c, deps.ownMachineId);
-    const size = Buffer.byteLength(JSON.stringify(served), 'utf-8');
-    // A page always carries at least one record (an oversize record ships
-    // alone in its own page — §3.2).
-    if (out.length > 0 && bytes + size > cap) break;
-    out.push(served);
-    bytes += size;
-    cursor = Math.max(cursor, served.lastMutatedSeq ?? 1);
-    if (bytes > cap) break;
+  // The cursor is EXCLUSIVE on lastMutatedSeq, so a page must never end inside
+  // a group of records that share one seq: the next request (seq > cursor)
+  // would skip the rest of that group for good. Records are taken one whole
+  // seq group at a time; a group that pushes past the page cap still ships
+  // whole (up to the ceiling). A group too large for even the ceiling is
+  // refused without advancing the cursor rather than served in part.
+  let i = 0;
+  while (i < eligible.length) {
+    const seq = eligible[i].lastMutatedSeq ?? 1;
+    const group: ReplicatedCommitment[] = [];
+    let groupBytes = 0;
+    let j = i;
+    while (j < eligible.length && (eligible[j].lastMutatedSeq ?? 1) === seq) {
+      const served = serveRecord(eligible[j], deps.ownMachineId);
+      group.push(served);
+      groupBytes += Buffer.byteLength(JSON.stringify(served), 'utf-8');
+      j++;
+    }
+    if (out.length > 0 && bytes + groupBytes > cap) break;
+    if (out.length === 0 && groupBytes > ceiling && group.length > 1) {
+      return { incarnation, replicationSeq, records: [], nextSinceSeq: sinceSeq, done: false, tiedGroupTooLarge: true };
+    }
+    out.push(...group);
+    bytes += groupBytes;
+    cursor = Math.max(cursor, seq);
+    i = j;
+    if (bytes >= cap) break;
   }
   const done = out.length === eligible.length;
   return { incarnation, replicationSeq, records: out, nextSinceSeq: cursor, done };
@@ -219,6 +241,12 @@ interface ReplicaFileShape {
   receivedAt: string;
   /** Keyed by commitment id (ids are unique WITHIN one owner's store). */
   records: Record<string, ReplicatedCommitment>;
+  /**
+   * Set while replaying a NEW incarnation from 0 over a populated replica: the
+   * ids received so far under it. The previous rows stay readable until the
+   * replay reaches `done`; only then are rows not re-sent dropped.
+   */
+  replaySeen?: string[];
 }
 
 export interface ApplyResult {
@@ -269,33 +297,50 @@ export class CommitmentReplicaStore {
     let replica = this.load(senderMachineId);
     let replaced = false;
     if (page.incarnationChanged || !replica || replica.incarnation !== page.incarnation) {
-      // Incarnation change (or first contact) → wholesale replacement (§3.2):
-      // never a sinceSeq short-circuit against a restored store.
+      // Incarnation change (or first contact): replay from 0 under the new
+      // incarnation (§3.2), never a sinceSeq short-circuit against a restored
+      // store. The previous rows are KEPT readable during the replay (a failed
+      // or refused page must not turn an incomplete copy into an empty one);
+      // rows the new incarnation never re-sends are dropped once it is done.
+      const previous = replica?.records ?? {};
+      const populated = Object.keys(previous).length > 0;
       replica = {
         version: 1,
         ownerMachineId: senderMachineId,
         incarnation: page.incarnation,
         sinceSeq: 0,
         receivedAt: this.now().toISOString(),
-        records: {},
+        records: { ...previous },
+        ...(populated ? { replaySeen: [] } : {}),
       };
       replaced = true;
       if (page.incarnationChanged) {
-        // The page carries no records on the fence response; persist the
-        // reset so the next request starts from 0 under the new incarnation.
+        // The fence response carries no records; persist the reset cursor so
+        // the next request starts from 0 under the new incarnation.
         this.persist(senderMachineId, replica);
         return { applied: 0, forgedRows: 0, replaced };
       }
     }
     let applied = 0;
     let forgedRows = 0;
+    const seen = replica.replaySeen ? new Set(replica.replaySeen) : null;
     for (const row of page.records) {
       if (row.originMachineId !== senderMachineId) {
         forgedRows++; // first-hop with teeth (§3.2) — counted, never applied
         continue;
       }
       replica.records[row.id] = clampReplicatedRow(row);
+      seen?.add(row.id);
       applied++;
+    }
+    if (seen) {
+      if (page.done) {
+        // Replay complete: rows the new incarnation did not re-send are gone.
+        for (const id of Object.keys(replica.records)) if (!seen.has(id)) delete replica.records[id];
+        delete replica.replaySeen;
+      } else {
+        replica.replaySeen = [...seen];
+      }
     }
     replica.sinceSeq = Math.max(replica.sinceSeq, page.nextSinceSeq);
     replica.receivedAt = this.now().toISOString();
