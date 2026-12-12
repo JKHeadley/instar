@@ -15729,6 +15729,9 @@ export async function startServer(options: StartOptions): Promise<void> {
     // Initialize WorkingMemoryAssembler — token-budgeted context assembly for session-start hooks.
     // Placed after activitySentinel so episodicMemory can be wired from the sentinel.
     // Skipped in minimal-config setups where neither memory system is available.
+    // Build the episode digest index in the background now: the first theme query after a restart
+    // otherwise read every digest on the main thread (20.9 s on the Studio, 12 Dec 2026).
+    void activitySentinel?.getEpisodicMemory()?.startIndexWarmup();
     if (semanticMemory || activitySentinel || topicIntentStore) {
       workingMemory = new WorkingMemoryAssembler({
         semanticMemory,
