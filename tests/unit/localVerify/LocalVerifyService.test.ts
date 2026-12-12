@@ -4311,6 +4311,38 @@ describe('merge line (CMT-980): queue place, pre-start base refresh, merge hand-
     return { ...s, captured, testedBase, currentBase, sourceHead, baseTree, testedMergeTree, setRemoteBase: (base: string | null) => { remoteBase = base; } };
   }
 
+  it.each([false, true])('gives a marked manual merge a bounded routine-main grace (mustRun=%s)', async (mustRun) => {
+    const head = sha('b');
+    const s = setupWithMainObservation({ views: { 1: view() } });
+    const internals = s.svc as unknown as {
+      mainObs: { oldestUnverifiedAt: number | null };
+      enqueueMain(head: string, reason: 'head-changed', mustRun?: boolean): void;
+    };
+    internals.mainObs.oldestUnverifiedAt = s.now() - 10 * 60_000;
+    s.svc.setQueueControlsEnabled(() => true);
+    s.svc.setMergeHandoff(async () => ({ acted: false, reason: 'handoff-not-eligible:held' }));
+    withBaseHead(s, async () => head);
+    try {
+      await s.svc.request(1);
+      expect(inputOf(s, 0)).toMatchObject({ pr: 1 });
+      await s.svc.operatorHold({ pr: 1, by: 'operator', reason: 'manual merge trial' });
+      expect(s.svc.operatorNoteMergeMarker(1, '[HOLD: manual merge trial] ')).toBe(true);
+      internals.enqueueMain(head, 'head-changed', mustRun);
+      await s.finish(0, ok(greenHandoffRecord()));
+      await flushMergeProof(s);
+      await vi.waitFor(() => expect(auditLines(s)).toContainEqual(expect.objectContaining({ event: 'manual-merge-main-grace' })));
+      expect(s.spawned).toHaveLength(mustRun ? 2 : 1);
+      if (!mustRun) {
+        await s.svc.operatorRelease({ pr: 1, by: 'operator' });
+        expect(s.spawned).toHaveLength(1);
+        s.advance(60_001);
+        await s.svc.tick();
+        await vi.waitFor(() => expect(s.spawned).toHaveLength(2));
+        expect(inputOf(s, 1)).toMatchObject({ pr: 0, headSha: head });
+      }
+    } finally { s.svc.shutdown(); }
+  });
+
   it('replays the 45-second stale-cache window and accepts only the fresh equal prospective tree', async () => {
     const s = await stackedCandidate({ staleCacheAgeMs: 45_000 });
     try {

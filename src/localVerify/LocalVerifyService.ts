@@ -893,6 +893,7 @@ export interface FairShareState {
  * 90 min + one PR verify + its own verify stays under it); before that, PRs go first.
  */
 export const MAIN_FAIR_SHARE_MS = 90 * 60_000;
+const MANUAL_MERGE_MAIN_GRACE_MS = 60_000;
 
 export interface InFlightIntent {
   pr: number;
@@ -4704,6 +4705,7 @@ export class LocalVerifyService {
   }
 
   private dispatchable(e: QueueEntry, heldPrs: Set<number>): boolean {
+    if (this.manualMergeDefersMain(e)) return false;
     if (e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead) return false;
     if (e.kind !== 'main' && this.mergeConflictCheckHead !== null) return false;
     // The replay marker is coordinator-owned and changes state at local child
@@ -6388,6 +6390,52 @@ export class LocalVerifyService {
     this.publishSuitePriority(this.nextRunnableQueuedEntry() !== null);
   }
 
+  // Keep the completed grace on its head so another held handoff cannot renew it.
+  private manualMergeMainGrace: { proof: CurrentMainBaseProof; until: number; deferred: boolean } | null = null;
+
+  private manualMergeMainDeadline(): number | null {
+    const share = this.fairShareState();
+    const oldest = share.oldestUnverifiedMainAt;
+    return share.mainHealthy && this.health.snapshot().redHead === null
+      && !this.mainBaselineRequired() && !share.oldestUnverifiedMainUnknown
+      && oldest !== null && oldest <= this.now() ? oldest + MAIN_FAIR_SHARE_MS : null;
+  }
+
+  private manualMergeDefersMain(entry: QueueEntry): boolean {
+    const grace = this.manualMergeMainGrace;
+    if (entry.kind !== 'main' || entry.explicitRerun || !grace
+      || this.now() >= grace.until || this.mainObs.head !== grace.proof.expectedBaseSha
+      || entry.headSha !== grace.proof.expectedBaseSha) return false;
+    const lease = this.leaseState();
+    if (!lease.holds || lease.epoch !== grace.proof.leaseEpoch || lease.holder !== grace.proof.leaseHolder
+      || this.mainCreditGeneration !== grace.proof.generation) return false;
+    const deadline = this.manualMergeMainDeadline();
+    if (deadline === null || this.now() >= deadline) return false;
+    grace.deferred = true;
+    return true;
+  }
+
+  private holdMainForManualMerge(pr: number, proof: CurrentMainBaseProof): void {
+    const head = proof.expectedBaseSha;
+    if (!this.operatorHeld(pr) || !this.operatorMergeMarker(pr)
+      || this.mainObs.head !== head || this.manualMergeMainGrace?.proof.expectedBaseSha === head) return;
+    const deadline = this.manualMergeMainDeadline();
+    const now = this.now();
+    if (deadline === null || deadline <= now) return;
+    const until = Math.min(now + MANUAL_MERGE_MAIN_GRACE_MS, deadline);
+    const grace = { proof, until, deferred: false };
+    this.manualMergeMainGrace = grace;
+    this.audit({ event: 'manual-merge-main-grace', pr, headSha: head, until: new Date(until).toISOString() });
+    const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const timer = setTimeout(fn, ms); timer.unref?.(); });
+    setTimer(() => {
+      if (this.stopped) return;
+      if (this.manualMergeMainGrace === grace && grace.deferred && this.mainObs.head === head && this.now() >= until) {
+        this.audit({ event: 'manual-merge-main-grace-expired-unused', pr, headSha: head });
+      }
+      this.pump();
+    }, until - now);
+  }
+
   private routineMainDispatchSetting: (() => unknown) | null = null;
   private routineMainGrace: { anchorAt: string; groupPr: number; until: number } | null = null;
 
@@ -6421,6 +6469,7 @@ export class LocalVerifyService {
     // One `main` verify at a time: a pending one waits while a peer runs another.
     const mainOnPeer = !!this.remoteMain();
     let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching
+      && !this.manualMergeDefersMain(e)
       && !(mainOnPeer && e.kind === 'main')
       && !(e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead));
     // Queue controls, the start check: a change the operator holds never starts (its entry is
@@ -7500,7 +7549,13 @@ export class LocalVerifyService {
         return;
       }
       settled = true;
-      if (this.mergeHold === hold) { this.mergeHold = null; this.clearMergeHold(); }
+      if (this.mergeHold === hold) {
+        if (!acted && outcome === 'handoff-not-eligible:held' && currentBaseProof) {
+          this.holdMainForManualMerge(record.pr, currentBaseProof);
+        }
+        this.mergeHold = null;
+        this.clearMergeHold();
+      }
       this.mergeLineStats.lastOutcome = outcome;
       if (acted) {
         this.mergeLineStats.merged++;
