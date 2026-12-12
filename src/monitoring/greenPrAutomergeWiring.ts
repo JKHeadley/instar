@@ -384,6 +384,14 @@ export function buildGreenPrDeps(opts: GreenPrWiringOpts, latches: GuardLatchSto
       const row = await readHandoffPrRow(exec, opts.repo, pr);
       return row ? mapPr(row) : null;
     },
+    readMainHead: async () => {
+      const r = await exec(['api', `repos/${opts.repo}/git/ref/heads/main`]);
+      if (r.code !== 0) return null;
+      try {
+        const sha = JSON.parse(r.stdout)?.object?.sha;
+        return typeof sha === 'string' && /^[0-9a-f]{40}$/i.test(sha) ? sha : null;
+      } catch { /* @silent-fallback-ok: unreadable live main refuses a proof-bearing handoff */ return null; }
+    },
     codeOwnedPaths: async (pr: PrSummary): Promise<CodeOwnedPathsVerdict> => {
       // CODEOWNERS is read at runtime from the PR's base branch on GitHub (the copy GitHub
       // enforces), never the local checkout, which can sit on any branch.

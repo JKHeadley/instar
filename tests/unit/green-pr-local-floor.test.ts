@@ -45,6 +45,7 @@ function harness(prs: PrSummary[], policy: { reviewsRequired: boolean; lastPushA
     holdsLease: () => true,
     leaseEpoch: () => 1,
     listOpenPrs: async () => prs,
+    readMainHead: async () => 'a'.repeat(40),
     ...(policy === 'absent' ? {} : { rulesetReviewPolicy: async () => { if (policy === 'throw') throw new Error('ruleset unreadable'); return policy; } }),
     codeOwnedPaths: async () => ({ touches: false, files: [], unverifiable: false }),
     refetchPr: async (n) => {
@@ -474,10 +475,10 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     expect(h.runCalls).toEqual([expect.objectContaining({ pr: 3714, headRefOid: 'sha3714', strategy: 'sync' })]);
   });
 
-  it('pins a stacked handoff to the tested base and refuses a moved base or unhealthy main', async () => {
+  it('uses live main rather than stale PR base metadata and refuses moved base or unhealthy main', async () => {
     const expectedBaseSha = 'a'.repeat(40);
     const target = pr({ number: 3715, headRefOid: 'sha3715', headRefName: 'echo/stacked-followup',
-      baseRefName: 'main', baseRefOid: expectedBaseSha, authorLogin: 'echo-bot', isCrossRepository: false });
+      baseRefName: 'main', baseRefOid: 'c'.repeat(40), authorLogin: 'echo-bot', isCrossRepository: false });
     const h = harness([]);
     h.deps.refetchHandoffPr = async () => target;
     h.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid,
@@ -489,6 +490,7 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
 
     const moved = harness([]);
     moved.deps.refetchHandoffPr = async () => target;
+    moved.deps.readMainHead = async () => 'b'.repeat(40);
     moved.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid,
       baseRefName: 'main', baseRefOid: 'b'.repeat(40), state: 'OPEN' });
     const movedWatcher = new GreenPrAutoMerger(moved.deps, cfg);
@@ -499,11 +501,28 @@ describe('merge line hand-off (CMT-980): tick({ handoff })', () => {
     const red = harness([]);
     red.deps.refetchHandoffPr = async () => target;
     red.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid,
-      baseRefName: 'main', baseRefOid: expectedBaseSha, state: 'OPEN' });
+      baseRefName: 'main', baseRefOid: 'c'.repeat(40), state: 'OPEN' });
     const redWatcher = new GreenPrAutoMerger(red.deps, cfg);
     redWatcher.attachLocalVerify(hook({ records: new Set(['3715:sha3715:main']), health: 'main-red' }).lv);
     expect(await redWatcher.tick({ handoff: { pr: 3715, head: 'sha3715', expectedBaseSha } })).toEqual({ acted: false, reason: 'main-not-healthy' });
     expect(red.runCalls).toHaveLength(0);
+  });
+
+  it('refuses when live main moves after the admission read but before the act-time read', async () => {
+    const expectedBaseSha = 'a'.repeat(40);
+    const target = pr({ number: 3716, headRefOid: 'sha3716', baseRefName: 'main', baseRefOid: 'c'.repeat(40),
+      authorLogin: 'echo-bot', isCrossRepository: false });
+    const h = harness([]);
+    h.deps.refetchHandoffPr = async () => target;
+    let reads = 0;
+    h.deps.readMainHead = async () => ++reads === 1 ? expectedBaseSha : 'b'.repeat(40);
+    h.deps.refetchPr = async () => ({ title: target.title, labels: [], isDraft: false, headRefOid: target.headRefOid,
+      baseRefName: 'main', baseRefOid: target.baseRefOid, state: 'OPEN' });
+    const w = new GreenPrAutoMerger(h.deps, cfg);
+    w.attachLocalVerify(hook({ records: new Set(['3716:sha3716:main']) }).lv);
+    expect(await w.tick({ handoff: { pr: 3716, head: 'sha3716', expectedBaseSha } })).toEqual({ acted: false, reason: 'stacked-base-moved' });
+    expect(reads).toBe(2);
+    expect(h.runCalls).toHaveLength(0);
   });
 
   it.each([

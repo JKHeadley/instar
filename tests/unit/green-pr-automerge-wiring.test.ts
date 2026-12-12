@@ -228,6 +228,17 @@ describe('buildGreenPrDeps — widened projections (Blocker 4)', () => {
     expect(r!.state).toBe('OPEN');
     expect(r!.mergeCommitOid).toBeNull();
   });
+
+  it('reads the authenticated live main ref and rejects an unparseable SHA', async () => {
+    const sha = 'a'.repeat(40);
+    const { ghExec, calls } = fakeGh({ 'api repos/JKHeadley/instar/git/ref/heads/main': { stdout: JSON.stringify({ object: { sha } }) } });
+    const deps = buildGreenPrDeps(baseOpts({ ghExec }), buildGuardLatchStore(baseOpts({ ghExec })));
+    expect(await deps.readMainHead?.()).toBe(sha);
+    expect(calls).toContainEqual(['api', 'repos/JKHeadley/instar/git/ref/heads/main']);
+    const unreadable = fakeGh({ 'api repos/JKHeadley/instar/git/ref/heads/main': { stdout: '{"object":{"sha":"short"}}' } });
+    const unreadableDeps = buildGreenPrDeps(baseOpts({ ghExec: unreadable.ghExec }), buildGuardLatchStore(baseOpts({ ghExec: unreadable.ghExec })));
+    expect(await unreadableDeps.readMainHead?.()).toBeNull();
+  });
 });
 
 describe('gh --json projections are pinned to fields gh actually supports (2026-10-24 vanished-every-PR fix)', () => {
