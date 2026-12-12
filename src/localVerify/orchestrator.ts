@@ -1835,6 +1835,10 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
       flakyRetried.push(entry);
       // The pointer to the full output: one event per named failed test of the entry, whole (bounded keeping the end).
       for (const x of named.slice(0, L.recordNames)) seams.log({ event: 'failure-full', lane, file, test: x.name, message: x.full });
+      // A failure with no named test (a test or hook timeout, a file-level error) leaves no failure-full line, and a
+      // green run keeps no failure evidence: record its first message so a retried green can still be attributed.
+      // Record-only: no outcome, budget or re-run decision reads it.
+      if (named.length === 0 && first.message) seams.log({ event: 'failure-first-message', lane, file, message: boundedTail(first.message, L.rerunMessageChars) });
       if (input.kind === 'main') flakyTestLines[file] = named.slice(0, L.recordNames).map((x) => ({ test: x.name, line: x.line, ...(x.lineCut ? { lineCut: true as const } : {}) }));
     }
     return all;

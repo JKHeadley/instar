@@ -781,6 +781,8 @@ describe('runVerify — failures', () => {
     expect(f.execCalls.filter((call) => call.args.some((arg) => arg.includes('/unit-rerun-')))).toHaveLength(2);
     expect(f.execCalls.filter((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toHaveLength(1);
     expect(f.logs.some((l) => l.event === 'named-flake-retry-refused' || l.reason === 'rerun-budget-spent')).toBe(false);
+    // Named failures keep their text in failure-full lines; the first-message line is only for unnamed ones.
+    expect(f.logs.some((l) => l.event === 'failure-first-message')).toBe(false);
   });
 
   it('a failure the named retry cannot select falls back to the whole-file re-run, quarantined or not', async () => {
@@ -795,6 +797,10 @@ describe('runVerify — failures', () => {
     expect(result).toMatchObject({ kind: 'record', record: { outcome: 'success' } });
     expect(f.execCalls.some((call) => call.args.some((arg) => arg.startsWith('--testNamePattern')))).toBe(false);
     expect(f.execCalls.filter((call) => call.args.some((arg) => arg.includes('/integration-rerun-')))).toHaveLength(1);
+    // No named test failed, so no failure-full line: the first message is kept in the run log instead
+    // (quiet anchor 6c03b98f, 2026-12-12: two whole-file e2e retries left no failure text on a green run).
+    expect(f.logs.filter((l) => l.event === 'failure-first-message')).toEqual([{ event: 'failure-first-message', lane: 'integration', file, message: expect.stringContaining('Hook timed out in 30000ms.') }]);
+    expect(f.logs.some((l) => l.event === 'failure-full' && l.file === file)).toBe(false);
     // A quarantined file that passes alone is no longer a red run (main adc2966c, 2026-12-10).
     const q = fake(opts());
     expect(await runVerify(input({ namedFlakeRetry: { quarantined: [{ file, test: 'suite case' }] } }), q.seams))
