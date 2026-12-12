@@ -382,6 +382,8 @@ export type VerifyRunResult = (
     /** Present when the run input carried `likelyFailingFirst`: the assignment, the setting, and each lane's first part as numbers. */
     firstPart?: FirstPartSummary;
     observation?: ObservationDetail;
+    /** Complete first-pass failed-file inventory and lane coverage for a local main fallback. */
+    retriedMainEvidence?: { coverage: string; failedFiles: string[] };
     /** Present when a borrowed helper took part: what it was sent, finished and how its results compared (the server alone updates the practice record). */
     borrowed?: BorrowedFlowResult;
     /** `main` verifies with per-file counts asked for: files that failed in their lane and failed again alone (at most 200). */
@@ -1557,6 +1559,19 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     detail.failuresTotal = observedFailures.size;
     detail.failures = [...observedFailures.values()].slice(0, 50);
   });
+  const retriedMainEvidence = input.kind === 'main' && !input.attempt && outcome === 'success'
+    && !detail.incomplete && observedFailures.size > 0 && observedFailures.size <= FLAKY_RETRIED_MAX
+    && LANES.every((lane) => {
+      const planned = expectedFiles[lane.name];
+      const report = laneRuns.find((run) => run.lane === lane.name)?.report;
+      return planned && report && planned.length === report.files.size;
+    })
+    && [...observedFailures.values()].every((failure) => failure.result === 'passed-on-rerun')
+    ? {
+      coverage: filesDigest(LANES.map((lane) => `${lane.name}:${filesDigest(expectedFiles[lane.name]!)}`)),
+      failedFiles: [...observedFailures.keys()].sort(),
+    }
+    : null;
   const lanes = laneTotals(laneRuns);
   const record: LocalVerifyRecord = {
     repo: input.repo, pr: input.pr, headSha: input.headSha, baseSha: input.baseSha, baseRefName: input.baseRefName,
@@ -1620,6 +1635,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     kind: 'record', record, reasons: evaluationReasons, overlaps, keptWorktree: kept, failures, ...(flakyRetried.length ? { flakyRetried } : {}),
     ...(isolationRefusals ? { isolationRefusals } : {}),
     ...(input.kind === 'main' && Object.keys(flakyTestLines).length > 0 ? { flakyTestLines } : {}),
+    ...(retriedMainEvidence ? { retriedMainEvidence } : {}),
     ...(wantFileCounts ? { fileCounts: mainFileCounts } : {}),
     ...(wantFileCounts && soloFailed.size > 0 ? { confirmedFailed: [...soloFailed].sort().slice(0, 200) } : {}),
     ...(firstPartSummary ? { firstPart: firstPartSummary } : {}),

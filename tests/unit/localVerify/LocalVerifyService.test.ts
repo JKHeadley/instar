@@ -823,6 +823,103 @@ describe('protected main equal-tree verification credit', () => {
     } finally { s.svc.shutdown(); }
   });
 
+  it.each(['disjoint', 'overlap', 'coverage-changed', 'incomplete', 'lease-changed', 'intervening-completion'] as const)(
+    'bootstraps a process-local main baseline only from independent full retry evidence (%s)',
+    async (scenario) => {
+      const head = sha('b');
+      const s = setup({ watermark: { lastGreenHead: head } });
+      wireLease(s.svc, 7);
+      pinMainDispatch(s.svc, async () => head);
+      s.setDiskVersion('1.0.0');
+      const firstFile = 'tests/unit/first.test.ts';
+      const secondFile = 'tests/unit/second.test.ts';
+      const result = (file: string, coverage: string, minute: number): VerifyRunResult => ({
+        kind: 'record', reasons: [], overlaps: [], keptWorktree: null,
+        record: record({
+          kind: 'main', pr: 0, headSha: head, baseSha: head, lanes: fixture.records[1].lanes,
+          startedAt: new Date(independentSince + (minute - 1) * 60_000).toISOString(),
+          finishedAt: new Date(independentSince + minute * 60_000).toISOString(),
+          flakyRetried: [{ file, lane: 'unit', firstMessage: 'failed once' }],
+        }),
+        retriedMainEvidence: { coverage, failedFiles: [file] },
+      });
+      try {
+        await s.svc.boot();
+        s.svc.noteMainHead(head);
+        await s.svc.settle();
+        expect(s.spawned).toHaveLength(1);
+        s.advance(60_000);
+        await s.finish(0, result(firstFile, 'a'.repeat(64), 1));
+        await s.svc.settle();
+        expect(s.svc.mainHealth().localBaseline?.completedAt ?? null).toBeNull();
+        expect(s.spawned).toHaveLength(2);
+        const confirmation = result(scenario === 'overlap' ? firstFile : secondFile,
+          (scenario === 'coverage-changed' ? 'c' : 'a').repeat(64), 2);
+        if (scenario === 'lease-changed') wireLease(s.svc, 8);
+        s.advance(60_000);
+        if (scenario === 'intervening-completion') {
+          const internal = s.svc as unknown as {
+            seams: LocalVerifyServiceSeams;
+            completeMain: (record: LocalVerifyRecord, entry: { headSha: string }) => void;
+          };
+          let signalRead!: () => void;
+          const readStarted = new Promise<void>((resolve) => { signalRead = resolve; });
+          let releaseRead!: (head: string) => void;
+          const pausedRead = new Promise<string>((resolve) => { releaseRead = resolve; });
+          internal.seams.baseHead = () => {
+            signalRead();
+            return pausedRead;
+          };
+          try {
+            await s.finish(1, confirmation);
+            await readStarted;
+            // A same-head green with incomplete fallback evidence breaks consecutiveness.
+            internal.completeMain(record({
+              kind: 'main', pr: 0, headSha: head, baseSha: head, lanes: fixture.records[1].lanes,
+              finishedAt: new Date(independentSince + 2 * 60_000).toISOString(),
+              flakyRetried: [{ file: 'tests/unit/intervening.test.ts', lane: 'unit', firstMessage: 'failed once' }],
+            }), { headSha: head });
+          } finally {
+            releaseRead(head);
+          }
+        } else {
+          await s.finish(1, scenario === 'incomplete' ? null : confirmation);
+        }
+        await s.svc.settle();
+        const audit = fs.readFileSync(s.svc.auditPath, 'utf8');
+        expect(audit.includes('"event":"main-retried-baseline-established"')).toBe(scenario === 'disjoint');
+        if (scenario !== 'disjoint') {
+          expect(s.svc.mainHealth().localBaseline?.completedAt ?? null).toBeNull();
+          return;
+        }
+        expect(s.svc.mainHealth().localBaseline).toMatchObject({ due: false, credits: 0 });
+        const state = path.join(s.stateDir, 'state/local-verify');
+        const history = JSON.parse(fs.readFileSync(path.join(state, 'flaky-history.json'), 'utf8'));
+        expect(history.equalTreeRetryHistory).toMatchObject({
+          known: false, cleanMain: null, files: [{ file: firstFile }, { file: secondFile }],
+        });
+        const trust = JSON.parse(fs.readFileSync(path.join(state, 'peer-trust.json'), 'utf8'));
+        expect(trust.anchor?.fullEvidence).toBeUndefined();
+        expect(trust.mainCredit).toBeUndefined();
+      } finally { s.svc.shutdown(); }
+
+      if (scenario === 'disjoint') {
+        const next = setup({ stateDir: s.stateDir });
+        wireLease(next.svc, 7);
+        pinMainDispatch(next.svc, async () => head);
+        next.setDiskVersion('1.0.0');
+        next.advance(3 * 60_000);
+        try {
+          await next.svc.boot();
+          next.svc.noteMainHead(head);
+          await next.svc.settle();
+          expect(next.svc.mainHealth().localBaseline?.completedAt ?? null).toBeNull();
+          expect(next.spawned).toHaveLength(1);
+        } finally { next.svc.shutdown(); }
+      }
+    },
+  );
+
   it('restores a durable non-repeating retry set across a same-holder restart', async () => {
     const cleanHead = sha('8');
     const retryHead = sha('9');

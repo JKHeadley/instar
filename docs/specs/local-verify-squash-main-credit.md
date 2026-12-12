@@ -160,3 +160,7 @@ When the persisted last-green head was credited rather than run, the same startu
   }
 }
 ```
+
+## Cold-start fallback after two independent full greens
+
+The lease holder may establish an in-memory credit baseline when a clean baseline is missing and retry history is unknown. Two distinct, consecutive full local main runs must pass on the exact current head and tree under the same verifier, policy, Node, lease and credit generation, with identical complete lane inventories. Each first-pass failed file must pass in isolation. Their file sets must be disjoint from each other and from retained unexpired retry observations. One qualifying run queues one confirmation on that head. A new head, changed authority or coverage, a failed or incomplete run, an overlap, or a restart discards the pair. The union keeps its observation times and the baseline has the existing budget and age limit. A fallback creates no full-evidence anchor or startup receipt and cannot renew its budget from one retried run. An ordinary qualifying clean local run returns to the normal baseline path.

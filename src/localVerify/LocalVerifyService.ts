@@ -165,6 +165,18 @@ interface NamedFlakeHistory {
   owner: string;
 }
 
+interface RetriedMainCandidate {
+  head: string;
+  tree: string;
+  coverage: string;
+  headRevision: number;
+  attempt: string;
+  finishedAt: number;
+  generation: number;
+  epoch: number;
+  holder: string;
+}
+
 interface EqualTreeRetryHistory {
   v: 1;
   known: boolean;
@@ -1214,6 +1226,11 @@ export class LocalVerifyService {
   private mainRunOnCurrentHead: string | null = null;
   private localMainBaselineAt: number | null = null;
   private lastMainBaselineRequestAt: number | null = null;
+  private retriedMainHeadRevision = 0;
+  private retriedMainCompletionRevision = 0;
+  private retriedMainCandidate: RetriedMainCandidate | null = null;
+  private retriedMainConfirmationHead: string | null = null;
+  private retriedMainBaseline = false;
   private localMainRunLease: { generation: number; epoch: number | null; holder: string | null } | null = null;
   private equalTreeMainCredits = 0;
   /** Files retried since the last clean local main, held only in this process for a rolling 24 hours. */
@@ -2095,6 +2112,9 @@ export class LocalVerifyService {
    * verify whenever it differs from the last enqueued or verified head, debounced.
    */
   noteMainHead(sha: string | null, schedule = true): void {
+    if (sha === null || sha !== this.mainObs.head) this.retriedMainHeadRevision++;
+    if (sha !== this.retriedMainCandidate?.head) this.retriedMainCandidate = null;
+    if (sha !== this.retriedMainConfirmationHead) this.retriedMainConfirmationHead = null;
     if (sha === null || !isValidSha(sha)) {
       // One failed read ⇒ the current head is unknown ⇒ no repair admission
       // (the repair exception compares against the CURRENT main head).
@@ -2490,6 +2510,9 @@ export class LocalVerifyService {
   }
 
   private resetMainCreditBudget(cause: 'service-boot' | 'lease-acquired'): void {
+    this.retriedMainCandidate = null;
+    this.retriedMainConfirmationHead = null;
+    this.retriedMainBaseline = false;
     this.mainBaselineClearedBy = { cause, at: new Date(this.now()).toISOString() };
     this.mainCreditGeneration++;
     this.baselinePriorityUsed = false;
@@ -2861,7 +2884,7 @@ export class LocalVerifyService {
       // must not be outlived by a receipt that would restore the credit without it.
       const mustRunOwed = (entry: QueueEntry | undefined): boolean =>
         !!entry && entry.kind === 'main' && !entry.remote && entry.headSha === sha && entry.explicitRerun === true;
-      const receiptKept = !record.flakyRetried?.length && !!creditTrust.holding
+      const receiptKept = !this.retriedMainBaseline && !record.flakyRetried?.length && !!creditTrust.holding
         && !this.queue.some(mustRunOwed) && !mustRunOwed(this.starting ?? undefined) && !mustRunOwed(this.inFlight?.entry)
         && (localRunFinishedAt !== null || (!!proofAttemptId && anchorIsBaseline));
       this.saveMainCreditReceipt(receiptKept ? {
@@ -7710,6 +7733,7 @@ export class LocalVerifyService {
     const f = this.inFlight;
     if (!f || f.cancelled) return;
     f.cancelled = true;
+    if (f.entry.kind === 'main') this.invalidateRetriedMainPair();
     if (f.trialHandle) { f.trialHandle.cancelTrial?.(reason); return; }
     this.publishSuitePriority(false);
     this.audit({ event: 'cancel', pr: f.entry.pr, headSha: f.entry.headSha, reason });
@@ -7781,6 +7805,9 @@ export class LocalVerifyService {
       for (const w of waiters) w();
       return;
     }
+    if (f.entry.kind === 'main' && (f.cancelled || result?.kind === 'requeue' || isVerifierMismatch(result))) {
+      this.invalidateRetriedMainPair();
+    }
     if (f.cancelled) {
       this.audit({ event: 'cancelled', pr: f.entry.pr, headSha: f.entry.headSha, exit });
       if (f.entry.kind === 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
@@ -7799,7 +7826,7 @@ export class LocalVerifyService {
         this.completeMain(this.syntheticError(f.entry, !result || result.kind === 'crash' ? 'crash' : 'invalid-record'), f.entry,
           undefined, undefined, 'local', f.token);
       } else {
-        this.completeMain(result.record, f.entry, { reasons: result.reasons, failures: result.failures, runLog: `${f.token}.log`, flakyTestLines: result.flakyTestLines, fileCounts: result.fileCounts }, undefined, 'local', f.token);
+        this.completeMain(result.record, f.entry, { reasons: result.reasons, failures: result.failures, runLog: `${f.token}.log`, flakyTestLines: result.flakyTestLines, fileCounts: result.fileCounts, retriedMainEvidence: result.retriedMainEvidence }, undefined, 'local', f.token);
       }
     } else if (f.entry.stack && result?.kind !== 'requeue') {
       // Stacked start: the run's result goes to the provisional store (exact green) or is discarded
@@ -7972,15 +7999,92 @@ export class LocalVerifyService {
     };
   }
 
+  private invalidateRetriedMainPair(): void {
+    this.retriedMainCompletionRevision++;
+    this.retriedMainCandidate = null;
+  }
+
+  private async considerRetriedMainBaseline(
+    candidate: RetriedMainCandidate, previous: RetriedMainCandidate | null, completionRevision: number,
+  ): Promise<void> {
+    const head = await this.seams.baseHead?.('main').catch(() => null); // @silent-fallback-ok: without a protected read, no fallback grant
+    const lease = this.leaseState();
+    if (this.stopped || head !== candidate.head || this.mainObs.head !== head || !this.health.isHealthy()
+      || this.health.snapshot().lastGreenHead !== head || !lease.holds || lease.epoch !== candidate.epoch
+      || lease.holder !== candidate.holder || this.mainCreditGeneration !== candidate.generation
+      || candidate.headRevision !== this.retriedMainHeadRevision
+      || completionRevision !== this.retriedMainCompletionRevision
+      || !this.installedVerifierMatches() || this.equalTreeRetryHistoryKnown || this.localMainBaselineAt !== null
+      || !Number.isFinite(candidate.finishedAt) || candidate.finishedAt > this.now()) return;
+    if (previous) {
+      if (previous.head !== head || previous.tree !== candidate.tree || previous.coverage !== candidate.coverage
+        || previous.headRevision !== candidate.headRevision
+        || previous.generation !== candidate.generation || previous.epoch !== candidate.epoch
+        || previous.holder !== candidate.holder || previous.attempt === candidate.attempt
+        || previous.finishedAt >= candidate.finishedAt
+        || this.now() - previous.finishedAt >= EQUAL_TREE_REPEAT_RETRY_WINDOW_MS) return;
+      if (!this.saveMainCreditReceipt(null)) {
+        this.failEqualTreeRetryHistoryPersistence('retried-main-stale-receipt-clear-failed');
+        return;
+      }
+      this.retriedMainBaseline = true;
+      this.equalTreeRetryHistoryKnown = true;
+      this.equalTreeCleanMain = null;
+      this.localMainBaselineAt = candidate.finishedAt;
+      this.equalTreeMainCredits = 0;
+      this.equalTreeMainCreditedHeads.clear();
+      this.baselinePriorityUsed = false;
+      this.lastMainBaselineRequestAt = null;
+      this.audit({ event: 'main-retried-baseline-established', headSha: head, coverage: candidate.coverage });
+      return;
+    }
+    if (this.retriedMainConfirmationHead === head) return;
+    this.retriedMainCandidate = candidate;
+    this.retriedMainConfirmationHead = head;
+    this.audit({ event: 'main-retried-baseline-confirmation-queued', headSha: head, coverage: candidate.coverage });
+    this.enqueueMain(head, 'rerun');
+  }
+
   /** Completion of a `main` verify: feeds main health only, never the PR index or journal. */
-  private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown }, dispatchedAt?: number, source: 'local' | 'peer' = 'local', attemptToken?: string): void {
+  private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown; retriedMainEvidence?: { coverage: string; failedFiles: string[] } }, dispatchedAt?: number, source: 'local' | 'peer' = 'local', attemptToken?: string): void {
+    const previousRetriedMain = this.retriedMainCandidate;
+    this.invalidateRetriedMainPair();
+    const completionRevision = this.retriedMainCompletionRevision;
     const v = validateRecord(record);
     if (!v.ok || record.kind !== 'main' || record.headSha !== entry.headSha) {
       this.audit({ event: 'record-rejected', kind: 'main', errors: v.ok ? ['kind-or-head'] : v.errors });
       return;
     }
     const head = record.headSha;
+    const retryEvidence = run?.retriedMainEvidence;
+    const started = this.localMainRunLease;
+    const retryHistory = source === 'local' && retryEvidence && !this.equalTreeRetryHistoryKnown
+      ? this.readFlakyHistory() : null;
+    const now = this.now();
+    // Unrestorable history cannot grant credit. Retain its unexpired negative evidence so a
+    // first fallback candidate doesn't erase an earlier retry before the second run is compared.
+    for (const { file, seenAt } of retryHistory?.equalTreeRetryHistory?.files ?? []) {
+      if (seenAt <= now && now - seenAt < EQUAL_TREE_REPEAT_RETRY_WINDOW_MS && !this.equalTreeRepeatRetryFiles.has(file)) {
+        this.equalTreeRepeatRetryFiles.set(file, seenAt);
+      }
+    }
     const mainRetryState = this.inspectEqualTreeRetryFiles(record);
+    const retriedMain = source === 'local' && !this.cfg.peerOnly && record.outcome === 'success'
+      && this.localMainBaselineAt === null && !this.equalTreeRetryHistoryKnown && !this.retriedMainBaseline
+      && attemptToken && started && typeof started.epoch === 'number' && started.holder === this.cfg.machineId
+      && this.mainObs.head === head && this.mainRunOnCurrentHead === head && record.baseSha === head
+      && !record.borrowed && record.machineId === this.cfg.machineId && record.verifierVersion === this.cfg.verifierVersion
+      && record.policyHash === this.policyHash && record.nodeVersion === this.cfg.nodeVersion
+      && hasCompleteGreenGatingLanes(record) && isValidSha(record.mergeTree)
+      && retryEvidence && /^[a-f0-9]{64}$/.test(retryEvidence.coverage) && Array.isArray(retryEvidence.failedFiles)
+      && mainRetryState.files.length > 0 && mainRetryState.files.length === record.flakyRetried?.length
+      && mainRetryState.files.every((file) => /^tests\/(?:[^/\\\s]+\/)*[^/\\\s]+$/.test(file)
+        && !file.split('/').some((part) => part === '.' || part === '..') && retryEvidence.failedFiles.includes(file))
+      && retryEvidence.failedFiles.length === mainRetryState.files.length
+      && mainRetryState.repeats.length === 0 && !retryHistory?.unreadable
+      ? { head, tree: record.mergeTree, coverage: retryEvidence.coverage, headRevision: this.retriedMainHeadRevision, attempt: attemptToken,
+        finishedAt: Date.parse(record.finishedAt), generation: started.generation, epoch: started.epoch, holder: started.holder }
+      : null;
     const repeatedMainFiles = this.equalTreeRetryHistoryKnown
       ? mainRetryState.repeats.map((file) => ({ file, firstSeenAt: this.equalTreeRepeatRetryFiles.get(file) ?? null })) : [];
     const repeatedMainRetry = this.equalTreeRetryHistoryKnown && mainRetryState.repeats.length > 0;
@@ -8094,6 +8198,7 @@ export class LocalVerifyService {
               && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
               && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record);
             if (establishesRetryHistory) {
+              this.retriedMainBaseline = false;
               this.equalTreeRepeatRetryFiles.clear();
               this.equalTreeRetryHistoryKnown = true;
               this.equalTreeCleanMain = { headSha: head, finishedAt: record.finishedAt };
@@ -8122,7 +8227,7 @@ export class LocalVerifyService {
               && !record.borrowed && record.machineId === this.cfg.machineId
               && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
               && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record)
-              && mainRetryDeclineReason === null) {
+              && mainRetryDeclineReason === null && !this.retriedMainBaseline) {
               t.anchor = {
                 head, finishedAt: record.finishedAt, fullEvidence: true,
                 machineId: record.machineId, verifierVersion: record.verifierVersion,
@@ -8168,6 +8273,7 @@ export class LocalVerifyService {
     // baseline (a repeat, or a retry while history is unknown). A known first retry passes this line
     // and the child still has to clear every proof gate in maybeCreditEqualTreeMain.
     else if (mainRetryDeclineReason) parentEvidenceDeclineReason = mainRetryDeclineReason;
+    else if (this.retriedMainBaseline && mainRetryState.files.length > 0) parentEvidenceDeclineReason = 'parent-fallback-needs-clean-run';
     else if (parentRunLease?.generation !== this.mainCreditGeneration) parentEvidenceDeclineReason = 'parent-credit-generation-mismatch';
     else if (!currentLease.holds) parentEvidenceDeclineReason = 'lease-not-held-at-parent-completion';
     else if (parentRunLease.epoch !== currentLease.epoch) parentEvidenceDeclineReason = 'parent-lease-epoch-mismatch';
@@ -8250,7 +8356,12 @@ export class LocalVerifyService {
           if (this.lateParentEvidence?.head === head) this.lateParentEvidence = null;
         }
       }
-      if (source === 'local' && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, attemptToken);
+      if (source === 'local' && !this.cfg.peerOnly) {
+        const historySaved = this.persistEqualTreeRetryHistory(true, attemptToken);
+        if (historySaved && retriedMain && action !== 'stale' && action !== 'rerun') {
+          await this.considerRetriedMainBaseline(retriedMain, previousRetriedMain, completionRevision);
+        }
+      }
       this.pump(); // a hold that just lifted (or just engaged) changes what may start
     }).catch((e) => {
       if (localParentFullEvidence && pendingCreditHead) {

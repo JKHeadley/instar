@@ -1,0 +1,78 @@
+{
+  "ts": "2026-12-12T18:25:48.673Z",
+  "slug": "retried-main-baseline",
+  "headCommit": "d9f00083569cf58f38033acefc2414411e9a2f0f",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 137,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/orchestrator.ts"
+    ],
+    "addedLines": 132,
+    "deletedLines": 5
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change expands the eligible local main evidence for an in-memory credit budget and requires independent review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T18-22-33-000Z-retried-main-baseline-9521bda7.json",
+      "hash": "71b1b461025d69c3d1e97abf7cfc85bdb7aa04d8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/retried-main-baseline.md",
+      "hash": "f30ac1bea61d67da3cad905c5595e08e05097b31",
+      "stagedHash": "f30ac1bea61d67da3cad905c5595e08e05097b31"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-squash-main-credit.md",
+      "hash": "ff7334af4c65a488dbf64a39ba94a4abcaee0e46",
+      "stagedHash": "ff7334af4c65a488dbf64a39ba94a4abcaee0e46",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-squash-main-credit-convergence.md",
+        "stagedHash": "976b5942f22c22de2bd8202391ad1dac7d372db3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing"
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 116,
+        "deleted": 5,
+        "baseBlob": "58c2626f474bfa776f353d5f5ed68080e043b561",
+        "stagedBlob": "aac94e43d13d361b05f1434c41d9d5c92931f5fb"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "be3e2ca2b90a0811b7b6fa142adce636d56056ce",
+        "stagedBlob": "9deddeed995407216358fd02797db210c0ede74f"
+      }
+    ]
+  }
+}
