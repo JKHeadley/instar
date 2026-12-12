@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "slug": "watchdog-active-tree",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T18:24:33.000Z",
+  "artifactPath": "upgrades/side-effects/watchdog-active-tree.md",
+  "sideEffectsPath": "upgrades/side-effects/watchdog-active-tree.md",
+  "artifactSha256": "b25e0b7b9d53853751acfcaf98eaf2d6adce6d88ccf513ba6ec2395d4cce6136",
+  "coveredFiles": [
+    "src/monitoring/SessionWatchdog.ts",
+    "src/monitoring/processTreeActivity.ts",
+    "tests/unit/watchdog-active-tree.test.ts",
+    "upgrades/next/watchdog-active-tree.md",
+    "upgrades/side-effects/watchdog-active-tree.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "src change to the watchdog's stuck-child selection: withholds an interrupt while a command's process tree started a process or used CPU since the previous poll, bounded at 6 h from the process's own start; no new action.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "no action is added; the change only withholds an interrupt, bounded at 6 h per process"
+  }
+}

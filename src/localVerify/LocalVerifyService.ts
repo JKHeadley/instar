@@ -44,6 +44,7 @@
  * `onMainHealthChange` (event-driven withdrawal), `signal` (main-red, main-unverified).
  */
 
+import { parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS } from './routineMainDispatch.js';
 import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -163,6 +164,18 @@ interface NamedFlakeHistory {
   seen: string[];
   quarantinedAt: string | null;
   owner: string;
+}
+
+interface RetriedMainCandidate {
+  head: string;
+  tree: string;
+  coverage: string;
+  headRevision: number;
+  attempt: string;
+  finishedAt: number;
+  generation: number;
+  epoch: number;
+  holder: string;
 }
 
 interface EqualTreeRetryHistory {
@@ -1214,6 +1227,11 @@ export class LocalVerifyService {
   private mainRunOnCurrentHead: string | null = null;
   private localMainBaselineAt: number | null = null;
   private lastMainBaselineRequestAt: number | null = null;
+  private retriedMainHeadRevision = 0;
+  private retriedMainCompletionRevision = 0;
+  private retriedMainCandidate: RetriedMainCandidate | null = null;
+  private retriedMainConfirmationHead: string | null = null;
+  private retriedMainBaseline = false;
   private localMainRunLease: { generation: number; epoch: number | null; holder: string | null } | null = null;
   private equalTreeMainCredits = 0;
   /** Files retried since the last clean local main, held only in this process for a rolling 24 hours. */
@@ -1636,6 +1654,8 @@ export class LocalVerifyService {
   setImportRelatedRerunEnabled(fn: (() => boolean) | null): void { this.importRelatedRerunEnabled = fn; }
 
   setQueueCap(fn: () => unknown): void { this.queueCapSetting = fn; }
+
+  setRoutineMainDispatch(fn: () => unknown): void { this.routineMainDispatchSetting = fn; }
 
   private queueCap(): number {
     const value = this.queueCapSetting?.();
@@ -2095,6 +2115,9 @@ export class LocalVerifyService {
    * verify whenever it differs from the last enqueued or verified head, debounced.
    */
   noteMainHead(sha: string | null, schedule = true): void {
+    if (sha === null || sha !== this.mainObs.head) this.retriedMainHeadRevision++;
+    if (sha !== this.retriedMainCandidate?.head) this.retriedMainCandidate = null;
+    if (sha !== this.retriedMainConfirmationHead) this.retriedMainConfirmationHead = null;
     if (sha === null || !isValidSha(sha)) {
       // One failed read ⇒ the current head is unknown ⇒ no repair admission
       // (the repair exception compares against the CURRENT main head).
@@ -2490,6 +2513,9 @@ export class LocalVerifyService {
   }
 
   private resetMainCreditBudget(cause: 'service-boot' | 'lease-acquired'): void {
+    this.retriedMainCandidate = null;
+    this.retriedMainConfirmationHead = null;
+    this.retriedMainBaseline = false;
     this.mainBaselineClearedBy = { cause, at: new Date(this.now()).toISOString() };
     this.mainCreditGeneration++;
     this.baselinePriorityUsed = false;
@@ -2861,7 +2887,7 @@ export class LocalVerifyService {
       // must not be outlived by a receipt that would restore the credit without it.
       const mustRunOwed = (entry: QueueEntry | undefined): boolean =>
         !!entry && entry.kind === 'main' && !entry.remote && entry.headSha === sha && entry.explicitRerun === true;
-      const receiptKept = !record.flakyRetried?.length && !!creditTrust.holding
+      const receiptKept = !this.retriedMainBaseline && !record.flakyRetried?.length && !!creditTrust.holding
         && !this.queue.some(mustRunOwed) && !mustRunOwed(this.starting ?? undefined) && !mustRunOwed(this.inFlight?.entry)
         && (localRunFinishedAt !== null || (!!proofAttemptId && anchorIsBaseline));
       this.saveMainCreditReceipt(receiptKept ? {
@@ -4695,6 +4721,10 @@ export class LocalVerifyService {
     // refresh age: `main` runs here, so a peer's green can never carry main past the 3 h bound alone.
     if (e.kind === 'main' && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) return false;
     if (e.kind === 'main' && (this.inFlight?.entry.kind === 'main' || this.starting?.kind === 'main' || this.remoteMain())) return false;
+    // The same active grace holds a routine main on either path. Rechecked at
+    // reservation after the peer/protected-head awaits; PR choices remain eligible.
+    if (e.kind === 'main' && this.routineMainGrace
+      && this.applyRoutineMainDispatch(e, [e], this.fairShareState(), this.now(), false) === null) return false;
     return !e.remote && !e.peerAttempt && e !== this.dispatching && e !== this.starting && this.inFlight?.entry !== e
       && !heldPrs.has(e.pr) && (e.remoteAttempts ?? 0) < PEER_LIMITS.maxAttemptsPerEntry && !(e.notBefore && e.notBefore > this.now())
       // Queue controls: a change the operator holds is never handed to a peer.
@@ -4704,6 +4734,13 @@ export class LocalVerifyService {
   /* @self-action-controller: local-verify-peer-dispatch */
   private async dispatchOnce(): Promise<void> {
     if (this.dispatchRunning) return;
+    // Lead view only: a peer running an attempt of ours is re-read before any early return below
+    // (upgrades/next/lead-peer-status-fresh.md). Decides nothing; no peer is offered work here.
+    const leadClient = this.peerClient;
+    if (leadClient && !this.stopped && this.queue.some((e) => e.remote)) {
+      this.dispatchRunning = true;
+      try { await this.refreshOutstandingPeerStatus(leadClient); } finally { this.dispatchRunning = false; }
+    }
     const peers = this.fitPeers(this.configuredPeers());
     const client = this.peerClient;
     if (!client || peers.length === 0) return;
@@ -4734,10 +4771,13 @@ export class LocalVerifyService {
         this.peerHealth.set(peer.machineId, h);
         if (!peerHealthy(h, now)) continue;
         if (this.queue.some((e) => e.remote?.machineId === peer.machineId)) continue; // one outstanding attempt per peer
-        if (now - h.statusAt >= PEER_LIMITS.statusMs || !h.status) {
+        // `statusReadWhileBusy`: a status read for the lead view while our attempt ran there never stands
+        // in for the read that offers this peer work, so the dispatch reads exactly as it did before.
+        if (now - h.statusAt >= PEER_LIMITS.statusMs || !h.status || h.statusReadWhileBusy) {
           const st = await client.status(peer).catch(() => null);
           h.statusAt = this.now();
           h.status = st;
+          h.statusReadWhileBusy = false;
           if (!st) { this.peerFailure(peer, h, 'status-unreachable'); continue; }
           // A disabled peer answered: reachable, so it clears the breaker; it takes no work (below).
           if (st.enabled === false) { noteSuccess(h); continue; }
@@ -5030,6 +5070,28 @@ export class LocalVerifyService {
     if (!this.peerResultTampered.delete(machineId) && this.peerResultTamperedCleared.has(machineId)) return;
     this.peerResultTamperedCleared.add(machineId);
     try { this.seams.clearSignal?.(`local-verify:peer-result-unverified:${machineId}`, 'the peer sent a verified result again'); } catch { /* @silent-fallback-ok: the attention item's own lifecycle still closes it */ }
+  }
+
+  /**
+   * Lead view (`GET /local-verify` peers): a peer holding an attempt of this lead is skipped by dispatch
+   * (one outstanding attempt per peer), and is often left out by the fit filter because the run itself
+   * loads it, so its cached status stayed the idle pre-dispatch snapshot for the whole run, with no
+   * drain shown. Re-read each such peer on the same PEER_LIMITS.statusMs throttle. This decides nothing:
+   * a failed read is not counted toward the breaker (the result poll already judges this peer's health,
+   * and the breaker never ends an outstanding attempt), no helper notice is passed on, and the read is
+   * marked so the dispatch path still re-reads before it offers this peer work again.
+   */
+  private async refreshOutstandingPeerStatus(client: PeerClient): Promise<void> {
+    for (const peer of this.configuredPeers()) {
+      if (!this.queue.some((e) => e.remote?.machineId === peer.machineId)) continue;
+      const h = this.peerHealth.get(peer.machineId) ?? { consecutiveFailures: 0, openUntil: null, status: null, statusAt: 0 };
+      this.peerHealth.set(peer.machineId, h);
+      if (this.now() - h.statusAt < PEER_LIMITS.statusMs) continue;
+      const st = await client.status(peer).catch(() => null); // @silent-fallback-ok: an unread status shows as null with its age; dispatch re-reads it
+      h.status = st;
+      h.statusAt = this.now();
+      h.statusReadWhileBusy = true;
+    }
   }
 
   private peerFailure(peer: PeerTarget, h: PeerHealth, why: string): void {
@@ -5339,7 +5401,7 @@ export class LocalVerifyService {
   }
 
   /** Coordinator view of the peers for `GET /local-verify`. */
-  peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; consecutiveFailures: number; openUntil: string | null; deadlineScale: number; busyLoadPerCore: number | null }>;
+  peersInfo(): { configured: Array<{ machineId: string; healthy: boolean; status: PeerStatus | null; statusAgeMs: number | null; outstandingAttemptId: string | null; consecutiveFailures: number; openUntil: string | null; deadlineScale: number; busyLoadPerCore: number | null }>;
     reserved: Array<{ pr: number; peer: string; attemptId: string; state: string; sentAt: string; sentDuringPause: string | null; adoptedEpoch: number | null; deadlineScale: number }>;
     trust: ReturnType<LocalVerifyService['peerTrustInfo']>;
     worksThroughRestart: boolean; restartEpisode: { id: string; startedAt: string } | null } {
@@ -5347,7 +5409,11 @@ export class LocalVerifyService {
     return {
       configured: this.configuredPeers().map((p) => {
         const h = this.peerHealth.get(p.machineId);
-        return { machineId: p.machineId, healthy: peerHealthy(h, now), status: h?.status ?? null, consecutiveFailures: h?.consecutiveFailures ?? 0, openUntil: h?.openUntil ? new Date(h.openUntil).toISOString() : null,
+        const outstanding = this.queue.find((e) => e.remote?.machineId === p.machineId)?.remote;
+        return { machineId: p.machineId, healthy: peerHealthy(h, now), status: h?.status ?? null,
+          // How old `status` is (null = never read), and this lead's own attempt running there (known here, no read).
+          statusAgeMs: h && h.statusAt > 0 ? Math.max(0, now - h.statusAt) : null, outstandingAttemptId: outstanding?.attemptId ?? null,
+          consecutiveFailures: h?.consecutiveFailures ?? 0, openUntil: h?.openUntil ? new Date(h.openUntil).toISOString() : null,
           // CMT-2085: the peer's configured time-limit scale (1 = normal) and its load-average fallback threshold.
           deadlineScale: carrierScale(p), busyLoadPerCore: p.busyLoadPerCore ?? null };
       }),
@@ -6083,7 +6149,7 @@ export class LocalVerifyService {
       this.reconcileSuitePriority();
       return;
     }
-    const next = this.nextRunnableQueuedEntry();
+    const next = this.nextRunnableQueuedEntry(true);
     if (!next) { this.publishSuitePriority(false); return; }
     // This claim is written BEFORE checking an occupied slot. Once that slot
     // releases, ordinary suites yield and the next pump can start this verify.
@@ -6266,6 +6332,10 @@ export class LocalVerifyService {
   private startQueuedEntry(next: QueueEntry): void {
     const [entry] = this.queue.splice(this.queue.indexOf(next), 1);
     this.lastStartWasMain = entry.kind === 'main';
+    if (entry.kind !== 'main' && this.routineMainGrace?.groupPr === entry.pr && this.now() < this.routineMainGrace.until) {
+      this.audit({ event: 'routine-main-grace-group-started', pr: entry.pr, headSha: entry.headSha });
+      this.routineMainGrace.until = this.now();
+    }
     // SEC-113: a main verify started here while peers could have served it, because D2.3 kept it local.
     if (entry.kind === 'main' && !this.cfg.peerOnly && this.mainOnPeersOn() && !peerMainRoutingAllowed(this.trust(), this.now(), MAIN_HEALTH_LIMITS.unverifiedSuspectMs).allowed) this.mainKeptLocalCount++;
     this.start(entry);
@@ -6318,7 +6388,10 @@ export class LocalVerifyService {
     this.publishSuitePriority(this.nextRunnableQueuedEntry() !== null);
   }
 
-  private nextRunnableQueuedEntry(): QueueEntry | null {
+  private routineMainDispatchSetting: (() => unknown) | null = null;
+  private routineMainGrace: { anchorAt: string; groupPr: number; until: number } | null = null;
+
+  private nextRunnableQueuedEntry(allowRoutineGrace = false): QueueEntry | null {
     // A merge hand-off holds the queue (bounded): the next PR is verified on top of the merge, not against it.
     if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.verifierHold || this.queue.length === 0) {
       return null;
@@ -6370,11 +6443,48 @@ export class LocalVerifyService {
       const self = this.plannedGapSelfMachineId();
       admissible = admissible.filter((e) => !this.plannedGapHolds(e, self));
     }
-    const d = decideStart({
-      foreignHolders: 0, queue: admissible, now: this.now(),
-      fairShare: this.fairShareState(),
-    });
-    return d.kind === 'start' ? admissible[d.index] : null;
+    const fairShare = this.fairShareState();
+    const d = decideStart({ foreignHolders: 0, queue: admissible, now, fairShare });
+    return d.kind === 'start'
+      ? this.applyRoutineMainDispatch(admissible[d.index], admissible, fairShare, now, allowRoutineGrace)
+      : null;
+  }
+
+  private applyRoutineMainDispatch(
+    selected: QueueEntry, admissible: QueueEntry[], fairShare: FairShareState, now: number, allowGrace: boolean,
+  ): QueueEntry | null {
+    if (!this.routineMainDispatchSetting) return selected;
+    let policy: ReturnType<typeof parseRoutineMainDispatchPolicy>;
+    try { policy = parseRoutineMainDispatchPolicy(this.routineMainDispatchSetting()); }
+    catch { return selected; } // @silent-fallback-ok: unreadable opt-in leaves ordinary scheduling in control
+    const oldest = fairShare.oldestUnverifiedMainAt;
+    const anchorAt = this.trust().anchor?.finishedAt;
+    const lease = this.leaseState();
+    if (!policy || !fairShare.mainHealthy || fairShare.oldestUnverifiedMainUnknown
+      || oldest === null || oldest > now || !anchorAt || !this.mainObs.head
+      || !lease.holds || lease.epoch === null || lease.holder !== this.cfg.machineId
+      || this.mainBaselineRequired()) return selected;
+    const main = admissible.find((entry) => entry.kind === 'main' && (entry.notBefore === undefined || entry.notBefore <= now));
+    if (!main || main.explicitRerun || this.queue.some((entry) => entry.kind === 'main' && entry.explicitRerun)) return selected;
+    const latest = routineMainGroupLatestStart(oldest, MAIN_FAIR_SHARE_MS, MAIN_HEALTH_LIMITS.unverifiedSuspectMs);
+    if (selected.kind !== 'main') {
+      // Normal ordering already picks a ready group. Keep it local through the
+      // existing starting/dispatching reservation, only if its runtime fits.
+      return selected.pr === policy.groupPr && !selected.resumeFirst && now > latest ? main : selected;
+    }
+    if (now >= latest || policy.expectedReadyAt === null || policy.expectedReadyAt > Math.min(latest, now + ROUTINE_MAIN_GRACE_MS)
+      || this.queue.some((entry) => entry.pr === policy.groupPr && (entry.remote || entry === this.dispatching))) return selected;
+    const prior = this.routineMainGrace;
+    if (prior?.anchorAt === anchorAt) {
+      return prior.groupPr === policy.groupPr && now < prior.until ? null : selected;
+    }
+    if (!allowGrace || policy.expectedReadyAt < now || this.seams.foreignSuiteHolders().length > 0) return selected;
+    const until = Math.min(now + ROUTINE_MAIN_GRACE_MS, latest);
+    this.routineMainGrace = { anchorAt, groupPr: policy.groupPr, until };
+    this.audit({ event: 'routine-main-grace', headSha: selected.headSha, groupPr: policy.groupPr, until: new Date(until).toISOString() });
+    const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); });
+    setTimer(() => { if (!this.stopped) this.pump(); }, until - now);
+    return null;
   }
 
   /**
@@ -7710,6 +7820,7 @@ export class LocalVerifyService {
     const f = this.inFlight;
     if (!f || f.cancelled) return;
     f.cancelled = true;
+    if (f.entry.kind === 'main') this.invalidateRetriedMainPair();
     if (f.trialHandle) { f.trialHandle.cancelTrial?.(reason); return; }
     this.publishSuitePriority(false);
     this.audit({ event: 'cancel', pr: f.entry.pr, headSha: f.entry.headSha, reason });
@@ -7781,6 +7892,9 @@ export class LocalVerifyService {
       for (const w of waiters) w();
       return;
     }
+    if (f.entry.kind === 'main' && (f.cancelled || result?.kind === 'requeue' || isVerifierMismatch(result))) {
+      this.invalidateRetriedMainPair();
+    }
     if (f.cancelled) {
       this.audit({ event: 'cancelled', pr: f.entry.pr, headSha: f.entry.headSha, exit });
       if (f.entry.kind === 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
@@ -7799,7 +7913,7 @@ export class LocalVerifyService {
         this.completeMain(this.syntheticError(f.entry, !result || result.kind === 'crash' ? 'crash' : 'invalid-record'), f.entry,
           undefined, undefined, 'local', f.token);
       } else {
-        this.completeMain(result.record, f.entry, { reasons: result.reasons, failures: result.failures, runLog: `${f.token}.log`, flakyTestLines: result.flakyTestLines, fileCounts: result.fileCounts }, undefined, 'local', f.token);
+        this.completeMain(result.record, f.entry, { reasons: result.reasons, failures: result.failures, runLog: `${f.token}.log`, flakyTestLines: result.flakyTestLines, fileCounts: result.fileCounts, retriedMainEvidence: result.retriedMainEvidence }, undefined, 'local', f.token);
       }
     } else if (f.entry.stack && result?.kind !== 'requeue') {
       // Stacked start: the run's result goes to the provisional store (exact green) or is discarded
@@ -7972,15 +8086,92 @@ export class LocalVerifyService {
     };
   }
 
+  private invalidateRetriedMainPair(): void {
+    this.retriedMainCompletionRevision++;
+    this.retriedMainCandidate = null;
+  }
+
+  private async considerRetriedMainBaseline(
+    candidate: RetriedMainCandidate, previous: RetriedMainCandidate | null, completionRevision: number,
+  ): Promise<void> {
+    const head = await this.seams.baseHead?.('main').catch(() => null); // @silent-fallback-ok: without a protected read, no fallback grant
+    const lease = this.leaseState();
+    if (this.stopped || head !== candidate.head || this.mainObs.head !== head || !this.health.isHealthy()
+      || this.health.snapshot().lastGreenHead !== head || !lease.holds || lease.epoch !== candidate.epoch
+      || lease.holder !== candidate.holder || this.mainCreditGeneration !== candidate.generation
+      || candidate.headRevision !== this.retriedMainHeadRevision
+      || completionRevision !== this.retriedMainCompletionRevision
+      || !this.installedVerifierMatches() || this.equalTreeRetryHistoryKnown || this.localMainBaselineAt !== null
+      || !Number.isFinite(candidate.finishedAt) || candidate.finishedAt > this.now()) return;
+    if (previous) {
+      if (previous.head !== head || previous.tree !== candidate.tree || previous.coverage !== candidate.coverage
+        || previous.headRevision !== candidate.headRevision
+        || previous.generation !== candidate.generation || previous.epoch !== candidate.epoch
+        || previous.holder !== candidate.holder || previous.attempt === candidate.attempt
+        || previous.finishedAt >= candidate.finishedAt
+        || this.now() - previous.finishedAt >= EQUAL_TREE_REPEAT_RETRY_WINDOW_MS) return;
+      if (!this.saveMainCreditReceipt(null)) {
+        this.failEqualTreeRetryHistoryPersistence('retried-main-stale-receipt-clear-failed');
+        return;
+      }
+      this.retriedMainBaseline = true;
+      this.equalTreeRetryHistoryKnown = true;
+      this.equalTreeCleanMain = null;
+      this.localMainBaselineAt = candidate.finishedAt;
+      this.equalTreeMainCredits = 0;
+      this.equalTreeMainCreditedHeads.clear();
+      this.baselinePriorityUsed = false;
+      this.lastMainBaselineRequestAt = null;
+      this.audit({ event: 'main-retried-baseline-established', headSha: head, coverage: candidate.coverage });
+      return;
+    }
+    if (this.retriedMainConfirmationHead === head) return;
+    this.retriedMainCandidate = candidate;
+    this.retriedMainConfirmationHead = head;
+    this.audit({ event: 'main-retried-baseline-confirmation-queued', headSha: head, coverage: candidate.coverage });
+    this.enqueueMain(head, 'rerun');
+  }
+
   /** Completion of a `main` verify: feeds main health only, never the PR index or journal. */
-  private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown }, dispatchedAt?: number, source: 'local' | 'peer' = 'local', attemptToken?: string): void {
+  private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown; retriedMainEvidence?: { coverage: string; failedFiles: string[] } }, dispatchedAt?: number, source: 'local' | 'peer' = 'local', attemptToken?: string): void {
+    const previousRetriedMain = this.retriedMainCandidate;
+    this.invalidateRetriedMainPair();
+    const completionRevision = this.retriedMainCompletionRevision;
     const v = validateRecord(record);
     if (!v.ok || record.kind !== 'main' || record.headSha !== entry.headSha) {
       this.audit({ event: 'record-rejected', kind: 'main', errors: v.ok ? ['kind-or-head'] : v.errors });
       return;
     }
     const head = record.headSha;
+    const retryEvidence = run?.retriedMainEvidence;
+    const started = this.localMainRunLease;
+    const retryHistory = source === 'local' && retryEvidence && !this.equalTreeRetryHistoryKnown
+      ? this.readFlakyHistory() : null;
+    const now = this.now();
+    // Unrestorable history cannot grant credit. Retain its unexpired negative evidence so a
+    // first fallback candidate doesn't erase an earlier retry before the second run is compared.
+    for (const { file, seenAt } of retryHistory?.equalTreeRetryHistory?.files ?? []) {
+      if (seenAt <= now && now - seenAt < EQUAL_TREE_REPEAT_RETRY_WINDOW_MS && !this.equalTreeRepeatRetryFiles.has(file)) {
+        this.equalTreeRepeatRetryFiles.set(file, seenAt);
+      }
+    }
     const mainRetryState = this.inspectEqualTreeRetryFiles(record);
+    const retriedMain = source === 'local' && !this.cfg.peerOnly && record.outcome === 'success'
+      && this.localMainBaselineAt === null && !this.equalTreeRetryHistoryKnown && !this.retriedMainBaseline
+      && attemptToken && started && typeof started.epoch === 'number' && started.holder === this.cfg.machineId
+      && this.mainObs.head === head && this.mainRunOnCurrentHead === head && record.baseSha === head
+      && !record.borrowed && record.machineId === this.cfg.machineId && record.verifierVersion === this.cfg.verifierVersion
+      && record.policyHash === this.policyHash && record.nodeVersion === this.cfg.nodeVersion
+      && hasCompleteGreenGatingLanes(record) && isValidSha(record.mergeTree)
+      && retryEvidence && /^[a-f0-9]{64}$/.test(retryEvidence.coverage) && Array.isArray(retryEvidence.failedFiles)
+      && mainRetryState.files.length > 0 && mainRetryState.files.length === record.flakyRetried?.length
+      && mainRetryState.files.every((file) => /^tests\/(?:[^/\\\s]+\/)*[^/\\\s]+$/.test(file)
+        && !file.split('/').some((part) => part === '.' || part === '..') && retryEvidence.failedFiles.includes(file))
+      && retryEvidence.failedFiles.length === mainRetryState.files.length
+      && mainRetryState.repeats.length === 0 && !retryHistory?.unreadable
+      ? { head, tree: record.mergeTree, coverage: retryEvidence.coverage, headRevision: this.retriedMainHeadRevision, attempt: attemptToken,
+        finishedAt: Date.parse(record.finishedAt), generation: started.generation, epoch: started.epoch, holder: started.holder }
+      : null;
     const repeatedMainFiles = this.equalTreeRetryHistoryKnown
       ? mainRetryState.repeats.map((file) => ({ file, firstSeenAt: this.equalTreeRepeatRetryFiles.get(file) ?? null })) : [];
     const repeatedMainRetry = this.equalTreeRetryHistoryKnown && mainRetryState.repeats.length > 0;
@@ -8094,6 +8285,7 @@ export class LocalVerifyService {
               && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
               && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record);
             if (establishesRetryHistory) {
+              this.retriedMainBaseline = false;
               this.equalTreeRepeatRetryFiles.clear();
               this.equalTreeRetryHistoryKnown = true;
               this.equalTreeCleanMain = { headSha: head, finishedAt: record.finishedAt };
@@ -8122,7 +8314,7 @@ export class LocalVerifyService {
               && !record.borrowed && record.machineId === this.cfg.machineId
               && record.verifierVersion === this.cfg.verifierVersion && record.nodeVersion === this.cfg.nodeVersion
               && record.policyHash === this.policyHash && hasCompleteGreenGatingLanes(record)
-              && mainRetryDeclineReason === null) {
+              && mainRetryDeclineReason === null && !this.retriedMainBaseline) {
               t.anchor = {
                 head, finishedAt: record.finishedAt, fullEvidence: true,
                 machineId: record.machineId, verifierVersion: record.verifierVersion,
@@ -8168,6 +8360,7 @@ export class LocalVerifyService {
     // baseline (a repeat, or a retry while history is unknown). A known first retry passes this line
     // and the child still has to clear every proof gate in maybeCreditEqualTreeMain.
     else if (mainRetryDeclineReason) parentEvidenceDeclineReason = mainRetryDeclineReason;
+    else if (this.retriedMainBaseline && mainRetryState.files.length > 0) parentEvidenceDeclineReason = 'parent-fallback-needs-clean-run';
     else if (parentRunLease?.generation !== this.mainCreditGeneration) parentEvidenceDeclineReason = 'parent-credit-generation-mismatch';
     else if (!currentLease.holds) parentEvidenceDeclineReason = 'lease-not-held-at-parent-completion';
     else if (parentRunLease.epoch !== currentLease.epoch) parentEvidenceDeclineReason = 'parent-lease-epoch-mismatch';
@@ -8235,7 +8428,7 @@ export class LocalVerifyService {
             this.audit({ event: 'first-part-episode-write-failed', detail: String(e) });
           });
         }
-      } catch (e) { this.audit({ event: 'first-part-episode-write-failed', detail: String(e) }); }
+      } catch (e) { this.audit({ event: 'first-part-episode-write-failed', detail: String(e) }); } // @silent-fallback-ok: the write failure is recorded in the audit log
       // SEC-113 D2.4: this machine's own red on a head a peer called green (after the two-strike rerun).
       if (source === 'local' && record.outcome === 'failure' && !this.cfg.peerOnly) {
         const snap = this.health.snapshot();
@@ -8250,7 +8443,12 @@ export class LocalVerifyService {
           if (this.lateParentEvidence?.head === head) this.lateParentEvidence = null;
         }
       }
-      if (source === 'local' && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, attemptToken);
+      if (source === 'local' && !this.cfg.peerOnly) {
+        const historySaved = this.persistEqualTreeRetryHistory(true, attemptToken);
+        if (historySaved && retriedMain && action !== 'stale' && action !== 'rerun') {
+          await this.considerRetriedMainBaseline(retriedMain, previousRetriedMain, completionRevision);
+        }
+      }
       this.pump(); // a hold that just lifted (or just engaged) changes what may start
     }).catch((e) => {
       if (localParentFullEvidence && pendingCreditHead) {

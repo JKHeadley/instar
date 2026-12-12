@@ -25,3 +25,5 @@ The main-line test can now go to whichever machine is free first. This is a sett
 ## What you will notice
 
 Nothing until you turn the setting on. With it on and two test machines, the main-line test starts sooner and changes waiting to be tested get the coordinator back more often. With one machine, or with the setting off, nothing changes.
+
+A coordinator can also wait up to five minutes for a screened group that is about to be ready. It only waits when the group and the next main check have time to finish within the usual health limits. Main repair, overdue baselines and deliberate reruns still take their usual turns. The switch is off by default and can be turned off while the server is running.

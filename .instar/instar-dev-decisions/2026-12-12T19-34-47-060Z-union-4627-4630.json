@@ -1,0 +1,158 @@
+{
+  "ts": "2026-12-12T19:34:47.060Z",
+  "slug": "union-4627-4630",
+  "headCommit": "a53ed93f8d4a63bffdee7d2f7e1cd20c6ffd67c3",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "new capability: new exported class / subsystem added"
+  ],
+  "belowFloor": false,
+  "files": 12,
+  "loc": 440,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-routine-main-dispatch.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/StatusReconciler.ts",
+      "src/localVerify/floorGate.ts",
+      "src/localVerify/localVerifyWiring.ts",
+      "src/localVerify/orchestrator.ts",
+      "src/localVerify/peer.ts",
+      "src/localVerify/reconcilerSeams.ts",
+      "src/localVerify/routineMainDispatch.ts",
+      "src/monitoring/SessionWatchdog.ts",
+      "src/monitoring/processTreeActivity.ts",
+      "src/templates/scripts/convergence-check.sh"
+    ],
+    "addedLines": 412,
+    "deletedLines": 28
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Join of four separately reviewed changes; members keep their own reviews, and an independent reviewer checked the exact composition.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T19-23-16-000Z-union-4627-4630.json",
+      "hash": "8a9260b561e8b142b6278d04a3838a9f6d9fe1f1",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/union-4627-4630.md",
+      "hash": "4006b5a14f8e847f5c54450216ce0413d95c2ecc",
+      "stagedHash": "4006b5a14f8e847f5c54450216ce0413d95c2ecc"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 111
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 561
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-routine-main-dispatch.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "3d96d9837ec36942b903d85133fd92bb7e2809a7"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 214,
+        "deleted": 16,
+        "baseBlob": "58c2626f474bfa776f353d5f5ed68080e043b561",
+        "stagedBlob": "80beb315770066e551da2698d65545075ed0952c"
+      },
+      {
+        "path": "src/localVerify/StatusReconciler.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "8f78048a0bcc1600d04c3607a999bc4e465f8df7",
+        "stagedBlob": "f7fd4c61ba1dae5b0296f73c73fcebac7b89a078"
+      },
+      {
+        "path": "src/localVerify/floorGate.ts",
+        "added": 33,
+        "deleted": 5,
+        "baseBlob": "0ebd162ad774001c2e1fcf145295cb1b65d85733",
+        "stagedBlob": "d233f36d32c00f28c2f39cc8cc014bd2164979f5"
+      },
+      {
+        "path": "src/localVerify/localVerifyWiring.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "95bde474a28e392c2c3ac38e77453b1ab762559c",
+        "stagedBlob": "083617801989de83e07c9178c078f2b8706d91ad"
+      },
+      {
+        "path": "src/localVerify/orchestrator.ts",
+        "added": 16,
+        "deleted": 0,
+        "baseBlob": "be3e2ca2b90a0811b7b6fa142adce636d56056ce",
+        "stagedBlob": "9deddeed995407216358fd02797db210c0ede74f"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "4843dc797ee7b19add960aa94d086e0e0efe8b2a",
+        "stagedBlob": "074843b12b33426e931bc455cb088a15709001b5"
+      },
+      {
+        "path": "src/localVerify/reconcilerSeams.ts",
+        "added": 16,
+        "deleted": 5,
+        "baseBlob": "fe87662c73e22ed6e4efc75ffca8493cf085a3fb",
+        "stagedBlob": "a5c7489831dec303c8480a5665c75ace08120a4e"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 28,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "a619fee090fc86957e02b33ef972abbbf0340e8d"
+      },
+      {
+        "path": "src/monitoring/SessionWatchdog.ts",
+        "added": 20,
+        "deleted": 0,
+        "baseBlob": "d4962962cfa4e003d2db98e6913705287f0988a0",
+        "stagedBlob": "07b753a7dba73c3565e9e3c877827986d7657c4b"
+      },
+      {
+        "path": "src/monitoring/processTreeActivity.ts",
+        "added": 54,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "8359dd6c5619e868738538a67d52590e901abf37"
+      },
+      {
+        "path": "src/templates/scripts/convergence-check.sh",
+        "added": 19,
+        "deleted": 0,
+        "baseBlob": "b622f780667e0d64089ea727b4563880c6e37368",
+        "stagedBlob": "3c9b5f125393b2bde618340d666661d6bf6fde93"
+      }
+    ]
+  }
+}

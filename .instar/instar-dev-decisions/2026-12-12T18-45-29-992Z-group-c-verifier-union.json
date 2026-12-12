@@ -1,0 +1,74 @@
+{
+  "ts": "2026-12-12T18:45:29.992Z",
+  "slug": "group-c-verifier-union",
+  "headCommit": "451206dfe9a5ed47d2e275c0df8fdbd79af07831",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 2,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 1,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined verifier changes retain their member reviews and have an independent review of the exact composition.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T18-39-05-935Z-group-c-verifier-union-935a8356.json",
+      "hash": "c34f16c97791618594b0b5c41f51db4230219fef",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-c-verifier-union.md",
+      "hash": "a0db48119957ed2463041af9a81507fd04023982",
+      "stagedHash": "a0db48119957ed2463041af9a81507fd04023982"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-main-on-peer.md",
+      "hash": "4438a720a26dc303768209cefce54da398e5adf6",
+      "stagedHash": "4438a720a26dc303768209cefce54da398e5adf6",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-main-on-peer-convergence.md",
+        "stagedHash": "b7c3b64bbe712686e8c57a914cf7a51fc8764bc6"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 645
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "1b725f0d22d9a505a34a341945d1eb3bdfb70dcc",
+        "stagedBlob": "80beb315770066e551da2698d65545075ed0952c"
+      }
+    ]
+  }
+}
