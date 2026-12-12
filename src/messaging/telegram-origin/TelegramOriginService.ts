@@ -738,7 +738,7 @@ export class TelegramOriginService {
   async sendBot(input: { method: string; accountId: string; params: BotParameters; attachments?: import('./OriginMultipart.js').PreparedOriginAttachments },
     network: OriginBotTransport): Promise<Response> {
     const operation = this.prepareBot(input);
-    return this.runFirstSend(operation.record.operationId, async () => { try {
+    return this.runFirstSend(operation.record.operationId, async () => { let stage: ExecutionStage = 'logical-send-lookup'; try {
       if (this.#scope.getStore()?.logicalSendKey) {
         if (!this.options.store.getOperation) throw new TelegramOriginHoldError('logical-send-index-unavailable', operation.record.operationId);
         const existing = await this.options.store.getOperation(operation.record.operationId);
@@ -767,11 +767,19 @@ export class TelegramOriginService {
             existing.operation?.state === 'outcome-unknown' ? 'outcome-unknown' : 'held');
         }
       }
+      stage = 'bind-revision';
       await this.bindRevision(operation);
+      stage = 'admit';
       await this.admit(operation);
+      stage = 'execute';
       return await this.executePreparedBot(operation, network);
     } catch (error) {
       if (error instanceof QuietRecordedError || error instanceof TelegramOriginHoldError) throw error;
+      // Name where it failed before holding: this catch covers any unexpected failure, and without
+      // this line the operator sees only an unknown outcome (two operator sends on 12 Dec 2026 left
+      // no cause at all). Only fixed labels are logged, never error text, which may echo private
+      // message content. The hold itself is unchanged.
+      console.warn(`[telegram-origin] origin-execution-state-unavailable: held ${operation.record.operationId} at ${stage} (${executionFailureCategory(error)})`);
       return this.#hold(operation, 'origin-execution-state-unavailable');
     } });
   }
@@ -1078,6 +1086,22 @@ export class TelegramOriginService {
 }
 
 /** One line naming a failed network call: its message and error code, never a credential. */
+/** Where the first send was when an unexpected failure reached the catch-all hold. */
+export type ExecutionStage = 'logical-send-lookup' | 'bind-revision' | 'admit' | 'execute';
+
+/**
+ * A fixed category for an unexpected failure. It never reads the error's name, message, cause,
+ * stack or code, and never converts the thrown value to a string (that can throw, or echo private
+ * message text), so it cannot fail and cannot leak.
+ */
+export function executionFailureCategory(error: unknown): 'type-error' | 'range-error' | 'syntax-error' | 'error' | 'non-error-thrown' {
+  if (error instanceof TypeError) return 'type-error';
+  if (error instanceof RangeError) return 'range-error';
+  if (error instanceof SyntaxError) return 'syntax-error';
+  if (error instanceof Error) return 'error';
+  return 'non-error-thrown';
+}
+
 function describeTransportFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const code = fetchFailureCode(error);
