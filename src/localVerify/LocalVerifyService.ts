@@ -44,7 +44,7 @@
  * `onMainHealthChange` (event-driven withdrawal), `signal` (main-red, main-unverified).
  */
 
-import { parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS } from './routineMainDispatch.js';
+import { parseRoutineMainDispatchPolicy, routineMainGroupLatestStart, ROUTINE_MAIN_GRACE_MS, PREFERRED_PEER_OFFER_MS } from './routineMainDispatch.js';
 import { studioTraceBegin, studioTraceEnd } from '../monitoring/StudioServingTrace.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -4699,11 +4699,43 @@ export class LocalVerifyService {
   private scheduleDispatch(): void {
     if (this.dispatchScheduled || this.cfg.peerOnly || !this.peerClient) return;
     this.dispatchScheduled = true;
-    const run = () => { this.dispatchScheduled = false; void this.dispatchOnce().catch((e) => this.audit({ event: 'peer-dispatch-error', detail: e instanceof Error ? e.message : String(e) })); };
+    const run = () => {
+      this.dispatchScheduled = false;
+      const offer = this.preferredPeerOffer;
+      void this.dispatchOnce().catch((e) => this.audit({ event: 'peer-dispatch-error', detail: e instanceof Error ? e.message : String(e) }))
+        .finally(() => { if (offer && this.preferredPeerOffer === offer) this.finishPreferredPeerOffer(offer); });
+    };
     if (this.seams.setTimer) this.seams.setTimer(run, 0); else setImmediate(run);
   }
 
+  private readonly parallelStackAttempts = new WeakMap<QueueEntry, string>();
+
+  private parallelChangeAllowed(entry: QueueEntry, placement: 'local' | 'peer'): boolean {
+    if (entry.kind === 'main' || !this.readRoutineMainDispatch()) return true;
+
+    const remote = this.queue.filter((item) => item.kind !== 'main' && item.remote);
+    if (placement === 'peer') {
+      return remote.length === 0
+        && (!this.starting || this.starting.kind === 'main')
+        && (!this.inFlight || this.inFlight.entry.kind === 'main');
+    }
+
+    if (remote.length === 0) return true;
+    const base = remote[0];
+    return remote.length === 1 && base.remote?.state === 'accepted'
+      && this.parallelStackMatches(entry, base, base.remote.attemptId);
+  }
+
+  private parallelStackMatches(entry: QueueEntry, base: QueueEntry, attempt: string): boolean {
+    const stack = entry.stack;
+    return !!stack && !base.stack && base.baseRefName === 'main'
+      && stack.basePr === base.pr && stack.baseHeadSha === base.headSha
+      && stack.observedMainSha === base.baseSha && stack.observedMainSha === this.mainObs.head
+      && this.parallelStackAttempts.get(entry) === attempt;
+  }
+
   private dispatchable(e: QueueEntry, heldPrs: Set<number>): boolean {
+    if (!this.parallelChangeAllowed(e, 'peer')) return false;
     if (e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead) return false;
     if (e.kind !== 'main' && this.mergeConflictCheckHead !== null) return false;
     // The replay marker is coordinator-owned and changes state at local child
@@ -4742,6 +4774,11 @@ export class LocalVerifyService {
       try { await this.refreshOutstandingPeerStatus(leadClient); } finally { this.dispatchRunning = false; }
     }
     const peers = this.fitPeers(this.configuredPeers());
+    const offer = this.preferredPeerOffer;
+    if (offer && this.now() < offer.until && this.readRoutineMainDispatch()?.preferredPeerMachineId === offer.peer) {
+      const index = peers.findIndex((peer) => peer.machineId === offer.peer);
+      if (index > 0) peers.unshift(peers.splice(index, 1)[0]);
+    }
     const client = this.peerClient;
     if (!client || peers.length === 0) return;
     if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.verifierHold) return;
@@ -4811,7 +4848,7 @@ export class LocalVerifyService {
           // eligible one (a ladder car during a drain, say) can still go to it.
           let gapHeld = false;
           const eligible = (e: QueueEntry) => {
-            if (!this.dispatchable(e, held)) return false;
+            if (!this.dispatchable(e, held) || !this.preferredPeerAllows(e, peer.machineId)) return false;
             if (this.plannedGapHolds(e, peer.machineId)) { gapHeld = true; return false; }
             return true;
           };
@@ -4836,6 +4873,8 @@ export class LocalVerifyService {
         if (picked === null) return;
         if (picked === 'skip-peer') continue;
         const entry: QueueEntry = picked;
+        // A short offer must never acquire an unbounded base-refresh reservation.
+        if (offer?.entry === entry && (entry.stack || decideBaseRefresh(entry, { now: this.now(), mainMovedAt: this.mainMovedAt }))) continue;
         let mainAtDispatch: string | null = null;
         if (entry.kind === 'main' && this.seams.readMainForDispatch) {
           this.dispatching = entry;
@@ -4884,7 +4923,8 @@ export class LocalVerifyService {
         const lease2 = this.leaseState();
         const hold2 = this.holdDecision();
         const held2 = new Set(hold2.active ? hold2.heldPrs.map((x) => x.pr) : []);
-        if (!this.queue.includes(entry) || !this.dispatchable(entry, held2) || !lease2.holds || lease2.epoch !== lease.epoch) continue;
+        if (!this.queue.includes(entry) || !this.dispatchable(entry, held2) || !this.preferredPeerAllows(entry, peer.machineId)
+          || !lease2.holds || lease2.epoch !== lease.epoch) continue;
         // The scheduling holds again too: a merge hand-off (or anything else that holds the queue)
         // that began during the awaits means the next verify must wait for it, remote or local.
         if (this.stopped || this.restoring || this.blockedBy || this.mergeHold || this.verifierHold) return;
@@ -6163,6 +6203,7 @@ export class LocalVerifyService {
       this.audit({ event: 'overlap', where: 'before-start', holders: holders.map((h) => h.pid) });
       return;
     }
+    if (this.offerPreferredPeerFirst(next)) return;
     if (next.kind !== 'main' && (this.stackPinsStale(next) || decideBaseRefresh(next, { now: this.now(), mainMovedAt: this.mainMovedAt }))) {
       // The verify tests the merge with TODAY's base: re-read it right before the start, and
       // confirm the PR is still open (a PR merged or closed while it waited is dropped, not run).
@@ -6389,6 +6430,8 @@ export class LocalVerifyService {
   }
 
   private routineMainDispatchSetting: (() => unknown) | null = null;
+  private preferredPeerOffer: { entry: QueueEntry; peer: string; until: number } | null = null;
+  private readonly preferredPeerOffered = new WeakSet<QueueEntry>();
   private routineMainGrace: { anchorAt: string; groupPr: number; until: number } | null = null;
 
   private nextRunnableQueuedEntry(allowRoutineGrace = false): QueueEntry | null {
@@ -6421,6 +6464,7 @@ export class LocalVerifyService {
     // One `main` verify at a time: a pending one waits while a peer runs another.
     const mainOnPeer = !!this.remoteMain();
     let admissible: QueueEntry[] = ordered.filter((e) => !e.remote && e !== this.dispatching
+      && this.parallelChangeAllowed(e, 'local')
       && !(mainOnPeer && e.kind === 'main')
       && !(e.kind === 'main' && e.headSha === this.mainParentCreditPendingHead));
     // Queue controls, the start check: a change the operator holds never starts (its entry is
@@ -6450,17 +6494,62 @@ export class LocalVerifyService {
       : null;
   }
 
+  private readRoutineMainDispatch(): ReturnType<typeof parseRoutineMainDispatchPolicy> {
+    try { return parseRoutineMainDispatchPolicy(this.routineMainDispatchSetting?.()); }
+    catch { return null; } // @silent-fallback-ok: unreadable opt-in leaves ordinary scheduling in control
+  }
+
+  private preferredPeerAllows(entry: QueueEntry, machineId: string): boolean {
+    const offer = this.preferredPeerOffer;
+    return !offer || offer.entry !== entry || this.now() >= offer.until
+      || this.readRoutineMainDispatch()?.preferredPeerMachineId !== offer.peer || offer.peer === machineId;
+  }
+
+  private finishPreferredPeerOffer(offer: NonNullable<LocalVerifyService['preferredPeerOffer']>): void {
+    if (this.preferredPeerOffer !== offer) return;
+    this.preferredPeerOffer = null;
+    if (!this.stopped) this.pump();
+  }
+
+  private offerPreferredPeerFirst(entry: QueueEntry): boolean {
+    if (entry.kind === 'main' || entry.stack || entry.resumeFirst || !this.peerClient || !this.health.isHealthy()) return false;
+    const policy = this.readRoutineMainDispatch();
+    const peer = policy?.preferredPeerMachineId;
+    if (!peer || policy.groupPr === entry.pr) return false;
+    const now = this.now();
+    const previous = this.preferredPeerOffer;
+    if (previous?.entry === entry) {
+      if (previous.peer === peer && now < previous.until) return true;
+      this.preferredPeerOffer = null;
+    }
+    if (this.preferredPeerOffer || this.preferredPeerOffered.has(entry)
+      || decideBaseRefresh(entry, { now, mainMovedAt: this.mainMovedAt })
+      || !this.dispatchable(entry, new Set())
+      || !this.configuredPeers().some((target) => target.machineId === peer)
+      || this.queue.some((other) => other.remote?.machineId === peer)) return false;
+    this.preferredPeerOffered.add(entry);
+    const offer = { entry, peer, until: now + PREFERRED_PEER_OFFER_MS };
+    this.preferredPeerOffer = offer;
+    this.audit({ event: 'preferred-peer-offer', pr: entry.pr, headSha: entry.headSha, peer, until: new Date(offer.until).toISOString() });
+    const setTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); });
+    const wake = () => {
+      if (this.preferredPeerOffer !== offer) return;
+      const remaining = offer.until - this.now();
+      if (remaining > 0) { setTimer(wake, remaining); return; }
+      this.finishPreferredPeerOffer(offer);
+    };
+    setTimer(wake, PREFERRED_PEER_OFFER_MS);
+    return true;
+  }
+
   private applyRoutineMainDispatch(
     selected: QueueEntry, admissible: QueueEntry[], fairShare: FairShareState, now: number, allowGrace: boolean,
   ): QueueEntry | null {
-    if (!this.routineMainDispatchSetting) return selected;
-    let policy: ReturnType<typeof parseRoutineMainDispatchPolicy>;
-    try { policy = parseRoutineMainDispatchPolicy(this.routineMainDispatchSetting()); }
-    catch { return selected; } // @silent-fallback-ok: unreadable opt-in leaves ordinary scheduling in control
+    const policy = this.readRoutineMainDispatch();
     const oldest = fairShare.oldestUnverifiedMainAt;
     const anchorAt = this.trust().anchor?.finishedAt;
     const lease = this.leaseState();
-    if (!policy || !fairShare.mainHealthy || fairShare.oldestUnverifiedMainUnknown
+    if (!policy?.groupPr || !fairShare.mainHealthy || fairShare.oldestUnverifiedMainUnknown
       || oldest === null || oldest > now || !anchorAt || !this.mainObs.head
       || !lease.holds || lease.epoch === null || lease.holder !== this.cfg.machineId
       || this.mainBaselineRequired()) return selected;
@@ -6856,6 +6945,7 @@ export class LocalVerifyService {
     if (!isValidSha(liveMain)) return { ok: false, code: 'pr-unreadable' };
     const runningBase = activeBase();
     if (!runningBase) return refuse('stack-base-not-active', 'base-not-active');
+    const runningAttempt = runningBase.remote?.attemptId;
     if (baseView.headRefOid !== runningBase.headSha) return refuse('stack-base-moved', 'base-head-moved', { running: runningBase.headSha, current: baseView.headRefOid });
     // The base head must contain current main, or the union run misses main's newer commits.
     // Unknown (the object is not in the local clone) admits with an audit: the exact-tree proof
@@ -6894,6 +6984,10 @@ export class LocalVerifyService {
       baseResolvedAt: 0, files: viewFiles(depView), text: prMatchText(depView.title, depView.body),
       stack: { basePr, baseHeadSha: base.headSha, observedMainSha: liveMain },
     };
+    if (base === runningBase && runningAttempt
+      && runningAttempt === base.remote?.attemptId) {
+      this.parallelStackAttempts.set(entry, runningAttempt);
+    }
     this.queue.push(entry);
     this.firstPartGroups.assign(pr);
     this.audit({ event: 'stacked-start-admitted', pr, headSha, basePr, baseHeadSha: base.headSha, observedMainSha: liveMain });

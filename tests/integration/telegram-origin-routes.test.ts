@@ -32,7 +32,7 @@ describe('Telegram origin through the complete reply HTTP pipeline', () => {
     const text = 'The GitHub *read* action is ready. Reply **"approve GitHub reads"**. Literal code: `<b>example</b>`.';
     const body = { text };
     const capacity = held ? vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained')
-      .mockResolvedValue({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } }) : null;
+      .mockResolvedValue({ grant: null, refusal: { cause: 'account-unknown', leaseFreshness: null } }) : null;
     try {
       const credential = producer === 'session' ? h.sessionToken
         : h.runtime.service.issueAutomationReply('telegram-server', 42, body);

@@ -1,0 +1,99 @@
+{
+  "ts": "2026-12-12T22:07:57.385Z",
+  "slug": "held-send-cause",
+  "headCommit": "5d0d5fc249584b088d232df0fe8e884ddc6c52e1",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 38,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+      "src/messaging/telegram-origin/OriginStoreBackend.ts",
+      "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+      "src/messaging/telegram-origin/TelegramOriginService.ts"
+    ],
+    "addedLines": 28,
+    "deletedLines": 10
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "closed",
+    "reason": "the only added action arms the existing short-retry episode, bounded by its four steps and per-lifetime wake budget"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Telegram origin send path: quick-clearing capacity refusals get the existing 2 s step and armed short retry; every capacity refusal logs its cause; durable reason, schema and notice path unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T21-57-18-000Z-held-send-cause.json",
+      "hash": "73048c5318733dae5cd191f5d370671ddfce2904",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/held-send-cause.md",
+      "hash": "5bad8a0b5f69d948d31735915383db62a47cce83",
+      "stagedHash": "5bad8a0b5f69d948d31735915383db62a47cce83"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 78
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 62
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1911
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/telegram-origin/OriginEgressCapacity.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "1d034c9f158ba540d5e441ecd3957d4780fe3b33",
+        "stagedBlob": "4ab1d7449d187c8d12dcaa36e7246ae16475792a"
+      },
+      {
+        "path": "src/messaging/telegram-origin/OriginStoreBackend.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "84a387daaf8433289faa7d97684bfaf00c85fb13",
+        "stagedBlob": "ed668e7a3973389d842e9ad6dd24418bdc452011"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginRuntime.ts",
+        "added": 3,
+        "deleted": 2,
+        "baseBlob": "15be06f6043bba2a26c5749416da07db00742eef",
+        "stagedBlob": "c59936c8c0d5d3abfa4648646b6a2572acf44541"
+      },
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginService.ts",
+        "added": 14,
+        "deleted": 6,
+        "baseBlob": "a01e346e4655900c9234c064711ec017a6376771",
+        "stagedBlob": "09df68a7c68f65a267f7d86f1a6485f6398b135c"
+      }
+    ]
+  }
+}

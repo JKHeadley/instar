@@ -79,7 +79,7 @@ describe('origin recovery history representation', () => {
     const text = 'The *read* action needs **approval**. Keep `<b>literal code</b>` unchanged.';
     const formatted = formatForTelegram(text, 'markdown');
     const capacity = vi.spyOn(h.runtime.service.options.capacity!, 'reserveExplained')
-      .mockResolvedValue({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } });
+      .mockResolvedValue({ grant: null, refusal: { cause: 'account-unknown', leaseFreshness: null } });
     await expect(h.runtime.service.runWithSessionToken(h.sessionToken, async () =>
       h.runtime.service.runWithSendPolicyInput(text, undefined, () => telegramFetch(
         `https://api.telegram.org/bot${h.token}/sendMessage`, { method: 'POST',

@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "slug": "origin-hold-log",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-12T21:57:20.000Z",
+  "artifactPath": "upgrades/side-effects/origin-hold-log.md",
+  "sideEffectsPath": "upgrades/side-effects/origin-hold-log.md",
+  "artifactSha256": "816108b19df5983fd844b4a0a4c71f57611078e89483a82f26cbaac9f0dc45fe",
+  "coveredFiles": [
+    "src/messaging/telegram-origin/TelegramOriginService.ts",
+    "tests/unit/telegram-origin/execution-state-hold-log.test.ts",
+    "upgrades/next/origin-hold-log.md",
+    "upgrades/side-effects/origin-hold-log.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "One fixed-label log line before an existing hold in the Telegram send path; the hold is unchanged.",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "not-applicable",
+    "reason": "a single log line per held send"
+  }
+}

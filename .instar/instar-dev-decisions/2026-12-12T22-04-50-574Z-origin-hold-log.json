@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-12T22:04:50.574Z",
+  "slug": "origin-hold-log",
+  "headCommit": "5d0d5fc249584b088d232df0fe8e884ddc6c52e1",
+  "suggestedTier": 1,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 26,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/messaging/telegram-origin/TelegramOriginService.ts"
+    ],
+    "addedLines": 25,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "not-applicable",
+    "reason": "a single log line per held send"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One fixed-label log line before an existing hold in the Telegram send path; the hold is unchanged.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T21-57-20-000Z-origin-hold-log.json",
+      "hash": "1468a8cf4aa5ca950103dacb0c1fbdd9b2c6d138",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/origin-hold-log.md",
+      "hash": "5d6926d96e7a1c2770e386d62ffe917b0970ec7f",
+      "stagedHash": "5d6926d96e7a1c2770e386d62ffe917b0970ec7f"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 61
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1025
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/messaging/telegram-origin/TelegramOriginService.ts",
+        "added": 25,
+        "deleted": 1,
+        "baseBlob": "a01e346e4655900c9234c064711ec017a6376771",
+        "stagedBlob": "eb026ad6bd4083936740444f0a414209c7e94594"
+      }
+    ]
+  }
+}
