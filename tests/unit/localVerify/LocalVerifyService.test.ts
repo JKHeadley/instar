@@ -22,6 +22,10 @@ import {
 import { LOCAL_VERIFY_LIMITS, computePolicyHash } from '../../../src/localVerify/policy.js';
 import { buildDefaultServiceSeams } from '../../../src/localVerify/serviceSeams.js';
 import { SignedImportProofStore, buildSignedImportProof } from '../../../src/localVerify/signedImportProof.js';
+import { LANES } from '../../../src/localVerify/inventory.js';
+import { parseVerifyRequestBody } from '../../../src/localVerify/localVerifyRoutes.js';
+import { projectLocal } from '../../../src/localVerify/statusProjection.js';
+import type { QueueEntry } from '../../../src/localVerify/LocalVerifyService.js';
 import type { LocalVerifyRecord } from '../../../src/localVerify/record.js';
 import type { VerifyRunResult } from '../../../src/localVerify/orchestrator.js';
 import { PreflightReplayStore, replayKey, REPLAY_ADMISSION_MAX } from '../../../src/localVerify/preflightReplay.js';
@@ -5197,4 +5201,188 @@ describe('local main receipts at startup', () => {
       next.svc.shutdown();
     },
   );
+});
+
+describe('stacked start service', () => {
+  const basePr = 11, dependent = 22;
+  const originalMain = sha('b'), landedMain = sha('f');
+  const baseHead = sha('1'), dependentHead = sha('2');
+  const baseTree = sha('3'), unionTree = sha('4');
+  const lanes = LANES.filter(lane => lane.gating).map(({ name }) => ({ ...record().lanes[0], name }));
+
+  function readers(s: ReturnType<typeof setup>) {
+    const indexed = s.svc.getRecord(dependent, dependentHead, 'main');
+    const { execIndex } = s.svc as unknown as { execIndex: Map<string, LocalVerifyRecord> };
+    return {
+      indexed: indexed?.outcome ?? null,
+      cached: [...execIndex.values()].some(r => r.headSha === dependentHead && r.outcome === 'success'),
+      notifications: s.records.filter(r => r.pr === dependent && r.outcome === 'success').length,
+      status: projectLocal({
+        repo: REPO, record: indexed, verifying: false,
+        pr: { number: dependent, headSha: dependentHead, baseRefName: 'main', eligible: true, floor: 'local' },
+        mainHealth: { state: 'healthy', mainHeadSha: landedMain },
+      }).state,
+    };
+  }
+  const hidden = { indexed: null, cached: false, notifications: 0, status: 'pending' };
+
+  async function pair() {
+    const s = setup({ views: {
+      [basePr]: view({ headRefOid: baseHead }), [dependent]: view({ headRefOid: dependentHead }),
+    } });
+    const service = s.svc as unknown as {
+      seams: LocalVerifyServiceSeams;
+      queue: QueueEntry[];
+      complete(r: LocalVerifyRecord, source: 'peer'): LocalVerifyRecord | null;
+    };
+    const evidence = { merged: false, mainTree: baseTree, prospectiveTree: unionTree };
+    const checked: Array<[number, string, string]> = [];
+    service.seams.mergedPr = async (pr, main, head) => {
+      checked.push([pr, main, head]);
+      return evidence.merged && pr === basePr && main === landedMain && head === baseHead;
+    };
+    service.seams.commitInfo = async head => head === landedMain
+      ? { tree: evidence.mainTree, parents: [originalMain], files: [], subject: 'landed base' } : null;
+    service.seams.prospectiveMergeTree = async pr => pr === dependent ? {
+      state: 'OPEN', baseRefName: 'main', baseSha: landedMain, headSha: dependentHead,
+      mergeable: 'MERGEABLE', commitSha: sha('5'), parents: [landedMain, dependentHead], tree: evidence.prospectiveTree,
+    } : null;
+    s.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'm1' } });
+    await s.svc.boot();
+    s.setHolders([999]);
+    await s.svc.request(basePr);
+    // Stand in for the peer transport after it accepts the base. The dependent uses the local child.
+    const base = service.queue.find(entry => entry.pr === basePr)!;
+    base.remote = { machineId: 'm2', attemptId: '1'.repeat(32), leaseEpoch: 7, state: 'accepted',
+      sentAt: Date.parse('2026-10-21T12:00:00Z'), dispatched: { pr: basePr, headSha: baseHead, baseSha: originalMain,
+        baseRefName: 'main', verifierVersion: '1.0.0', policyHash: computePolicyHash() } };
+    s.setHolders([]);
+    expect(await s.svc.requestStacked(dependent, basePr)).toMatchObject({ ok: true });
+    await s.flush();
+    expect(s.svc.snapshot().inFlight?.pr).toBe(dependent);
+    const finishBase = () => {
+      expect(service.queue).toContain(base);
+      service.queue.splice(service.queue.indexOf(base), 1);
+      service.complete(record({ pr: basePr, headSha: baseHead, mergeTree: baseTree, lanes }), 'peer');
+    };
+    const finishDependent = async () => {
+      const testedBase = s.spawned[0].intentAtSpawn!.baseSha;
+      await s.finish(0, ok(record({ pr: dependent, headSha: dependentHead, baseSha: testedBase, mergeTree: unionTree, lanes })));
+      expect(s.svc.stackedInfo()).toContainEqual(expect.objectContaining({ pr: dependent, provisional: true }));
+    };
+    const closeBase = () => {
+      s.open[basePr] = false;
+      for (const pr of [basePr, dependent]) s.views[pr].baseRefOid = landedMain;
+    };
+    return { s, evidence, checked, finishBase, finishDependent, closeBase };
+  }
+
+  it('keeps ordinary PR credit reusable and rejects a client-selected base in either request form', async () => {
+    expect(parseVerifyRequestBody({ pr: dependent })).toEqual({ pr: dependent });
+    expect(parseVerifyRequestBody({ pr: dependent, stackOnPr: basePr })).toEqual({ pr: dependent, stackOnPr: basePr });
+    expect(parseVerifyRequestBody({ pr: dependent, baseSha: baseHead })).toBeNull();
+    expect(parseVerifyRequestBody({ pr: dependent, stackOnPr: basePr, baseSha: baseHead })).toBeNull();
+    const s = setup({ views: { [dependent]: view({ headRefOid: dependentHead }) } });
+    await s.svc.request(dependent, { explicit: true });
+    await s.finish(0, ok(record({ pr: dependent, headSha: dependentHead })));
+    expect(await s.svc.request(dependent)).toMatchObject({ status: 'recorded' });
+    expect(s.spawned).toHaveLength(1);
+    expect(readers(s)).toEqual({ indexed: 'success', cached: true, notifications: 1, status: 'success' });
+  });
+
+  it('refuses an inactive, pushed, or unreadable base before reserving dependent work', async () => {
+    const s = setup({ views: { [basePr]: view({ headRefOid: baseHead }), [dependent]: view({ headRefOid: dependentHead }) } });
+    expect(await s.svc.requestStacked(dependent, basePr)).toEqual({ ok: false, code: 'stack-base-not-active' });
+    await s.svc.request(basePr);
+    s.views[basePr].headRefOid = sha('9');
+    expect(await s.svc.requestStacked(dependent, basePr)).toEqual({ ok: false, code: 'stack-base-moved' });
+    delete s.views[basePr];
+    expect(await s.svc.requestStacked(dependent, basePr)).toEqual({ ok: false, code: 'pr-unreadable' });
+    expect(s.svc.stackedInfo()).toEqual([]);
+    expect(s.svc.snapshot().queue).toHaveLength(0);
+  });
+
+  it('starts the dependent against the pinned base head so its green covers the union', async () => {
+    const { s } = await pair();
+    expect(s.spawned[0].intentAtSpawn).toMatchObject({ pr: dependent, headSha: dependentHead, baseSha: baseHead });
+  });
+
+  it('refuses self-dependency, both directions of nesting, and duplicate work for an admitted pair', async () => {
+    const { s } = await pair();
+    expect(await s.svc.requestStacked(dependent, dependent)).toEqual({ ok: false, code: 'stack-invalid' });
+    for (const [pr, base] of [[33, dependent], [basePr, 33]]) {
+      expect(await s.svc.requestStacked(pr, base)).toEqual({ ok: false, code: 'stack-nested' });
+    }
+    expect(await s.svc.requestStacked(dependent, basePr)).toMatchObject({ ok: true, status: 'in-flight' });
+    expect(s.svc.stackedInfo()).toHaveLength(1);
+    expect(s.spawned).toHaveLength(1);
+  });
+
+  it.each(['base first', 'dependent first'])('withholds green through replay and promotes exactly once (%s)', async order => {
+    const { s, evidence, checked, finishBase, finishDependent, closeBase } = await pair();
+    if (order === 'base first') finishBase();
+    await finishDependent();
+    if (order === 'dependent first') finishBase();
+    await s.svc.tick();
+    expect(readers(s)).toEqual(hidden);
+    expect(await s.svc.request(dependent)).toMatchObject({ status: 'stacked-pending' });
+    await s.svc.rebuildIndex();
+    expect(readers(s)).toEqual(hidden);
+    closeBase();
+    evidence.merged = true;
+    await s.svc.tick();
+    await s.svc.tick();
+    expect(checked).toContainEqual([basePr, landedMain, baseHead]);
+    expect(readers(s)).toEqual({ indexed: 'success', cached: true, notifications: 1, status: 'success' });
+    expect(s.spawned).toHaveLength(1);
+  });
+
+  it.each(['unconfirmed merge', 'changed main tree', 'changed prospective tree'])(
+    'runs an ordinary verify against live main after %s', async failure => {
+      const { s, evidence, checked, finishBase, finishDependent, closeBase } = await pair();
+      finishBase();
+      await finishDependent();
+      closeBase();
+      evidence.merged = failure !== 'unconfirmed merge';
+      if (failure === 'changed main tree') evidence.mainTree = sha('8');
+      if (failure === 'changed prospective tree') evidence.prospectiveTree = sha('9');
+      await s.svc.tick();
+      await s.flush();
+      expect(checked).toContainEqual([basePr, landedMain, baseHead]);
+      expect(readers(s)).toEqual(hidden);
+      expect(s.svc.stackedInfo()).toEqual([]);
+      expect(s.spawned[1]?.intentAtSpawn).toMatchObject({ pr: dependent, headSha: dependentHead, baseSha: landedMain });
+      await s.finish(1, ok(record({ pr: dependent, headSha: dependentHead, baseSha: landedMain, lanes })));
+      expect(s.svc.getRecord(dependent, dependentHead, 'main')?.baseSha).toBe(landedMain);
+    });
+
+  it('restarts after provisional completion without replaying the green to any reader, then re-proves it without a run', async () => {
+    const { s, finishBase, finishDependent } = await pair();
+    finishBase();
+    await finishDependent();
+    s.svc.shutdown();
+    const restarted = setup({ stateDir: s.stateDir, views: s.views });
+    const service = restarted.svc as unknown as { seams: LocalVerifyServiceSeams };
+    service.seams.mergedPr = async (pr, main, head) => pr === basePr && main === landedMain && head === baseHead;
+    service.seams.commitInfo = async head => head === landedMain ? { tree: baseTree, parents: [originalMain], files: [], subject: 'landed base' } : null;
+    service.seams.prospectiveMergeTree = async pr => pr === dependent ? {
+      state: 'OPEN', baseRefName: 'main', baseSha: landedMain, headSha: dependentHead,
+      mergeable: 'MERGEABLE', commitSha: sha('5'), parents: [landedMain, dependentHead], tree: unionTree,
+    } : null;
+    restarted.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'm1' } });
+    await restarted.svc.boot();
+    await restarted.flush();
+    // The durable provisional store comes back: still hidden from every reader, and nothing re-runs.
+    expect(readers(restarted)).toEqual(hidden);
+    expect(restarted.svc.stackedInfo()).toContainEqual(expect.objectContaining({ pr: dependent, basePr, provisional: true }));
+    expect(restarted.spawned).toHaveLength(0);
+    await restarted.svc.tick();
+    expect(readers(restarted)).toEqual(hidden);
+    restarted.open[basePr] = false;
+    for (const pr of [basePr, dependent]) restarted.views[pr].baseRefOid = landedMain;
+    await restarted.svc.tick();
+    await restarted.svc.tick();
+    expect(readers(restarted)).toEqual({ indexed: 'success', cached: true, notifications: 1, status: 'success' });
+    expect(restarted.spawned).toHaveLength(0);
+  });
 });

@@ -112,6 +112,14 @@ export function statusForResult(r: RequestResult): number {
     case 'overflow-full': return 429;
     case 'stopping':
     case 'peer-only': return 503;
+    case 'stack-invalid': return 400;
+    case 'stack-nested':
+    case 'stack-base-not-active':
+    case 'stack-base-moved':
+    case 'stack-dependent-active':
+    case 'stack-base-behind-main':
+    case 'stack-dependent-not-on-base': return 409;
+    case 'stack-state-unwritable': return 503;
     default: return 500;
   }
 }
@@ -123,6 +131,21 @@ export function parsePostBody(body: unknown): number | null {
   if (keys.length !== 1 || keys[0] !== 'pr') return null;
   const pr = (body as { pr: unknown }).pr;
   return typeof pr === 'number' && Number.isSafeInteger(pr) && pr > 0 ? pr : null;
+}
+
+/**
+ * Validate the POST body with the optional stacked start: exactly `{ pr }` or `{ pr, stackOnPr }`,
+ * both positive integers and different. One base only (a number, never a list). Exported for tests.
+ */
+export function parseVerifyRequestBody(body: unknown): { pr: number; stackOnPr?: number } | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const b = body as Record<string, unknown>;
+  const keys = Object.keys(b);
+  if (keys.length === 1) { const pr = parsePostBody(body); return pr === null ? null : { pr }; }
+  if (keys.length !== 2 || !keys.includes('pr') || !keys.includes('stackOnPr')) return null;
+  const ok = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+  if (!ok(b.pr) || !ok(b.stackOnPr) || b.pr === b.stackOnPr) return null;
+  return { pr: b.pr, stackOnPr: b.stackOnPr };
 }
 
 /** A parsed queue-control body, or the reason it was refused. Exported for tests. */
@@ -214,12 +237,12 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
   router.post('/local-verify', async (req: Request, res: Response) => {
     const svc = gate(res);
     if (!svc) return;
-    const pr = parsePostBody(req.body);
-    if (pr === null) {
-      res.status(400).json({ error: 'body must be exactly {"pr": <positive integer>}' });
+    const body = parseVerifyRequestBody(req.body);
+    if (body === null) {
+      res.status(400).json({ error: 'body must be exactly {"pr": <positive integer>} or {"pr": <positive integer>, "stackOnPr": <a different positive integer>}' });
       return;
     }
-    const r = await svc.request(pr, { explicit: true });
+    const r = body.stackOnPr === undefined ? await svc.request(body.pr, { explicit: true }) : await svc.requestStacked(body.pr, body.stackOnPr);
     res.status(statusForResult(r)).json(r);
   });
 
@@ -227,7 +250,9 @@ export function registerLocalVerifyRoutes(router: Router, deps: LocalVerifyRoute
     const svc = gate(res);
     if (!svc) return;
     // borrowed: the borrowed-helper shadow (mode, helpers, last shadow summaries, learned lists); null when not wired.
-    res.json({ ...svc.snapshot(), diagnosis: svc.diagnosisSummary(), borrowed: svc.borrowedInfo() });
+    // stacked: the open stacked starts (`stackOnPr`) and the ordinary verifies still owed to dependents whose stack ended.
+    res.json({ ...svc.snapshot(), diagnosis: svc.diagnosisSummary(), borrowed: svc.borrowedInfo(),
+      stacked: { open: svc.stackedInfo(), fallbackOwed: svc.stackedFallbacksOwed() } });
   });
 
   // ---- operator queue controls (spec local-verify-queue-controls.md) ----
