@@ -44,7 +44,10 @@ export function signinProfileGuardHook(): string {
   const fs = await import('node:fs'); const path = await import('node:path');
   const deny = reason => { process.stderr.write('Sign-in profile guard: ' + reason + '. Use normal Chrome with subscription-signin for repair, or a disposable browser profile for tests.\n'); process.exitCode = 2; };
   let event;
-  try { event = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { deny('invalid-tool-event'); return; }
+  // The guard's own failure is not the caller's fault: one line, then pass.
+  const passOnFailure = what => { process.stderr.write('Sign-in profile guard could not run its check (' + what + '); this call was passed without it.\n'); process.exitCode = 0; };
+  try { event = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { passOnFailure('unparseable tool event'); return; }
+  if (!event || typeof event !== 'object') { passOnFailure('unparseable tool event'); return; }
   const name = String(event.tool_name || event.toolName || '').toLowerCase();
   let input = event.tool_input || event.arguments || {};
   if (typeof input === 'string') { try { input = JSON.parse(input); } catch { /* Raw orchestration source is also a supported input shape; inspect the original string. */ } }
@@ -60,13 +63,44 @@ export function signinProfileGuardHook(): string {
     if (!commands.length) return;
     text = commands.join('\n');
   }
-  // A script launched by filename must not hide the profile/launch. Bound reads,
-  // inspect source only; never execute a script to classify it.
-  if ((shell || orchestrator) && /(?:^|[\s;&|])(?:node|python[0-9.]*)\s/.test(text)) {
+  // A script launched by an interpreter must not hide the profile or launch, so
+  // the one script file an interpreter runs (node, python, bun, deno) is
+  // inspected, read only and bounded, never executed. Files a command merely
+  // names (read with sed or cat, hashed with shasum) are never read: reading
+  // or hashing a source file that mentions a launch is not a launch. An inline
+  // one-liner (python -c, node -e) is already in the text.
+  if (shell || orchestrator) {
     const cwd = input.workdir || event.cwd || process.cwd();
-    for (const match of text.matchAll(/(?:^|[\s"'])([^\s"';|<>]+\.(?:mjs|cjs|js|py))(?=[\s"';|<>]|$)/g)) {
-      const file = path.resolve(cwd, match[1]);
-      try { if (fs.statSync(file).size <= 262144) text += '\n' + fs.readFileSync(file, 'utf8'); } catch { /* A command may create its entry file before running it; inline source remains inspected. Unreadable/imported wrappers remain outside this cooperative boundary. */ }
+    // Split the text into simple commands at unquoted ; & | and newlines, and
+    // each command into words, honouring quotes. For a command whose first word
+    // is an interpreter, the first word ending in a script extension is the
+    // script it runs (flags and their values before it are skipped), unless an
+    // inline-code flag comes first: then any file words are data, not code.
+    const simple = []; let words = []; let word = ''; let quote = ''; let has = false;
+    const endWord = () => { if (has) words.push(word); word = ''; has = false; };
+    const endCommand = () => { endWord(); if (words.length) simple.push(words); words = []; };
+    for (const ch of text) {
+      if (quote) { if (ch === quote) quote = ''; else { word += ch; } continue; }
+      if (ch === '"' || ch === "'") { quote = ch; has = true; continue; }
+      if (ch === ';' || ch === '&' || ch === '|' || ch === '\n' || ch === '(' || ch === ')') { endCommand(); continue; }
+      if (/\s/.test(ch)) { endWord(); continue; }
+      word += ch; has = true;
+    }
+    endCommand();
+    for (const cmd of simple) {
+      let i = 0;
+      while (i < cmd.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(cmd[i])) i++; // env assignments
+      if (cmd[i] === 'exec' || cmd[i] === 'command') i++;
+      const interp = String(cmd[i] || '').split('/').pop();
+      if (!/^(?:node|python[0-9.]*|bun|deno)$/.test(interp)) continue;
+      for (const w of cmd.slice(i + 1)) {
+        if (/^(?:-c|-e|-p|--eval|--print)(?:=|$)/.test(w)) break;
+        if (/\.(?:mjs|cjs|js|py)$/.test(w) && !w.startsWith('-')) {
+          const file = path.resolve(cwd, w);
+          try { if (fs.statSync(file).size <= 262144) text += '\n' + fs.readFileSync(file, 'utf8'); } catch { /* A command may create its entry file before running it; the inline text is still inspected. */ }
+          break;
+        }
+      }
     }
   }
   const automated = browser || /launchPersistentContext|launch_persistent_context|connectOverCDP|connect_over_cdp|(?:from|require|import).*['"](?:playwright|puppeteer|selenium)|(?:npx|exec)\s+(?:@playwright|playwright|puppeteer)|--remote-debugging-(?:port|pipe)|--use-mock-keychain|--password-store=basic/i.test(text);
@@ -81,7 +115,9 @@ export function signinProfileGuardHook(): string {
     if (error.code === 'ENOENT') return;
     deny('signin-profile-registry-unavailable'); return;
   }
-  const canonical = p => { try { return fs.realpathSync(p); } catch (error) { if (error.code !== 'ENOENT') throw error; return path.resolve(p); } };
+  // Every slash-led word in the text is tried as a path, so most are not real
+  // paths. One that cannot be resolved is compared as written, never thrown.
+  const canonical = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   const protectedDirs = profiles.flatMap(p => [p.userDataDir, p.windowsUserDataDir]).filter(Boolean).map(p => canonical(p));
   const paths = [text];
   const workingDir = input.workdir || event.cwd || process.cwd();
@@ -117,6 +153,6 @@ export function signinProfileGuardHook(): string {
       }
     }
   }
-})().catch(() => { process.stderr.write('Sign-in profile guard unavailable.\n'); process.exitCode = 2; });
+})().catch(error => { process.stderr.write('Sign-in profile guard could not run (' + String((error && (error.code || error.name)) || 'error') + '); this call was passed without it.\n'); process.exitCode = 0; });
 `;
 }

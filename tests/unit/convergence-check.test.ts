@@ -460,6 +460,27 @@ describe('Convergence Check', () => {
         return { exitCode: err.status ?? 1, output: (err.stdout ?? '') + (err.stderr ?? '') };
       }
     };
+    // A spec path that is only an argument of a file command in the same Bash call is not a
+    // handoff (two false refusals on 7 Dec 2026: a status message that said "review",
+    // then a copy or read of a spec file). A path in message text still counts.
+    it.each([
+      ['a status message then a copy of the spec file (7 Dec 11:01 shape)', "python3 - > m.json <<'EOF'\nbody=('the spec reached the review cap')\nEOF\ncurl -X POST http://localhost:4042/messages/send --data @m.json\nD=x; cp .worktrees/r/docs/specs/reaper.md $D/spec.md"],
+      ['a status line to the owner then a read of the spec (7 Dec 17:29 shape)', "echo 'still on the spec, review runs Wednesday' | .instar/scripts/telegram-reply.sh 5 && sed -n 1,40p .worktrees/w/docs/specs/foo.md"],
+      ['command cat of the spec then a review word', 'command cat docs/specs/foo.md; echo please review'],
+      ['an env-prefixed git add of the spec', 'GIT_X=1 git add docs/specs/foo.md && echo ready for review'],
+      ['head with a flag on the spec', 'head -n 5 docs/specs/foo.md; echo ready for review'],
+    ])('does NOT fire on %s', (_label, cmd) => {
+      expect(runRaw(cmd).output).not.toContain('SPEC_REVIEW_LINK');
+    });
+
+    it.each([
+      ['a heredoc to the owner naming the spec', "cat <<'EOF' | .instar/scripts/telegram-reply.sh 5\nSpec docs/specs/FOO.md is ready for your review.\nEOF"],
+      ['an echo piped to the reply script naming the spec', "echo 'Spec docs/specs/foo.md ready for your review' | .instar/scripts/telegram-reply.sh 5"],
+      ['a message line that starts with an English word that is also a command', "cat <<'EOF' | .instar/scripts/telegram-reply.sh 5\nmore detail in docs/specs/foo.md, ready for review\nEOF"],
+    ])('still fires on %s', (_label, cmd) => {
+      expect(runRaw(cmd).output).toContain('SPEC_REVIEW_LINK');
+    });
+
     const DOC = 'Please sign off on docs/specs/FOO-SPEC.md';
     const BODY = `{"from":{"agent":"echo","session":"a","machine":"local"},"to":{"agent":"echo","session":"x","machine":"local"},"type":"handoff","body":"${DOC}"}`;
     const BODY_OTHER = BODY.replace('"session":"x","machine":"local"', '"session":"x","machine":"m_other"');

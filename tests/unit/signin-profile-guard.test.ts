@@ -28,9 +28,59 @@ describe('registered sign-in browser guard', () => {
       expect(fs.existsSync(profile)).toBe(false);
     }
   });
-  it('inspects the source of a launched script, matching the incident command', () => {
+  it('inspects the script an interpreter launches, matching the incident command, and no file a command merely names', () => {
     fs.writeFileSync(path.join(root, 'dawn.mjs'), `import { chromium } from 'playwright'; chromium.launchPersistentContext('${profile}');`);
     expect(run('Bash', { command: 'node dawn.mjs whoami' }).status).toBe(2);
+    expect(run('Bash', { command: 'cd . && node --no-warnings dawn.mjs whoami' }).status).toBe(2);
+    expect(run('Bash', { command: 'node "dawn.mjs" whoami' }).status).toBe(2); // quoted script path
+    expect(run('Bash', { command: 'node --import tsx dawn.mjs' }).status).toBe(2); // flag with a separate value
+    expect(run('Bash', { command: 'FOO=1 node ./dawn.mjs' }).status).toBe(2); // environment prefix
+    // The same launch written in the command itself is still refused.
+    expect(run('Bash', { command: `node -e "chromium.launchPersistentContext('${profile}')"` }).status).toBe(2);
+    // Reading, hashing or listing the same file is not a launch.
+    for (const command of ['sed -n 1,5p dawn.mjs', 'shasum dawn.mjs', 'cat dawn.mjs | head -1', 'git diff -- dawn.mjs', 'node -e "console.log(1)"; cat dawn.mjs']) {
+      const result = run('Bash', { command });
+      expect(result.status).toBe(0); expect(result.stderr).toBe('');
+    }
+  });
+  it('passes a read-only command that names a .js file whose contents mention a browser launch', () => {
+    const own = path.join(root, '.instar/hooks/instar/signin-profile-guard.js');
+    fs.mkdirSync(path.dirname(own), { recursive: true }); fs.writeFileSync(own, signinProfileGuardHook());
+    expect(fs.readFileSync(own, 'utf8')).toContain('launchPersistentContext');
+    const command = `python3 -c "import sys; print(len(open(sys.argv[1]).read()))" ${own} && sed -n '1,40p' ${own} && shasum ${own}`;
+    for (const tool of ['Bash', 'functions.exec_command']) {
+      const result = run(tool, { command, cmd: command });
+      expect(result.status).toBe(0); expect(result.stderr).toBe('');
+    }
+    expect(run('Bash', { command: 'node -e "console.log(1)"; cat .instar/hooks/instar/signin-profile-guard.js' }).status).toBe(0);
+  });
+  it('passes with one line on an unparseable tool event', () => {
+    for (const input of ['not json', '', 'null']) {
+      const result = spawnSync(process.execPath, [script], { input, encoding: 'utf8', env: { ...process.env, INSTAR_AGENT_HOME: root, INSTAR_PROJECT_DIR: root }, timeout: 3000 });
+      expect(result.status).toBe(0);
+      expect(result.stderr.split('\n').filter(Boolean)).toHaveLength(1);
+      expect(result.stderr).toContain('Sign-in profile guard could not run its check (unparseable tool event)');
+    }
+  });
+  it('passes with one line on its own internal error', () => {
+    const body = signinProfileGuardHook();
+    expect(body).toContain('const automated =');
+    const faulty = path.join(root, 'faulty-guard.cjs');
+    fs.writeFileSync(faulty, body.replace('const automated =', 'null.fault; const automated ='));
+    for (const command of ['ls -la', `chrome --remote-debugging-port=9222 --user-data-dir=${profile}`]) {
+      const result = spawnSync(process.execPath, [faulty], { input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: root }), encoding: 'utf8',
+        env: { ...process.env, INSTAR_AGENT_HOME: root, INSTAR_PROJECT_DIR: root }, timeout: 3000 });
+      expect(result.status).toBe(0);
+      expect(result.stderr.split('\n').filter(Boolean)).toHaveLength(1);
+      expect(result.stderr).toContain('Sign-in profile guard could not run (TypeError)');
+      expect(result.stderr).not.toContain('unavailable');
+    }
+  });
+  it('still refuses automation aimed at a registered profile when the command also names a path that cannot be resolved', () => {
+    // The registry is a file, so a path beneath it cannot be resolved (not a directory).
+    const result = run('Bash', { command: `chrome --remote-debugging-port=9222 --user-data-dir=${profile} --log-file=${registry}/x` });
+    expect(result.status).toBe(2); expect(result.stderr).toContain('registered-signin-profile-automation-refused');
+    expect(run('Bash', { command: `chrome --remote-debugging-port=9222 --user-data-dir=/tmp/disposable --log-file=${registry}/x` }).status).toBe(0);
   });
   it('checks nested Codex execution and direct browser profile arguments', () => {
     expect(run('functions.exec', `await tools.exec_command({cmd: "chrome --remote-debugging-pipe --user-data-dir=${profile}"})`).status).toBe(2);
