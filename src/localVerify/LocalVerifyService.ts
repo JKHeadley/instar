@@ -75,7 +75,7 @@ import { readProgress } from './unhandledErrorsReporter.js';
 import { DURATIONS_MAX_BYTES } from './shardPlan.js';
 import { requestDigest, signPeerResult, verifyPeerResult, type PeerResultRefusal } from './peerResultSignature.js';
 import { SIGNED_IMPORT_PROOF_COMPACT_AT_BYTES, SignedImportProofStore, buildSignedImportProof, qualifySignedImport, type SignedImportVerdict } from './signedImportProof.js';
-import { holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, writePeerTrust, type PeerTrustState } from './peerTrust.js';
+import { holdingDecision, matchingLocalMainReceipt, keptHolding, noteDuration, refreshAgeMs, noteLocallyVerified, olderClock, peerMainRoutingAllowed, peersGreenOn, readPeerTrust, rememberPeerGreen, resetHoldingState, validMainCreditReceipt, writePeerTrust, type MainCreditReceipt, type PeerTrustState } from './peerTrust.js';
 import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/AppRecordSignatures.js';
 import type { MainRunEnd, MainRunObserver, MainRunStart } from './mainRunObserver.js';
 import type { BorrowedHttpAnswer, BorrowedRunSeam } from './mainRunObserver.js';
@@ -1225,6 +1225,8 @@ export class LocalVerifyService {
   /** The retarget credit bound (#4603); an instance field so a test can shorten it. */
   private retargetProofMs = RETARGET_CREDIT_LIMITS.proofMs;
   private readonly equalTreeMainCreditPending = new Map<string, Promise<boolean>>();
+  /** The head whose saved credit receipt is being re-proved after a start (see restoreCreditedMainAtStartup). */
+  private startupCreditProofHead: string | null = null;
   /** Hold only this queued main head while its completed local parent is checked for equal-tree credit. */
   private mainParentCreditPendingHead: string | null = null;
   private mainCreditGeneration = 0;
@@ -2114,6 +2116,7 @@ export class LocalVerifyService {
       return;
     }
     if (schedule && !this.cfg.peerOnly && this.leaseState().holds && o.handled === sha && !o.immediate
+      && this.startupCreditProofHead !== sha
       && (this.localMainBaselineAt === null || now - this.localMainBaselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)
       && (this.lastMainBaselineRequestAt === null || now - this.lastMainBaselineRequestAt >= MAIN_VERIFY_LIMITS.independentBaselineMs)) {
       this.enqueueMain(sha, 'head-changed');
@@ -2141,17 +2144,7 @@ export class LocalVerifyService {
       if (startupObservation && !this.cfg.peerOnly && this.health.snapshot().lastGreenHead === sha) {
         const lease = this.leaseState();
         const epochKnown = !this.leaseView || (typeof lease.epoch === 'number' && Number.isSafeInteger(lease.epoch) && lease.epoch >= 0);
-        const flakyHistory = this.readFlakyHistory();
-        const priorGreenMain = flakyHistory.greenMain as FlakyHistory['greenMain'] | null;
-        const savedAnchor = this.trust().anchor;
-        const priorMainWasClean = !flakyHistory.unreadable && !!priorGreenMain && priorGreenMain.headSha === sha
-          && priorGreenMain.origin === 'local' && Array.isArray(priorGreenMain.notClean) && priorGreenMain.notClean.length === 0
-          && savedAnchor?.fullEvidence === true && priorGreenMain.finishedAt === savedAnchor.finishedAt;
-        const retryingReceipt = (priorGreenMain?.notClean?.length ?? 0) > 0;
-        const retryFilesCovered = (priorGreenMain?.notClean ?? []).every((file) =>
-          this.equalTreeRepeatRetryFiles.has(file));
-        const retryReceiptKnown = retryingReceipt && this.equalTreeRetryHistoryKnown && retryFilesCovered;
-        const receiptHistoryValid = priorMainWasClean || retryReceiptKnown;
+        const receiptHistoryValid = this.startupAnchorHistoryValid(sha);
         const receipt = this.startupReceiptAllowed && this.health.isHealthy() && this.installedVerifierMatches()
           && epochKnown && receiptHistoryValid
           ? matchingLocalMainReceipt(this.trust(), {
@@ -2164,6 +2157,19 @@ export class LocalVerifyService {
           this.audit({ event: 'main-startup-receipt-reused', headSha: sha, finishedAt: receipt.finishedAt,
             retryHistoryKnown: this.equalTreeRetryHistoryKnown,
             ...(this.equalTreeRetryHistoryKnown ? { retryHistoryFiles: this.equalTreeRepeatRetryFiles.size } : { retryHistoryReason: 'retry-history-unknown' }) });
+          return;
+        }
+        // The head was credited rather than run: its own receipt is re-proved against live
+        // evidence, and a full check is queued the moment any part of that proof fails.
+        if (this.startupReceiptAllowed && this.health.isHealthy() && this.installedVerifierMatches() && epochKnown
+          && this.trust().mainCredit?.head === sha) {
+          // Until this proof settles the baseline reads as missing; a repeated observation of the
+          // same head must not queue the very run the proof may make unnecessary.
+          this.startupCreditProofHead = sha;
+          const work = this.restoreCreditedMainAtStartup(sha, lease, currentObservation)
+            .finally(() => { if (this.startupCreditProofHead === sha) this.startupCreditProofHead = null; });
+          this.pendingMainWork.push(work);
+          void work.finally(() => { const i = this.pendingMainWork.indexOf(work); if (i >= 0) this.pendingMainWork.splice(i, 1); });
           return;
         }
         // The watermark says this exact head was green, but the receipt cannot prove
@@ -2299,6 +2305,160 @@ export class LocalVerifyService {
     catch { /* @silent-fallback-ok: the attention lifecycle still expires the row */ }
   }
 
+  /**
+   * Is the saved local main for `head` the full-evidence anchor, and was it clean (or were its
+   * retried files all in a known retry history)? Missing, unreadable or mismatched history is no.
+   */
+  private startupAnchorHistoryValid(head: string): boolean {
+    const flakyHistory = this.readFlakyHistory();
+    const priorGreenMain = flakyHistory.greenMain as FlakyHistory['greenMain'] | null;
+    const savedAnchor = this.trust().anchor;
+    const priorMainWasClean = !flakyHistory.unreadable && !!priorGreenMain && priorGreenMain.headSha === head
+      && priorGreenMain.origin === 'local' && Array.isArray(priorGreenMain.notClean) && priorGreenMain.notClean.length === 0
+      && savedAnchor?.fullEvidence === true && priorGreenMain.finishedAt === savedAnchor.finishedAt;
+    const retryingReceipt = (priorGreenMain?.notClean?.length ?? 0) > 0;
+    const retryFilesCovered = (priorGreenMain?.notClean ?? []).every((file) =>
+      this.equalTreeRepeatRetryFiles.has(file));
+    const retryReceiptKnown = retryingReceipt && this.equalTreeRetryHistoryKnown && retryFilesCovered;
+    return priorMainWasClean || retryReceiptKnown;
+  }
+
+  /**
+   * Write (or drop) the durable receipt of the newest equal-tree credit. Only a clean credit whose
+   * baseline can be read again from evidence is kept; anything else leaves no receipt, so the next
+   * restart pays for a full check of that head.
+   */
+  private saveMainCreditReceipt(receipt: MainCreditReceipt | null): boolean {
+    const trust = this.trust();
+    if (receipt === null && !trust.mainCredit) return true;
+    if (receipt) trust.mainCredit = receipt; else delete trust.mainCredit;
+    return this.saveTrust();
+  }
+
+  /**
+   * A deliberate full check now covers `head`: void that head's restart receipt. A local queued
+   * main entry is not saved across a restart, so until the check has run a restart must pay for a
+   * full check of the head. The receipt is gone from memory at once, which an in-flight startup
+   * proof reads after its awaits. A deletion that cannot be written leaves the old receipt on disk;
+   * the persistence guard then clears the baseline and the receipt authority for this process.
+   * Harm prevented: a restart restoring a credit over a suspicion-driven check that never ran.
+   */
+  private voidMainCreditReceiptForMustRun(head: string): void {
+    if (this.trust().mainCredit?.head !== head) return;
+    this.audit({ event: 'main-credit-receipt-voided', headSha: head, reason: 'must-run-check-owed' });
+    if (!this.saveMainCreditReceipt(null)) this.failEqualTreeRetryHistoryPersistence('main-credit-receipt-delete-failed');
+  }
+
+  /**
+   * After a restart (or a same-holder lease acquisition) the current main head was credited, not
+   * run. Keep that credit only when the saved receipt is proved again: same head and tree, same
+   * machine, verifier, policy and Node, an unbroken lease holding, and the exact evidence record
+   * still retained and complete. The baseline time is read from that evidence, never from the
+   * receipt and never from the clock, and the credit count is restored as recorded, so a restart
+   * neither refreshes the baseline nor returns spent budget nor counts this head again.
+   */
+  private async restoreCreditedMainAtStartup(
+    sha: string,
+    lease: { holds: boolean; epoch: number | null; holder: string | null; unreadable?: true },
+    stillCurrent: () => boolean,
+  ): Promise<void> {
+    const reject = (reason: string, detail: Record<string, unknown> = {}): void => {
+      this.audit({ event: 'main-startup-credit-rejected', headSha: sha, reason, ...detail });
+      // `rerun`: a peer's green cannot stand in for this machine's own check of the head.
+      if (stillCurrent()) this.enqueueMain(sha, 'rerun');
+    };
+    const trust = this.trust();
+    const credit = trust.mainCredit;
+    if (!validMainCreditReceipt(credit, MAIN_VERIFY_LIMITS.maxEqualTreeCredits)) return reject('receipt-malformed');
+    if (credit.head !== sha) return reject('receipt-head-mismatch');
+    const identity: Array<[string, string, string]> = [
+      ['machineId', credit.machineId, this.cfg.machineId], ['verifierVersion', credit.verifierVersion, this.cfg.verifierVersion],
+      ['policyHash', credit.policyHash, this.policyHash], ['nodeVersion', credit.nodeVersion, this.cfg.nodeVersion],
+    ];
+    const changed = identity.find(([, actual, expected]) => actual !== expected);
+    if (changed) return reject('receipt-identity-mismatch', { field: changed[0] });
+    if (!trust.holding || !lease.holds || holdingDecision(trust.holding, lease, this.cfg.machineId) !== 'keep') {
+      return reject('lease-not-continuous');
+    }
+    const creditedAt = Date.parse(credit.creditedAt);
+    if (creditedAt > this.now()) return reject('receipt-in-future');
+
+    const q = { repo: this.cfg.repo, pr: credit.pr, headSha: credit.prHead, baseSha: credit.proofBaseSha, baseRefName: 'main' };
+    let record: LocalVerifyRecord | null;
+    if (credit.evidenceSource === 'signed-import') {
+      const signed = this.retainedSignedImport(q);
+      record = signed?.verdict.qualifies && signed.verdict.proof.attemptId === credit.attemptId ? signed.record : null;
+    } else {
+      record = this.retainedLocalRun(q);
+    }
+    if (!record) return reject('evidence-missing', { evidenceSource: credit.evidenceSource });
+    const evidenceField = record.outcome !== 'success' ? 'outcome' : record.mergeTree !== credit.tree ? 'mergeTree'
+      : record.verifierVersion !== this.cfg.verifierVersion ? 'verifierVersion' : record.policyHash !== this.policyHash ? 'policyHash'
+        : record.nodeVersion !== this.cfg.nodeVersion ? 'nodeVersion' : record.borrowed ? 'borrowed'
+          : !hasCompleteGreenGatingLanes(record) ? 'gatingLanes' : record.flakyRetried?.length ? 'flakyRetried' : null;
+    if (evidenceField) return reject('evidence-mismatch', { field: evidenceField });
+
+    // The baseline is whatever the evidence says it was. For a signed import that is the full local
+    // main this machine ran (the anchor), which is never newer than the baseline the credit used.
+    let baselineAt: number;
+    if (credit.evidenceSource === 'signed-import') {
+      const anchor = trust.anchor;
+      if (!credit.anchor || anchor?.fullEvidence !== true || anchor.head !== credit.anchor.head
+        || anchor.finishedAt !== credit.anchor.finishedAt || !this.startupAnchorHistoryValid(anchor.head)
+        || !matchingLocalMainReceipt(trust, {
+          head: anchor.head, machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
+          policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now: this.now(),
+        }, lease)) return reject('baseline-anchor-mismatch');
+      baselineAt = Date.parse(anchor.finishedAt);
+    } else {
+      baselineAt = Date.parse(record.finishedAt);
+    }
+    if (!Number.isFinite(baselineAt) || baselineAt > creditedAt || baselineAt > this.now()
+      || this.now() - baselineAt >= MAIN_VERIFY_LIMITS.independentBaselineMs) {
+      return reject('baseline-expired-or-invalid', { baselineAt: Number.isFinite(baselineAt) ? baselineAt : null });
+    }
+
+    const info = this.seams.commitInfo ? await this.seams.commitInfo(sha).catch(() => null) : null; // @silent-fallback-ok: missing commit info rejects startup credit with an audit row and a full check.
+    if (!info || info.tree !== credit.tree) return reject('landing-tree-mismatch', { landingTree: info?.tree ?? null });
+    const protectedHead = this.seams.baseHead ? await this.seams.baseHead('main').catch(() => null) : null; // @silent-fallback-ok: an unreadable protected head rejects startup credit with an audit row and a full check.
+    if (!stillCurrent()) {
+      // A newer head, a stop or a lease change owns scheduling now.
+      this.audit({ event: 'main-startup-credit-rejected', headSha: sha, reason: 'observation-superseded' });
+      return;
+    }
+    if (protectedHead === null) return reject('protected-main-unreadable');
+    if (protectedHead !== sha) {
+      this.audit({ event: 'main-startup-credit-rejected', headSha: sha, reason: 'protected-main-head-moved' });
+      // As in the credit itself: the protected read owns the next dispatch.
+      this.mainObs.handled = null;
+      this.noteMainHead(protectedHead);
+      return;
+    }
+    const liveTrust = this.trust();
+    // A deliberate full check asked for while this proof awaited has voided the receipt and already
+    // covers the head: the credit is given up, and no second run is queued beside that check.
+    const mustRunCovers = (entry: QueueEntry | undefined): boolean =>
+      !!entry && entry.kind === 'main' && !entry.remote && entry.headSha === sha && entry.explicitRerun === true;
+    if (liveTrust.mainCredit?.head !== sha
+      && (this.queue.some(mustRunCovers) || mustRunCovers(this.starting ?? undefined)
+        || (!!this.inFlight && !this.inFlight.cancelled && mustRunCovers(this.inFlight.entry)))) {
+      this.audit({ event: 'main-startup-credit-rejected', headSha: sha, reason: 'must-run-check-owed' });
+      return;
+    }
+    if (!this.health.isHealthy() || this.health.snapshot().lastGreenHead !== sha || !this.installedVerifierMatches()
+      || liveTrust.mainCredit?.head !== sha || liveTrust.mainCredit.creditedAt !== credit.creditedAt
+      || (credit.anchor !== null && (liveTrust.anchor?.fullEvidence !== true || liveTrust.anchor.head !== credit.anchor.head
+        || liveTrust.anchor.finishedAt !== credit.anchor.finishedAt))) {
+      return reject('state-changed-during-proof');
+    }
+    this.localMainBaselineAt = baselineAt;
+    this.equalTreeMainCredits = credit.credits;
+    this.equalTreeMainCreditedHeads.add(sha);
+    this.audit({ event: 'main-startup-credit-restored', headSha: sha, pr: credit.pr, tree: credit.tree,
+      evidenceSource: credit.evidenceSource, creditedAt: credit.creditedAt,
+      baselineAt: new Date(baselineAt).toISOString(), creditsSinceLocalBaseline: credit.credits });
+  }
+
   private resetMainCreditBudget(cause: 'service-boot' | 'lease-acquired'): void {
     this.mainBaselineClearedBy = { cause, at: new Date(this.now()).toISOString() };
     this.mainCreditGeneration++;
@@ -2340,6 +2500,7 @@ export class LocalVerifyService {
     this.equalTreeMainCreditedHeads.clear();
     const trust = this.trust();
     if (trust.anchor) delete trust.anchor.fullEvidence;
+    delete trust.mainCredit;
     this.saveTrust();
   }
 
@@ -2423,7 +2584,8 @@ export class LocalVerifyService {
     if (this.mainSupersededAt.has(sha)) return decline('head-superseded');
     if (!info) return decline('commit-info-unavailable');
     if (!this.seams.baseHead) return decline('main-head-reader-unavailable');
-    if (!isValidSha(info.tree)) return decline('invalid-landing-tree');
+    const landingTree = info.tree;
+    if (!isValidSha(landingTree)) return decline('invalid-landing-tree');
     const lease = this.leaseState();
     if (!lease.holds) return decline('lease-not-held');
     const generation = this.mainCreditGeneration;
@@ -2657,6 +2819,28 @@ export class LocalVerifyService {
       if (stackedCandidate) this.stackedCandidatesByLandingKey.delete(stackedKey);
       // Equal-tree credit does not advance the existing trust clock.
       if (this.mainObs.head === sha) this.mainObs.oldestUnverifiedAt = null;
+      // Durable receipt for a compatible restart. A retried run, a missing holding, or a baseline
+      // that cannot be read back from the full-evidence anchor leaves none (a restart then re-checks).
+      const creditTrust = this.trust();
+      const creditAnchor = creditTrust.anchor?.fullEvidence === true ? creditTrust.anchor : null;
+      const anchorIsBaseline = !!creditAnchor && this.localMainBaselineAt !== null
+        && Date.parse(creditAnchor.finishedAt) <= this.localMainBaselineAt;
+      // A local queued main check is not saved across a restart, so a must-run check of this head
+      // must not be outlived by a receipt that would restore the credit without it.
+      const mustRunOwed = (entry: QueueEntry | undefined): boolean =>
+        !!entry && entry.kind === 'main' && !entry.remote && entry.headSha === sha && entry.explicitRerun === true;
+      const receiptKept = !record.flakyRetried?.length && !!creditTrust.holding
+        && !this.queue.some(mustRunOwed) && !mustRunOwed(this.starting ?? undefined) && !mustRunOwed(this.inFlight?.entry)
+        && (localRunFinishedAt !== null || (!!proofAttemptId && anchorIsBaseline));
+      this.saveMainCreditReceipt(receiptKept ? {
+        head: sha, tree: landingTree, pr, prHead: headSha, proofBaseSha,
+        evidenceSource: localRunFinishedAt !== null ? 'local-run' : 'signed-import',
+        attemptId: localRunFinishedAt !== null ? null : proofAttemptId!,
+        creditedAt: new Date(this.now()).toISOString(), credits: this.equalTreeMainCredits,
+        machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
+        policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion,
+        anchor: localRunFinishedAt !== null || !creditAnchor ? null : { head: creditAnchor.head, finishedAt: creditAnchor.finishedAt },
+      } : null);
       this.audit({ event: 'main-equal-tree-credit', headSha: sha, pr, tree: info.tree,
         ...(proofAttemptId ? { attemptId: proofAttemptId, evidenceSource: 'signed-import' } : { evidenceSource: 'local-run' }),
         ...(record.flakyRetried?.length ? { flakyRetried: record.flakyRetried.slice(0, 10).map((retry) => ({
@@ -2798,6 +2982,9 @@ export class LocalVerifyService {
    * Harm prevented: a suspicion-driven main check cancelled by evidence older than the suspicion.
    */
   private enqueueMain(sha: string, why: 'head-changed' | 'rerun', mustRun = why === 'rerun'): void {
+    // A deliberate full check of the credited head voids its restart receipt, also when a run of
+    // that head already in flight covers the request (that run is lost with the process).
+    if (mustRun) this.voidMainCreditReceiptForMustRun(sha);
     const f = this.inFlight;
     // A `main` verify running on a peer counts as in flight: it is never replaced (that would
     // cancel it), and a newer head queues behind it exactly as behind a local run.
@@ -2812,7 +2999,11 @@ export class LocalVerifyService {
     if (d.action === 'skip') {
       // The pending entry covers this request, so it inherits "run in full": a rerun (also one for
       // another head, which the newer pending head covers) or a deliberate check of the pending head.
-      if (mustRun && i >= 0 && (why === 'rerun' || this.queue[i].headSha === sha)) this.queue[i].explicitRerun = true;
+      if (mustRun && i >= 0 && (why === 'rerun' || this.queue[i].headSha === sha)) {
+        this.queue[i].explicitRerun = true;
+        // A rerun for an older head is covered by the pending head: that head's receipt goes too.
+        this.voidMainCreditReceiptForMustRun(this.queue[i].headSha);
+      }
       return;
     }
     let carried = false;
@@ -2827,6 +3018,8 @@ export class LocalVerifyService {
       firstQueuedAt: this.now(), attempts: 0, errorRetries: 0, starvedRaised: false, priority: MAIN_VERIFY_LIMITS.priority, kind: 'main',
       ...(mustRun || carried ? { explicitRerun: true as const } : {}),
     });
+    // A must-run mark carried over from a replaced entry binds this head as well.
+    if (carried) this.voidMainCreditReceiptForMustRun(sha);
     if (this.mainBaselineRequired()) this.lastMainBaselineRequestAt = this.now();
     this.audit({ event: 'main-queued', headSha: sha, why });
     this.pump();
@@ -3644,6 +3837,7 @@ export class LocalVerifyService {
     // An anchor without a prior holding cannot establish receipt continuity. Keep the older
     // peer-trust clocks when creating an initial holding, but strip receipt authority.
     if (!t.holding && t.anchor) delete t.anchor.fullEvidence;
+    if (!t.holding) delete t.mainCredit;
     // docs/specs/local-verify-peer-works-through-restart.md C.1: `since` is kept on an ordinary keep and
     // set to this epoch on first creation or when missing/invalid (resetHoldingState sets it on a reset).
     const next = keptHolding(t.holding, this.cfg.machineId, read.epoch);
@@ -9363,6 +9557,7 @@ export class LocalVerifyService {
     this.equalTreeMainCreditedHeads.clear();
     const trust = this.trust();
     if (trust.anchor) delete trust.anchor.fullEvidence;
+    delete trust.mainCredit;
     this.saveTrust();
     this.audit({ event: 'equal-tree-retry-history-disabled', reason });
     if (!this.cfg.peerOnly && this.mainObs.head) this.enqueueMain(this.mainObs.head, 'rerun');

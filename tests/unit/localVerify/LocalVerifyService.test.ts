@@ -6034,3 +6034,466 @@ describe('stacked start service', () => {
     expect(restarted.spawned).toHaveLength(0);
   });
 });
+
+describe('a credited main head across restarts (2026-12-11: #4585 credited at 11:06, then refused after each of four restarts)', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../../fixtures/local-verify-equal-tree/pr4339-4346.json'), 'utf8')) as {
+    landed: Array<{ pr: number; mergeCommit: string; parents: string[]; tree: string }>;
+    records: LocalVerifyRecord[];
+  };
+  const landed = fixture.landed[0];
+  const parent = landed.parents[0];
+  const credited = landed.mergeCommit;
+  /** The full local main of the parent: the independent baseline a signed-import credit rests on. */
+  const baselineFinishedAt = '2026-10-21T10:40:00.000Z';
+  const localRunFinishedAt = '2026-10-21T11:50:00.000Z';
+  const maxCredits = 5;
+  const wireLease = (svc: LocalVerifyService, epoch: number | null) => svc.setPeerWiring({
+    lease: { holdsLease: () => true, leaseEpoch: () => epoch, holderMachineId: () => 'm1' },
+  });
+  const evidence = (over: Partial<LocalVerifyRecord> = {}) => record({
+    ...fixture.records[1],
+    verifierVersion: '1.0.0',
+    policyHash: computePolicyHash(),
+    nodeVersion: 'v24',
+    attempt: { ...fixture.records[1].attempt!, coordinatorMachineId: 'm1' },
+    ...over,
+  });
+  type Evidence = 'signed-import' | 'local-run';
+  type Stage = ReturnType<typeof setup>;
+
+  /** The GitHub reads a credit and its restart proof use. `tree` and `protectedMain` can be moved by a test. */
+  function wireLanding(s: Stage, over: { tree?: string; protectedMain?: () => string | null } = {}): void {
+    const seams = (s.svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+    seams.commitInfo = async (head) => head === credited ? {
+      subject: `Merge pull request #${landed.pr} from EchoOfDawn/fixture`, parents: landed.parents, tree: over.tree ?? landed.tree, files: [],
+    } : null;
+    seams.mergedPr = async () => true;
+    seams.squashLanding = async () => null;
+    seams.baseHead = async () => (over.protectedMain ? over.protectedMain() : credited);
+  }
+
+  /** One process: a full local main of the parent, then the landing is credited. Returns its state dir. */
+  async function creditThenStop(source: Evidence = 'signed-import', creditsBefore = 0, localFinishedAt = localRunFinishedAt,
+    hooks: { beforeCredit?: (s: Stage) => void; afterCredit?: (s: Stage) => void | Promise<void> } = {}): Promise<string> {
+    const s = setup({ watermark: { lastGreenHead: parent } });
+    wireLease(s.svc, 7);
+    wireLanding(s);
+    // A local run keeps the fixture's run length and ends at localFinishedAt (a record may not finish before it starts).
+    const runMs = Date.parse(fixture.records[1].finishedAt) - Date.parse(fixture.records[1].startedAt);
+    const retained = source === 'local-run'
+      ? evidence({ machineId: 'm1', startedAt: new Date(Date.parse(localFinishedAt) - runMs).toISOString(), finishedAt: localFinishedAt })
+      : evidence();
+    fs.appendFileSync(s.svc.journalPath, JSON.stringify({ v: 1, writtenAt: '2026-10-21T12:00:00.000Z',
+      source: source === 'local-run' ? 'run' : 'peer', record: retained }) + '\n');
+    if (source === 'signed-import') {
+      const proof = buildSignedImportProof(retained, {
+        requestDigest: 'f'.repeat(64),
+        sig: { machineId: retained.machineId, signerKeyHash: 'a'.repeat(64), sig: 's'.repeat(88) },
+        signedRecord: retained, coordinatorMachineId: 'm1', writtenAt: '2026-10-21T12:00:01.000Z',
+      });
+      if (!proof) throw new Error('invalid signed import test fixture');
+      new SignedImportProofStore(s.svc.signedImportProofsPath).append(proof);
+    }
+    try {
+      await s.svc.boot();
+      await s.svc.tick(); // records the lease holding the receipt later depends on
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      await s.flush();
+      expect(s.spawned).toHaveLength(1);
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent,
+        finishedAt: baselineFinishedAt, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      (s.svc as unknown as { equalTreeMainCredits: number }).equalTreeMainCredits = creditsBefore;
+      hooks.beforeCredit?.(s);
+      s.svc.noteMainHead(credited);
+      s.advance(2 * 60_000);
+      s.svc.noteMainHead(credited);
+      await s.svc.settle();
+      await s.flush();
+      const log = fs.readFileSync(s.svc.auditPath, 'utf8');
+      expect(log).toContain('"event":"main-equal-tree-credit"');
+      expect(s.spawned).toHaveLength(1);
+      expect(s.svc.mainHealth().lastGreenHead).toBe(credited);
+      await hooks.afterCredit?.(s);
+    } finally { s.svc.shutdown(); }
+    return s.stateDir;
+  }
+
+  const trustFile = (stateDir: string) => path.join(stateDir, 'state', 'local-verify', 'peer-trust.json');
+  interface SavedTrust { mainCredit: Record<string, unknown>; anchor: { finishedAt: string; fullEvidence?: boolean } }
+  function rewriteJson<T>(file: string, update: (saved: T) => void): void {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as T;
+    update(saved);
+    fs.writeFileSync(file, JSON.stringify(saved));
+  }
+
+  /** A new process on the same state: boots, observes main, and reports what it logged since boot. */
+  async function restart(stateDir: string, opts: {
+    epoch?: number | null; minutesLater?: number; verifierVersion?: string; diskVersion?: string | null;
+    tree?: string; protectedMain?: () => string | null; observe?: string; foreignHolder?: boolean;
+  } = {}) {
+    const next = setup({ stateDir, ...(opts.verifierVersion ? { verifierVersion: opts.verifierVersion } : {}) });
+    wireLease(next.svc, opts.epoch === undefined ? 8 : opts.epoch);
+    wireLanding(next, { tree: opts.tree, protectedMain: opts.protectedMain });
+    next.setDiskVersion(opts.diskVersion === undefined ? (opts.verifierVersion ?? '1.0.0') : opts.diskVersion);
+    next.advance((opts.minutesLater ?? 5) * 60_000);
+    await next.svc.boot();
+    const before = fs.readFileSync(next.svc.auditPath, 'utf8').length;
+    if (opts.foreignHolder) next.svc.onLeaseAcquired({ foreignHolder: true, epoch: 8 });
+    const observed = opts.observe ?? credited;
+    if (observed !== credited) next.svc.noteMainHead(observed, false);
+    next.svc.noteMainHead(observed);
+    await next.svc.settle();
+    await next.flush();
+    const events = fs.readFileSync(next.svc.auditPath, 'utf8').slice(before);
+    return { ...next, events };
+  }
+
+  it('writes a receipt that carries no baseline time of its own', async () => {
+    const stateDir = await creditThenStop();
+    const saved = JSON.parse(fs.readFileSync(trustFile(stateDir), 'utf8'));
+    expect(saved.mainCredit).toMatchObject({
+      head: credited, tree: landed.tree, pr: landed.pr, prHead: landed.parents[1], proofBaseSha: parent,
+      evidenceSource: 'signed-import', credits: 1, machineId: 'm1', verifierVersion: '1.0.0', nodeVersion: 'v24',
+      anchor: { head: parent, finishedAt: baselineFinishedAt },
+    });
+    expect(Object.keys(saved.mainCredit)).not.toContain('baselineAt');
+  });
+
+  it('keeps the credit through four restarts with the same baseline time and the same credit count', async () => {
+    const stateDir = await creditThenStop();
+    for (const [i, epoch] of [8, 9, 10, 11].entries()) {
+      const next = await restart(stateDir, { epoch, minutesLater: 5 * (i + 1) });
+      try {
+        expect(next.events, `restart ${i + 1}`).toContain('"event":"main-startup-credit-restored"');
+        expect(next.events).not.toContain('"event":"main-queued"');
+        expect(next.events).not.toContain('main-equal-tree-credit-declined');
+        expect(next.spawned).toHaveLength(0);
+        // The baseline is the parent's own full run: never the restart time, never the credit time.
+        expect(next.svc.mainHealth()).toMatchObject({ state: 'healthy', lastGreenHead: credited,
+          localBaseline: { completedAt: Date.parse(baselineFinishedAt), due: false, credits: 1 } });
+        // A later observation in the same process does not queue the head either.
+        next.svc.noteMainHead(credited);
+        await next.svc.settle();
+        expect(next.spawned).toHaveLength(0);
+        await next.svc.tick(); // moves the saved lease holding to this epoch, as the live service does
+        expect(next.spawned).toHaveLength(0);
+      } finally { next.svc.shutdown(); }
+    }
+    const lines = fs.readFileSync(path.join(stateDir, 'logs', 'local-verify.jsonl'), 'utf8').split('\n').filter(Boolean)
+      .map((line) => JSON.parse(line) as { event: string });
+    expect(lines.filter((l) => l.event === 'main-equal-tree-credit')).toHaveLength(1);
+    expect(lines.filter((l) => l.event === 'main-startup-credit-restored')).toHaveLength(4);
+  });
+
+  it('keeps a spent budget spent: a head credited at the ceiling restarts at the ceiling', async () => {
+    const stateDir = await creditThenStop('signed-import', maxCredits - 1);
+    const next = await restart(stateDir);
+    try {
+      expect(next.events).toContain('"event":"main-startup-credit-restored"');
+      expect(next.spawned).toHaveLength(0);
+      // `due`: the next landing gets a full run, exactly as it would have without the restart.
+      expect(next.svc.mainHealth().localBaseline).toEqual({ completedAt: Date.parse(baselineFinishedAt), due: true, credits: maxCredits });
+    } finally { next.svc.shutdown(); }
+  });
+
+  it('keeps a local-run credit with the run\'s own finish time as the baseline', async () => {
+    const stateDir = await creditThenStop('local-run');
+    expect(JSON.parse(fs.readFileSync(trustFile(stateDir), 'utf8')).mainCredit).toMatchObject({
+      head: credited, evidenceSource: 'local-run', credits: 0, attemptId: null, anchor: null });
+    for (const [i, epoch] of [8, 9].entries()) {
+      const next = await restart(stateDir, { epoch, minutesLater: 5 * (i + 1) });
+      try {
+        expect(next.events).toContain('"event":"main-startup-credit-restored"');
+        expect(next.spawned).toHaveLength(0);
+        expect(next.svc.mainHealth().localBaseline).toEqual({ completedAt: Date.parse(localRunFinishedAt), due: false, credits: 0 });
+        await next.svc.tick();
+      } finally { next.svc.shutdown(); }
+    }
+  });
+
+  it.each([
+    ['signed-import', 165, 'baseline-anchor-mismatch'],
+    ['local-run', 20, 'baseline-expired-or-invalid'],
+  ] as const)('runs the head in full once the %s baseline is too old at restart', async (source, minutesLater, reason) => {
+    // The local run finished 23 h 52 min before its credit: inside the 24-hour bound then, outside it 20 minutes later.
+    const stateDir = await creditThenStop(source, 0, '2026-10-20T12:10:00.000Z');
+    const next = await restart(stateDir, { minutesLater });
+    try {
+      expect(next.events).toContain(`"reason":"${reason}"`);
+      expect(next.events).not.toContain('main-startup-credit-restored');
+      expect(next.events).toContain('"event":"main-queued"');
+      expect(next.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, credits: 0 });
+    } finally { next.svc.shutdown(); }
+  });
+
+  it.each([
+    ['a changed verifier fingerprint', 'receipt-identity-mismatch'],
+    ['a verifier changed on disk', 'verifier-mismatch'],
+    ['a changed policy', 'receipt-identity-mismatch'],
+    ['a changed Node version', 'receipt-identity-mismatch'],
+    ['a receipt from another machine', 'receipt-identity-mismatch'],
+    ['a tampered tree', 'evidence-mismatch'],
+    ['a tampered attempt id', 'evidence-missing'],
+    ['a tampered credit count', 'receipt-malformed'],
+    ['a receipt with a field removed', 'receipt-malformed'],
+    ['a receipt dated in the future', 'receipt-in-future'],
+    ['a moved baseline anchor', 'baseline-anchor-mismatch'],
+    ['an anchor that lost full evidence', 'baseline-anchor-mismatch'],
+    ['a retried baseline main', 'baseline-anchor-mismatch'],
+    ['the evidence record gone', 'evidence-missing'],
+    ['the signed proof gone', 'evidence-missing'],
+    ['a landing whose tree differs', 'landing-tree-mismatch'],
+    ['an unreadable protected main', 'protected-main-unreadable'],
+    ['a lease epoch gap', 'lease-not-continuous'],
+    ['an unknown lease epoch', 'lease-epoch-unknown'],
+    // These two are stopped by the existing startup gates before the credit receipt is read.
+    ['a foreign lease holder in between', null],
+    ['an unhealthy main', null],
+  ] as const)('runs the head in full after a restart with %s', async (shape, reason) => {
+    const stateDir = await creditThenStop();
+    const dir = path.join(stateDir, 'state', 'local-verify');
+    const credit = (update: (c: Record<string, unknown>) => void) => rewriteJson<SavedTrust>(trustFile(stateDir), (saved) => update(saved.mainCredit));
+    if (shape === 'a changed policy') credit((c) => { c.policyHash = 'f'.repeat(64); });
+    if (shape === 'a changed Node version') credit((c) => { c.nodeVersion = 'v26'; });
+    if (shape === 'a receipt from another machine') credit((c) => { c.machineId = 'another-machine'; });
+    if (shape === 'a tampered tree') credit((c) => { c.tree = sha('e'); });
+    if (shape === 'a tampered attempt id') credit((c) => { c.attemptId = 'f'.repeat(32); });
+    if (shape === 'a tampered credit count') credit((c) => { c.credits = 0; });
+    if (shape === 'a receipt with a field removed') credit((c) => { delete c.prHead; });
+    if (shape === 'a receipt dated in the future') credit((c) => { c.creditedAt = '2026-10-22T12:00:00.000Z'; });
+    if (shape === 'a moved baseline anchor') {
+      rewriteJson<SavedTrust>(trustFile(stateDir), (saved) => {
+        saved.anchor.finishedAt = new Date(Date.parse(saved.anchor.finishedAt) + 60_000).toISOString();
+      });
+    }
+    if (shape === 'an anchor that lost full evidence') rewriteJson<SavedTrust>(trustFile(stateDir), (saved) => { delete saved.anchor.fullEvidence; });
+    if (shape === 'a retried baseline main') {
+      rewriteJson<{ greenMain: { notClean: string[] } }>(path.join(dir, 'flaky-history.json'), (saved) => { saved.greenMain.notClean = ['tests/unit/previously-retried.test.ts']; });
+    }
+    if (shape === 'the evidence record gone') fs.writeFileSync(path.join(dir, 'journal.jsonl'), '');
+    if (shape === 'an unhealthy main') {
+      rewriteJson<Record<string, unknown>>(path.join(dir, 'main-health.json'), (saved) => { saved.state = 'main-suspect'; saved.reason = 'first-failure'; });
+    }
+    if (shape === 'the signed proof gone') fs.writeFileSync(path.join(dir, 'signed-import-proofs.jsonl'), '');
+    const next = await restart(stateDir, {
+      ...(shape === 'a changed verifier fingerprint' ? { verifierVersion: '2.0.0' } : {}),
+      ...(shape === 'a verifier changed on disk' ? { diskVersion: 'vh3:changed' } : {}),
+      ...(shape === 'a landing whose tree differs' ? { tree: sha('e') } : {}),
+      ...(shape === 'an unreadable protected main' ? { protectedMain: () => null } : {}),
+      ...(shape === 'a lease epoch gap' ? { epoch: 9 } : {}),
+      ...(shape === 'an unknown lease epoch' ? { epoch: null } : {}),
+      ...(shape === 'a foreign lease holder in between' ? { foreignHolder: true } : {}),
+    });
+    try {
+      if (reason) expect(next.events).toContain(`"reason":"${reason}"`);
+      expect(next.events).not.toContain('main-startup-credit-restored');
+      expect(next.events).toContain('"event":"main-queued"');
+      // Nothing of the old budget or baseline is carried when the proof fails.
+      expect(next.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, credits: 0 });
+    } finally { next.svc.shutdown(); }
+  });
+
+  it('runs the head in full when the local run behind the credit is no longer complete', async () => {
+    const stateDir = await creditThenStop('local-run');
+    const journal = path.join(stateDir, 'state', 'local-verify', 'journal.jsonl');
+    const lines = fs.readFileSync(journal, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { record: LocalVerifyRecord });
+    for (const line of lines) if (line.record.pr === landed.pr) line.record.lanes = line.record.lanes.slice(0, 1);
+    fs.writeFileSync(journal, lines.map((line) => JSON.stringify(line)).join('\n') + '\n');
+    const next = await restart(stateDir);
+    try {
+      expect(next.events).toContain('"reason":"evidence-mismatch"');
+      expect(next.events).toContain('"field":"gatingLanes"');
+      expect(next.events).not.toContain('main-startup-credit-restored');
+      expect(next.events).toContain('"event":"main-queued"');
+    } finally { next.svc.shutdown(); }
+  });
+
+  it('does not carry the credit to a different head', async () => {
+    const stateDir = await creditThenStop();
+    const moved = sha('8');
+    const next = await restart(stateDir, { observe: moved, protectedMain: () => moved });
+    try {
+      expect(next.events).not.toContain('main-startup-credit-restored');
+      expect(next.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, credits: 0 });
+      next.advance(11 * 60_000);
+      next.svc.noteMainHead(moved);
+      await next.svc.settle();
+      await next.flush();
+      expect(next.spawned).toHaveLength(1);
+      const args = next.spawned[0].args;
+      expect(JSON.parse(fs.readFileSync(args[args.indexOf('--input') + 1], 'utf8'))).toMatchObject({ kind: 'main', headSha: moved });
+    } finally { next.svc.shutdown(); }
+  });
+
+  it('gives the credit up when the protected read shows main has moved during the proof', async () => {
+    const stateDir = await creditThenStop();
+    const moved = sha('8');
+    const next = await restart(stateDir, { protectedMain: () => moved });
+    try {
+      expect(next.events).toContain('"reason":"protected-main-head-moved"');
+      expect(next.events).not.toContain('main-startup-credit-restored');
+      expect(next.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, credits: 0 });
+    } finally { next.svc.shutdown(); }
+  });
+
+  // A local queued main check is not saved across a restart. While a deliberate full check of the
+  // credited head is owed, no receipt may restore the credit: the restart itself pays for the check.
+  describe('a must-run check of the credited head', () => {
+    interface MainInternals {
+      queue: Array<{ kind?: string; headSha: string; explicitRerun?: true }>;
+      enqueueMain(head: string, why: 'head-changed' | 'rerun', mustRun?: boolean): void;
+      startupCreditProofHead: string | null;
+      saveTrust(): boolean;
+    }
+    const internalsOf = (s: Stage) => s.svc as unknown as MainInternals;
+    const mainQueue = (s: Stage) => internalsOf(s).queue.filter((entry) => entry.kind === 'main')
+      .map((entry) => [entry.headSha, entry.explicitRerun]);
+    /** A shared-failure check or a local corroboration: a deliberate full check queued as `head-changed`. */
+    const askFullCheck = (s: Stage, head = credited) => internalsOf(s).enqueueMain(head, 'head-changed', true);
+    const savedCredit = (stateDir: string) =>
+      (JSON.parse(fs.readFileSync(trustFile(stateDir), 'utf8')) as { mainCredit?: { head: string } }).mainCredit;
+    const auditOf = (s: Stage) => fs.readFileSync(s.svc.auditPath, 'utf8');
+
+    async function expectFullCheckAfterRestart(stateDir: string): Promise<void> {
+      const next = await restart(stateDir);
+      try {
+        expect(next.events).toContain('"event":"main-startup-receipt-rejected"');
+        expect(next.events).not.toContain('main-startup-credit-restored');
+        expect(next.events).toContain('"event":"main-queued"');
+        expect(next.spawned).toHaveLength(1);
+        expect(next.spawned[0].inputAtSpawn).toMatchObject({ kind: 'main', headSha: credited });
+        expect(next.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, credits: 0 });
+      } finally { next.svc.shutdown(); }
+    }
+
+    it('reboot: a check owed before the credit leaves no receipt, and the restart runs the head in full', async () => {
+      const stateDir = await creditThenStop('signed-import', 0, localRunFinishedAt, {
+        beforeCredit: (s) => {
+          s.setHolders([999]); // the slot is busy: the check stays queued while the landing is credited
+          askFullCheck(s);
+          expect(mainQueue(s)).toEqual([[credited, true]]);
+        },
+        afterCredit: (s) => {
+          // The credit stood and the deliberate check is still owed.
+          expect(mainQueue(s)).toEqual([[credited, true]]);
+          expect(savedCredit(s.stateDir)).toBeUndefined();
+        },
+      });
+      expect(savedCredit(stateDir)).toBeUndefined();
+      await expectFullCheckAfterRestart(stateDir);
+    });
+
+    it.each(['still queued', 'already running'] as const)(
+      'reboot: a check queued after the receipt was saved voids it, and the restart runs the head in full (check %s)', async (state) => {
+        const stateDir = await creditThenStop('signed-import', 0, localRunFinishedAt, {
+          afterCredit: async (s) => {
+            expect(savedCredit(s.stateDir)).toMatchObject({ head: credited });
+            if (state === 'still queued') s.setHolders([999]);
+            askFullCheck(s);
+            expect(savedCredit(s.stateDir)).toBeUndefined();
+            expect(auditOf(s)).toContain('"event":"main-credit-receipt-voided"');
+            await s.svc.settle();
+            await s.flush();
+            if (state === 'still queued') {
+              expect(mainQueue(s)).toEqual([[credited, true]]);
+              expect(s.spawned).toHaveLength(1);
+            } else {
+              expect(s.spawned).toHaveLength(2);
+              expect(s.spawned[1].inputAtSpawn).toMatchObject({ kind: 'main', headSha: credited });
+            }
+          },
+        });
+        expect(savedCredit(stateDir)).toBeUndefined();
+        await expectFullCheckAfterRestart(stateDir);
+      },
+    );
+
+    it.each(['a rerun covered by the pending head', 'a mark carried over from a replaced entry'] as const)(
+      'voids the receipt when the must-run mark reaches the credited head through %s', async (route) => {
+        const stateDir = await creditThenStop('signed-import', 0, localRunFinishedAt, {
+          afterCredit: (s) => {
+            s.setHolders([999]);
+            const internals = internalsOf(s);
+            if (route === 'a rerun covered by the pending head') {
+              internals.enqueueMain(credited, 'head-changed'); // an ordinary pending check keeps the receipt
+              expect(mainQueue(s)).toEqual([[credited, undefined]]);
+              expect(savedCredit(s.stateDir)).toMatchObject({ head: credited });
+              internals.enqueueMain(parent, 'rerun');
+            } else {
+              internals.enqueueMain(parent, 'rerun');
+              expect(mainQueue(s)).toEqual([[parent, true]]);
+              expect(savedCredit(s.stateDir)).toMatchObject({ head: credited });
+              internals.enqueueMain(credited, 'head-changed');
+            }
+            expect(mainQueue(s)).toEqual([[credited, true]]);
+            expect(savedCredit(s.stateDir)).toBeUndefined();
+          },
+        });
+        await expectFullCheckAfterRestart(stateDir);
+      },
+    );
+
+    it('gives the credit up when the check is asked for while the restart proof awaits, and runs the head once', async () => {
+      const stateDir = await creditThenStop();
+      const next = setup({ stateDir });
+      wireLease(next.svc, 8);
+      let asked = false;
+      wireLanding(next, { protectedMain: () => {
+        // Only inside the proof's own protected read of main, after its receipt checks have passed.
+        if (!asked && internalsOf(next).startupCreditProofHead === credited) { asked = true; askFullCheck(next); }
+        return credited;
+      } });
+      next.setDiskVersion('1.0.0');
+      next.advance(5 * 60_000);
+      try {
+        await next.svc.boot();
+        const before = auditOf(next).length;
+        next.svc.noteMainHead(credited);
+        await next.svc.settle();
+        await next.flush();
+        const events = auditOf(next).slice(before);
+        expect(asked).toBe(true);
+        expect(events).toContain('"event":"main-credit-receipt-voided"');
+        expect(events).toContain('"reason":"must-run-check-owed"');
+        expect(events).not.toContain('main-startup-credit-restored');
+        expect(savedCredit(stateDir)).toBeUndefined();
+        expect(next.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, credits: 0 });
+        // The deliberate check is the one full run of the head: the refused proof queues no second one.
+        expect(next.spawned).toHaveLength(1);
+        expect(next.spawned[0].inputAtSpawn).toMatchObject({ kind: 'main', headSha: credited });
+        expect(mainQueue(next)).toEqual([]);
+      } finally { next.svc.shutdown(); }
+    });
+
+    it('fails closed when the receipt deletion cannot be written: baseline and receipt authority are cleared', async () => {
+      await creditThenStop('signed-import', 0, localRunFinishedAt, {
+        afterCredit: (s) => {
+          s.setHolders([999]);
+          expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: expect.any(Number), credits: 1 });
+          internalsOf(s).saveTrust = () => false; // the peer-trust write fails from here on
+          askFullCheck(s);
+          const log = auditOf(s);
+          expect(log).toContain('"event":"main-credit-receipt-voided"');
+          expect(log).toContain('"event":"equal-tree-retry-history-disabled"');
+          expect(log).toContain('"reason":"main-credit-receipt-delete-failed"');
+          // The existing persistence guard: no baseline, no credits, and a full check of the head owed.
+          expect(s.svc.mainHealth().localBaseline).toMatchObject({ completedAt: null, credits: 0 });
+          expect(mainQueue(s)).toEqual([[credited, true]]);
+        },
+      });
+    });
+  });
+
+  it('drops the receipt when a repeated retry invalidates the baseline', async () => {
+    const stateDir = await creditThenStop();
+    const probe = setup({ stateDir });
+    wireLease(probe.svc, 8);
+    try {
+      await probe.svc.boot();
+      (probe.svc as unknown as { invalidateMainBaselineForRepeatRetry(): void }).invalidateMainBaselineForRepeatRetry();
+    } finally { probe.svc.shutdown(); }
+    expect(JSON.parse(fs.readFileSync(trustFile(stateDir), 'utf8')).mainCredit).toBeUndefined();
+  });
+});
