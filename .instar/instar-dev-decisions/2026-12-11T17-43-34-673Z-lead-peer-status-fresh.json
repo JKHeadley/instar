@@ -1,0 +1,82 @@
+{
+  "ts": "2026-12-11T17:43:34.673Z",
+  "slug": "lead-peer-status-fresh",
+  "headCommit": "9cbc941a55bf2479d7d536934186d64580619043",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 44,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/peer.ts"
+    ],
+    "addedLines": 41,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: the verify lead showed a busy or draining peer as free (M5 ran attempt a7605ff0 for #4577 while the lead's peers block showed inFlight null, slotBusy false, no drain; 11 Dec). The lead refreshed peer status only in its dispatch pass and skipped peers holding its attempts. Now it re-reads status of peers holding its attempts at the top of dispatchOnce on the existing statusMs throttle, without touching the breaker or dispatch decisions, and peersInfo rows show statusAgeMs and outstandingAttemptId. Unit tests on both sides of each boundary; non-author review CONCUR. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T16-50-04-013Z-lead-peer-status-fresh-e833527d.json",
+      "hash": "ab3d32107f67a27a42dbed56a98548e84f45bae0",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/lead-peer-status-fresh.md",
+      "hash": "83e0b1685f44bcb2ff79b1b353c0a0ff0dd6dd5c",
+      "stagedHash": "83e0b1685f44bcb2ff79b1b353c0a0ff0dd6dd5c"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 37
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 468
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": {
+        "present": true,
+        "chars": 208
+      },
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 703
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 39,
+        "deleted": 3,
+        "baseBlob": "2efc0ff4ab6ec5b0a4692eddffffadc5117685e9",
+        "stagedBlob": "e89b3799acedb1fec6589700e25a77c5405420ae"
+      },
+      {
+        "path": "src/localVerify/peer.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "939fe18e31c782c4e34c8e584012b66642edf36c",
+        "stagedBlob": "74bd5a0ef78b3891908d3f976627587ceef2d056"
+      }
+    ]
+  }
+}

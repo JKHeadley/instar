@@ -171,22 +171,33 @@ export function buildReconcilerGitHubSeams(repo: string, gh: GhRunner): Pick<Sta
 }
 
 export function buildFloorGateGitHubSeams(repo: string, gh: GhRunner): Pick<FloorGateSeams, 'readRulesBranches' | 'readBranch' | 'readRulesetBypass'> {
+  // A failed read THROWS with its reason: FloorGate.refresh maps any throw to null (the same
+  // unreadable value as before) and keeps the reason, so a settings-unreadable hold can say
+  // which read failed and why. Returning null here would drop the reason (2026-12-11).
+  const fail = (r: { status: number | null; stderr: string }): never => {
+    throw new Error(r.stderr.trim() || (r.status !== null ? `HTTP ${r.status}` : 'gh api failed with no message'));
+  };
   return {
     async readRulesBranches() {
       const r = await gh(['api', `repos/${repo}/rules/branches/main?per_page=100`, '--paginate', '--slurp']);
-      if (!r.ok) return null;
+      if (!r.ok) return fail(r);
       const ps = pages<unknown>(r.stdout);
-      return ps ? ps.flat() : null;
+      if (!ps) throw new Error('unparseable response');
+      return ps.flat();
     },
     async readBranch() {
       const r = await gh(['api', `repos/${repo}/branches/main`]);
-      return r.ok ? parse<unknown>(r.stdout) : null;
+      if (!r.ok) return fail(r);
+      const v = parse<unknown>(r.stdout);
+      if (v === null) throw new Error('unparseable response');
+      return v;
     },
     async readRulesetBypass() {
       const r = await gh(['api', `repos/${repo}/rulesets/${MAIN_PROTECTION_RULESET_ID}`]);
-      if (!r.ok) return null;
+      if (!r.ok) return fail(r);
       const v = parse<{ current_user_can_bypass?: string }>(r.stdout)?.current_user_can_bypass;
-      return typeof v === 'string' ? v : null;
+      if (typeof v !== 'string') throw new Error('response has no current_user_can_bypass value');
+      return v;
     },
   };
 }

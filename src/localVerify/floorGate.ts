@@ -36,6 +36,16 @@ import { LOCAL_VERIFY_STATUS_CONTEXT, type FloorMode } from './statusProjection.
 /** The `instar-main-protection` ruleset (current_user_can_bypass is readable without admin). */
 export const MAIN_PROTECTION_RULESET_ID = 15247386;
 
+/** Why each of the three settings reads failed on the last refresh (absent = that read succeeded). */
+export interface FloorReadErrors { rules?: string; branch?: string; bypass?: string }
+const FLOOR_READ_LABEL: Record<keyof FloorReadErrors, string> = { rules: 'branch rules', branch: 'branch protection', bypass: 'ruleset bypass' };
+/** Pure: a short, single-line reason for a failed read (first line, at most 200 characters). */
+export function floorReadErrorText(e: unknown): string {
+  const raw = e instanceof Error ? e.message : typeof e === 'string' ? e : 'unknown error';
+  const line = raw.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? 'unknown error';
+  return line.length > 200 ? `${line.slice(0, 197)}...` : line;
+}
+
 export type FloorSettingsState =
   | 'effective'
   | 'awaiting-edit-a'
@@ -134,23 +144,33 @@ export interface FloorGateConfig {
 export class FloorGate {
   private settings: FloorSettings | null = null;
   private lastReadAt: number | null = null;
+  private lastReadErrors: FloorReadErrors = {};
   private lastState: FloorSettingsState | null = null;
   private readonly raised = new Set<string>();
 
   constructor(private readonly cfg: FloorGateConfig, private readonly seams: FloorGateSeams) {}
 
   async refresh(): Promise<FloorSettings> {
+    // Each failed read keeps its reason, so a `settings-unreadable` hold says which GitHub read
+    // failed and why (before 2026-12-11 the reasons were discarded and the hold could not say why).
+    const errors: FloorReadErrors = {};
+    const why = (which: keyof FloorReadErrors) => (e: unknown): null => {
+      errors[which] = floorReadErrorText(e);
+      return null;
+    };
     const [rules, branch, bypass] = await Promise.all([
-      this.seams.readRulesBranches().catch(() => null),
-      this.seams.readBranch().catch(() => null),
-      this.seams.readRulesetBypass().catch(() => null),
+      this.seams.readRulesBranches().catch(why('rules')),
+      this.seams.readBranch().catch(why('branch')),
+      this.seams.readRulesetBypass().catch(why('bypass')),
     ]);
     const s = evaluateFloorSettings(rules, branch, bypass);
     this.settings = s;
+    this.lastReadErrors = errors;
     this.lastReadAt = this.seams.now();
     const state = this.state();
     if (state !== this.lastState) {
-      this.seams.audit({ event: 'floor-settings', state, from: this.lastState, rulesetRequiresCheck: s.rulesetRequiresCheck, classicContexts: s.classicContexts?.length ?? null, bypass: s.bypass });
+      this.seams.audit({ event: 'floor-settings', state, from: this.lastState, rulesetRequiresCheck: s.rulesetRequiresCheck, classicContexts: s.classicContexts?.length ?? null, bypass: s.bypass,
+        ...(Object.keys(errors).length > 0 ? { readErrors: errors } : {}) });
       this.lastState = state;
     }
     if (s.noRequiredChecksAnywhere) this.raise('local-verify:no-required-checks', { severity: 'HIGH' });
@@ -227,10 +247,18 @@ export class FloorGate {
     return { protectionContexts: this.settings?.classicContexts ?? [], rulesetContexts: this.settings?.rulesetContexts ?? [] };
   }
 
-  status(): { state: FloorSettingsState; configFloor: FloorMode; checkRequired: boolean; settings: FloorSettings | null; lastReadAt: string | null } {
+  status(): { state: FloorSettingsState; configFloor: FloorMode; checkRequired: boolean; settings: FloorSettings | null; lastReadAt: string | null; readErrors: FloorReadErrors } {
     return {
       state: this.state(), configFloor: this.cfg.configFloor(), checkRequired: this.checkRequired(), settings: this.settings,
       lastReadAt: this.lastReadAt === null ? null : new Date(this.lastReadAt).toISOString(),
+      readErrors: { ...this.lastReadErrors },
     };
+  }
+
+  /** One plain line naming which settings reads failed on the last refresh and why; null when none failed. */
+  readErrorSummary(): string | null {
+    const parts = (Object.keys(this.lastReadErrors) as Array<keyof FloorReadErrors>)
+      .map((k) => `${FLOOR_READ_LABEL[k]}: ${this.lastReadErrors[k]}`);
+    return parts.length > 0 ? `GitHub settings read failed (${parts.join('; ')})` : null;
   }
 }

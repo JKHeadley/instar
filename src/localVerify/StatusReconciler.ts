@@ -575,10 +575,13 @@ export class StatusReconciler {
       this.raised.delete('local-verify:local-floor-held');
       return;
     }
-    this.seams.audit({ event: 'local-floor-held', reason: hold, from });
+    // A settings-unreadable hold names which GitHub read failed and why.
+    const why = hold === 'settings-unreadable' ? this.floorGate.readErrorSummary() : null;
+    this.seams.audit({ event: 'local-floor-held', reason: hold, from, ...(why ? { why } : {}) });
     this.raised.delete('local-verify:local-floor-held'); // a changed reason is a new episode
     this.raise('local-verify:local-floor-held', 'local-verify:local-floor-held', {
       reason: hold,
+      ...(why ? { why } : {}),
       note: 'configured floor is local: eligible heads project pending until the local verifier can vouch; the Actions mirror is never used for them',
     });
   }

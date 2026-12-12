@@ -1,0 +1,91 @@
+{
+  "ts": "2026-12-11T17:45:02.369Z",
+  "slug": "floor-settings-say-why",
+  "headCommit": "8450c45187ac69f4262f49ffec46751b6d1e3c34",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 64,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/StatusReconciler.ts",
+      "src/localVerify/floorGate.ts",
+      "src/localVerify/reconcilerSeams.ts"
+    ],
+    "addedLines": 53,
+    "deletedLines": 11
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Record-only change: a failed settings read now carries its reason into existing audit rows, status and the existing one-per-episode local-floor-held signal. No restart, retry, spawn, notify or re-drive path is added; the refresh cadence and every floor decision are unchanged."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Tier 1: the Studio held the local floor as settings-unreadable (09:02:06-09:03:33 PT 11 Dec; 19 such holds since 7 Dec) and no record said which GitHub settings read failed or why, because the production seams returned null on failure and the gate's catch dropped errors. Seams now throw with the gh reason; FloorGate.refresh still maps every throw to null (decisions identical) and keeps a one-line reason per read in the floor-settings row, status() and a why line on the local-floor-held row and signal. Unit tests including the production seams with a fake gh runner; non-author review HOLD then CONCUR after fix. No credential.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-11T17-16-42-643Z-floor-settings-say-why-61bcbe8e.json",
+      "hash": "eeb418d161d0270db336e660aaa33e639ac1ac17",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/floor-settings-say-why.md",
+      "hash": "05c6baf2a002775bbbe3ea80f46e2126dd6688c2",
+      "stagedHash": "05c6baf2a002775bbbe3ea80f46e2126dd6688c2"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 160
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 45
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 614
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/StatusReconciler.ts",
+        "added": 4,
+        "deleted": 1,
+        "baseBlob": "8f78048a0bcc1600d04c3607a999bc4e465f8df7",
+        "stagedBlob": "f7fd4c61ba1dae5b0296f73c73fcebac7b89a078"
+      },
+      {
+        "path": "src/localVerify/floorGate.ts",
+        "added": 33,
+        "deleted": 5,
+        "baseBlob": "0ebd162ad774001c2e1fcf145295cb1b65d85733",
+        "stagedBlob": "d233f36d32c00f28c2f39cc8cc014bd2164979f5"
+      },
+      {
+        "path": "src/localVerify/reconcilerSeams.ts",
+        "added": 16,
+        "deleted": 5,
+        "baseBlob": "fe87662c73e22ed6e4efc75ffca8493cf085a3fb",
+        "stagedBlob": "a5c7489831dec303c8480a5665c75ace08120a4e"
+      }
+    ]
+  }
+}

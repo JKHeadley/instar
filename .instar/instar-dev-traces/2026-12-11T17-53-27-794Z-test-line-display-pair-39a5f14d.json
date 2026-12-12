@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "test-line-display-pair",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-11T17:53:27.794Z",
+  "artifactPath": "upgrades/side-effects/floor-settings-say-why.md",
+  "artifactSha256": "096b1802d3942d88426be1fc17b1cd767a920d2f427224b0ed97fb751385a78a",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/StatusReconciler.ts",
+    "src/localVerify/floorGate.ts",
+    "src/localVerify/peer.ts",
+    "src/localVerify/reconcilerSeams.ts",
+    "tests/unit/localVerify/StatusReconciler.test.ts",
+    "tests/unit/localVerify/floorGate.test.ts",
+    "tests/unit/localVerify/peerVerifier.test.ts",
+    "tests/unit/localVerify/reconcilerSeams-floorReadErrors.test.ts",
+    "upgrades/next/floor-settings-say-why.md",
+    "upgrades/next/lead-peer-status-fresh.md",
+    "upgrades/side-effects/floor-settings-say-why.md",
+    "upgrades/side-effects/lead-peer-status-fresh.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Group trace for two test-line display cars committed together on 9cbc941a (head 0a3cb9c4): lead peer-status freshness (8450c451; LocalVerifyService.ts, peer.ts) and floor settings say-why (0a3cb9c4; floorGate.ts, StatusReconciler.ts, reconcilerSeams.ts). Each commit's src, tests and upgrades lines are byte-equal to its non-author-concurred patch (lead CONCUR ~08:48 PT; floor HOLD then CONCUR ~09:16 PT), checked by diff 2026-12-11 ~09:53 PT; the only other paths are Turns' decision records. Both screened green (run-559, run-562). No code change in this commit, records only. No credential.",
+  "eli16Path": "upgrades/next/floor-settings-say-why.md",
+  "sideEffectsPath": "upgrades/side-effects/floor-settings-say-why.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "Record-only change: a failed settings read now carries its reason into existing audit rows, status and the existing one-per-episode local-floor-held signal. No restart, retry, spawn, notify or re-drive path is added; the refresh cadence and every floor decision are unchanged."
+  }
+}
