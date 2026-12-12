@@ -1242,6 +1242,15 @@ export class LocalVerifyService {
   private startupCreditProofHead: string | null = null;
   /** Hold only this queued main head while its completed local parent is checked for equal-tree credit. */
   private mainParentCreditPendingHead: string | null = null;
+  /**
+   * The full local evidence of a parent main check that finished after main moved, held only until
+   * the exact child's fresh-parent credit is decided. A granted credit writes it down durably
+   * (adoptLateCleanParent); a refused one leaves disk as it was.
+   */
+  private lateParentEvidence: {
+    head: string; finishedAt: string; clean: boolean; generation: number; epoch: number | null; holder: string | null;
+    machineId: string; verifierVersion: string; policyHash: string; nodeVersion: string;
+  } | null = null;
   private mainCreditGeneration = 0;
   private baselinePriorityUsed = false;
   /** When this process restored its queue: a restored `main` reservation's silence is counted from here. */
@@ -2394,6 +2403,9 @@ export class LocalVerifyService {
     ];
     const changed = identity.find(([, actual, expected]) => actual !== expected);
     if (changed) return reject('receipt-identity-mismatch', { field: changed[0] });
+    // An outstanding retry-history attempt means the repeat ledger may not hold what the last process
+    // saw (its restore refuses for the same reason), so the credit budget cannot be restored either.
+    if (fs.existsSync(this.equalTreeRetryPendingPath)) return reject('retry-history-pending-attempt');
     if (!trust.holding || !lease.holds || holdingDecision(trust.holding, lease, this.cfg.machineId) !== 'keep') {
       return reject('lease-not-continuous');
     }
@@ -2463,6 +2475,7 @@ export class LocalVerifyService {
       return;
     }
     if (!this.health.isHealthy() || this.health.snapshot().lastGreenHead !== sha || !this.installedVerifierMatches()
+      || fs.existsSync(this.equalTreeRetryPendingPath)
       || liveTrust.mainCredit?.head !== sha || liveTrust.mainCredit.creditedAt !== credit.creditedAt
       || (credit.anchor !== null && (liveTrust.anchor?.fullEvidence !== true || liveTrust.anchor.head !== credit.anchor.head
         || liveTrust.anchor.finishedAt !== credit.anchor.finishedAt))) {
@@ -2824,7 +2837,9 @@ export class LocalVerifyService {
         this.equalTreeMainCreditedHeads.clear();
       } else if (freshParentGreen) {
         // A just-completed full parent green establishes the baseline for this exact child
-        // only after the signed proof and credited health record both succeed.
+        // only after the signed proof and credited health record both succeed. The parent's own
+        // evidence is written down here too, so a restart finds the baseline it rests on.
+        if (!this.adoptLateCleanParent(baseSha, lease)) return decline('late-parent-adoption-persistence-failed', pr);
         this.localMainBaselineAt = this.now();
         this.baselinePriorityUsed = false;
         this.lastMainBaselineRequestAt = null;
@@ -2873,6 +2888,46 @@ export class LocalVerifyService {
     this.equalTreeMainCreditPending.set(sha, creditWrite);
     try { return await creditWrite; }
     finally { if (this.equalTreeMainCreditPending.get(sha) === creditWrite) this.equalTreeMainCreditPending.delete(sha); }
+  }
+
+  /**
+   * Durable side of the fresh-parent credit (blocker one, 12 Dec): the exact parent whose late
+   * clean check the credit just adopted becomes the full-evidence anchor, and a clean parent makes
+   * the retry history known (the repeat set is kept, not cleared). Only for the parent the child
+   * credit names, under the same credit generation and lease, and only when the plain anchor and
+   * the saved local green already name that same run, so the pair a restart reads stays one pair.
+   * Anything else adopts nothing and the credit proceeds as before. Returns false only when the
+   * durable write failed; the persistence failure path has then already dropped the baseline.
+   */
+  private adoptLateCleanParent(parentHead: string, lease: { epoch?: number | null; holder?: string | null }): boolean {
+    const p = this.lateParentEvidence;
+    if (!p || p.head !== parentHead || p.generation !== this.mainCreditGeneration
+      || p.epoch !== (lease.epoch ?? null) || p.holder !== (lease.holder ?? null)) return true;
+    const t = this.trust();
+    const history = this.readFlakyHistory();
+    if (!t.holding || t.anchor?.head !== p.head || t.anchor.finishedAt !== p.finishedAt || history.unreadable
+      || history.greenMain?.origin !== 'local' || history.greenMain.headSha !== p.head || history.greenMain.finishedAt !== p.finishedAt) {
+      this.audit({ event: 'main-late-parent-adoption-skipped', parentHead, reason: 'saved-pair-does-not-name-this-run' });
+      return true;
+    }
+    t.anchor = {
+      head: p.head, finishedAt: p.finishedAt, fullEvidence: true,
+      machineId: p.machineId, verifierVersion: p.verifierVersion, policyHash: p.policyHash, nodeVersion: p.nodeVersion,
+    };
+    if (p.clean) {
+      this.equalTreeRetryHistoryKnown = true;
+      this.equalTreeCleanMain = { headSha: p.head, finishedAt: p.finishedAt };
+    }
+    // The anchor must be on disk before anything rests on it: a history or receipt written over an
+    // anchor that exists only in memory would let a restart trust what was never saved.
+    if (!this.saveTrust()) {
+      this.failEqualTreeRetryHistoryPersistence('late-parent-anchor-write-failed');
+      return false;
+    }
+    if (!this.persistEqualTreeRetryHistory(false)) return false;
+    this.lateParentEvidence = null;
+    this.audit({ event: 'main-late-parent-adopted', parentHead, finishedAt: p.finishedAt, retryHistoryKnown: this.equalTreeRetryHistoryKnown });
+    return true;
   }
 
   /**
@@ -8131,6 +8186,11 @@ export class LocalVerifyService {
     // credited below; otherwise SEC-113 still schedules a full check of the current head.
     const pendingCreditHead = localParentFullEvidence && this.mainObs.head !== head ? this.mainObs.head : null;
     if (pendingCreditHead && isValidSha(pendingCreditHead)) this.mainParentCreditPendingHead = pendingCreditHead;
+    this.lateParentEvidence = localParentFullEvidence && pendingCreditHead && isValidSha(pendingCreditHead) ? {
+      head, finishedAt: record.finishedAt, clean: cleanLocalMainCandidate, generation: this.mainCreditGeneration,
+      epoch: currentLease.epoch ?? null, holder: currentLease.holder ?? null,
+      machineId: record.machineId, verifierVersion: record.verifierVersion, policyHash: record.policyHash, nodeVersion: record.nodeVersion,
+    } : null;
     this.mainRunOnCurrentHead = null;
     // A green verify hands the age over, so it is written in the same watermark write as the green head (and ends an unknown age).
     const redBefore = this.health.snapshot().redHead;
@@ -8187,6 +8247,7 @@ export class LocalVerifyService {
         try { await this.creditCurrentSquashAfterParentGreen(head); }
         finally {
           if (this.mainParentCreditPendingHead === pendingCreditHead) this.mainParentCreditPendingHead = null;
+          if (this.lateParentEvidence?.head === head) this.lateParentEvidence = null;
         }
       }
       if (source === 'local' && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, attemptToken);
