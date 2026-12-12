@@ -74,7 +74,7 @@ describe('planned gaps — E2E lifecycle (feature is alive)', () => {
     const start = Math.floor((Date.now() - 2 * MIN) / 1000) * 1000;
     const booked = store.book({
       id: 'PG-e2e', machine: MACHINE, startAt: start, purpose: 'Archive recheck window', bookedBy: BOOKER,
-      approvalMessageId: 'msg-e2e', durationMinutes: 30, durationSource: 'measured: last archive run', marginMinutes: 10,
+      approvalMessageId: 'msg-e2e', durationMinutes: 20, durationSource: 'measured: last archive run', marginMinutes: 10,
     });
     expect(booked.ok).toBe(true);
     if (!booked.ok) return;

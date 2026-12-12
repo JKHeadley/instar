@@ -160,6 +160,7 @@ import { registerLineStewardRoutes } from '../localVerify/lineSteward/lineStewar
 import { registerHelperRoutes } from '../localVerify/helper/helperRoutes.js';
 import { registerPlannedGapRoutes } from '../localVerify/plannedGapRoutes.js';
 import { PlannedGapStore, messageStoreApprovalResolver, type PlannedGapPolicy } from '../localVerify/PlannedGapStore.js';
+import { localVerifyMachineId } from '../localVerify/localVerifyMachineId.js';
 import { cleanMergeHoldReason } from '../localVerify/operatorQueue.js';
 import { getActiveWorkAdmission } from '../core/workAdmission.js';
 import { getActiveOverloadShedPlanner } from '../core/OverloadShedPlanner.js';
@@ -21323,7 +21324,6 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
   // The approving sessions are read live (liveConfig) from monitoring.localVerify.plannedGaps; absent ⇒ no gap binds.
   {
     const plannedGapStateDir = ctx.config.stateDir;
-    const plannedGapMachine = plannedGapStateDir ? localMachineIdentity(plannedGapStateDir) : null;
     const plannedGapStore = plannedGapStateDir
       ? new PlannedGapStore({
           stateDir: plannedGapStateDir,
@@ -21341,7 +21341,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     registerPlannedGapRoutes(router, {
       store: () => plannedGapStore,
       stateDir: plannedGapStateDir ?? '',
-      selfMachineId: () => plannedGapMachine?.().id ?? null,
+      // The same accessor the dispatcher's own-machine gap check uses, so the id shown is the id it asks about.
+      selfMachineId: () => (plannedGapStateDir ? localVerifyMachineId(plannedGapStateDir) : null),
     });
   }
 

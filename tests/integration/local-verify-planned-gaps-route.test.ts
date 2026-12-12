@@ -153,11 +153,11 @@ describe('GET /local-verify/planned-gaps', () => {
   it('daily rows cover each UTC day a gap overlaps', async () => {
     const stateDir = tmpState();
     const a = app(baseCtx(stateDir, { localVerify: { plannedGaps: { bookerSession: BOOKER } } }));
-    // A gap crossing the next UTC midnight: 30 minutes before it to 30 minutes after.
+    // A gap crossing the next UTC midnight: 15 minutes before it to 15 minutes after.
     const midnight = Math.ceil((Date.now() + 2 * MIN) / 86_400_000) * 86_400_000;
-    const start = midnight - 30 * MIN;
+    const start = midnight - 15 * MIN;
     const store = new PlannedGapStore({ stateDir, resolveApproval: () => null, policy: () => ({ bookerSession: BOOKER }) });
-    const r = store.book({ id: 'PG-midnight', machine: MACHINE, startAt: start, purpose: 'Across midnight', bookedBy: BOOKER, approvalMessageId: 'msg-mid', durationMinutes: 60, durationSource: 'declared', marginMinutes: 0 });
+    const r = store.book({ id: 'PG-midnight', machine: MACHINE, startAt: start, purpose: 'Across midnight', bookedBy: BOOKER, approvalMessageId: 'msg-mid', durationMinutes: 30, durationSource: 'declared', marginMinutes: 0 });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     writeMessage(stateDir, 'msg-mid', BOOKER, `BOOK PG-midnight\non ${MACHINE} ${r.gap.startAt} to ${r.gap.endAt}, drain from ${r.gap.drainFrom}`);
@@ -165,8 +165,8 @@ describe('GET /local-verify/planned-gaps', () => {
     expect(res.status).toBe(200);
     const days = (res.body.daily as Array<{ day: string; minutes: number }>).map((d) => [d.day, d.minutes]);
     expect(days).toEqual([
-      [new Date(midnight - 1).toISOString().slice(0, 10), 30],
-      [new Date(midnight).toISOString().slice(0, 10), 30],
+      [new Date(midnight - 1).toISOString().slice(0, 10), 15],
+      [new Date(midnight).toISOString().slice(0, 10), 15],
     ]);
   });
 });

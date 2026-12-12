@@ -27,6 +27,8 @@ import { parsePeerBorrowedExtras, parsePeerMainRun, parsePeerProgress, type Peer
 import { computeVerifierVersion } from './verifierVersion.js';
 import type { RestartHold } from '../core/UpdateGate.js';
 import { buildDefaultServiceSeams, scrubbedEnv } from './serviceSeams.js';
+import { PlannedGapStore, messageStoreApprovalResolver, parsePlannedGapPolicy, type PlannedGapPolicy } from './PlannedGapStore.js';
+import { localVerifyMachineId } from './localVerifyMachineId.js';
 import { localVerifyTempRoot, realGit } from './orchestratorSeams.js';
 import { reapLeftovers, realReapDeps, type LeftoverPrefix, type ReapDeps, type ReapOptions } from './leftoverReaper.js';
 import { verifyPaths } from './orchestrator.js';
@@ -198,6 +200,12 @@ export interface LocalVerifyWiringOpts {
   /** This machine's memory state in plain words, or null (machine memory care). Absent ⇒ never held. */
   selfMemoryPressure?: () => string | null;
   /**
+   * The `monitoring.localVerify.plannedGaps` value (who may approve a planned gap), read live.
+   * Absent ⇒ the startup config's block. With no booking session set, no gap binds and admission
+   * is unchanged.
+   */
+  plannedGapsConfig?: () => unknown;
+  /**
    * The process table the backstop leftover sweep reads and signals. Absent ⇒ the real one,
    * except under a test runner (VITEST), where a built service must never signal the test
    * host's own processes unless the test passes deps explicitly. null ⇒ no sweep.
@@ -248,6 +256,12 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
     },
   });
   const reapDeps = opts.reapDeps !== undefined ? opts.reapDeps : (process.env.VITEST ? null : realReapDeps());
+  // Planned gaps: the dispatcher asks the same record the read route shows, read fresh at each decision.
+  const plannedGaps = new PlannedGapStore({
+    stateDir: opts.stateDir,
+    resolveApproval: messageStoreApprovalResolver(opts.stateDir),
+    policy: (): PlannedGapPolicy => parsePlannedGapPolicy(opts.plannedGapsConfig ? opts.plannedGapsConfig() : opts.config?.plannedGaps),
+  });
   const service = new LocalVerifyService(
     {
       repo: opts.repo,
@@ -289,6 +303,8 @@ export function buildLocalVerifyService(opts: LocalVerifyWiringOpts): LocalVerif
       selfMemoryPressure: () => opts.selfMemoryPressure?.() ?? null,
       ...(reapDeps ? { reapLeftovers: (prefixes: LeftoverPrefix[], o?: ReapOptions) => reapLeftovers(reapDeps, prefixes, o) } : {}),
       tempRoot: () => localVerifyTempRoot(),
+      plannedGapAdmission: (q) => plannedGaps.isAdmissionBlocked(q),
+      plannedGapSelfMachineId: () => localVerifyMachineId(opts.stateDir),
       isAncestor: (a, d) => isAncestorInBareClone(opts.agentHome, a, d),
       firstPartHistory: async (green, red) => {
         const p = verifyPaths(opts.agentHome, red);
