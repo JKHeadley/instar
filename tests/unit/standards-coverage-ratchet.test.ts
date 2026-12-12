@@ -1335,7 +1335,10 @@ describe('standards-coverage ratchet script', () => {
       expect(presentTitles.has("A Design Composes With Instar's Shipped and In-Progress Designs")).toBe(true);
       // 2026-12-11: 104 -> 105. Operator approval [source: telegram 141385 2026-12-11 00:03 PT, "1) registry yes"]: *At a Glance — Visuals Lead, Detail Waits for a Tap*, a root article (Interaction).
       expect(presentTitles.has('At a Glance — Visuals Lead, Detail Waits for a Tap')).toBe(true);
-      expect(report.total).toBe(105 + presentRatifiedAdditions.length);
+      // 2026-12-01 (landed after the two above): 105 -> 107. Operator approval [source: owner approval 2026-12-01 18:07 PST].
+      expect(presentTitles).toContain('Claims Carry Their Evidence and Its Limits');
+      expect(presentTitles).toContain('Deadlines Reflect the Work and the Wait');
+      expect(report.total).toBe(107 + presentRatifiedAdditions.length);
     }
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([
