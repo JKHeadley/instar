@@ -115,6 +115,7 @@ import {
   parseCpuTime,
   type TestRunnerProgress,
 } from './testRunnerProgress.js';
+import { ACTIVE_TREE_MAX_MS, DescendantSpawnTracker, descendantPids } from './processTreeActivity.js';
 
 export const WATCHDOG_STUCK_JUDGE_PROMPT_ID = 'watchdog-stuck-judge-v1';
 
@@ -838,6 +839,10 @@ export class SessionWatchdog extends EventEmitter {
    * past its wall-clock floor, so an ordinary suite never touches it.
    */
   private readonly testRunnerProgress = new TestRunnerProgressTracker();
+  /** Activity evidence for the active-tree rule: its own CPU tracker, so test-runner progress samples stay as they were. */
+  private readonly treeCpu = new TestRunnerProgressTracker();
+  private readonly treeSpawns = new DescendantSpawnTracker();
+  private readonly activeTreeLogged = new Set<number>();
 
   /** Counter for LLM gate overrides (said "legitimate") — for telemetry */
   private llmGateOverrides = 0;
@@ -1065,8 +1070,12 @@ export class SessionWatchdog extends EventEmitter {
     const protectedSubtrees = new Set<number>();
     const pushWaits = this.activePushWaits(children);
     const observedAt = Date.now();
+    // Observed for every child on every poll, so the comparison is ready by the time a command crosses the threshold.
+    const treeActive = new Set<number>();
     for (const c of children) {
       if (hasTimedSleepDescendant(descendantCommands(children, c.pid))) this.timedSleepSeenAt.set(c.pid, observedAt);
+      const spawned = this.treeSpawns.observe(c.pid, descendantPids(children, c.pid), observedAt);
+      if (spawned || this.treeCpu.observe(c.pid, subtreeCpuMs(children, c.pid), observedAt) === 'progressed') treeActive.add(c.pid);
     }
     for (const c of children) {
       if (pushWaits.has(c.pid)) continue;
@@ -1130,6 +1139,17 @@ export class SessionWatchdog extends EventEmitter {
           seenAt !== undefined ? observedAt - seenAt : undefined);
         if (pollLoop.protected && pollLoop.reason === 'poll-loop-sleep') {
           console.log(`[Watchdog] "${tmuxSession}": protected wait (poll-loop-sleep) — refusing to interrupt`);
+          continue;
+        }
+        // A command whose process tree started a process or used CPU since the previous poll is working, not
+        // stuck: skipped before the judge and the hard ceiling, up to 6 h from its own start. Its children are
+        // still judged on their own, so a hung command below an active one is still found.
+        if (treeActive.has(c.pid) && c.elapsedMs <= ACTIVE_TREE_MAX_MS) {
+          if (!this.activeTreeLogged.has(c.pid)) {
+            if (this.activeTreeLogged.size > 500) this.activeTreeLogged.clear();
+            this.activeTreeLogged.add(c.pid);
+            console.log(`[Watchdog] "${tmuxSession}": pid ${c.pid} is still working (new process or CPU since the last poll) — not stuck`);
+          }
           continue;
         }
         stuckChild = c; break;

@@ -140,6 +140,7 @@ function setup(opts: { peerOnly?: boolean; beforePrView?: () => Promise<void>; v
     setHolders: (h: number[]) => { holders = h; },
     setDiskVersion: (v: string | null) => { diskVersion = v; },
     advance: (ms: number) => { t += ms; },
+    now: () => t,
     finish, flush,
   };
 }
@@ -149,6 +150,74 @@ function pinMainDispatch(svc: LocalVerifyService, read: () => Promise<string | n
 }
 
 const ok = (r: LocalVerifyRecord): VerifyRunResult => ({ kind: 'record', record: r, reasons: [], overlaps: [], keptWorktree: null });
+
+describe('routine main dispatch grace', () => {
+  const now = Date.parse('2026-10-21T12:00:00.000Z');
+  const entry = (pr: number): QueueEntry => ({
+    id: String(pr), pr, headSha: sha('b'), baseSha: sha('b'), baseRefName: 'main',
+    firstQueuedAt: now, attempts: 0, errorRetries: 0, starvedRaised: false, priority: 1,
+    ...(pr === 0 ? { kind: 'main' as const } : {}),
+  });
+  const readyPolicy = { enabled: true, groupPr: 12, expectedReadyAt: new Date(now + 60_000).toISOString() };
+
+  function dispatchFixture() {
+    const s = setup({ watermark: { lastGreenHead: sha('b') } });
+    s.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 7, holderMachineId: () => 'm1' } });
+    const internal = s.svc as unknown as {
+      localMainBaselineAt: number | null;
+      trust: () => { anchor?: { head: string; finishedAt: string } };
+      applyRoutineMainDispatch: (
+        selected: QueueEntry, queue: QueueEntry[], fairShare: import('../../../src/localVerify/LocalVerifyService.js').FairShareState,
+        now: number, allowGrace: boolean,
+      ) => QueueEntry | null;
+    };
+    s.svc.noteMainHead(sha('b'), false);
+    internal.localMainBaselineAt = now;
+    internal.trust().anchor = { head: sha('a'), finishedAt: new Date(now - 60_000).toISOString() };
+    return { ...s, internal, fairShare: { mainHealthy: true, mainRed: false, oldestUnverifiedMainAt: now - 2 * 60_000, lastStartWasMain: false } };
+  }
+
+  it('holds once and yields to the nominated ready group without extending the window on a head move', () => {
+    const { svc, internal, fairShare } = dispatchFixture();
+    const main = entry(0);
+    const group = entry(12);
+    try {
+      svc.setRoutineMainDispatch(() => readyPolicy);
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now, true)).toBeNull();
+      expect(internal.applyRoutineMainDispatch(group, [main, group], fairShare, now + 60_000, false)).toBe(group);
+      svc.noteMainHead(sha('c'), false);
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now + 5 * 60_000, true)).toBe(main);
+    } finally { svc.shutdown(); }
+  });
+
+  it('gives a nearly due main the slot even when the nominated group is ready', () => {
+    const { svc, internal, fairShare } = dispatchFixture();
+    const main = entry(0);
+    const group = entry(12);
+    try {
+      svc.setRoutineMainDispatch(() => readyPolicy);
+      const late = { ...fairShare, oldestUnverifiedMainAt: now - 89 * 60_000 };
+      expect(internal.applyRoutineMainDispatch(group, [main, group], late, now, true)).toBe(main);
+    } finally { svc.shutdown(); }
+  });
+
+  it('bypasses grace for the live off switch, unhealthy or unknown age, owed baseline and must-run check', () => {
+    const { svc, internal, fairShare } = dispatchFixture();
+    const main = entry(0);
+    try {
+      svc.setRoutineMainDispatch(() => ({ ...readyPolicy, enabled: false }));
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now, true)).toBe(main);
+      svc.setRoutineMainDispatch(() => readyPolicy);
+      expect(internal.applyRoutineMainDispatch(main, [main], { ...fairShare, mainHealthy: false }, now, true)).toBe(main);
+      expect(internal.applyRoutineMainDispatch(main, [main], { ...fairShare, oldestUnverifiedMainUnknown: true }, now, true)).toBe(main);
+      main.explicitRerun = true;
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now, true)).toBe(main);
+      delete main.explicitRerun;
+      internal.localMainBaselineAt = null;
+      expect(internal.applyRoutineMainDispatch(main, [main], fairShare, now, true)).toBe(main);
+    } finally { svc.shutdown(); }
+  });
+});
 
 describe('protected main equal-tree verification credit', () => {
   const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../../fixtures/local-verify-equal-tree/pr4339-4346.json'), 'utf8')) as {
@@ -822,6 +891,103 @@ describe('protected main equal-tree verification credit', () => {
       expect(history.greenMain).toMatchObject({ headSha: current, notClean: [file] });
     } finally { s.svc.shutdown(); }
   });
+
+  it.each(['disjoint', 'overlap', 'coverage-changed', 'incomplete', 'lease-changed', 'intervening-completion'] as const)(
+    'bootstraps a process-local main baseline only from independent full retry evidence (%s)',
+    async (scenario) => {
+      const head = sha('b');
+      const s = setup({ watermark: { lastGreenHead: head } });
+      wireLease(s.svc, 7);
+      pinMainDispatch(s.svc, async () => head);
+      s.setDiskVersion('1.0.0');
+      const firstFile = 'tests/unit/first.test.ts';
+      const secondFile = 'tests/unit/second.test.ts';
+      const result = (file: string, coverage: string, minute: number): VerifyRunResult => ({
+        kind: 'record', reasons: [], overlaps: [], keptWorktree: null,
+        record: record({
+          kind: 'main', pr: 0, headSha: head, baseSha: head, lanes: fixture.records[1].lanes,
+          startedAt: new Date(independentSince + (minute - 1) * 60_000).toISOString(),
+          finishedAt: new Date(independentSince + minute * 60_000).toISOString(),
+          flakyRetried: [{ file, lane: 'unit', firstMessage: 'failed once' }],
+        }),
+        retriedMainEvidence: { coverage, failedFiles: [file] },
+      });
+      try {
+        await s.svc.boot();
+        s.svc.noteMainHead(head);
+        await s.svc.settle();
+        expect(s.spawned).toHaveLength(1);
+        s.advance(60_000);
+        await s.finish(0, result(firstFile, 'a'.repeat(64), 1));
+        await s.svc.settle();
+        expect(s.svc.mainHealth().localBaseline?.completedAt ?? null).toBeNull();
+        expect(s.spawned).toHaveLength(2);
+        const confirmation = result(scenario === 'overlap' ? firstFile : secondFile,
+          (scenario === 'coverage-changed' ? 'c' : 'a').repeat(64), 2);
+        if (scenario === 'lease-changed') wireLease(s.svc, 8);
+        s.advance(60_000);
+        if (scenario === 'intervening-completion') {
+          const internal = s.svc as unknown as {
+            seams: LocalVerifyServiceSeams;
+            completeMain: (record: LocalVerifyRecord, entry: { headSha: string }) => void;
+          };
+          let signalRead!: () => void;
+          const readStarted = new Promise<void>((resolve) => { signalRead = resolve; });
+          let releaseRead!: (head: string) => void;
+          const pausedRead = new Promise<string>((resolve) => { releaseRead = resolve; });
+          internal.seams.baseHead = () => {
+            signalRead();
+            return pausedRead;
+          };
+          try {
+            await s.finish(1, confirmation);
+            await readStarted;
+            // A same-head green with incomplete fallback evidence breaks consecutiveness.
+            internal.completeMain(record({
+              kind: 'main', pr: 0, headSha: head, baseSha: head, lanes: fixture.records[1].lanes,
+              finishedAt: new Date(independentSince + 2 * 60_000).toISOString(),
+              flakyRetried: [{ file: 'tests/unit/intervening.test.ts', lane: 'unit', firstMessage: 'failed once' }],
+            }), { headSha: head });
+          } finally {
+            releaseRead(head);
+          }
+        } else {
+          await s.finish(1, scenario === 'incomplete' ? null : confirmation);
+        }
+        await s.svc.settle();
+        const audit = fs.readFileSync(s.svc.auditPath, 'utf8');
+        expect(audit.includes('"event":"main-retried-baseline-established"')).toBe(scenario === 'disjoint');
+        if (scenario !== 'disjoint') {
+          expect(s.svc.mainHealth().localBaseline?.completedAt ?? null).toBeNull();
+          return;
+        }
+        expect(s.svc.mainHealth().localBaseline).toMatchObject({ due: false, credits: 0 });
+        const state = path.join(s.stateDir, 'state/local-verify');
+        const history = JSON.parse(fs.readFileSync(path.join(state, 'flaky-history.json'), 'utf8'));
+        expect(history.equalTreeRetryHistory).toMatchObject({
+          known: false, cleanMain: null, files: [{ file: firstFile }, { file: secondFile }],
+        });
+        const trust = JSON.parse(fs.readFileSync(path.join(state, 'peer-trust.json'), 'utf8'));
+        expect(trust.anchor?.fullEvidence).toBeUndefined();
+        expect(trust.mainCredit).toBeUndefined();
+      } finally { s.svc.shutdown(); }
+
+      if (scenario === 'disjoint') {
+        const next = setup({ stateDir: s.stateDir });
+        wireLease(next.svc, 7);
+        pinMainDispatch(next.svc, async () => head);
+        next.setDiskVersion('1.0.0');
+        next.advance(3 * 60_000);
+        try {
+          await next.svc.boot();
+          next.svc.noteMainHead(head);
+          await next.svc.settle();
+          expect(next.svc.mainHealth().localBaseline?.completedAt ?? null).toBeNull();
+          expect(next.spawned).toHaveLength(1);
+        } finally { next.svc.shutdown(); }
+      }
+    },
+  );
 
   it('restores a durable non-repeating retry set across a same-holder restart', async () => {
     const cleanHead = sha('8');
@@ -4994,6 +5160,11 @@ describe('a deferred restart is a pending update (the applied-but-not-restarted 
       const requestFile = path.join(tmp, 'state', 'restart-requested.json');
       for (let waited = 0; waited < 5000 && !fs.existsSync(requestFile); waited += 25) await new Promise((r) => setTimeout(r, 25));
       expect(fs.existsSync(requestFile)).toBe(true);
+      // The updater stamped the request with the real clock; bring the verifier's clock up to it before judging.
+      // Left frozen at the test's start, a request stamped more than FUTURE_CLOCK_SKEW_MS (5 s) later reads as
+      // from the future and pauses nothing (seen on the loaded Studio main check of 12 Dec 2026). In production
+      // both read Date.now(), so the request is never ahead.
+      s.advance(Math.max(0, Date.now() - s.now()));
       // The old process still runs stale code, so the new marker keeps the queue
       // paused until a fresh process replaces its updater and restarts admission.
       await s.svc.tick();
