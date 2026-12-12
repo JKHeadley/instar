@@ -158,6 +158,16 @@ interface NamedFlakeHistory {
   owner: string;
 }
 
+interface EqualTreeRetryHistory {
+  v: 1;
+  known: boolean;
+  files: Array<{ file: string; seenAt: number }>;
+  cleanMain: { headSha: string; finishedAt: string } | null;
+  anchor: PeerTrustState['anchor'];
+  holding: PeerTrustState['holding'];
+  writtenAt: string;
+}
+
 /**
  * The flaky history. Per file: `seen`, the times an isolation re-run passed it (PR and `main`
  * runs mixed), and `mainSeen`, the named tests a green `main` verify THIS machine ran saw fail
@@ -171,7 +181,30 @@ interface FlakyHistory {
   files: Record<string, { seen: string[]; escalatedAt: string | null; mainSeen?: FlakyOnMainTest[]; mainSeenCut?: string }>;
   greenMain: { headSha: string; finishedAt: string; notClean: string[]; origin?: 'local' } | null;
   named?: NamedFlakeHistory[];
+  equalTreeRetryHistory?: EqualTreeRetryHistory;
   unreadable?: true;
+}
+
+function validEqualTreeRetryHistory(value: unknown): value is EqualTreeRetryHistory {
+  if (!value || typeof value !== 'object') return false;
+  const h = value as Partial<EqualTreeRetryHistory>;
+  const a = h.anchor as Partial<NonNullable<PeerTrustState['anchor']>> | null | undefined;
+  const holding = h.holding as Partial<NonNullable<PeerTrustState['holding']>> | null | undefined;
+  const clean = h.cleanMain as { headSha?: unknown; finishedAt?: unknown } | null | undefined;
+  const validAnchor = a === null || (!!a && a.fullEvidence === true && typeof a.head === 'string' && isValidSha(a.head)
+    && typeof a.finishedAt === 'string' && Number.isFinite(Date.parse(a.finishedAt))
+    && typeof a.machineId === 'string' && typeof a.verifierVersion === 'string'
+    && typeof a.policyHash === 'string' && typeof a.nodeVersion === 'string');
+  const validHolding = holding === null || (!!holding && (holding.holder === null || typeof holding.holder === 'string')
+    && (holding.epoch === null || (typeof holding.epoch === 'number' && Number.isSafeInteger(holding.epoch)))
+    && (holding.since === undefined || holding.since === null || (typeof holding.since === 'number' && Number.isSafeInteger(holding.since))));
+  return h.v === 1 && typeof h.known === 'boolean' && Array.isArray(h.files) && h.files.length <= 5000
+    && h.files.every((row) => !!row && typeof row.file === 'string' && row.file.length > 0
+      && typeof row.seenAt === 'number' && Number.isFinite(row.seenAt))
+    && (clean === null || (!!clean && typeof clean.headSha === 'string' && isValidSha(clean.headSha)
+      && typeof clean.finishedAt === 'string' && Number.isFinite(Date.parse(clean.finishedAt))))
+    && validAnchor && validHolding
+    && typeof h.writtenAt === 'string' && Number.isFinite(Date.parse(h.writtenAt));
 }
 
 /**
@@ -1044,8 +1077,11 @@ export class LocalVerifyService {
   private equalTreeMainCredits = 0;
   /** Files retried since the last clean local main, held only in this process for a rolling 24 hours. */
   private readonly equalTreeRepeatRetryFiles = new Map<string, number>();
-  /** Retry history is process-local. After restart or lease change it stays unknown until a clean full main. */
+  /** Retry history is unknown until a clean full local main or an exact durable receipt restores it. */
   private equalTreeRetryHistoryKnown = false;
+  private equalTreeCleanMain: { headSha: string; finishedAt: string } | null = null;
+  /** Gives pending markers a process identity so a later boot can replace only stale attempts. */
+  private readonly equalTreeRetryHistoryProcessToken = crypto.randomBytes(16).toString('hex');
   /** A repeat-retry decline invalidates proofs but still needs its full-run fallback dispatched. */
   private equalTreeRepeatRetryFallback: { headSha: string; generation: number } | null = null;
   /** Heads already credited in this process, so a late noteMainHead lookup cannot re-queue them. */
@@ -1656,6 +1692,7 @@ export class LocalVerifyService {
     this.auditBoot();
     this.resetMainCreditBudget();
     this.health.load();
+    this.restoreEqualTreeRetryHistory();
     this.mainFailure = this.readMainFailure();
     this.mainObs.immediate = true; // the boot-time `main` verify skips the debounce
     // Order matters: the orphan reap runs first, and a still-blocked reap keeps every
@@ -1859,6 +1896,7 @@ export class LocalVerifyService {
     this.resetMainCreditBudget();
     this.startupReceiptAllowed = !opts.foreignHolder;
     this.health.load({ foreignHolder: opts.foreignHolder, epoch: opts.epoch });
+    this.restoreEqualTreeRetryHistory();
     // Own machine: unchanged. A different holder in between: the age is now unknown (null here, due in decideStart).
     this.mainObs.oldestUnverifiedAt = this.health.unverifiedAge().oldestUnverifiedAt;
     this.mainObs.immediate = true;
@@ -1952,8 +1990,13 @@ export class LocalVerifyService {
         const priorMainWasClean = !flakyHistory.unreadable && !!priorGreenMain && priorGreenMain.headSha === sha
           && priorGreenMain.origin === 'local' && Array.isArray(priorGreenMain.notClean) && priorGreenMain.notClean.length === 0
           && savedAnchor?.fullEvidence === true && priorGreenMain.finishedAt === savedAnchor.finishedAt;
+        const retryingReceipt = (priorGreenMain?.notClean?.length ?? 0) > 0;
+        const retryFilesCovered = (priorGreenMain?.notClean ?? []).every((file) =>
+          this.equalTreeRepeatRetryFiles.has(file));
+        const retryReceiptKnown = retryingReceipt && this.equalTreeRetryHistoryKnown && retryFilesCovered;
+        const receiptHistoryValid = priorMainWasClean || retryReceiptKnown;
         const receipt = this.startupReceiptAllowed && this.health.isHealthy() && this.installedVerifierMatches()
-          && epochKnown && priorMainWasClean
+          && epochKnown && receiptHistoryValid
           ? matchingLocalMainReceipt(this.trust(), {
             head: sha, machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
             policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now,
@@ -1961,10 +2004,9 @@ export class LocalVerifyService {
           : null;
         if (receipt) {
           this.localMainBaselineAt = Date.parse(receipt.finishedAt);
-          this.equalTreeRetryHistoryKnown = false;
-          this.equalTreeRepeatRetryFiles.clear();
           this.audit({ event: 'main-startup-receipt-reused', headSha: sha, finishedAt: receipt.finishedAt,
-            retryHistoryKnown: false, retryHistoryReason: 'retry-history-unknown' });
+            retryHistoryKnown: this.equalTreeRetryHistoryKnown,
+            ...(this.equalTreeRetryHistoryKnown ? { retryHistoryFiles: this.equalTreeRepeatRetryFiles.size } : { retryHistoryReason: 'retry-history-unknown' }) });
           return;
         }
         // The watermark says this exact head was green, but the receipt cannot prove
@@ -1973,7 +2015,7 @@ export class LocalVerifyService {
         this.audit({ event: 'main-startup-receipt-rejected', headSha: sha,
           reason: !this.startupReceiptAllowed ? 'foreign-holder' : !this.health.isHealthy() ? 'unhealthy-watermark'
             : !this.installedVerifierMatches() ? 'verifier-mismatch' : !epochKnown ? 'lease-epoch-unknown'
-              : !priorMainWasClean ? 'prior-main-not-clean-or-unknown' : 'receipt-mismatch' });
+              : !receiptHistoryValid ? 'prior-main-not-clean-or-unknown' : 'receipt-mismatch' });
         // A stale or unusable receipt requires a local baseline, even when a peer
         // already has this same head reserved. `rerun` bypasses remote-main dedupe;
         // a peer's green cannot establish this machine's independent baseline.
@@ -2108,6 +2150,7 @@ export class LocalVerifyService {
     this.equalTreeMainCreditedHeads.clear();
     this.equalTreeRepeatRetryFiles.clear();
     this.equalTreeRetryHistoryKnown = false;
+    this.equalTreeCleanMain = null;
     this.equalTreeRepeatRetryFallback = null;
   }
 
@@ -2353,6 +2396,15 @@ export class LocalVerifyService {
     // Share an in-progress health write with competing observations, but reserve no
     // credited head or budget until that durable write succeeds.
     let localRunExpiredAtCommit = false;
+    let retryHistoryCreditPending = false;
+    let retryHistoryAttemptToken: string | null = null;
+    if (retryState.files.length > 0) {
+      retryHistoryAttemptToken = crypto.randomBytes(16).toString('hex');
+      retryHistoryCreditPending = this.beginEqualTreeRetryHistoryAttempt(retryHistoryAttemptToken);
+      if (!retryHistoryCreditPending) return decline('retry-history-persistence-failed', pr, {
+        field: 'retryHistory', actual: 'could not durably create pending marker', expected: 'durable retry-state write before credit',
+      });
+    }
     const creditWrite = (async (): Promise<boolean> => {
       const healthAction = await this.health.onVerify(sha, 'success', undefined, { oldestUnverifiedAt: null }, () => {
         const beforeWriteLease = this.leaseState();
@@ -2379,7 +2431,19 @@ export class LocalVerifyService {
       if (writtenLease.holder !== lease.holder) return decline('lease-holder-changed-during-health-write', pr);
       if (this.equalTreeMainCreditedHeads.has(sha)) return true;
       // A retry enters the repeat set only after its durable health credit succeeded.
-      if (retryState.files.length > 0) this.rememberEqualTreeRetryFiles(retryState.files);
+      if (retryState.files.length > 0) {
+        this.rememberEqualTreeRetryFiles(retryState.files);
+        if (!this.persistEqualTreeRetryHistory(false)) {
+          retryHistoryCreditPending = false; // the pending marker deliberately remains: restart must fail closed
+          return decline('retry-history-persistence-failed', pr);
+        }
+        if (!this.clearEqualTreeRetryHistoryAttempt(retryHistoryAttemptToken)) {
+          retryHistoryCreditPending = false;
+          this.failEqualTreeRetryHistoryPersistence('retry-credit-pending-marker-clear-failed');
+          return decline('retry-history-persistence-failed', pr);
+        }
+        retryHistoryCreditPending = false;
+      }
       // A direct local run tests this exact landed tree, so the run itself is an independent
       // baseline. Its finish time bounds freshness; a partial or old run never gets here.
       if (localRunFinishedAt !== null) {
@@ -2411,7 +2475,9 @@ export class LocalVerifyService {
         })) } : {}),
         creditsSinceLocalBaseline: this.equalTreeMainCredits });
       return true;
-    })();
+    })().finally(() => {
+      if (retryHistoryCreditPending) this.failEqualTreeRetryHistoryPersistence('retry-credit-not-committed');
+    });
     this.equalTreeMainCreditPending.set(sha, creditWrite);
     try { return await creditWrite; }
     finally { if (this.equalTreeMainCreditPending.get(sha) === creditWrite) this.equalTreeMainCreditPending.delete(sha); }
@@ -4702,7 +4768,7 @@ export class LocalVerifyService {
         this.audit({ event: 'peer-imported', pr: entry.pr, peer: peer.machineId, attemptId: m.attemptId, outcome: res.record.outcome });
         if (entry.kind === 'main') {
           // A `main` verify feeds main health only (never the PR index, the journal or the merge line).
-          this.completeMain(res.record, entry, res.run, m.sentAt, 'peer');
+        this.completeMain(res.record, entry, res.run, m.sentAt, 'peer');
         } else {
           // SEC-113 D2.1: a peer record is imported, but its flaky list is not taken into flaky history.
           // The signed-import proof is written inside complete(), right after the journal line and
@@ -6047,6 +6113,15 @@ export class LocalVerifyService {
       }
     }
     const token = crypto.randomBytes(16).toString('hex');
+    const managesRetryHistory = !entry.peerAttempt && !this.cfg.peerOnly;
+    if (managesRetryHistory && !this.beginEqualTreeRetryHistoryAttempt(token)) {
+      entry.notBefore = this.now() + 60_000;
+      this.queue.unshift(entry);
+      this.persistQueue();
+      const retryTimer = this.seams.setTimer ?? ((fn: () => void, ms: number) => { const timer = setTimeout(fn, ms); timer.unref?.(); });
+      retryTimer(() => this.pump(), 60_000);
+      return;
+    }
     fs.mkdirSync(this.runsDir, { recursive: true });
     this.sweepRunLogs();
     const inputPath = path.join(this.runsDir, `${token}.input.json`);
@@ -6133,6 +6208,7 @@ export class LocalVerifyService {
       this.noteFirstPart({ runInput: input, token }, { kind: 'record', record: failed });
       this.audit({ event: 'spawn-failed', pr: entry.pr, detail: e instanceof Error ? e.message : String(e) });
       if (!entry.preflightReplay) this.handleErrorRetry(entry);
+      this.persistEqualTreeRetryHistory(true, token);
       this.pump();
       return;
     }
@@ -6296,6 +6372,7 @@ export class LocalVerifyService {
     }
     if (f.cancelled) {
       this.audit({ event: 'cancelled', pr: f.entry.pr, headSha: f.entry.headSha, exit });
+      if (f.entry.kind === 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
     } else if (isVerifierMismatch(result)) {
       // The run child found the installed verifier differs from this server's (an update landed
       // on disk; the restart follows). Not this entry's fault and not an attempt: it goes back
@@ -6308,9 +6385,10 @@ export class LocalVerifyService {
     } else if (f.entry.kind === 'main' && result?.kind !== 'requeue') {
       if (!result || result.kind === 'crash' || result.kind === 'invalid') {
         this.audit({ event: 'run-error', kind: 'main', headSha: f.entry.headSha, exit });
-        this.completeMain(this.syntheticError(f.entry, !result || result.kind === 'crash' ? 'crash' : 'invalid-record'), f.entry);
+        this.completeMain(this.syntheticError(f.entry, !result || result.kind === 'crash' ? 'crash' : 'invalid-record'), f.entry,
+          undefined, undefined, 'local', f.token);
       } else {
-        this.completeMain(result.record, f.entry, { reasons: result.reasons, failures: result.failures, runLog: `${f.token}.log`, flakyTestLines: result.flakyTestLines, fileCounts: result.fileCounts });
+        this.completeMain(result.record, f.entry, { reasons: result.reasons, failures: result.failures, runLog: `${f.token}.log`, flakyTestLines: result.flakyTestLines, fileCounts: result.fileCounts }, undefined, 'local', f.token);
       }
     } else if (!result || result.kind === 'crash' || result.kind === 'invalid') {
       const step = !result ? 'crash' : result.kind === 'crash' ? 'crash' : 'invalid-record';
@@ -6328,6 +6406,7 @@ export class LocalVerifyService {
         catch (e) { this.audit({ event: 'preflight-replay-capacity-release-failed', pr: f.entry.pr, detail: String(e) }); }
       }
       this.audit({ event: 'requeued', pr: f.entry.pr, reason: result.reason, overlaps: result.overlaps.length });
+      if (f.entry.kind === 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
       this.retry(f.entry);
     } else {
       for (const o of result.overlaps) this.audit({ event: 'overlap', where: `before-${o.beforeLane}`, holders: o.holders });
@@ -6356,6 +6435,7 @@ export class LocalVerifyService {
         ...(rr ? { mergeTree: rr.record.mergeTree } : {}), ...(rr?.fileCounts ? { fileCounts: rr.fileCounts } : {}), ...(rr?.confirmedFailed ? { confirmedFailed: rr.confirmedFailed } : {}),
       });
     }
+    if (f.entry.kind !== 'main' && !f.entry.peerAttempt && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, f.token);
     const waiters = this.idleWaiters;
     this.idleWaiters = [];
     for (const w of waiters) w();
@@ -6476,7 +6556,7 @@ export class LocalVerifyService {
   }
 
   /** Completion of a `main` verify: feeds main health only, never the PR index or journal. */
-  private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown }, dispatchedAt?: number, source: 'local' | 'peer' = 'local'): void {
+  private completeMain(record: LocalVerifyRecord, entry: QueueEntry, run?: { reasons: string[]; failures?: FailureDetail[]; runLog?: string; flakyTestLines?: unknown; fileCounts?: unknown }, dispatchedAt?: number, source: 'local' | 'peer' = 'local', attemptToken?: string): void {
     const v = validateRecord(record);
     if (!v.ok || record.kind !== 'main' || record.headSha !== entry.headSha) {
       this.audit({ event: 'record-rejected', kind: 'main', errors: v.ok ? ['kind-or-head'] : v.errors });
@@ -6556,6 +6636,7 @@ export class LocalVerifyService {
         this.queue.push({ ...entry, id: crypto.randomBytes(6).toString('hex'), notBefore: d.notBefore });
         this.audit({ event: 'main-error-retry', headSha: head, attempt: n });
       }
+      if (source === 'local' && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, attemptToken);
       return;
     }
     const current = this.mainObs.head;
@@ -6593,6 +6674,7 @@ export class LocalVerifyService {
             if (establishesRetryHistory) {
               this.equalTreeRepeatRetryFiles.clear();
               this.equalTreeRetryHistoryKnown = true;
+              this.equalTreeCleanMain = { headSha: head, finishedAt: record.finishedAt };
             }
             if (isCurrent && started && started.generation === this.mainCreditGeneration
               && live.holds && started.epoch === live.epoch && started.holder === live.holder
@@ -6695,7 +6777,9 @@ export class LocalVerifyService {
           void Promise.resolve().then(async () => {
             const history = snapshot.lastGreenHead ? await this.seams.firstPartHistory?.(snapshot.lastGreenHead, snapshot.redHead!).catch(() => null) : null;
             this.firstPartReport.completeEpisode(redMainEpisode(episode.redHead, episode.lastGreenHead, episode.at, history, records));
-          }).catch((e) => this.audit({ event: 'first-part-episode-write-failed', detail: String(e) }));
+          }).catch((e) => { // @silent-fallback-ok: first-part episode bookkeeping is diagnostic and cannot change verify or queue decisions
+            this.audit({ event: 'first-part-episode-write-failed', detail: String(e) });
+          });
         }
       } catch (e) { this.audit({ event: 'first-part-episode-write-failed', detail: String(e) }); }
       // SEC-113 D2.4: this machine's own red on a head a peer called green (after the two-strike rerun).
@@ -6711,6 +6795,7 @@ export class LocalVerifyService {
           if (this.mainParentCreditPendingHead === pendingCreditHead) this.mainParentCreditPendingHead = null;
         }
       }
+      if (source === 'local' && !this.cfg.peerOnly) this.persistEqualTreeRetryHistory(true, attemptToken);
       this.pump(); // a hold that just lifted (or just engaged) changes what may start
     }).catch((e) => {
       if (localParentFullEvidence && pendingCreditHead) {
@@ -8057,37 +8142,243 @@ export class LocalVerifyService {
   }
 
   private get flakyHistoryPath(): string { return path.join(this.lvStateDir, 'flaky-history.json'); }
+  private get equalTreeRetryPendingPath(): string { return path.join(this.lvStateDir, 'equal-tree-retry-history.pending.json'); }
+
+  private syncRetryHistoryDirectory(): void {
+    const fd = fs.openSync(this.lvStateDir, 'r');
+    try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  }
+
+  /** A durable pending marker makes a failed state rewrite fail closed across restart. */
+  private beginEqualTreeRetryHistoryAttempt(token: string): boolean {
+    try {
+      let attempts: Array<{ attemptToken: string; at: string }> = [];
+      if (fs.existsSync(this.equalTreeRetryPendingPath)) {
+        let existing: unknown;
+        try { existing = JSON.parse(fs.readFileSync(this.equalTreeRetryPendingPath, 'utf8')); }
+        catch (error) {
+          this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'pending-marker-unreadable', detail: String(error).slice(0, 160) });
+          return false; // @silent-fallback-ok: an unreadable marker refuses a new run instead of losing an outstanding attempt
+        }
+        if (existing && typeof existing === 'object') {
+          const marker = existing as { v?: unknown; processToken?: unknown; attempts?: unknown; attemptToken?: unknown; at?: unknown };
+          if (marker.v === 1 && typeof marker.processToken === 'string' && marker.processToken === this.equalTreeRetryHistoryProcessToken
+            && Array.isArray(marker.attempts) && marker.attempts.every((row) => row && typeof row.attemptToken === 'string'
+              && typeof row.at === 'string' && Number.isFinite(Date.parse(row.at)))) {
+            attempts = marker.attempts as Array<{ attemptToken: string; at: string }>;
+          } else if (marker.v === 1 && typeof marker.processToken === 'string'
+            && marker.processToken !== this.equalTreeRetryHistoryProcessToken) {
+            // A previous process cannot still have an in-flight attempt. Its marker already made
+            // restore fail closed, so the first new local run can replace that stale process's list.
+            attempts = [];
+          } else if (typeof marker.attemptToken === 'string' && typeof marker.at === 'string') {
+            // A single-token marker from the pre-array format belongs to an earlier process.
+            attempts = [];
+          } else {
+            this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'pending-marker-unreadable' });
+            return false;
+          }
+        }
+      }
+      if (!attempts.some((row) => row.attemptToken === token)) attempts.push({ attemptToken: token, at: new Date(this.now()).toISOString() });
+      if (attempts.length > 100) {
+        this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'pending-marker-cap' });
+        return false;
+      }
+      SafeFsExecutor.atomicWriteJsonSync(this.equalTreeRetryPendingPath,
+        { v: 1, processToken: this.equalTreeRetryHistoryProcessToken, attempts },
+        { operation: 'local-verify:equal-tree-retry-pending', mode: 0o600 });
+      this.syncRetryHistoryDirectory();
+      return true;
+    } catch (error) {
+      // @silent-fallback-ok: a failed pending-marker write aborts the local attempt and keeps retry evidence untrusted
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'pending-marker', detail: String(error).slice(0, 160) });
+      return false;
+    }
+  }
+
+  private clearEqualTreeRetryHistoryAttempt(attemptToken?: string | null): boolean {
+    try {
+      if (fs.existsSync(this.equalTreeRetryPendingPath)) {
+        let pending: unknown;
+        try { pending = JSON.parse(fs.readFileSync(this.equalTreeRetryPendingPath, 'utf8')); }
+        catch { return false; } // @silent-fallback-ok: an unreadable marker remains on disk so restart cannot trust stale retry history
+        const marker = pending && typeof pending === 'object'
+          ? pending as { processToken?: unknown; attempts?: unknown; attemptToken?: unknown } : null;
+        if (!marker || marker.processToken !== this.equalTreeRetryHistoryProcessToken
+          || !Array.isArray(marker.attempts) || !attemptToken) {
+          this.audit({ event: 'equal-tree-retry-history-pending-retained', reason: 'attempt-token-mismatch' });
+          return true;
+        }
+        const remaining = marker.attempts.filter((row) => !!row && typeof row === 'object'
+          && (row as { attemptToken?: unknown }).attemptToken !== attemptToken);
+        if (remaining.length === marker.attempts.length) {
+          this.audit({ event: 'equal-tree-retry-history-pending-retained', reason: 'attempt-token-not-found' });
+          return true;
+        }
+        if (remaining.length > 0) {
+          SafeFsExecutor.atomicWriteJsonSync(this.equalTreeRetryPendingPath,
+            { v: 1, processToken: this.equalTreeRetryHistoryProcessToken, attempts: remaining },
+            { operation: 'local-verify:equal-tree-retry-pending', mode: 0o600 });
+        } else {
+          SafeFsExecutor.safeUnlinkSync(this.equalTreeRetryPendingPath, { operation: 'local-verify:equal-tree-retry-pending' });
+        }
+        this.syncRetryHistoryDirectory();
+      }
+      return true;
+    } catch (error) {
+      // @silent-fallback-ok: marker-clear failure returns false so the caller disables retry history and keeps recovery fail-closed
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'clear-pending-marker', detail: String(error).slice(0, 160) });
+      return false;
+    }
+  }
+
+  private failEqualTreeRetryHistoryPersistence(reason: string): void {
+    this.equalTreeRetryHistoryKnown = false;
+    this.equalTreeCleanMain = null;
+    this.localMainBaselineAt = null;
+    this.mainCreditGeneration++;
+    this.equalTreeMainCredits = 0;
+    this.equalTreeMainCreditedHeads.clear();
+    const trust = this.trust();
+    if (trust.anchor) delete trust.anchor.fullEvidence;
+    this.saveTrust();
+    this.audit({ event: 'equal-tree-retry-history-disabled', reason });
+    if (!this.cfg.peerOnly && this.mainObs.head) this.enqueueMain(this.mainObs.head, 'rerun');
+  }
+
+  private restoreEqualTreeRetryHistory(): boolean {
+    this.equalTreeRetryHistoryKnown = false;
+    this.equalTreeRepeatRetryFiles.clear();
+    this.equalTreeCleanMain = null;
+    if (this.cfg.peerOnly || !this.startupReceiptAllowed || !this.health.isHealthy()) return false;
+    if (fs.existsSync(this.equalTreeRetryPendingPath)) {
+      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'pending-attempt' });
+      return false;
+    }
+    const history = this.readFlakyHistory();
+    const state = history.equalTreeRetryHistory;
+    const trust = this.trust();
+    const anchor = trust.anchor;
+    const lease = this.leaseState();
+    if (!state?.known || !state.cleanMain || !state.anchor?.fullEvidence || !anchor?.fullEvidence || !trust.holding
+      || !lease.holds || holdingDecision(state.holding, lease, this.cfg.machineId) !== 'keep'
+      || holdingDecision(trust.holding, lease, this.cfg.machineId) !== 'keep'
+      || !matchingLocalMainReceipt(trust, { head: anchor.head, machineId: this.cfg.machineId,
+        verifierVersion: this.cfg.verifierVersion, policyHash: this.policyHash,
+        nodeVersion: this.cfg.nodeVersion, now: this.now() }, lease)
+      || state.anchor?.head !== anchor.head || state.anchor.finishedAt !== anchor.finishedAt
+      || state.anchor.machineId !== this.cfg.machineId || state.anchor.verifierVersion !== this.cfg.verifierVersion
+      || state.anchor.policyHash !== this.policyHash || state.anchor.nodeVersion !== this.cfg.nodeVersion
+      || history.greenMain?.origin !== 'local' || history.greenMain.headSha !== anchor.head
+      || history.greenMain.finishedAt !== anchor.finishedAt
+      || !Number.isFinite(Date.parse(state.cleanMain.finishedAt)) || Date.parse(state.cleanMain.finishedAt) > Date.parse(anchor.finishedAt)
+      || !isValidSha(state.cleanMain.headSha)
+      || history.greenMain.notClean.some((file) => !state.files.some((row) => row.file === file))) {
+      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'receipt-or-identity-mismatch' });
+      return false;
+    }
+    const now = this.now();
+    if (state.files.some((row) => row.seenAt > now || !row.file || row.file.includes('\0'))) {
+      this.audit({ event: 'equal-tree-retry-history-restore-refused', reason: 'invalid-or-future-entry' });
+      return false;
+    }
+    for (const row of state.files) {
+      if (now - row.seenAt < EQUAL_TREE_REPEAT_RETRY_WINDOW_MS) this.equalTreeRepeatRetryFiles.set(row.file, row.seenAt);
+    }
+    this.equalTreeCleanMain = state.cleanMain;
+    this.equalTreeRetryHistoryKnown = true;
+    this.audit({ event: 'equal-tree-retry-history-restored', headSha: anchor.head,
+      finishedAt: anchor.finishedAt, files: this.equalTreeRepeatRetryFiles.size });
+    return true;
+  }
+
+  /** Persist retry state under the same full-evidence anchor and continuous lease that guard startup receipts. */
+  private persistEqualTreeRetryHistory(clearPendingMarker = true, attemptToken?: string): boolean {
+    this.pruneEqualTreeRepeatRetryFiles();
+    const trust = this.trust();
+    const anchor = trust.anchor?.fullEvidence ? trust.anchor : null;
+    const state: EqualTreeRetryHistory = {
+      v: 1,
+      known: this.equalTreeRetryHistoryKnown && !!anchor && !!this.equalTreeCleanMain,
+      files: [...this.equalTreeRepeatRetryFiles].map(([file, seenAt]) => ({ file, seenAt })).sort((a, b) => a.file.localeCompare(b.file)),
+      cleanMain: this.equalTreeCleanMain,
+      anchor,
+      holding: trust.holding,
+      writtenAt: new Date(this.now()).toISOString(),
+    };
+    const history = this.readFlakyHistory();
+    if (anchor && (history.greenMain?.origin !== 'local' || history.greenMain.headSha !== anchor.head
+      || history.greenMain.finishedAt !== anchor.finishedAt)) {
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'green-main-anchor-mismatch' });
+      this.failEqualTreeRetryHistoryPersistence('green-main-anchor-mismatch');
+      return false;
+    }
+    history.equalTreeRetryHistory = state;
+    if (!this.writeFlakyHistory(history)) {
+      this.failEqualTreeRetryHistoryPersistence('history-write-failed');
+      return false;
+    }
+    try { this.syncRetryHistoryDirectory(); }
+    catch (error) {
+      // @silent-fallback-ok: directory sync failure disables retry history and blocks the baseline before credit can continue
+      this.audit({ event: 'equal-tree-retry-history-write-failed', phase: 'sync-state-directory', detail: String(error).slice(0, 160) });
+      this.failEqualTreeRetryHistoryPersistence('sync-state-directory-failed');
+      return false;
+    }
+    if (clearPendingMarker && !this.clearEqualTreeRetryHistoryAttempt(attemptToken)) {
+      this.failEqualTreeRetryHistoryPersistence('pending-marker-clear-failed');
+      return false;
+    }
+    return true;
+  }
 
   private readFlakyHistory(): FlakyHistory {
     try {
       const o = JSON.parse(fs.readFileSync(this.flakyHistoryPath, 'utf-8')) as Partial<FlakyHistory>;
       if (o && o.v === 1 && o.files && typeof o.files === 'object') {
+        const green = o.greenMain ?? null;
+        if (green !== null && (!green || typeof green !== 'object' || typeof green.headSha !== 'string'
+          || !isValidSha(green.headSha) || typeof green.finishedAt !== 'string'
+          || !Number.isFinite(Date.parse(green.finishedAt)) || !Array.isArray(green.notClean)
+          || !green.notClean.every((file) => typeof file === 'string')
+          || green.origin !== undefined && green.origin !== 'local')) {
+          return { v: 1, files: o.files, greenMain: null, unreadable: true };
+        }
         if (o.named !== undefined && (!Array.isArray(o.named) || !o.named.every((row) => row
           && typeof row.file === 'string' && typeof row.test === 'string' && typeof row.owner === 'string'
           && Array.isArray(row.seen) && row.seen.every((at) => typeof at === 'string' && Number.isFinite(Date.parse(at)))
           && (row.quarantinedAt === null || (typeof row.quarantinedAt === 'string' && Number.isFinite(Date.parse(row.quarantinedAt))))))) {
           return { v: 1, files: o.files, greenMain: o.greenMain ?? null, unreadable: true };
         }
-        return { v: 1, files: o.files, greenMain: o.greenMain ?? null, ...(o.named ? { named: o.named } : {}) };
+        return { v: 1, files: o.files, greenMain: o.greenMain ?? null, ...(o.named ? { named: o.named } : {}),
+          ...(validEqualTreeRetryHistory(o.equalTreeRetryHistory) ? { equalTreeRetryHistory: o.equalTreeRetryHistory } : {}) };
       }
     } catch (error) {
+      // @silent-fallback-ok: missing history starts unknown and cannot authorize retry-bearing credit or baseline reuse
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { v: 1, files: {}, greenMain: null };
     }
     return { v: 1, files: {}, greenMain: null, unreadable: true };
   }
 
-  private writeFlakyHistory(h: FlakyHistory): void {
-    if (h.unreadable) return;
+  private writeFlakyHistory(h: FlakyHistory): boolean {
+    if (h.unreadable) return false;
     try {
       // Bounded: newest 500 files.
       const entries = Object.entries(h.files).sort(([, a], [, b]) => ((a.seen.at(-1) ?? '') < (b.seen.at(-1) ?? '') ? 1 : -1)).slice(0, 500);
-      const out: FlakyHistory = { v: 1, files: Object.fromEntries(entries), greenMain: h.greenMain, ...(h.named ? { named: h.named } : {}) };
+      const out: FlakyHistory = { v: 1, files: Object.fromEntries(entries), greenMain: h.greenMain,
+        ...(h.named ? { named: h.named } : {}), ...(h.equalTreeRetryHistory ? { equalTreeRetryHistory: h.equalTreeRetryHistory } : {}) };
       fs.mkdirSync(this.lvStateDir, { recursive: true });
       const tmp = this.flakyHistoryPath + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify(out)); /* state-registry: local-verify-flaky */
+      const fd = fs.openSync(tmp, 'r');
+      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(tmp, this.flakyHistoryPath);
+      return true;
     } catch (e) {
+      // @silent-fallback-ok: a failed history write returns false; retry-history callers disable credit and retain pending state
       this.audit({ event: 'flaky-history-write-failed', detail: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   }
 

@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "local-verify-durable-retry-history",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-12T03:50:42.732Z",
+  "artifactPath": "upgrades/side-effects/local-verify-durable-retry-history.md",
+  "artifactSha256": "c57f9ef9912b50510d6ed547fbf3b1649476706ac346b23ddeccb030bb03b298",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "docs/specs/local-verify-squash-main-credit.eli16.md",
+    "docs/specs/local-verify-squash-main-credit.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/next/local-verify-durable-retry-history.md",
+    "upgrades/side-effects/local-verify-durable-retry-history.md"
+  ],
+  "phase": "complete",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
