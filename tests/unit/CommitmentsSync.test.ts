@@ -17,6 +17,7 @@ import path from 'node:path';
 
 import {
   buildCommitmentsSyncPage,
+  MAX_TIED_GROUP_PAGE_BYTES,
   CommitmentReplicaStore,
   mergeCommitmentViews,
   resolveBareId,
@@ -56,6 +57,107 @@ function fakeCommitment(over: Partial<Commitment> = {}): Commitment {
 }
 
 const ADVERT = { incarnation: 'inc-1', replicationSeq: 10 };
+
+describe('buildCommitmentsSyncPage — tied lastMutatedSeq groups never split', () => {
+  const big = 'x'.repeat(400);
+  const tied = (n: number, seq = 1) =>
+    Array.from({ length: n }, (_, i) => fakeCommitment({ id: `CMT-T${String(i).padStart(3, '0')}`, lastMutatedSeq: seq, userRequest: big }));
+
+  it('a pull from 0 ships the whole tied group even past the page cap (the 960-legacy-records skip)', () => {
+    const records = tied(6); // ~6 x 600 B, cap fits about 1.5 of them
+    const page = buildCommitmentsSyncPage({ sinceSeq: 0 }, { ownMachineId: 'm_a', records, advert: ADVERT, syncPageBytes: 900 });
+    expect(page.records).toHaveLength(6);
+    expect(page.nextSinceSeq).toBe(1);
+    expect(page.done).toBe(true);
+  });
+
+  it('multipage replay over tied and distinct seqs converges to every record', () => {
+    const records = [
+      ...tied(5, 1),
+      fakeCommitment({ id: 'CMT-A', lastMutatedSeq: 2, userRequest: big }),
+      ...tied(4, 3).map((c, i) => ({ ...c, id: `CMT-U${i}` })),
+      fakeCommitment({ id: 'CMT-B', lastMutatedSeq: 4, userRequest: big }),
+    ];
+    const deps = { ownMachineId: 'm_a', records, advert: ADVERT, syncPageBytes: 900 };
+    let cursor = 0;
+    const got = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const page = buildCommitmentsSyncPage({ sinceSeq: cursor, incarnation: 'inc-1' }, deps);
+      for (const r of page.records) got.add(r.id);
+      // A page ends only on a group boundary: no record at the cursor's seq is left unserved.
+      const left = records.filter((r) => (r.lastMutatedSeq ?? 1) === page.nextSinceSeq && !got.has(r.id));
+      expect(left).toEqual([]);
+      cursor = page.nextSinceSeq;
+      if (page.done) break;
+    }
+    expect([...got].sort()).toEqual(records.map((r) => r.id).sort());
+  });
+
+  it('a page that already holds records stops BEFORE a tied group that would pass the cap', () => {
+    const records = [fakeCommitment({ id: 'CMT-A', lastMutatedSeq: 1, userRequest: big }), ...tied(4, 2)];
+    const page = buildCommitmentsSyncPage({ sinceSeq: 0 }, { ownMachineId: 'm_a', records, advert: ADVERT, syncPageBytes: 900 });
+    expect(page.records.map((r) => r.id)).toEqual(['CMT-A']);
+    expect(page.nextSinceSeq).toBe(1);
+    expect(page.done).toBe(false);
+  });
+
+  it('a tied group larger than the ceiling is refused without advancing the cursor', () => {
+    const huge = 'y'.repeat(Math.ceil(MAX_TIED_GROUP_PAGE_BYTES / 2) + 1024);
+    const records = [0, 1, 2].map((i) => fakeCommitment({ id: `CMT-H${i}`, lastMutatedSeq: 7, userRequest: huge }));
+    const page = buildCommitmentsSyncPage({ sinceSeq: 3, incarnation: 'inc-1' }, { ownMachineId: 'm_a', records, advert: ADVERT });
+    expect(page.tiedGroupTooLarge).toBe(true);
+    expect(page.records).toEqual([]);
+    expect(page.nextSinceSeq).toBe(3);
+    expect(page.done).toBe(false);
+  });
+
+  it('one oversize record still ships alone (unchanged rule)', () => {
+    const records = [fakeCommitment({ id: 'CMT-O', lastMutatedSeq: 2, userRequest: 'z'.repeat(5000) })];
+    const page = buildCommitmentsSyncPage({ sinceSeq: 0 }, { ownMachineId: 'm_a', records, advert: ADVERT, syncPageBytes: 900 });
+    expect(page.records.map((r) => r.id)).toEqual(['CMT-O']);
+    expect(page.done).toBe(true);
+  });
+
+  it('a peer whose cursor already passed skipped tied records replays to the full set after the one-time repair', () => {
+    const records = tied(6);
+    // Before the fix the peer got two records, then its cursor moved to 1.
+    const peer = new CommitmentReplicaStore({ stateDir: tmpDir });
+    const firstTwo = buildCommitmentsSyncPage({ sinceSeq: 0 }, { ownMachineId: 'm_a', records, advert: ADVERT }).records.slice(0, 2);
+    peer.applyPage('m_a', { incarnation: 'inc-1', replicationSeq: 1, records: firstTwo, nextSinceSeq: 1, done: true });
+    // Same incarnation: the fixed paging alone serves nothing past seq 1.
+    expect(buildCommitmentsSyncPage({ sinceSeq: 1, incarnation: 'inc-1' }, { ownMachineId: 'm_a', records, advert: ADVERT }).records).toEqual([]);
+    // The repair re-minted the incarnation: the peer is fenced and replays from 0.
+    const repaired = { incarnation: 'inc-2', replicationSeq: 1 };
+    let cur = peer.cursorFor('m_a');
+    let page = buildCommitmentsSyncPage({ sinceSeq: cur.sinceSeq, incarnation: cur.incarnation }, { ownMachineId: 'm_a', records, advert: repaired });
+    expect(page.incarnationChanged).toBe(true);
+    peer.applyPage('m_a', page);
+    cur = peer.cursorFor('m_a');
+    page = buildCommitmentsSyncPage({ sinceSeq: cur.sinceSeq, incarnation: cur.incarnation }, { ownMachineId: 'm_a', records, advert: repaired });
+    peer.applyPage('m_a', page);
+    const held = peer.allReplicas().find((r) => r.ownerMachineId === 'm_a')!.records.map((r) => r.id).sort();
+    expect(held).toEqual(records.map((r) => r.id).sort());
+  });
+  it('a fence and a refused first page against a populated replica keep the previous rows readable', () => {
+    const peer = new CommitmentReplicaStore({ stateDir: tmpDir });
+    const old = tied(3).map((c) => ({ ...c, originMachineId: 'm_a' }) as ReplicatedCommitment);
+    peer.applyPage('m_a', { incarnation: 'inc-1', replicationSeq: 1, records: old, nextSinceSeq: 1, done: true });
+    // The owner re-minted: the fence arrives, then the first page is refused (tied group too large) or the fetch fails.
+    peer.applyPage('m_a', { incarnation: 'inc-2', replicationSeq: 1, records: [], nextSinceSeq: 0, done: false, incarnationChanged: true });
+    const ids = () => peer.allReplicas().find((r) => r.ownerMachineId === 'm_a')!.records.map((r) => r.id).sort();
+    expect(ids()).toEqual(old.map((r) => r.id).sort()); // not emptied by the fence
+    // The pull loop never applies a refused page; a fresh store instance (restart) still reads the old rows.
+    const reopened = new CommitmentReplicaStore({ stateDir: tmpDir });
+    expect(reopened.cursorFor('m_a')).toEqual({ sinceSeq: 0, incarnation: 'inc-2' });
+    expect(reopened.allReplicas().find((r) => r.ownerMachineId === 'm_a')!.records).toHaveLength(3);
+    // A partial replay keeps them; the completed replay drops only rows the new incarnation did not re-send.
+    reopened.applyPage('m_a', { incarnation: 'inc-2', replicationSeq: 2, records: [old[0]], nextSinceSeq: 1, done: false });
+    expect(reopened.allReplicas()[0].records).toHaveLength(3);
+    const fresh = { ...old[1], lastMutatedSeq: 2 } as ReplicatedCommitment;
+    reopened.applyPage('m_a', { incarnation: 'inc-2', replicationSeq: 2, records: [fresh], nextSinceSeq: 2, done: true });
+    expect(reopened.allReplicas()[0].records.map((r) => r.id).sort()).toEqual([old[0].id, old[1].id].sort());
+  });
+});
 
 describe('buildCommitmentsSyncPage — paged deltas (§3.2)', () => {
   it('serves only records past the EXCLUSIVE cursor, ordered, with done honesty', () => {
@@ -368,5 +470,44 @@ describe('CommitmentTracker — P1.5 bookkeeping (§3.1/§3.2)', () => {
     fs.writeFileSync(`${storeFile}.meta.json`, JSON.stringify({ highWaterSeq: 99 }));
     const t2 = makeTracker('m_self');
     expect(t2.getReplicationAdvert()!.incarnation).not.toBe(inc1); // re-minted
+  });
+
+  it('one-time tied-paging repair: a store saved before the fix re-mints its incarnation once, then it is stable', () => {
+    const storeDir = path.join(tmpDir, 'state');
+    fs.mkdirSync(storeDir, { recursive: true });
+    const storeFile = path.join(storeDir, 'commitments.json');
+    fs.writeFileSync(storeFile, JSON.stringify({
+      version: 2, commitments: [fakeCommitment({ lastMutatedSeq: 1 })], lastModified: new Date().toISOString(),
+      replicationSeq: 3, storeIncarnation: 'inc-before-fix',
+    }));
+    const t1 = makeTracker('m_self');
+    const inc1 = t1.getReplicationAdvert()!.incarnation;
+    expect(inc1).not.toBe('inc-before-fix'); // peers will replay from 0 once
+    expect(t1.getReplicationAdvert()!.replicationSeq).toBe(3); // sequence untouched
+    t1.record({ userRequest: 'save me', type: 'follow-up', source: 'manual' } as Parameters<CommitmentTracker['record']>[0]);
+    const t2 = makeTracker('m_self');
+    expect(t2.getReplicationAdvert()!.incarnation).toBe(inc1); // persisted: no second replay
+  });
+
+  it('the repair is written before it can be advertised: a restart before any ordinary save keeps the same incarnation', () => {
+    const storeDir = path.join(tmpDir, 'state');
+    fs.mkdirSync(storeDir, { recursive: true });
+    const storeFile = path.join(storeDir, 'commitments.json');
+    fs.writeFileSync(storeFile, JSON.stringify({
+      version: 2, commitments: [fakeCommitment({ lastMutatedSeq: 1 })], lastModified: new Date().toISOString(),
+      replicationSeq: 3, storeIncarnation: 'inc-before-fix',
+    }));
+    const inc1 = makeTracker('m_self').getReplicationAdvert()!.incarnation; // no record(), no mutate
+    const onDisk = JSON.parse(fs.readFileSync(storeFile, 'utf-8'));
+    expect(onDisk.storeIncarnation).toBe(inc1);
+    expect(onDisk.tiedPagingRepair).toBe(1);
+    expect(makeTracker('m_self').getReplicationAdvert()!.incarnation).toBe(inc1); // no second reset
+  });
+
+  it('a fresh store is born repaired (no needless replay on first restart)', () => {
+    const t1 = makeTracker('m_self');
+    t1.record({ userRequest: 'first', type: 'follow-up', source: 'manual' } as Parameters<CommitmentTracker['record']>[0]);
+    const inc1 = t1.getReplicationAdvert()!.incarnation;
+    expect(makeTracker('m_self').getReplicationAdvert()!.incarnation).toBe(inc1);
   });
 });
