@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "exact-count-observation-windows",
+  "sessionId": "a0545cf2-4c64-4dfb-9c8e-7b0f295f6d7f",
+  "timestamp": "2026-12-12T02:17:06.000Z",
+  "artifactPath": "upgrades/side-effects/exact-count-observation-windows.md",
+  "artifactSha256": "59925d05c92d2a27128218abf33a1352d3d33da32d895ac4471d0cbd5361aa77",
+  "coveredFiles": [
+    "tests/e2e/autoapply-off-cancels-queued-update-lifecycle.test.ts",
+    "tests/unit/sessions-restart-all-route.test.ts",
+    "upgrades/next/exact-count-observation-windows.md",
+    "upgrades/side-effects/exact-count-observation-windows.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Stall car, tier 1 in stall car 1's shape (Chief 9722d585, reaffirmed e60a7847). Reviewer Scaling the Test Line CONCUR 2812c2f0-6d97-4c6f-8bd9-3587d172ad4c",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
