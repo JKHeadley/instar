@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-12T23:29:35.970Z",
+  "slug": "graph-framing-error-split",
+  "headCommit": "20227e79c618981426ece6151ad15cb1695f18f1",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/server/ConversationGraphDefault.ts"
+    ],
+    "addedLines": 2,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a one-shot diagnostic change: one throw becomes three fixed-code throws at the same point; no loop, no self-triggered action"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One lumped throw split into three fixed-code throws at the same point; no behavior change.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T22-55-36-000Z-graph-framing-error-split.json",
+      "hash": "21fabfee58d4f64554fbb458ed87da6e412829bd",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/graph-framing-error-split.md",
+      "hash": "52b6634b73a0fd1aae7ebbd870fbaf885c8034cc",
+      "stagedHash": "52b6634b73a0fd1aae7ebbd870fbaf885c8034cc"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 97
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 45
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 450
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/server/ConversationGraphDefault.ts",
+        "added": 2,
+        "deleted": 2,
+        "baseBlob": "1c90e8c0b92964d8d21568aa986634597a618e29",
+        "stagedBlob": "2a2af339b21b1b4255f589bde4ea566f92837402"
+      }
+    ]
+  }
+}
