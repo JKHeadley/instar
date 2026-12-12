@@ -44,6 +44,14 @@ export class OriginCapacityUnavailable extends Error {
     super(CREDENTIAL_CAPACITY_UNAVAILABLE); this.name = 'OriginCapacityUnavailable'; this.refusal = refusal;
   }
 }
+/** Capacity refusals that clear within seconds on their own: the 250 ms permit ran out (an event-loop stall between
+ * reserve and send), its consume was refused, the 1.25 s rate window was full, or the owner is in its first window.
+ * They are retried on the 2 s step instead of the 30 s one (2026-12-12: 14 isolated sends held 40-60 s). */
+export const ORIGIN_CAPACITY_CLEARS_SOON: readonly OriginCapacityRefusalCause[] = Object.freeze(['grant-expired', 'consume-refused', 'rate-window-full', 'owner-not-ready']);
+/** The refusing evaluation's cause for a log line, or `unexplained` when the authority could not say (an IPC client). */
+export function originCapacityRefusalCause(error: unknown): OriginCapacityRefusalCause | 'unexplained' {
+  return (error instanceof OriginCapacityUnavailable ? error.refusal?.cause : undefined) ?? 'unexplained';
+}
 /** The durable outcome reason for a request-bound local refusal: written from what was observed, never inferred.
  * `lease-freshness-lapsed` only when the coordinator itself said its renewal fence answered. */
 export function originLocalRefusalReason(error: unknown): string {
