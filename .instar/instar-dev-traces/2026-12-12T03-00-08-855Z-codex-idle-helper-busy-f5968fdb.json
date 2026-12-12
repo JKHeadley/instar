@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "slug": "codex-idle-helper-busy",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-12T03:00:08.855Z",
+  "artifactPath": "upgrades/side-effects/codex-idle-helper-busy.md",
+  "artifactSha256": "23a84cf16a32d36bc9058a0f08e193481be52ec59bc248cd413f1de95f8db935",
+  "coveredFiles": [
+    "src/commands/server.ts",
+    "src/core/SessionManager.ts",
+    "src/core/baselineProcessPatterns.ts",
+    "tests/unit/mcp-children-are-baseline.test.ts",
+    "upgrades/next/codex-idle-helper-busy.md",
+    "upgrades/side-effects/codex-idle-helper-busy.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1: an idle Codex session read as busy because Codex's resident helper process (codex-code-mode-host) was counted as work, so the account-swap route refused every move with session-busy and a Codex session on a walled account could never be rescued. The fix is scoped to the swap work gate only: a separate resident-helper pattern list, an optional extra-baseline argument on the process check, and a flag on checkSessionWorkState that only the SwapWorkGate wiring passes. The shared idle-process list is unchanged because the wake reaper, the rebalance and move gates and other readers would otherwise newly close or move idle Codex sessions (consumer-by-consumer analysis in the side-effects file). In-flight Codex work still reads busy via the pane footer, tool shells and helper children. Unit tests on both sides of the boundary and on the wiring; non-author CONCUR recorded. No credential.",
+  "eli16Path": "upgrades/next/codex-idle-helper-busy.md",
+  "sideEffectsPath": "upgrades/side-effects/codex-idle-helper-busy.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-action: no loop, retry, restart or notify path added."
+  }
+}
