@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "areas": {
     "Building": {
-      "lastAuditedAt": "2026-12-11T16:43:00.000Z",
-      "auditRef": "docs/audits/standards-countdown-redate-family-audit-2026-12-11.json",
-      "auditSha256": "a29903f652286850ea9af052c1c38bf501388bb3b156d44640a808240eb8b055",
-      "areaSha256": "0cb98bc00245fbb29647dc87839a139f9c7e23233717b460709c70275a049b32",
+      "lastAuditedAt": "2026-12-12T20:27:09.000Z",
+      "auditRef": "docs/audits/runtime-proof-no-live-canary-building-2026-12-12.json",
+      "auditSha256": "59bb46c30742f2efa187adb294f107623c19e212c66ba4e79fc682f0544ef0aa",
+      "areaSha256": "e4f1b86a2cb153427a1a274ca363e194208deaa5c80aa6c2dbc1e92624d7f74d",
       "refResolutionFloor": {
         "enforced": 34,
         "total": 40

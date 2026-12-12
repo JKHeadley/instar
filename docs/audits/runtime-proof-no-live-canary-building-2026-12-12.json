@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-12T20:27:09.000Z",
+  "reviewers": [
+    "echo:ladder-compass",
+    "independent-verifier:claude-code-session"
+  ],
+  "findingDisposition": {
+    "noUnresolvedDesign": true,
+    "resolvedFindings": 3
+  },
+  "convergenceReport": "docs/specs/reports/runtime-proof-no-live-canary-building-review-2026-12-12.md",
+  "convergenceSha256": "71d92f151dc8620a27fa6c4c7a49ff56b96ac0cfbba96561c45890f0ec58c100",
+  "areas": {
+    "Building": {
+      "areaSha256": "e4f1b86a2cb153427a1a274ca363e194208deaa5c80aa6c2dbc1e92624d7f74d",
+      "verdict": "accepted"
+    }
+  }
+}
