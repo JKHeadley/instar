@@ -160,6 +160,11 @@
       "reason": "normal-chrome-cross-platform: the WSL wrapper for native-drive.ps1 (the Instar entry point on Windows); it refuses only its own bad arguments (no powershell.exe, the operator's Chrome profile folder, a non-local or malformed profile path, a non-URL in a url slot, a non-chrome.exe executable, an unattended-machine override with no operator record) or an unsafe moment (canfocus before invoke, or a missing or mismatched expected host or origin for owned file-picker commands), and gates no message, session or other agent action"
     },
     {
+      "path": "src/templates/scripts/browser/chrome-input.sh",
+      "sha256": "1aeca3c506fbb3705163902ace1aa1626fadfad2bd50ecce1bd811590a100c68",
+      "reason": "mac-real-click: the macOS real-input helper (one OS-level click, key press or short text line for the bound normal-Chrome window, posted with CGEventPost, the class of input ndrive.sh and xdrive.sh already send). It refuses only its own bad arguments (non-macOS, profile outside the agent home, coordinates, key outside its allowlist, text on argv, a missing or malformed expected origin) or an unsafe moment (Accessibility permission not granted, read-only; the operator active; wrong origin; page zoomed; window not frontmost, not the checked one, point outside the page area or covered; another input call running; the unknown-outcome latch), and gates no message, session or other agent action"
+    },
+    {
       "path": "src/templates/scripts/emit-session-clock.sh",
       "sha256": "6111425eed298b093b95677bd8dc8f0c751344e103b3b4fed7042b327852663b",
       "reason": "states 'signal-only: pure stdout, never blocks'; exits 0 on unsupported modes"
