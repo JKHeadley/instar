@@ -1,0 +1,120 @@
+{
+  "ts": "2026-12-12T10:33:13.583Z",
+  "slug": "swap-route-force",
+  "headCommit": "192bb0a98ea165f8e990145cacfccdaeea4f5233",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 4,
+  "loc": 35,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/server.ts",
+      "src/core/QuotaAwareScheduler.ts",
+      "src/core/SwapLedger.ts",
+      "src/server/routes.ts"
+    ],
+    "addedLines": 31,
+    "deletedLines": 4
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "the swap route takes force once per operator call and passes it to one swap, no loop or retry"
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Route force for an operator swap to a named account; overrides the busy gate only, never the rate guard",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T10-24-59-263Z-swap-route-force-041a1ba4.json",
+      "hash": "3e01f3a8a83812ad6c3273792dcb70b941617757",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/swap-route-force.md",
+      "hash": "1b6a9ea5c69650193a9849d5e07cac0a0c536df3",
+      "stagedHash": "1b6a9ea5c69650193a9849d5e07cac0a0c536df3"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 128
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 314
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 64
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 238
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 22
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 94
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 72
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 121
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 38
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 1172
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/server.ts",
+        "added": 2,
+        "deleted": 0,
+        "baseBlob": "762bff7a03a53ce50f19d3e97bfed378462a6395",
+        "stagedBlob": "17470adafbffb50ac19b37e08b825eb420d71453"
+      },
+      {
+        "path": "src/core/QuotaAwareScheduler.ts",
+        "added": 11,
+        "deleted": 0,
+        "baseBlob": "a65d880e02108c441797d4bcb4a75c1437243e0c",
+        "stagedBlob": "9c0f00f37671a8b5a383ce8e10a36e27232d1394"
+      },
+      {
+        "path": "src/core/SwapLedger.ts",
+        "added": 3,
+        "deleted": 0,
+        "baseBlob": "145cdbb480ae98aaa2b0c8ce6f1436d1d1dad181",
+        "stagedBlob": "fcbc59e2b166fcd62205fd1294416b37281a3d5b"
+      },
+      {
+        "path": "src/server/routes.ts",
+        "added": 15,
+        "deleted": 4,
+        "baseBlob": "ff93158599c39929ccbb9516019fbd22014b8021",
+        "stagedBlob": "fe8d7b634d28dd1d431b32677e028ff3f7ecd0ba"
+      }
+    ]
+  }
+}

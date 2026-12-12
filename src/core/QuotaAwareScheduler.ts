@@ -322,6 +322,9 @@ export type RefreshFn = (opts: {
   callerClass?: 'proactive-swap' | 'reactive-swap' | 'interactive-refresh' | 'recovery';
   /** Final synchronous consistency check after refresh work gates and before any kill. */
   beforeKill?: () => boolean;
+  /** Operator force on an interactive-refresh (repair) swap: a busy session is restarted with the
+   *  mitigation payload instead of refused session-busy. Never set for automatic swaps. */
+  force?: true;
   /** swap-verify-resume: this call restarts a session whose resume just failed
    *  (it may already have exited); routed to SessionRefresh.restoreAfterFailedResume. */
   restore?: true;
@@ -563,6 +566,13 @@ export class QuotaAwareScheduler {
      * active, locally executable, freshly read and below the soft threshold.
      */
     repairTargetAccountId?: string;
+    /**
+     * Operator force, honoured only with repairTargetAccountId (POST /subscription-pool/swap
+     * force:true): the work gate restarts a busy session with the mitigation payload instead of
+     * refusing it. Exists because a stale or walled subagent can keep a walled session "busy"
+     * with no way out (2026-12-12: a session walled at 100% refused every minute for 33 minutes).
+     */
+    force?: boolean;
     manualBalanceSourceCurrent?: () => boolean;
   }): Promise<SwapResult> {
     const { sessionName, exhaustedAccountId, nowMs, targetAccountId } = args;
@@ -684,6 +694,7 @@ export class QuotaAwareScheduler {
         accountId: next.id,
         callerClass,
         ...(isManual ? { beforeKill: args.manualBalanceSourceCurrent } : {}),
+        ...(isRepair && args.force === true ? { force: true as const } : {}),
       });
     } catch (err) {
       // §3.1/§3.6 fix-alongside: reactive execution failures were previously a

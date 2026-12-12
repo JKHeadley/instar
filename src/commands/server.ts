@@ -27007,6 +27007,8 @@ export async function startServer(options: StartOptions): Promise<void> {
             // the one caller that knows its lane (proactive funnel vs reactive).
             callerClass: o.callerClass,
             beforeKill: o.beforeKill,
+            // Operator force on a repair swap only (the scheduler sets it for nothing else).
+            ...(o.force === true ? { force: true } : {}),
           });
           // Object form: surfaces the structured refusal code so the
           // anti-thrash observation layer can classify failures (§3.1/§3.6).

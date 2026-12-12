@@ -44,7 +44,7 @@ function fixture() {
     subscriptionPool: pool, quotaAwareScheduler: scheduler, sessionManager: { listRunningSessions: () => running } } as any));
   const swap = (body: Record<string, unknown>) => request(app).post('/subscription-pool/swap').set('Authorization', 'Bearer fixture')
     .send({ sessionName: 'echo-instar-windows-app', exhaustedAccountId: 'justin-gmail', ...body });
-  return { swap, refreshed, pool };
+  return { swap, refreshed, pool, dir };
 }
 
 describe('POST /subscription-pool/swap — exact target and session framework', () => {
@@ -74,6 +74,39 @@ describe('POST /subscription-pool/swap — exact target and session framework', 
     expect((await x.swap({ targetAccountId: '' })).status).toBe(400);
     expect((await x.swap({ targetAccountId: 7 })).status).toBe(400);
     expect((await x.swap({ targetAccountId: 'codex-sagemindai', balanceUnusedQuota: true })).status).toBe(400);
+    expect(x.refreshed).toHaveLength(0);
+  });
+});
+
+// 2026-12-12: a session walled at 100% kept a stale subagent count, and the exact-target swap was
+// refused session-busy every minute for 33 minutes with no way to force it.
+describe('POST /subscription-pool/swap — force on an exact-target swap', () => {
+  const ledgerRows = (dir: string) => {
+    const file = path.join(dir, 'state', 'swap-ledger.jsonl');
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  };
+  it('passes force to the refresh with the target and records it on the manual ledger row', async () => {
+    const x = fixture();
+    const r = await x.swap({ targetAccountId: 'codex-sagemindai', force: true });
+    expect(r.status).toBe(200);
+    expect(r.body.swapped).toBe(true);
+    expect(x.refreshed).toHaveLength(1);
+    expect(x.refreshed[0]).toMatchObject({ accountId: 'codex-sagemindai', callerClass: 'interactive-refresh', force: true });
+    const rows = ledgerRows(x.dir).filter((row) => row.kind === 'manual');
+    expect(rows.at(-1)).toMatchObject({ decision: 'swapped', to: 'codex-sagemindai', force: true });
+  });
+  it('without force the refresh carries no force and the row has none', async () => {
+    const x = fixture();
+    await x.swap({ targetAccountId: 'codex-sagemindai' });
+    expect(x.refreshed[0]).not.toHaveProperty('force');
+    expect(ledgerRows(x.dir).filter((row) => row.kind === 'manual').at(-1)).not.toHaveProperty('force');
+  });
+  it('refuses force without a target (400 with a code) and a non-boolean force', async () => {
+    const x = fixture();
+    const noTarget = await x.swap({ force: true });
+    expect(noTarget.status).toBe(400);
+    expect(noTarget.body.code).toBe('force-needs-target');
+    expect((await x.swap({ targetAccountId: 'codex-sagemindai', force: 'yes' })).status).toBe(400);
     expect(x.refreshed).toHaveLength(0);
   });
 });

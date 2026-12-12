@@ -46997,8 +46997,8 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     ? new SwapLedger({ filePath: path.join(ctx.config.stateDir, 'state', 'swap-ledger.jsonl'), windowMs: () => 0,
       logger: { log: (m) => console.log(m), warn: (m) => console.warn(m) } })
     : null;
-  const recordManualSwap = (session: string, from: string, result: Parameters<typeof manualSwapRow>[0]['result']): void => {
-    try { manualSwapLedger?.append(manualSwapRow({ nowMs: Date.now(), session, from, result, machineId: ctx.meshSelfId ?? null })); }
+  const recordManualSwap = (session: string, from: string, result: Parameters<typeof manualSwapRow>[0]['result'], force = false): void => {
+    try { manualSwapLedger?.append(manualSwapRow({ nowMs: Date.now(), session, from, result, machineId: ctx.meshSelfId ?? null, force })); }
     catch { /* @silent-fallback-ok — the audit row never changes the swap's answer; SwapLedger warns on its own failure */ }
   };
   router.post('/subscription-pool/swap', enforceSubscriptionPoolWriteCapability('POST /subscription-pool/swap'), async (req, res) => {
@@ -47021,6 +47021,16 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
     }
     if (targetAccountId !== undefined && balanceUnusedQuota === true) {
       res.status(400).json({ error: 'targetAccountId and balanceUnusedQuota cannot be combined' }); return;
+    }
+    // force:true restarts a busy session with the mitigation payload instead of refusing it
+    // session-busy. Only an exact-target (repair) swap needs it: a swap without a target already
+    // proceeds with mitigations after its grace.
+    const force: unknown = req.body?.force;
+    if (force !== undefined && typeof force !== 'boolean') {
+      res.status(400).json({ error: 'force must be boolean' }); return;
+    }
+    if (force === true && typeof targetAccountId !== 'string') {
+      res.status(400).json({ error: 'force needs targetAccountId (a swap without a target already proceeds after its grace)', code: 'force-needs-target' }); return;
     }
     // The framework is the SESSION's, never inferred from exhaustedAccountId: a session tagged with
     // an account of another framework (2026-11-28, Mama topic 144319: a Codex session tagged with a
@@ -47054,12 +47064,13 @@ document.getElementById('mcpForm').addEventListener('submit', async function (e)
         nowMs: Date.now(),
         ...(sessionFramework ? { framework: sessionFramework } : {}),
         ...(typeof targetAccountId === 'string' ? { repairTargetAccountId: targetAccountId } : {}),
+        ...(force === true ? { force: true } : {}),
       });
-      recordManualSwap(sessionName, exhaustedAccountId, result);
+      recordManualSwap(sessionName, exhaustedAccountId, result, force === true);
       res.json({ enabled: true, ...result });
     } catch (err) {
       // Only the error's class name — never its message text.
-      recordManualSwap(sessionName, exhaustedAccountId, { thrown: err instanceof Error ? err.constructor.name : 'Error' });
+      recordManualSwap(sessionName, exhaustedAccountId, { thrown: err instanceof Error ? err.constructor.name : 'Error' }, force === true);
       res.status(500).json({ error: err instanceof Error ? operatorError(err, res.app?.locals?.stateDir) : 'swap failed' });
     }
   });
