@@ -1,0 +1,74 @@
+{
+  "ts": "2026-12-12T16:25:52.657Z",
+  "slug": "dormant-studio-serving-trace",
+  "headCommit": "36b67550ee3839add5061bf4f5818c9a2727e0f1",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 14,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/WorktreeManager.ts"
+    ],
+    "addedLines": 12,
+    "deletedLines": 2
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Bind the independent review of the dormant serving observer and document its privacy and operation",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-04T00-58-51-313Z-dormant-studio-serving-trace-f766cf36.json",
+      "hash": "f164a241c2664eccbeb0a06d9acb476422734a39",
+      "staged": false
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/dormant-studio-serving-trace.md",
+      "hash": "4326140e2d4471826ff4436fb8907b8afe2aac10",
+      "stagedHash": "4326140e2d4471826ff4436fb8907b8afe2aac10"
+    },
+    "spec": {
+      "path": "docs/specs/dormant-studio-serving-trace.md",
+      "hash": "dc45a4573804a1178e0b27b55b3a8ba2c0e0b45c",
+      "stagedHash": "dc45a4573804a1178e0b27b55b3a8ba2c0e0b45c",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/dormant-studio-serving-trace-convergence.md",
+        "stagedHash": "982090bbde1657582a72067ce7b64f65beba4b24"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 881
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/WorktreeManager.ts",
+        "added": 12,
+        "deleted": 2,
+        "baseBlob": "facf6b98050144f8d8c476fcbcd4cf8362a0ad7b",
+        "stagedBlob": "edb6b9c485b9226d07e2e0fb7d19453382155060"
+      }
+    ]
+  }
+}
