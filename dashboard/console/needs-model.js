@@ -158,8 +158,8 @@ export const NEED_SOURCES = [
   { id: 'repos', page: 'capacity/repos', reads: { repos: REPOS_READ },
     // warning-path: inline
     rows: ({ repos }) => { const rows = repoNeedRows(repos); return rows === null ? UNREADABLE : rows.map((r) => ({ ...row(r.key, r.main, r.sub, r.href, r.refs), ownerAction: false, tone: r.kind === 'unknown' ? 'unknown' : 'bad' })); } },
-  // Automatic test-line repair stopped for a machine, or armed to stop the next time it falls behind the lead's version, until a person
-  // acknowledges it (test-machine-version-self-heal.md B5). One row per machine; the Machines page carries the
+  // Automatic test-line repair stopped for a machine until a person acknowledges it (a repair that failed the same way twice,
+  // or a breaker set by an older build; flapping and lead-unstable trips now repair on and tell after) (test-machine-version-self-heal.md B5). One row per machine; the Machines page carries the
   // Acknowledge button. 503 = the line steward is off here.
   { id: 'test-line', page: 'capacity/machines', reads: { skew: BREAKER_READ, pool: '/pool' },
     rows: ({ skew, pool }, now) => {

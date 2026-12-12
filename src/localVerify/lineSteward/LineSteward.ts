@@ -29,6 +29,8 @@ export const SKEW_ATTEMPT_SIG_DOMAIN = 'instar-lv-skew-attempt-v1';
 export const PEER_PROBE_SIG_DOMAIN = 'instar-lv-peer-probe-v1';
 
 const LABEL_RE = /^[A-Za-z0-9._:-]{1,64}$/;
+/** Who a tell-after acknowledgement is recorded as: the steward itself, never shown as a person. */
+const AUTO_ACK_BY = 'line-steward-auto';
 const MACHINE_ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 /** What this machine serves about itself beyond the Local Verify service's own peer-status fields. */
@@ -343,15 +345,19 @@ export class LineSteward {
         this.d.audit({ event: 'skew-opened', peer: peer.machineId, episodeId: row.episodeId, causes, superseded: leadChanged });
         if (this.store.loadEpisodes().historyNotRecovered) this.d.audit({ event: 'skew-budget-reduced', peer: peer.machineId, episodeId: row.episodeId, budget: 1 });
       }
-      // Lead-unstable: more than N superseded episodes in the window → one alarm, repairs stop until ack.
+      // Lead-unstable: more than N superseded episodes in the window → one notice, then tell-after:
+      // the steward acknowledges it itself (24 h), so repairs keep running at the usual retry spacing.
+      // Machines must repair themselves at once, not wait for a person's tap (Justin 28 Nov; Chief ee2bd068).
       if (this.store.supersededInWindow(peer.machineId, c.flappingWindowMs) > c.flappingEpisodes && row.breaker !== 'lead-unstable' && !this.store.activeAck(peer.machineId)) {
         this.store.setSkewBreaker(peer.machineId, 'lead-unstable');
-        await this.send({ kind: 'lead-unstable', subject: `Lead version unstable: repairs for ${peer.machineId} stopped`, body: `${peer.machineId}: the lead's version changed more than ${c.flappingEpisodes} times in ${minutes(c.flappingWindowMs)} while this machine was out of line. Repairs for it stop until acknowledged. A person can acknowledge it on the dashboard's Machines page.` }, [peer.machineId], 'event');
+        this.ack(peer.machineId, AUTO_ACK_BY);
+        await this.send({ kind: 'lead-unstable', subject: `Lead version unstable while ${peer.machineId} was out of line`, body: `${peer.machineId}: the lead's version changed more than ${c.flappingEpisodes} times in ${minutes(c.flappingWindowMs)} while this machine was out of line. Repairs continue at their usual spacing; this is recorded for you, and nothing needs a tap.` }, [peer.machineId], 'event');
       }
       // Flapping: more than N non-superseded skew episodes in the window.
       if (this.store.skewEpisodesInWindow(peer.machineId, c.flappingWindowMs) > c.flappingEpisodes && row.breaker !== 'flapping' && !this.store.activeAck(peer.machineId)) {
         this.store.setSkewBreaker(peer.machineId, 'flapping');
-        await this.send({ kind: 'flapping', subject: `${peer.machineId} is flapping in and out of the verify line`, body: `${peer.machineId}: more than ${c.flappingEpisodes} repair episodes in ${minutes(c.flappingWindowMs)}. Repairs for it stop until acknowledged. A person can acknowledge it on the dashboard's Machines page.` }, [peer.machineId], 'event');
+        this.ack(peer.machineId, AUTO_ACK_BY);
+        await this.send({ kind: 'flapping', subject: `${peer.machineId} is flapping in and out of the verify line`, body: `${peer.machineId}: more than ${c.flappingEpisodes} repair episodes in ${minutes(c.flappingWindowMs)}. Repairs continue at their usual spacing; this is recorded for you, and nothing needs a tap.` }, [peer.machineId], 'event');
       }
       return;
     }
