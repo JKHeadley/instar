@@ -197,7 +197,8 @@ export function agyWorkHomeHasInstarSet(home: string, servers: AgyMcpServers): b
     current[name] !== undefined && canonical(current[name]) === canonical(entry) && managed[name] === agyMcpEntryHash(entry));
 }
 
-function atomicWritePrivate(file: string, text: string): void {
+/** Atomic private write (tmp + rename, 0600), shared with the work-home hooks writer. */
+export function atomicWritePrivate(file: string, text: string): void {
   const tmp = `${file}.instar-tmp.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
   withUmask077(() => fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' }));
   try {

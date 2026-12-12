@@ -47,6 +47,7 @@ import { buildAgyInteractiveCommand } from '../../src/providers/adapters/antigra
 import { antigravityQuotaGate } from '../../src/providers/adapters/antigravity-cli/quotaFailover.js';
 import { recordAgyModelSnapshot, resetAgyModelSnapshotForTests } from '../../src/providers/adapters/antigravity-cli/models.js';
 import { AGY_GATES_NOT_READY, AgyJobWalledError } from '../../src/core/agyCapacityWait.js';
+import { installEnginePretoolAdapter } from '../helpers/enginePretoolAdapterFixture.js';
 
 const CONV = '94dcc551-6701-48f8-8dc9-64bbc1e30f8b';
 const TOPIC = 145_625;
@@ -77,6 +78,7 @@ describe('agy topic resume through spawnInteractiveSession (integration)', () =>
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-topic-resume-'));
     projectDir = path.join(root, 'project');
     fs.mkdirSync(path.join(projectDir, '.instar', 'state'), { recursive: true });
+    installEnginePretoolAdapter(projectDir); // as init and the update path do; agy spawns refuse without it
     homeA = signedInHome('home-a');
     homeB = signedInHome('home-b');
     sessions.clear();
@@ -390,6 +392,7 @@ describe('agy topic resume through spawnInteractiveSession (integration)', () =>
     const unwiredManager = (): SessionManager => {
       const pd = path.join(root, 'unwired');
       fs.mkdirSync(path.join(pd, '.instar', 'state'), { recursive: true });
+      installEnginePretoolAdapter(pd); // its own agent home needs the adapter too, as init and the update path do
       const m = new SessionManager({
         tmuxPath: '/usr/bin/tmux', claudePath: '/usr/local/bin/claude',
         projectDir: pd, projectName: 'agy-it', maxSessions: 5, protectedSessions: [], completionPatterns: ['done'],
