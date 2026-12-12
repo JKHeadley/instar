@@ -208,11 +208,13 @@ export function parseArgs(argv) {
 }
 
 /** Exact act-time guard for the stacked-tree handoff; null means the proof is still current. */
-export function stackedBaseRefusal(current, expectedBaseSha, pinnedHead) {
+export function stackedBaseRefusal(current, expectedBaseSha, pinnedHead, actualMainSha) {
   if (!current || typeof current !== 'object') return 'stacked-base-unreadable';
+  if (typeof actualMainSha !== 'string' || !/^[0-9a-f]{40}$/i.test(actualMainSha)) return 'stacked-base-unreadable';
   const held = current.isDraft === true || String(current.title ?? '').trim().toLowerCase().startsWith('[hold')
     || (Array.isArray(current.labels) && current.labels.some((x) => ['hold', 'do-not-merge'].includes(String(x?.name ?? '').toLowerCase())));
-  if (current.state !== 'OPEN' || current.baseRefName !== 'main' || current.baseRefOid !== expectedBaseSha
+  if (actualMainSha !== expectedBaseSha
+    || current.state !== 'OPEN' || current.baseRefName !== 'main'
     || current.headRefOid !== pinnedHead || held) return 'stacked-base-moved';
   return null;
 }
@@ -220,6 +222,26 @@ export function stackedBaseRefusal(current, expectedBaseSha, pinnedHead) {
 /** A stacked handoff requires a fresh local-health read immediately before merge. */
 export function stackedMainHealthRefusal(health) {
   return health?.state === 'healthy' ? null : 'refused:main-red';
+}
+
+/** Reads PR and live main first, then health last, and merges only if all remain valid. */
+export async function runStackedMergeWithGuard({ readCurrentPr, readLiveMain, readMainHealth, expectedBaseSha, pinnedHead, merge }) {
+  let current;
+  let actualMainSha;
+  try {
+    current = await readCurrentPr();
+    actualMainSha = await readLiveMain();
+  } catch { /* @silent-fallback-ok: unreadable PR or live main proof refuses the merge */
+    return { reason: 'stacked-base-unreadable', current: null, actualMainSha: null };
+  }
+  const baseReason = stackedBaseRefusal(current, expectedBaseSha, pinnedHead, actualMainSha);
+  if (baseReason) return { reason: baseReason, current, actualMainSha };
+  let health;
+  try { health = await readMainHealth(); }
+  catch { /* @silent-fallback-ok: unreadable final main health refuses the merge */ health = null; }
+  const healthReason = stackedMainHealthRefusal(health);
+  if (healthReason) return { reason: 'main-red', current, actualMainSha, health };
+  return { reason: null, current, actualMainSha, health, mergeResult: await merge() };
 }
 
 export class UsageError extends Error {}
@@ -1215,35 +1237,37 @@ async function mergeAndConfirm({ repo, pr, view, args, pinnedHead, admin }) {
   if (args.changeClassBody) mergeArgs.push('--body', args.changeClassBody);
   if (admin) mergeArgs.push('--admin');
   if (args.deleteBranch) mergeArgs.push('--delete-branch');
-  // This is intentionally the final read before GitHub receives the merge call.
-  // GitHub has no atomic expected-base pin; the actual landed-tree comparison is
-  // still authoritative for a move in the remaining network window.
+  // GitHub has no atomic expected-base pin. The landed-tree comparison remains
+  // authoritative for a main movement inside the remaining network window.
+  let m;
   if (args.expectedBaseSha) {
-    let health;
-    try { health = await args.stackedMainHealthRead?.(); }
-    catch { health = null; }
-    if (stackedMainHealthRefusal(health)) {
-      result({ result: 'refused:main-red', pr: Number(pr), expectedBaseSha: args.expectedBaseSha,
-        actualMainHealth: health?.state ?? 'unreadable' });
-      console.error('safe-merge: REFUSING — main health is not freshly confirmed healthy before the stacked merge.');
+    const guarded = await runStackedMergeWithGuard({
+      expectedBaseSha: args.expectedBaseSha,
+      pinnedHead,
+      readCurrentPr: () => ghJson(['pr', 'view', pr, '--repo', repo, '--json', 'state,baseRefName,baseRefOid,headRefOid,isDraft,title,labels']),
+      readLiveMain: () => {
+        const mainRef = ghJson(['api', `repos/${repo}/git/ref/heads/main`]);
+        return typeof mainRef?.object?.sha === 'string' && /^[0-9a-f]{40}$/i.test(mainRef.object.sha) ? mainRef.object.sha : null;
+      },
+      readMainHealth: () => args.stackedMainHealthRead?.(),
+      merge: () => spawnSync('gh', mergeArgs, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES }),
+    });
+    if (guarded.reason) {
+      const mainRed = guarded.reason === 'main-red';
+      const resultName = mainRed ? 'refused:main-red' : guarded.reason === 'stacked-base-unreadable' ? 'refused:stacked-base-unreadable' : 'refused:stacked-base-moved';
+      result({ result: resultName, pr: Number(pr), expectedBaseSha: args.expectedBaseSha,
+        actualMainSha: guarded.actualMainSha ?? null, prBaseRefOid: guarded.current?.baseRefOid ?? null,
+        actualMainHealth: guarded.health?.state ?? (mainRed ? 'unreadable' : undefined),
+        head: guarded.current?.headRefOid ?? null, state: guarded.current?.state ?? null, reason: guarded.reason });
+      console.error(mainRed
+        ? 'safe-merge: REFUSING — main health is not freshly confirmed healthy after the PR and live-main reads.'
+        : 'safe-merge: REFUSING — the stacked PR, live main, head, state or hold changed before merge.');
       process.exit(1);
     }
-    let current;
-    try { current = ghJson(['pr', 'view', pr, '--repo', repo, '--json', 'state,baseRefName,baseRefOid,headRefOid,isDraft,title,labels']); }
-    catch {
-      result({ result: 'refused:stacked-base-unreadable', pr: Number(pr), expectedBaseSha: args.expectedBaseSha });
-      console.error('safe-merge: REFUSING — could not re-read the stacked PR base immediately before merge.');
-      process.exit(1);
-    }
-    const reason = stackedBaseRefusal(current, args.expectedBaseSha, pinnedHead);
-    if (reason) {
-      result({ result: 'refused:stacked-base-moved', pr: Number(pr), expectedBaseSha: args.expectedBaseSha,
-        actualBaseSha: current.baseRefOid ?? null, head: current.headRefOid ?? null, state: current.state ?? null, reason });
-      console.error('safe-merge: REFUSING — the stacked PR base, head, state or hold changed before merge.');
-      process.exit(1);
-    }
+    m = guarded.mergeResult;
+  } else {
+    m = spawnSync('gh', mergeArgs, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES });
   }
-  const m = spawnSync('gh', mergeArgs, { encoding: 'utf-8', maxBuffer: GH_MAX_BUFFER_BYTES });
   process.stdout.write(m.stdout ?? '');
   process.stderr.write(m.stderr ?? '');
 

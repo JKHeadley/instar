@@ -1,0 +1,105 @@
+{
+  "ts": "2026-12-12T00:30:25.070Z",
+  "slug": "stacked-tree-merge-handoff",
+  "headCommit": "f1a451954ed08731010ce14d4b3779e6f00d7926",
+  "suggestedTier": 2,
+  "declaredTier": null,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 103,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/safe-merge.mjs",
+      "src/monitoring/GreenPrAutoMerger.ts",
+      "src/monitoring/greenPrAutomergeWiring.ts"
+    ],
+    "addedLines": 70,
+    "deletedLines": 33
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "missing",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T00-02-16-402Z-stacked-tree-merge-handoff-d8a62151.json",
+      "hash": "ce81daccdfaa8af6370c1a9ee45adcbb17112f23",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/stacked-tree-merge-handoff.md",
+      "hash": "eb21dbdb3dfe808145a7c571900bee8812cbf420",
+      "stagedHash": "eb21dbdb3dfe808145a7c571900bee8812cbf420"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-stacked-tree-handoff.md",
+      "hash": "c3c4733daeb0f7f541f8367737e2dff6e3f7f3c8",
+      "stagedHash": "c3c4733daeb0f7f541f8367737e2dff6e3f7f3c8",
+      "staged": true,
+      "convergenceReport": null
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 222
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 370
+      },
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": {
+        "present": true,
+        "chars": 344
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 245
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 185
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 218
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 604
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/safe-merge.mjs",
+        "added": 51,
+        "deleted": 27,
+        "baseBlob": "14890372796a019607ae2a918e2ca50805c5e047",
+        "stagedBlob": "9bfb53b6fcf91e2d0a7774196e8fd1fecfab42ba"
+      },
+      {
+        "path": "src/monitoring/GreenPrAutoMerger.ts",
+        "added": 11,
+        "deleted": 6,
+        "baseBlob": "d4433c87082ea54963891b0f9d8fc709cc946e46",
+        "stagedBlob": "242901377e85de137cf8cbd0a5916f8333ace76d"
+      },
+      {
+        "path": "src/monitoring/greenPrAutomergeWiring.ts",
+        "added": 8,
+        "deleted": 0,
+        "baseBlob": "97cf2c125ece8bc8c0f49a813e4503cb064f4db7",
+        "stagedBlob": "f4ea4f8bff4ba4951c6800b12e12410ba86493c5"
+      }
+    ]
+  }
+}

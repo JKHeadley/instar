@@ -192,6 +192,8 @@ export interface GreenPrAutoMergerDeps {
   listOpenPrs(): Promise<PrSummary[]>;
   /** One current authenticated-author open/main candidate; exact handoffs never depend on discovery limits. */
   refetchHandoffPr?(pr: number): Promise<PrSummary | null>;
+  /** Authenticated live refs/heads/main read for proof-bearing handoffs. */
+  readMainHead?(): Promise<string | null>;
   /** Which code-owned files this PR's diff touches (enumerated to exhaustion). */
   codeOwnedPaths(pr: PrSummary): Promise<CodeOwnedPathsVerdict>;
   /**
@@ -804,16 +806,17 @@ export class GreenPrAutoMerger extends EventEmitter {
           target = await this.deps.refetchHandoffPr(pr);
         }
         if (!leaseCurrent()) return { acted: false, reason: 'not-lease-holder' };
-        if (expectedBaseSha && (!target || target.baseRefName !== 'main' || target.baseRefOid !== expectedBaseSha)) {
-          const reason = target ? 'stacked-base-moved' : 'stacked-base-unreadable';
+        const actualMainSha = expectedBaseSha ? await this.deps.readMainHead?.() : undefined;
+        if (expectedBaseSha && (!target || target.baseRefName !== 'main' || !actualMainSha || actualMainSha !== expectedBaseSha)) {
+          const reason = target && actualMainSha ? 'stacked-base-moved' : 'stacked-base-unreadable';
           this.deps.audit({ kind: 'green-pr-automerge', event: 'stacked-handoff-refused', pr, reason,
-            expectedBaseSha, actualBaseSha: target?.baseRefOid ?? null });
+            expectedBaseSha, actualMainSha: actualMainSha ?? null, prBaseRefOid: target?.baseRefOid ?? null });
           this.deps.saveState(state);
           return { acted: false, reason };
         }
         candidates = target && target.number === pr ? [target] : [];
         this.deps.audit({ kind: 'green-pr-automerge', event: 'handoff-read', pr, found: candidates.length === 1, mergeable: target?.mergeable,
-          ...(expectedBaseSha ? { expectedBaseSha, actualBaseSha: target?.baseRefOid ?? null } : {}) });
+          ...(expectedBaseSha ? { expectedBaseSha, actualMainSha: actualMainSha ?? null, prBaseRefOid: target?.baseRefOid ?? null } : {}) });
       } else {
         candidates = await this.deps.listOpenPrs();
         state.lastSuccessfulListAt = this.deps.now();
@@ -1216,11 +1219,13 @@ export class GreenPrAutoMerger extends EventEmitter {
       return skip('skipped:head-moved');
     }
     if (expectedBaseSha) {
-      const baseMatches = live.baseRefName === 'main' && live.baseRefOid === expectedBaseSha;
+      let actualMainSha: string | null = null;
+      try { actualMainSha = await this.deps.readMainHead?.() ?? null; } catch { /* @silent-fallback-ok: unreadable live main refuses a proof-bearing handoff */ }
+      const baseMatches = live.baseRefName === 'main' && actualMainSha === expectedBaseSha;
       const mainHealthy = this.localVerify?.mainHealth() === 'healthy';
       if (!baseMatches || !mainHealthy) {
         this.deps.audit({ kind: 'green-pr-automerge', event: 'stacked-handoff-refused', pr: target.number,
-          reason: !baseMatches ? 'stacked-base-moved' : 'main-not-healthy', expectedBaseSha, actualBaseSha: live.baseRefOid ?? null });
+          reason: !baseMatches ? 'stacked-base-moved' : 'main-not-healthy', expectedBaseSha, actualMainSha, prBaseRefOid: live.baseRefOid ?? null });
         return skip(!baseMatches ? 'stacked-base-moved' : 'main-not-healthy');
       }
     }
