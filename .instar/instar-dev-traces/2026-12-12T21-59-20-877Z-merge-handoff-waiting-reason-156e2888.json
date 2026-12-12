@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "merge-handoff-waiting-reason",
+  "sessionId": "36724caa-de4b-4fba-bd2a-49aec45e4311",
+  "timestamp": "2026-12-12T21:59:20.877Z",
+  "artifactPath": "upgrades/side-effects/merge-handoff-waiting-reason.md",
+  "artifactSha256": "25e05c026d5075b090eb006bafcf1ee1e803d02a7e59305b9ec157b582910eb7",
+  "coveredFiles": [
+    "src/monitoring/GreenPrAutoMerger.ts",
+    "tests/unit/green-pr-local-floor.test.ts",
+    "upgrades/eli16/merge-handoff-waiting-reason.md",
+    "upgrades/next/merge-handoff-waiting-reason.md",
+    "upgrades/side-effects/merge-handoff-waiting-reason.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "The change reports an already enforced eligibility decision without changing merge or retry behavior.",
+  "eli16Path": "upgrades/eli16/merge-handoff-waiting-reason.md",
+  "sideEffectsPath": "upgrades/side-effects/merge-handoff-waiting-reason.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}
