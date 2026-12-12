@@ -2225,6 +2225,98 @@ describe('a main verify on whichever host is free', () => {
       } finally { c.svc.shutdown(); }
     });
 
+    it.each(['free', 'busy', 'nominated-local'] as const)(
+      'offers an ordinary ready change to the selected peer once (%s)',
+      async (scenario) => {
+        const c = coordinator();
+        c.svc.setRoutineMainDispatch(() => ({
+          enabled: true, preferredPeerMachineId: 'peer1', ...(scenario === 'nominated-local' ? { groupPr: 1 } : {}),
+        }));
+        if (scenario === 'busy') c.peer.setStatus({
+          inFlight: null, slotBusy: true, verifierVersion: '1.0.0', policyHash: POLICY, signerKeyHash: PEER_KEY_HASH,
+        });
+        try {
+          await c.svc.request(1);
+          expect(c.spawned).toHaveLength(scenario === 'nominated-local' ? 1 : 0);
+          await c.runTimers();
+          expect(c.peer.runs().map((run) => run.pr)).toEqual(scenario === 'free' ? [1] : []);
+          expect(c.spawned).toHaveLength(scenario === 'free' ? 0 : 1);
+        } finally { c.svc.shutdown(); }
+      },
+    );
+
+    it('keeps an independent peer change waiting while the nominated Studio change runs', async () => {
+      const c = coordinator();
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, groupPr: 1, preferredPeerMachineId: 'peer1' }));
+      try {
+        await c.svc.request(1);
+        expect(c.spawned).toHaveLength(1);
+        await c.svc.request(2);
+        await c.runTimers();
+        expect(c.peer.runs()).toEqual([]);
+        expect(c.svc.snapshot().queue).toEqual(expect.arrayContaining([
+          expect.objectContaining({ pr: 2 }),
+        ]));
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('keeps even a correctly pinned peer dependent waiting behind a Studio change', async () => {
+      const c = coordinator({ watermark: { lastGreenHead: sha('b'), lastGreenAt: '2026-10-21T12:00:00.000Z' } });
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, groupPr: 1, preferredPeerMachineId: 'peer1' }));
+      try {
+        // Observe the base without triggering the separate startup-main run.
+        c.svc.noteMainHead(sha('b'), false);
+        await c.svc.request(1);
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(1);
+        expect(JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf8'))).toMatchObject({ pr: 1 });
+        expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+        await c.runTimers();
+        expect(c.peer.runs()).toEqual([]);
+        expect(c.svc.stackedInfo()).toEqual([expect.objectContaining({ pr: 2, basePr: 1 })]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('starts only a dependent pinned to the active peer attempt on the Studio', async () => {
+      const c = coordinator({ watermark: { lastGreenHead: sha('b'), lastGreenAt: '2026-10-21T12:00:00.000Z' } });
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1' }));
+      try {
+        // Observe the base without triggering the separate startup-main run.
+        c.svc.noteMainHead(sha('b'), false);
+        await c.svc.request(1);
+        await c.runTimers();
+        expect(c.peer.runs().map((run) => run.pr)).toEqual([1]);
+        await c.svc.request(3);
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(0);
+        expect(await c.svc.requestStacked(2, 1)).toMatchObject({ ok: true });
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(1);
+        expect(JSON.parse(fs.readFileSync(c.spawned[0].inputPath, 'utf8'))).toMatchObject({ pr: 2 });
+        expect(c.peer.runs().map((run) => run.pr)).toEqual([1]);
+      } finally { c.svc.shutdown(); }
+    });
+
+    it('falls back locally after the short offer expires during a status read', async () => {
+      const c = coordinator();
+      c.svc.setRoutineMainDispatch(() => ({ enabled: true, preferredPeerMachineId: 'peer1' }));
+      const status = c.peer.client.status;
+      let release!: () => void;
+      const wait = new Promise<void>((resolve) => { release = resolve; });
+      c.peer.client.status = async (peer) => { await wait; return status(peer); };
+      try {
+        await c.svc.request(1);
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(0);
+        c.advance(2_001);
+        await c.runTimers();
+        expect(c.spawned).toHaveLength(1);
+        release();
+        await c.flush();
+        expect(c.peer.runs()).toHaveLength(0);
+      } finally { release(); c.svc.shutdown(); }
+    });
+
     it('a green main record from the peer feeds main health, never the PR index', async () => {
       const { c, req } = await mainOnPeer();
       c.peer.setResult(() => ({ state: 'done', record: mainRecord(req) }));

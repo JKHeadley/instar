@@ -1,0 +1,90 @@
+{
+  "ts": "2026-12-12T21:17:59.307Z",
+  "slug": "stack-only-parallel-dispatch",
+  "headCommit": "64e41955d09e94ac814f1b189b03354e59c69460",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 133,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-routine-main-dispatch.md",
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/routineMainDispatch.ts"
+    ],
+    "addedLines": 118,
+    "deletedLines": 15
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The approved dispatch policy changes placement and concurrent admission while preserving exact merge proof.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T21-05-36-284Z-stack-only-parallel-dispatch-83106bcd.json",
+      "hash": "964a2f08711c5360450f802805011c40bd4b84d8",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/stack-only-parallel-dispatch.md",
+      "hash": "a940fe85b420cdb29e38c3b66c692b4762f45a92",
+      "stagedHash": "a940fe85b420cdb29e38c3b66c692b4762f45a92"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-main-on-peer.md",
+      "hash": "6a0193c6181cd2b741173c779a31daa8bc4f5e90",
+      "stagedHash": "6a0193c6181cd2b741173c779a31daa8bc4f5e90",
+      "staged": true,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-main-on-peer-convergence.md",
+        "stagedHash": "b7c3b64bbe712686e8c57a914cf7a51fc8764bc6"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 384
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-routine-main-dispatch.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "3d96d9837ec36942b903d85133fd92bb7e2809a7",
+        "stagedBlob": "2a307d79b6dca941e0dfc9988236228d8b65da36"
+      },
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 103,
+        "deleted": 9,
+        "baseBlob": "80beb315770066e551da2698d65545075ed0952c",
+        "stagedBlob": "9029102a88c696369f5b5c8442980cfcff1da940"
+      },
+      {
+        "path": "src/localVerify/routineMainDispatch.ts",
+        "added": 11,
+        "deleted": 6,
+        "baseBlob": "a619fee090fc86957e02b33ef972abbbf0340e8d",
+        "stagedBlob": "43cb9bbfa088993120614e43f2396dab033903be"
+      }
+    ]
+  }
+}

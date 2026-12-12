@@ -12,7 +12,7 @@ import { PendingRelayStore } from '../pending-relay-store.js';
 import { isBootBeaconBody, legacyAttributionValid, snapshotLegacyOrigin } from './OriginLegacy.js';
 import { receiptMessageIds, suppressionReason } from './OriginOperationOutcome.js';
 import { readPolicyVerdict } from './OriginPolicyVerdict.js';
-import { ORIGIN_LEASE_REFUSAL_REASONS, ORIGIN_LOCAL_REFUSAL_REASONS } from './OriginEgressCapacity.js';
+import { ORIGIN_LOCAL_REFUSAL_REASONS } from './OriginEgressCapacity.js';
 import type { OriginLegacySnapshot } from './OriginLegacy.js';
 import { advanceBrowserRecovery, type BrowserRecoveryState, type BrowserRecoveryAction, type BrowserRecoveryDecision } from './OriginBrowserRecovery.js';
 import type {
@@ -950,7 +950,8 @@ export class OriginStoreBackend {
         // lease-freshness-lapse-retry — a replay refused at the boundary for the lease never reached the network, so
         // the review-schedule row written before it (30 s rung) must not hold the reply either: it moves to the same
         // next attempt, keeping its attempt count. Only an earlier-dated row is moved; a later one is left alone.
-        if (retry && ORIGIN_LEASE_REFUSAL_REASONS.includes(input.reason ?? '')) {
+        // A capacity refusal scheduled sooner (a cause that clears within seconds) is treated the same way.
+        if (retry && ORIGIN_LOCAL_REFUSAL_REASONS.includes(input.reason ?? '')) {
           this.db.prepare('UPDATE telegram_origin_recovery_schedule SET next_attempt_at=? WHERE operation_id=? AND next_attempt_at>?')
             .run(input.nextAttemptAt!, child.operation_id, input.nextAttemptAt!);
         }

@@ -120,7 +120,8 @@ describe('A. suggestions and Accept on the actual graph surface', () => {
     expect((await send(app, owner, 'POST', `${base}/sg-0123456789abcdef0001/accept`, {})).status).toBe(404);
     // Accept: one call.
     const accepted = await send(app, owner, 'POST', `${base}/sg-0123456789abcdef0002/accept`, {});
-    expect(accepted.status).toBe(200);
+    // On a miss, keep the body: a 202 'working' names the step and the machines it waited on (a53ed93f, 12 Dec 2026).
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
     expect(accepted.body).toMatchObject({ id: 'sg-0123456789abcdef0002', state: 'accepted', moved: 0, skipped: 2, placedElsewhere: false });
     const group = accepted.body.group as EffortRef;
     expect(group.kind).toBe('effort');

@@ -99,7 +99,7 @@ describe('held Telegram formatting across the production lifecycle', () => {
     running.boot.runtime.service.registerAutomationProducer('held-format-lifecycle');
     const automation = running.boot.runtime.service.issueAutomationReply('held-format-lifecycle', 42, body);
     const capacity = vi.spyOn(running.boot.runtime.service.options.capacity!, 'reserveExplained')
-      .mockResolvedValueOnce({ grant: null, refusal: { cause: 'rate-window-full', leaseFreshness: null } });
+      .mockResolvedValueOnce({ grant: null, refusal: { cause: 'account-unknown', leaseFreshness: null } });
     const held = await auth(request(running.server.getApp()).post('/telegram/reply/42'))
       .set('X-Instar-Origin-Automation', automation).send(body);
     expect(held.status).toBe(409);

@@ -87,7 +87,12 @@ export interface ConversationGraphReplicationRuntimeOptions {
  droppedOrigins:DroppedOriginRegistry;conflictStore:ConflictStore;
  /** The operator's extra https host suffixes for credential-bearing peer calls (multiMachine.peerUrlAllowlist), read per call. */
  peerUrlAllowlist?():readonly string[]|undefined;
+ /** Per-address deadline for one peer call. Production leaves it unset (GRAPH_PEER_REQUEST_TIMEOUT_MS); a test fixture whose
+  * peers run in the same loaded process sets a longer one, so a busy machine does not read as an unavailable peer. */
+ peerRequestTimeoutMs?:number;
 }
+/** The per-address peer-call deadline in production. */
+export const GRAPH_PEER_REQUEST_TIMEOUT_MS=5000;
 function key(value:string):crypto.KeyObject{return value.includes('BEGIN PUBLIC KEY')?crypto.createPublicKey(value):crypto.createPublicKey({key:Buffer.from(value,'base64'),format:'der',type:'spki'});}
 function sameKey(a:string,b:string):boolean{try{return key(a).export({format:'der',type:'spki'}).equals(key(b).export({format:'der',type:'spki'}));}catch{/* @silent-fallback-ok: invalid public-key encoding is a failed identity equality predicate, never a replacement identity. */return false;}}
 
@@ -757,7 +762,7 @@ export class ConversationGraphReplicationRuntime {
   const request={...value,signature:signGraphRecord(REQUEST_DOMAIN,value,this.signingKey)};const member=this.config.membership.members.find(row=>row.machineId===machineId)!;
   for(const endpoint of endpoints){try{if(!isPeerUrlAllowedForCredentials({url:endpoint.url,kind:endpoint.kind},this.options.peerUrlAllowlist?.()).ok)continue;const url=new URL(endpoint.url);if(url.username||url.password||url.search||url.hash)continue;
     const response=await fetch(new URL(PREFIX+'/replicate',url.origin),{method:'POST',headers:{Authorization:`Bearer ${this.config.peerBearerToken}`,'Content-Type':'application/json'},
-     body:canonicalJson(request),signal:AbortSignal.timeout(5000),redirect:'error'});if(!response.ok)continue;
+     body:canonicalJson(request),signal:AbortSignal.timeout(this.options.peerRequestTimeoutMs??GRAPH_PEER_REQUEST_TIMEOUT_MS),redirect:'error'});if(!response.ok)continue;
     const reader=response.body?.getReader();if(!reader)continue;let total=0;const chunks:Uint8Array[]=[];for(;;){const next=await reader.read();if(next.done)break;total+=next.value.byteLength;if(total>MAX_BYTES){await reader.cancel();throw new Error('graph-peer-response-too-large');}chunks.push(next.value);}
     const result=JSON.parse(Buffer.concat(chunks).toString('utf8')) as PeerResponse;
     if(!exactFields(result,['v','agentId','sender','target','requestHash','body','signature'])||result.v!==1||result.agentId!==this.config.agentId||result.sender!==machineId||result.target!==this.machineId
