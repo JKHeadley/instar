@@ -63,22 +63,40 @@ export function originToolGuardHook(): string {
 (async () => {
   const fs = await import('node:fs'); const path = await import('node:path');
   const classify = ${CLASSIFIER};
+  const methods = ${JSON.stringify(methods)};
+  // The guard's own failure is not the caller's fault. It says so in one line
+  // and lets the call through; only a call it can still recognise as a
+  // Telegram send stays refused.
+  const passOnFailure = (what, error) => process.stderr.write('Telegram origin guard could not run its check (' + what + ': ' +
+    String((error && (error.code || error.name)) || 'error') + '); this call was passed without it.\\n');
   let event;
   try { event = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { return; }
+  if (!event || typeof event !== 'object') return;
   const tool = String(event.tool_name || event.toolName || '');
   const input = event.tool_input || event.arguments || {};
   const project = process.env.INSTAR_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR || process.cwd();
   let managed = [];
+  let reason = null;
   try {
-    const registry = JSON.parse(fs.readFileSync(path.join(project, '.instar/state/playwright-profiles.json'), 'utf8'));
-    managed = registry.profiles.filter(p => p.executionOwner === 'telegram-origin-broker' && p.userDataDir)
-      .flatMap(p => [p.userDataDir, fs.existsSync(p.userDataDir) ? fs.realpathSync(p.userDataDir) : p.userDataDir]);
-  } catch (error) {
-    if (error.code !== 'ENOENT' && /playwright|browser|chrome|cdp/i.test(tool)) {
-      process.stderr.write('Telegram profile ownership is unavailable; use the typed broker snapshot/send endpoints.\\n'); process.exitCode = 2; return;
+    try {
+      const registry = JSON.parse(fs.readFileSync(path.join(project, '.instar/state/playwright-profiles.json'), 'utf8'));
+      managed = registry.profiles.filter(p => p.executionOwner === 'telegram-origin-broker' && p.userDataDir)
+        .flatMap(p => [p.userDataDir, fs.existsSync(p.userDataDir) ? fs.realpathSync(p.userDataDir) : p.userDataDir]);
+    } catch (error) {
+      if (error.code !== 'ENOENT' && /playwright|browser|chrome|cdp/i.test(tool)) {
+        // Without the registry the managed Telegram profile cannot be told
+        // apart, so a browser call is refused only when it names Telegram.
+        if (/telegram/i.test(tool + ' ' + (typeof input === 'string' ? input : JSON.stringify(input)))) {
+          process.stderr.write('Telegram profile ownership is unavailable; use the typed broker snapshot/send endpoints.\\n'); process.exitCode = 2; return;
+        }
+        passOnFailure('profile registry unreadable', error);
+      }
     }
+    reason = classify(tool, input, methods, managed);
+  } catch (error) {
+    try { reason = classify(tool, input, methods, []); } catch { reason = null; }
+    if (!reason) passOnFailure('internal error', error);
   }
-  const reason = classify(tool, input, ${JSON.stringify(methods)}, managed);
   if (reason) {
     process.stderr.write('Telegram origin guard: ' + reason + '. Use telegram-reply.sh or the authenticated typed Telegram browser endpoint so origin is recorded before sending.\\n');
     process.exitCode = 2;
@@ -119,7 +137,7 @@ export function originToolGuardHook(): string {
       if (!reason) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: marker } }) + '\\n');
     }
   } catch { /* Missing proof holds activation; it does not obstruct unrelated tools. */ }
-})().catch(() => { process.stderr.write('Telegram origin guard unavailable.\\n'); process.exitCode = 2; });
+})().catch(error => { process.stderr.write('Telegram origin guard could not run (' + String((error && (error.code || error.name)) || 'error') + '); this call was passed without it.\\n'); process.exitCode = 0; });
 `;
 }
 

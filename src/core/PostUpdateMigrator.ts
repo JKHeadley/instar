@@ -25431,7 +25431,7 @@ process.stdin.on('end', async () => {
 
   private getPrHandLeaseGuardHook(): string {
     return `#!/usr/bin/env node
-// Parallel-Hand PR Lease guard — PreToolUse Bash hook (spec: parallel-hand-pr-lease.md).
+${HOOK_TOKEN_REFRESH_JS}// Parallel-Hand PR Lease guard — PreToolUse Bash hook (spec: parallel-hand-pr-lease.md).
 //
 // Before a session runs \`git push\`, this asks the server whether another LIVE
 // session of THIS agent already owns that branch's lease; if so the server says
@@ -25453,21 +25453,33 @@ process.stdin.on('end', async () => {
     // Only gate the Bash tool, and only a literal \`git push\` in the command.
     if (input.tool_name !== 'Bash') process.exit(0);
     const command = (input.tool_input && input.tool_input.command) || '';
-    if (typeof command !== 'string' || !/\\bgit\\b[^\\n;&|]*\\bpush\\b/.test(command)) process.exit(0);
+    if (typeof command !== 'string' || !/\\bgit\\b(?:[ \\t]+(?:-[Cc][ \\t]+\\S+|--?[\\w.-]+(?:=\\S+)?))*[ \\t]+push\\b/.test(command)) process.exit(0); // push must be git's subcommand, not a later word
 
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     let serverPort = 4040;
-    let authToken = '';
+    let configToken = '';
     let enabled = false;
     try {
       const cfg = JSON.parse(readFileSync(join(process.env.CLAUDE_PROJECT_DIR || '.', '.instar', 'config.json'), 'utf-8'));
       serverPort = cfg.port || 4040;
-      authToken = cfg.authToken || '';
+      // Kept only when it is a real value. Once secrets move to the secret
+      // store this field holds a placeholder (an object, not the token); sent
+      // as the token it made the server refuse every call, so the guard
+      // allowed every push without ever checking the lease.
+      if (typeof cfg.authToken === 'string' && cfg.authToken.trim() && cfg.authToken !== '[object Object]') configToken = cfg.authToken.trim();
       // Dev-gated dark: only the development agent runs the guard (matches the route gate).
       enabled = !!(cfg.developmentAgent === true || (cfg.monitoring && cfg.monitoring.prHandLease));
     } catch {}
     if (!enabled) process.exit(0);
+
+    // Token order: the value the session was started with, then the secret
+    // store, then the config file's own value. The token is never printed.
+    const authToken = process.env.INSTAR_AUTH_TOKEN || (await instarCurrentToken('')) || configToken;
+    if (!authToken) {
+      process.stderr.write('pr-hand-lease: no server token was found, so the push-lease check could not run; this push was allowed without it.\\n');
+      process.exit(0);
+    }
 
     const topicRaw = process.env.INSTAR_TELEGRAM_TOPIC;
     // INSTAR_SESSION_NAME is injected = the tmux session name (SessionManager spawn),
@@ -25483,12 +25495,12 @@ process.stdin.on('end', async () => {
     let decision = 'allow';
     let body = null;
     try {
-      const resp = await fetch('http://127.0.0.1:' + serverPort + '/pr-leases/evaluate', {
+      const resp = await instarFetch('pr-hand-lease-guard', authToken, (token) => fetch('http://127.0.0.1:' + serverPort + '/pr-leases/evaluate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken },
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
         body: JSON.stringify({ command, cwd, topicId, sessionName }),
         signal: controller.signal,
-      });
+      }));
       body = await resp.json();
       decision = (body && body.decision) || 'allow';
     } catch {

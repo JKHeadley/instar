@@ -376,9 +376,44 @@ if [ -z "$AGENT_TO_AGENT" ] && [ -z "$SETTLING_AGENT_SEND" ] && echo "$CONTENT" 
   ISSUES+=("SETTLING: You're reporting nothing found. Did you check multiple sources? Could the data source be stale or the search terms wrong? Empty results deserve investigation, not acceptance.")
   ISSUE_COUNT=$((ISSUE_COUNT + 1))
 fi
+# A docs/specs path counts as handed over only when it sits in message text, not as an
+# argument of a file command in the same Bash call (cp, cat, sed, git ...). Two false
+# refusals on 7 Dec 2026 paired a status message that said "review" with a copy or read
+# of a spec file in the same command. Split on newlines and shell operators; a segment
+# whose first word (after VAR= prefixes and command/env/sudo) is a file command does not
+# count. No python3: the path counts, as before.
+spec_path_in_text() {
+  command -v python3 >/dev/null 2>&1 || return 0
+  local verdict
+  verdict="$(printf '%s' "$CONTENT" | python3 -c '
+import re, sys
+t = sys.stdin.read()
+ops = {"cat","cp","mv","sed","grep","rg","egrep","wc","ls","cmp","vim","vi","nano","mkdir","rm","node","python","python3","bash","sh","zsh","git","shasum","md5","stat","realpath","readlink","ln","chmod","tee","awk","jq","du","uniq","tr","xargs"}
+# Words that are also ordinary English count only when a flag or a path follows them.
+wordy = {"more","open","test","file","find","sort","head","tail","less","cut","diff","touch","code"}
+for seg in re.split(r"\n|;|&&|\|\||\|", t):
+    if not re.search(r"docs/specs/[^ )]+\.md", seg, re.I):
+        continue
+    words = seg.strip().split()
+    while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]):
+        words.pop(0)
+    while len(words) > 1 and words[0].rsplit("/", 1)[-1] in ("command", "env", "sudo", "nohup", "time"):
+        words.pop(0)
+    first = words[0].rsplit("/", 1)[-1] if words else ""
+    if first in ops:
+        continue
+    if first in wordy and len(words) > 1 and (words[1].startswith("-") or "/" in words[1]):
+        continue
+    print("yes")
+    break
+else:
+    print("no")
+' 2>/dev/null)" || return 0
+  [ "$verdict" != "no" ]
+}
 if [ -n "$AGENT_TO_AGENT" ]; then
   :
-elif echo "$CONTENT" | grep -qiE "docs/specs/[^ )]+\.md"; then
+elif echo "$CONTENT" | grep -qiE "docs/specs/[^ )]+\.md" && spec_path_in_text; then
   SPEC_HANDOFF="yes"
 elif echo "$CONTENT" | grep -qiE "github\.com/[^ )]+/pull/[0-9]+" && echo "$CONTENT" | grep -qiE "\bspec(s|ification)?\b"; then
   SPEC_HANDOFF="yes"

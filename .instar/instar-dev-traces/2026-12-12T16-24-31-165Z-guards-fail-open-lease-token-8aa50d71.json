@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "slug": "guards-fail-open-lease-token",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-12T16:24:31.165Z",
+  "artifactPath": "upgrades/side-effects/guards-fail-open-lease-token.md",
+  "artifactSha256": "2952ddd73dae5b58e4c2b24158839b13909d710e3b6c934cd5cfab985ed9ff71",
+  "coveredFiles": [
+    "src/core/PostUpdateMigrator.ts",
+    "src/core/PrHandLease.ts",
+    "src/core/SigninProfileGuard.ts",
+    "src/messaging/telegram-origin/OriginToolGuard.ts",
+    "src/templates/scripts/convergence-check.sh",
+    "tests/unit/convergence-check.test.ts",
+    "tests/unit/hook-token-refresh.test.ts",
+    "tests/unit/pr-hand-lease-guard-hook.test.ts",
+    "tests/unit/pr-hand-lease.test.ts",
+    "tests/unit/signin-profile-guard.test.ts",
+    "tests/unit/telegram-origin/tool-guard.test.ts",
+    "upgrades/next/guards-fail-open-lease-token.md",
+    "upgrades/side-effects/guards-fail-open-lease-token.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Re-pin of the screened guards car (tree 46b07619 on ed8f7809, screen 668 green) onto main 36b67550: patch applied cleanly; changed src, test and record lines byte-equal to the screened tree. Guards pass on their own failure, push-lease guard reads a real token, messaging check no longer treats a spec file argument as a spec handoff.",
+  "sideEffectsPath": "upgrades/side-effects/guards-fail-open-lease-token.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/guards-fail-open-lease-token.md",
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "guard and check decisions on one tool call each, no loop, retry or self-triggered action"
+  }
+}

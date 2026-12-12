@@ -1076,6 +1076,191 @@ describe('protected main equal-tree verification credit', () => {
     } finally { s.svc.shutdown(); }
   });
 
+  describe('the 12 Dec morning: a late clean parent is written down only by the exact child credit it qualified', () => {
+    const parent = '96fbc182064ee01118919aacfbd82ad538fb944b';
+    const priorGreen = '6c03b98f0372bf7718786ff6b410760638697456';
+    const child = 'cdb5c3ae02a17c4c2c005de59a6de58894d836d6';
+    const prHead = 'd258ac18e153e02e8014ce00204db0f5872043e6';
+    const tree = '841f428defa18a705c2a53a78b1f9482ff6395e2';
+    const parentFinishedAt = '2026-10-21T11:50:00.000Z';
+    const lvFile = (dir: string, name: string) => path.join(dir, 'state', 'local-verify', name);
+    const wireSquash = (svc: LocalVerifyService, childParent = parent) => {
+      const seams = (svc as unknown as { seams: LocalVerifyServiceSeams }).seams;
+      seams.commitInfo = async (candidate) => candidate === child ? {
+        subject: 'PR #4613 squash', parents: [childParent], tree, files: [],
+      } : candidate === parent ? {
+        subject: 'parent main verify', parents: [priorGreen], tree: sha('f'), files: [],
+      } : null;
+      seams.squashLanding = async (candidate) => candidate === child ? { pr: 4613, headSha: prHead } : null;
+      seams.squashAuditInputsUnchanged = async (base, candidate) => base === parent && candidate === child;
+      seams.mergedPr = async () => true;
+      seams.baseHead = async () => child;
+    };
+    /** Parent check starts on main, #4613 lands while it runs, the parent finishes clean. */
+    async function lateParent(opts: { childParent?: string; childRetried?: boolean; epochAtFinish?: number; holderAtFinish?: string; runNotOnObservedHead?: boolean; retainedRetry?: string; anchorWriteFails?: boolean } = {}) {
+      const s = setup({ watermark: { lastGreenHead: priorGreen }, views: { 4613: view({ baseRefOid: parent, headRefOid: prHead }) } });
+      let epoch = 7;
+      let holder = 'm1';
+      s.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => epoch, holderMachineId: () => holder } });
+      wireSquash(s.svc, opts.childParent);
+      seed(s.svc, beforeLanding({
+        pr: 4613, headSha: prHead, baseSha: parent, mergeTree: tree, machineId: 'm2',
+        ...(opts.childRetried ? { flakyRetried: [{ file: 'tests/unit/x.test.ts', lane: 'unit', firstMessage: 'failed once' }] as LocalVerifyRecord['flakyRetried'] } : {}),
+      }), true);
+      await s.svc.boot();
+      await s.svc.tick(); // records the lease holding
+      s.svc.noteMainHead(parent);
+      await s.svc.settle();
+      expect(s.spawned).toHaveLength(1);
+      s.svc.noteMainHead(child);
+      s.advance(2 * 60_000);
+      s.svc.noteMainHead(child);
+      await s.svc.settle();
+      if (opts.epochAtFinish !== undefined) epoch = opts.epochAtFinish;
+      if (opts.holderAtFinish !== undefined) holder = opts.holderAtFinish;
+      // The parent eligibility predicate's first gate: the run must have started on the observed head.
+      if (opts.runNotOnObservedHead) (s.svc as unknown as { mainRunOnCurrentHead: string | null }).mainRunOnCurrentHead = null;
+      // A retry seen on a credited head within the last 24 hours, before this parent finished.
+      if (opts.retainedRetry) (s.svc as unknown as { equalTreeRepeatRetryFiles: Map<string, number> }).equalTreeRepeatRetryFiles.set(opts.retainedRetry, (s.svc as unknown as { now: () => number }).now() - 60 * 60_000);
+      // The trust file cannot be written from here on (the parent's plain anchor and the adoption alike).
+      if (opts.anchorWriteFails) (s.svc as unknown as { saveTrust: () => boolean }).saveTrust = () => false;
+      await s.finish(0, ok(record({ kind: 'main', pr: 0, headSha: parent, baseSha: parent, finishedAt: parentFinishedAt, lanes: fixture.records[1].lanes })));
+      await s.svc.settle();
+      const events = fs.readFileSync(s.svc.auditPath, 'utf8');
+      const trust = JSON.parse(fs.readFileSync(lvFile(s.stateDir, 'peer-trust.json'), 'utf8'));
+      const history = JSON.parse(fs.readFileSync(lvFile(s.stateDir, 'flaky-history.json'), 'utf8'));
+      return { s, events, trust, history };
+    }
+
+    it('credits the child, then writes the parent full anchor, the matching green and a known history; a restart restores credit and history with no check', async () => {
+      const { s, events, trust, history } = await lateParent();
+      try {
+        expect(events).toContain('"event":"main-equal-tree-credit"');
+        expect(events).toContain('"event":"main-late-parent-adopted"');
+        expect(trust.anchor).toMatchObject({ head: parent, finishedAt: parentFinishedAt, fullEvidence: true, machineId: 'm1' });
+        expect(history.greenMain).toMatchObject({ headSha: parent, finishedAt: parentFinishedAt, origin: 'local', notClean: [] });
+        expect(history.equalTreeRetryHistory).toMatchObject({ known: true, cleanMain: { headSha: parent }, anchor: { head: parent, fullEvidence: true } });
+        expect(trust.mainCredit).toMatchObject({ head: child, evidenceSource: 'signed-import', credits: 1, anchor: { head: parent, finishedAt: parentFinishedAt } });
+        expect(events).not.toContain('equal-tree-retry-history-write-failed');
+      } finally { s.svc.shutdown(); }
+
+      // The install restart on the credited child, same holder, next epoch.
+      const next = setup({ stateDir: s.stateDir });
+      next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
+      wireSquash(next.svc);
+      next.setDiskVersion('1.0.0');
+      next.advance(5 * 60_000);
+      try {
+        await next.svc.boot();
+        const before = fs.readFileSync(next.svc.auditPath, 'utf8').length;
+        next.svc.noteMainHead(child);
+        await next.svc.settle();
+        await next.flush();
+        const all = fs.readFileSync(next.svc.auditPath, 'utf8');
+        const since = all.slice(all.lastIndexOf('"event":"boot"'));
+        expect(since).toContain('"event":"equal-tree-retry-history-restored"');
+        expect(since).not.toContain('equal-tree-retry-history-restore-refused');
+        expect(all.slice(before)).toContain('"event":"main-startup-credit-restored"');
+        expect(next.spawned).toHaveLength(0);
+        expect(next.svc.mainHealth()).toMatchObject({ lastGreenHead: child, localBaseline: { credits: 1 } });
+      } finally { next.svc.shutdown(); }
+    });
+
+    it('a valid receipt with an outstanding retry-history marker is refused at restart: one full check, no restored credit', async () => {
+      const { s } = await lateParent();
+      s.svc.shutdown();
+      // The process died after the receipt was saved and before the run's pending marker was cleared.
+      fs.writeFileSync(lvFile(s.stateDir, 'equal-tree-retry-history.pending.json'), JSON.stringify({
+        v: 1, processToken: 'a-process-that-died', attempts: [{ attemptToken: 'interrupted', at: parentFinishedAt }],
+      }));
+      const next = setup({ stateDir: s.stateDir });
+      next.svc.setPeerWiring({ lease: { holdsLease: () => true, leaseEpoch: () => 8, holderMachineId: () => 'm1' } });
+      wireSquash(next.svc);
+      next.setDiskVersion('1.0.0');
+      next.advance(5 * 60_000);
+      try {
+        await next.svc.boot();
+        const before = fs.readFileSync(next.svc.auditPath, 'utf8').length;
+        next.svc.noteMainHead(child);
+        await next.svc.settle();
+        await next.flush();
+        const since = fs.readFileSync(next.svc.auditPath, 'utf8').slice(before);
+        expect(since).toContain('"reason":"retry-history-pending-attempt"');
+        expect(since).not.toContain('"event":"main-startup-credit-restored"');
+        expect(next.spawned).toHaveLength(1);
+        expect(next.spawned[0].inputAtSpawn).toMatchObject({ kind: 'main', headSha: child });
+        expect(next.svc.mainHealth().localBaseline?.credits ?? 0).toBe(0);
+      } finally { next.svc.shutdown(); }
+    });
+
+    it('adopts nothing when the landing does not name the verified parent (child mismatch)', async () => {
+      const { s, events, trust, history } = await lateParent({ childParent: sha('7') });
+      try {
+        expect(events).not.toContain('"event":"main-equal-tree-credit"');
+        expect(events).not.toContain('main-late-parent-adopted');
+        expect(trust.anchor?.fullEvidence).toBeUndefined();
+        expect(history.equalTreeRetryHistory?.known ?? false).toBe(false);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('adopts nothing when the lease epoch changed during the parent run', async () => {
+      const { s, events, trust, history } = await lateParent({ epochAtFinish: 8 });
+      try {
+        expect(events).toContain('parent-lease-epoch-mismatch');
+        expect(events).not.toContain('main-late-parent-adopted');
+        expect(trust.anchor?.fullEvidence).toBeUndefined();
+        expect(history.equalTreeRetryHistory?.known ?? false).toBe(false);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('a retried child is still refused on unknown history, and the refusal adopts nothing', async () => {
+      const { s, events, trust, history } = await lateParent({ childRetried: true });
+      try {
+        expect(events).not.toContain('"event":"main-equal-tree-credit"');
+        expect(events).toContain('retry-history-unknown');
+        expect(events).not.toContain('main-late-parent-adopted');
+        expect(trust.anchor?.fullEvidence).toBeUndefined();
+        expect(history.equalTreeRetryHistory?.known ?? false).toBe(false);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it.each([
+      ['the lease holder changed during the parent run', { holderAtFinish: 'm9' }, 'parent-lease-holder-mismatch'],
+      ['the parent run did not start on the observed head', { runNotOnObservedHead: true }, 'parent-run-not-started-on-observed-head'],
+    ] as const)('adopts nothing when %s', async (_label, opts, reason) => {
+      const { s, events, trust, history } = await lateParent(opts);
+      try {
+        expect(events).toContain(reason);
+        expect(events).not.toContain('main-late-parent-adopted');
+        expect(trust.anchor?.fullEvidence).toBeUndefined();
+        expect(history.equalTreeRetryHistory?.known ?? false).toBe(false);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('fails closed when the adopted anchor cannot be saved: credit declined, no reusable receipt, history not known', async () => {
+      const { s, events, history } = await lateParent({ anchorWriteFails: true });
+      try {
+        expect(events).toContain('late-parent-adoption-persistence-failed');
+        expect(events).not.toContain('"event":"main-late-parent-adopted"');
+        expect(events).not.toContain('"event":"main-equal-tree-credit"');
+        const live = (s.svc as unknown as { trust: () => { anchor: { fullEvidence?: boolean } | null; mainCredit?: unknown } }).trust();
+        expect(live.mainCredit ?? null).toBeNull();
+        expect(live.anchor?.fullEvidence).toBeUndefined();
+        expect(history.equalTreeRetryHistory?.known ?? false).toBe(false);
+      } finally { s.svc.shutdown(); }
+    });
+
+    it('keeps a retry row seen within 24 hours when the adoption makes the history known', async () => {
+      const retried = 'tests/unit/seen-on-a-credited-head.test.ts';
+      const { s, events, history } = await lateParent({ retainedRetry: retried });
+      try {
+        expect(events).toContain('"event":"main-late-parent-adopted"');
+        expect(history.equalTreeRetryHistory.known).toBe(true);
+        expect(history.equalTreeRetryHistory.files.map((row: { file: string }) => row.file)).toContain(retried);
+      } finally { s.svc.shutdown(); }
+    });
+  });
+
   it('replays #4563: a Studio-run PR record credits its exact squash after the local parent turns green', async () => {
     const parent = '91c08f7f6bce1942ff86a431f1e3c918920f828a';
     const priorGreen = '9422fb051dea52b34d60809da9da5493a3cfbc71';

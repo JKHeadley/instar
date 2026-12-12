@@ -101,7 +101,7 @@ describe('shared hook token refresh', () => {
   });
 });
 
-describe('the five hooks carry the refresh and use it', () => {
+describe('the hooks that ask the server carry the refresh and use it', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-token-wiring-'));
   made.push(dir);
   const migrator = new PostUpdateMigrator({ projectDir: dir, stateDir: path.join(dir, '.instar'), port: 4321, projectName: 'test', hasTelegram: false });
@@ -110,6 +110,7 @@ describe('the five hooks carry the refresh and use it', () => {
     ['response-review', migrator.getHookContent('response-review')],
     ['attribution-gate', migrator.getHookContent('attribution-gate')],
     ['stop-gate-router', migrator.getHookContent('stop-gate-router')],
+    ['pr-hand-lease-guard', migrator.getHookContent('pr-hand-lease-guard')],
     ['org-policy-gate', OrgPolicyGateHooks.script()],
   ];
   for (const [name, text] of hooks) {
