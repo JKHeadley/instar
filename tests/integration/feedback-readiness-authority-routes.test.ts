@@ -29,6 +29,7 @@ const H = { Authorization: `Bearer ${AUTH}` };
 
 describe('readiness authority dashboard path — proposal → PIN approve → tick drains', () => {
   let root: string;
+  let codexStub: string;
   let server: AgentServer;
   let tracker: InitiativeTracker;
   const arbiterCalls: string[] = [];
@@ -40,6 +41,10 @@ describe('readiness authority dashboard path — proposal → PIN approve → ti
     fs.mkdirSync(canonical, { recursive: true });
     fs.mkdirSync(path.join(stateDir, 'state', 'sessions'), { recursive: true });
     fs.mkdirSync(path.join(stateDir, 'logs'), { recursive: true });
+    // A stand-in Codex binary with a fixed version, so the proposal's model does not depend on whichever
+    // Codex the host has installed: an older host tool (0.172.0) maps the capable model to its fallback.
+    codexStub = path.join(root, 'codex-stub');
+    fs.writeFileSync(codexStub, '#!/bin/sh\necho "codex-cli 0.177.3"\n', { mode: 0o755 });
     fs.writeFileSync(path.join(stateDir, 'config.json'), JSON.stringify({ projectName: 'studio', authToken: AUTH, dashboardPin: PIN }));
     fs.writeFileSync(path.join(canonical, 'clusters.jsonl'), `${JSON.stringify({
       clusterId: 'cluster-a', title: 'Scheduler crash on resume', type: 'bug', reportCount: 3,
@@ -63,7 +68,7 @@ describe('readiness authority dashboard path — proposal → PIN approve → ti
     const config = {
       projectName: 'studio', projectDir: root, stateDir, port: 0, authToken: AUTH, dashboardPin: PIN,
       developmentAgent: true, requestTimeoutMs: 30_000, version: '0.0.0',
-      sessions: { claudePath: '/usr/bin/echo', maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
+      sessions: { claudePath: '/usr/bin/echo', frameworkBinaryPaths: { 'codex-cli': codexStub }, maxSessions: 3, defaultMaxDurationMinutes: 30, protectedSessions: [], monitorIntervalMs: 5000 },
       scheduler: { enabled: false, jobsFile: '', maxParallelJobs: 1 }, messaging: [], monitoring: {}, updates: {},
       feedbackFactory: { processing: {}, drain: {}, consumer: { dryRun: true } },
     } as unknown as InstarConfig;

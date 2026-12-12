@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "slug": "codex-running-model-mismatch",
+  "sessionId": "53a46c00-0e90-438e-bb03-ae4a75145a3f",
+  "timestamp": "2026-12-12T07:30:08.973Z",
+  "artifactPath": "upgrades/side-effects/codex-running-model-mismatch.md",
+  "artifactSha256": "f209a0dac6e2d0953173cf609d220c0cbb9715b27842dc03e2e35f6d4351cfc9",
+  "coveredFiles": [
+    "src/core/SessionManager.ts",
+    "src/core/TopicProfileResolver.ts",
+    "src/core/frameworkSessionLaunch.ts",
+    "src/monitoring/CodexRunningModel.ts",
+    "src/server/AgentServer.ts",
+    "src/server/routes.ts",
+    "tests/e2e/codex-running-model-alive.test.ts",
+    "tests/integration/sessions-listing-hygiene.test.ts",
+    "tests/unit/CodexRunningModel.test.ts",
+    "tests/unit/codex-launch-contract.test.ts",
+    "tests/unit/frameworkSessionLaunch.test.ts",
+    "tests/unit/job-launch-golden.test.ts",
+    "tests/unit/session-manager-is-session-alive-async-tristate.test.ts",
+    "upgrades/next/codex-running-model-mismatch.md",
+    "upgrades/side-effects/codex-astra-63-frontier.md",
+    "upgrades/side-effects/codex-running-model-mismatch.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Tier 1 (ladder rung 4, Chief 3cd5ef41/440f46f2): near an account's usage limit Codex itself moves a running session to a smaller model while Instar's record keeps the launch model; four builders ran on gpt-6-luna for three days unreported (found and restarted onto gpt-6.2-sol on 11 Dec). (A) a read-only running-model check in the session monitor: one Codex session per tick, 60 s apart, a 256 KiB tail of the session's own rollout, last-turn model vs launch record and profile, a recoverable degradation once per session and model pair, runningModel on GET /sessions; refuses and restarts nothing. (B) both Codex launch modes pass -c notice.hide_rate_limit_model_nudge=true so no keystroke can accept the smaller model; Codex 0.177.3's strict parser accepts it (offline hand check; the real-tool contract test asserts it). Stacked on the Astra car (codex-astra-63-frontier), lands after it. Non-author CONCUR 22:44 with its first nit fixed. No credential. Ships in one PR with the Astra car, so its Change class line is the combined capability line. Screen fixes after run-618: the five new 'codex-cli' literals now use CODEX_CLI_FRAMEWORK (ratchet unchanged), and the headless setting moved after the sandbox, network and thinking overrides, before -m.",
+  "sideEffectsPath": "upgrades/side-effects/codex-running-model-mismatch.md",
+  "secondPass": "true",
+  "reviewerConcurred": true,
+  "eli16Path": "upgrades/next/codex-running-model-mismatch.md",
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "No self-action: a read-only periodic check that reports once per mismatch; no restart, retry or refusal path."
+  }
+}

@@ -477,6 +477,29 @@ describe('geminiReviewer registry entry', () => {
     expect(r.status).toBe('ok');
   });
 
+  it.each([['codex-cli 0.172.0', 'gpt-6.2-astra'], ['codex-cli 0.177.1', 'gpt-6.3-astra']] as const)(
+    'on %s the astra feedback read runs and is recorded on %s (gpt-6.3-astra needs 0.177.1)', async (versionLine, expected) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'astra63-codex-review-'));
+    const bin = path.join(dir, 'codex');
+    fs.writeFileSync(bin, `#!/bin/sh\necho "${versionLine}"\n`, { mode: 0o755 });
+    const codexEntry = SUPPORTED_REVIEWER_FRAMEWORKS.find((f) => f.id === 'codex-cli')!;
+    vi.stubEnv('INSTAR_CODEX_VERSION_PROBE_SCALE', '5');
+    try {
+      let invokedModel: unknown;
+      const r = await codexEntry.review({
+        promptText: 'PROMPT', timeoutMs: 1000,
+        detectionOverride: { available: true, framework: 'codex-cli', model: 'gpt-6.3-astra', binaryPath: bin },
+        codexModelOverride: 'astra',
+        providerOverride: { evaluate: async (_prompt, options) => { invokedModel = options?.model; return 'Verdict: CLEAN'; } },
+      });
+      expect(invokedModel).toBe(expected);
+      expect(r).toMatchObject({ status: 'ok', model: expected });
+    } finally {
+      vi.unstubAllEnvs();
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'tests/unit/crossModelReviewer-piece3.test.ts:astra63-cleanup' });
+    }
+  });
+
   it.each([['sol', 'gpt-6-sol'], ['astra', 'gpt-6-astra']] as const)(
     'on a Codex CLI below 0.166.0 the %s feedback read runs and is recorded on %s', async (override, older) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'old-codex-review-'));

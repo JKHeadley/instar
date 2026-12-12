@@ -263,6 +263,11 @@ export const KNOWN_CODEX_MODEL_IDS = [
   // There is no gpt-6.2-luna; the light tier stays gpt-6-luna.
   'gpt-6.2-sol',
   'gpt-6.2-astra',
+  // Released 2026-12-11 and made the frontier (capable) model that day on the
+  // owner's decision. Live probe: answered on Codex CLI 0.177.3 with a ChatGPT
+  // sign-in; it needs 0.177.1 or later and 0.172.0 refuses it, so launchers on
+  // an older CLI take gpt-6.2-astra (CODEX_MODEL_MIN_CLI in codexCapabilities).
+  'gpt-6.3-astra',
 ] as const;
 
 export const KNOWN_MODEL_IDS: Record<EscalationFramework, readonly string[]> = {

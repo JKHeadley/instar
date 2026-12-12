@@ -36,7 +36,31 @@ export const CODEX_OLDER_CLI_FALLBACKS: Readonly<Record<string, string>> = {
   'gpt-6.1-sol': 'gpt-6-sol',
   'gpt-6.2-sol': 'gpt-6-sol',
   'gpt-6.2-astra': 'gpt-6-astra',
+  // 2026-12-11: gpt-6.3-astra needs CLI 0.177.1 (CODEX_MODEL_MIN_CLI below).
+  // Its fallback is itself a newer id, so a CLI below 0.166.0 follows the chain
+  // one step further, to gpt-6-astra.
+  'gpt-6.3-astra': 'gpt-6.2-astra',
 };
+
+/**
+ * Models whose CLI floor is above CODEX_NEWER_MODELS_MIN_CLI. Every other id in
+ * CODEX_OLDER_CLI_FALLBACKS keeps that shared floor.
+ *
+ * gpt-6.3-astra (released 2026-12-11): live-probed that day, it answered on
+ * codex CLI 0.177.3 with a ChatGPT sign-in; 0.172.0 refuses it. It needs
+ * 0.177.1 or later.
+ */
+export const CODEX_MODEL_MIN_CLI: Readonly<Record<string, CodexCliVersion>> = {
+  'gpt-6.3-astra': { major: 0, minor: 177, patch: 1 },
+};
+
+/** The lowest CLI that runs `model` (the shared floor unless the model names its own). */
+export function codexMinCliFor(model: string): CodexCliVersion {
+  return Object.hasOwn(CODEX_MODEL_MIN_CLI, model) ? CODEX_MODEL_MIN_CLI[model] : CODEX_NEWER_MODELS_MIN_CLI;
+}
+
+/** Bound on fallback hops; the table is acyclic today, this only guards a future edit. */
+const MAX_FALLBACK_HOPS = 4;
 
 /**
  * How long a probe result is trusted: a read version 10 minutes (a CLI upgrade
@@ -180,8 +204,10 @@ function atLeast(v: CodexCliVersion, min: CodexCliVersion): boolean {
 
 /**
  * Whether this CLI can run the newer GPT-6.x ids (gpt-6.1-sol, gpt-6.2-sol,
- * gpt-6.2-astra). Fails closed: an unreadable version answers false, so a
- * session launch takes the known-working older model.
+ * gpt-6.2-astra) at the shared 0.166.0 floor. A model with its own higher
+ * floor (gpt-6.3-astra) is checked with codexCliRunsModel. Fails closed: an
+ * unreadable version answers false, so a session launch takes the
+ * known-working older model.
  */
 export function codexSupportsNewerModels(binaryPath: string): boolean {
   const v = codexCliVersion(binaryPath);
@@ -191,16 +217,51 @@ export function codexSupportsNewerModels(binaryPath: string): boolean {
 /** Kept for existing callers; same gate as codexSupportsNewerModels. */
 export const codexSupportsGpt61Sol = codexSupportsNewerModels;
 
-function pick(model: string, fallback: string, ok: boolean | null, unknownVersion: 'fallback' | 'keep'): string {
-  if (ok === true) return model;
-  if (ok === null && unknownVersion === 'keep') return model;
-  return fallback;
+/**
+ * Whether this CLI can run `model`, using that model's own floor
+ * (codexMinCliFor). A model with no older-CLI fallback is always runnable.
+ * Fails closed like codexSupportsNewerModels: an unreadable version answers false.
+ */
+export function codexCliRunsModel(binaryPath: string, model: string): boolean {
+  if (!Object.hasOwn(CODEX_OLDER_CLI_FALLBACKS, model)) return true;
+  const v = codexCliVersion(binaryPath);
+  return v !== null && atLeast(v, codexMinCliFor(model));
+}
+
+function keeps(ok: boolean | null, unknownVersion: 'fallback' | 'keep'): boolean {
+  return ok === true || (ok === null && unknownVersion === 'keep');
+}
+
+/**
+ * Walk the fallback chain from `model`: keep the first id the CLI can run (or
+ * whose answer is unknown under 'keep'), else step to its fallback. `canRun`
+ * answers per id, so each id is checked against its own floor.
+ */
+function walkFallbacks(
+  model: string,
+  unknownVersion: 'fallback' | 'keep',
+  canRun: (id: string) => boolean | null,
+): string {
+  let current = model;
+  for (let hop = 0; hop < MAX_FALLBACK_HOPS; hop++) {
+    const fallback = Object.hasOwn(CODEX_OLDER_CLI_FALLBACKS, current) ? CODEX_OLDER_CLI_FALLBACKS[current] : undefined;
+    if (!fallback) return current;
+    if (keeps(canRun(current), unknownVersion)) return current;
+    current = fallback;
+  }
+  return current;
+}
+
+function versionRuns(v: CodexCliVersion | null, id: string): boolean | null {
+  return v === null ? null : atLeast(v, codexMinCliFor(id));
 }
 
 /**
  * The model to launch on this CLI. Returns `model` unchanged unless it is a
  * newer id the CLI cannot run, in which case the older-CLI fallback is
- * returned.
+ * returned. Each id is checked against its own floor (codexMinCliFor), and a
+ * fallback that the CLI cannot run either is followed one step further
+ * (gpt-6.3-astra -> gpt-6.2-astra -> gpt-6-astra).
  *
  * `unknownVersion` decides an unreadable version: 'fallback' (session
  * launches, which have no retry) or 'keep' (one-shot calls, which already
@@ -214,14 +275,13 @@ export function codexModelForCli(
   model: string,
   binaryPath: string,
   unknownVersion: 'fallback' | 'keep',
-  supported?: (binaryPath: string) => boolean | null,
+  supported?: (binaryPath: string, model: string) => boolean | null,
 ): string {
-  const fallback = CODEX_OLDER_CLI_FALLBACKS[model];
-  if (!fallback) return model;
-  if (supported) return pick(model, fallback, supported(binaryPath), unknownVersion);
+  if (!Object.hasOwn(CODEX_OLDER_CLI_FALLBACKS, model)) return model;
+  if (supported) return walkFallbacks(model, unknownVersion, (id) => supported(binaryPath, id));
   const v = codexCliVersionCached(binaryPath);
   if (v === undefined) void refreshCodexCliVersion(binaryPath);
-  return pick(model, fallback, v == null ? null : atLeast(v, CODEX_NEWER_MODELS_MIN_CLI), unknownVersion);
+  return walkFallbacks(model, unknownVersion, (id) => versionRuns(v ?? null, id));
 }
 
 /** As codexModelForCli, but waits (without blocking the event loop) for the version probe. */
@@ -230,11 +290,10 @@ export async function codexModelForCliAsync(
   binaryPath: string,
   unknownVersion: 'fallback' | 'keep',
 ): Promise<string> {
-  const fallback = CODEX_OLDER_CLI_FALLBACKS[model];
-  if (!fallback) return model;
+  if (!Object.hasOwn(CODEX_OLDER_CLI_FALLBACKS, model)) return model;
   const cached = codexCliVersionCached(binaryPath);
   const v = cached !== undefined ? cached : await refreshCodexCliVersion(binaryPath);
-  return pick(model, fallback, v === null ? null : atLeast(v, CODEX_NEWER_MODELS_MIN_CLI), unknownVersion);
+  return walkFallbacks(model, unknownVersion, (id) => versionRuns(v, id));
 }
 
 /**

@@ -217,8 +217,12 @@ describe('CodexCliIntelligenceProvider — fenced triage launch', () => {
     ['codex-cli 0.165.0', 'balanced', 'gpt-6-sol'],
     ['codex-cli 0.165.0', 'capable', 'gpt-6-astra'],
     ['codex-cli 0.169.0', 'balanced', 'gpt-6.2-sol'],
-    ['codex-cli 0.169.0', 'capable', 'gpt-6.2-astra'],
-    ['not a version', 'capable', 'gpt-6.2-astra'], // unreadable: keep; the refusal self-heal covers it
+    ['codex-cli 0.169.0', 'capable', 'gpt-6.2-astra'], // below gpt-6.3-astra's 0.177.1 floor
+    ['codex-cli 0.172.0', 'capable', 'gpt-6.2-astra'],
+    ['codex-cli 0.177.1', 'capable', 'gpt-6.3-astra'],
+    ['codex-cli 0.177.3', 'capable', 'gpt-6.3-astra'],
+    ['codex-cli 0.177.3', 'balanced', 'gpt-6.2-sol'],
+    ['not a version', 'capable', 'gpt-6.3-astra'], // unreadable: keep; the refusal self-heal covers it
     ['codex-cli 0.165.0', 'fast', 'gpt-6-luna'],
   ])('CLI "%s", tier %s launches --model %s', async (versionLine, tier, expected) => {
     const argsFile = path.join(tmpDir, `older-cli-args-${tier}-${versionLine.replace(/\W/g, '')}`);

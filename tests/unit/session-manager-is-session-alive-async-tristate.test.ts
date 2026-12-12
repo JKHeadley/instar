@@ -61,6 +61,7 @@ vi.mock('node:child_process', () => {
   return { execFile, execFileSync };
 });
 
+import { DegradationReporter } from '../../src/monitoring/DegradationReporter.js';
 import { SessionManager } from '../../src/core/SessionManager.js';
 import { StateManager } from '../../src/core/StateManager.js';
 import type { Session, SessionManagerConfig } from '../../src/core/types.js';
@@ -235,6 +236,34 @@ describe('SessionManager.isSessionAliveAsync — tri-state (§A)', () => {
     state.saveSession(s);
     return s;
   }
+
+  it('samples the live Codex rollout through the monitor and exposes the observed model', async () => {
+    const nativeId = '3077cdfe-e1a2-46f1-8e1a-a02060a7af82';
+    const codexHome = path.join(tmpDir, 'codex-home');
+    const partition = path.join(codexHome, 'sessions', '2026', '01', '01');
+    fs.mkdirSync(partition, { recursive: true });
+    fs.writeFileSync(path.join(partition, `rollout-2026-01-01T00-00-00-${nativeId}.jsonl`),
+      JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6-luna' } }) + '\n');
+    const row: Session = {
+      ...runningSession('codex', 'codex'),
+      framework: 'codex-cli', claudeSessionId: nativeId, model: 'gpt-6.2-sol',
+    };
+    state.saveSession(row);
+    opHandlers = {
+      'has-session': () => ({ ok: '' }),
+      'display-message': () => ({ ok: 'codex||codex||0' }),
+      'show-environment': args => ({ ok: args.at(-1) === 'CODEX_HOME' ? `CODEX_HOME=${codexHome}\n` : '' }),
+    };
+    const report = vi.spyOn(DegradationReporter.getInstance(), 'report').mockImplementation(() => {});
+    try {
+      await maintenanceTicks.get(manager)!();
+      expect(manager.getCodexRunningModel(row)).toBe('gpt-6-luna');
+      expect(state.getSession(row.id)?.model).toBe('gpt-6.2-sol');
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ feature: 'CodexRunningModel' }));
+    } finally {
+      report.mockRestore();
+    }
+  });
 
   it('monitorTick marks a session completed when isSessionAliveAsync returns false', async () => {
     runningSession('reap-me', 'reap-me');

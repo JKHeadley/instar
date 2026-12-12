@@ -1,3 +1,4 @@
+import { CODEX_CLI_FRAMEWORK } from '../core/frameworkFacts.js';
 import { PR_DESCRIPTION_SPLIT_MAX_BODY_BYTES } from '../core/trustJourney/prDescriptionTuning.js';
 import { performance } from 'node:perf_hooks';
 import { purposeReviewHub } from './purposeReviewRuntime.js';
@@ -2135,6 +2136,23 @@ export class AgentServer {
     this.slackAdapter = options.slack ?? null;
     this.startTime = new Date();
     this.sessionManager = options.sessionManager;
+    if (options.topicProfile) {
+      const { resolver } = options.topicProfile;
+      this.sessionManager.setCodexRunningModelProfile?.(session => {
+        const slack = session.slackChannelId ?? options.slack?.getChannelForSession?.(session.tmuxSession);
+        let topicKey = session.telegramTopicId ?? (slack ? `slack:${slack}` : undefined)
+          ?? options.telegram?.getTopicForSession?.(session.tmuxSession);
+        if (topicKey == null) {
+          const app = this.appConversations ?? options.appConversations;
+          const alias = app?.channels.getChannelForSession(session.tmuxSession);
+          const conversation = alias && /^-?\d+$/.test(alias) ? app?.deps.registry.resolve(Number(alias)) : null;
+          if (conversation?.platform === 'app') topicKey = `app:${conversation.conversationKey}`;
+        }
+        if (topicKey == null) return undefined;
+        const profile = resolver.preview(topicKey);
+        return profile.framework === CODEX_CLI_FRAMEWORK ? profile.model : undefined;
+      });
+    }
     this.streamTicketStore = options.streamTicketStore;
     this.poolStreamAllowRemoteInput = options.poolStreamAllowRemoteInput ?? false;
     this.poolStreamConnector = options.poolStreamConnector;

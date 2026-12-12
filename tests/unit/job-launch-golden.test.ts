@@ -109,7 +109,9 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "gpt-6.2-sol",
       "--dangerously-bypass-approvals-and-sandbox",
       "-c",
-      "check_for_update_on_startup=false"
+      "check_for_update_on_startup=false",
+      "-c",
+      "notice.hide_rate_limit_model_nudge=true"
     ],
     "env": {
       "CLAUDECODE": ""
@@ -122,7 +124,9 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "gpt-6.2-sol",
       "--dangerously-bypass-approvals-and-sandbox",
       "-c",
-      "check_for_update_on_startup=false"
+      "check_for_update_on_startup=false",
+      "-c",
+      "notice.hide_rate_limit_model_nudge=true"
     ],
     "env": {
       "CLAUDECODE": ""
@@ -138,7 +142,9 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "--ask-for-approval",
       "never",
       "-c",
-      "check_for_update_on_startup=false"
+      "check_for_update_on_startup=false",
+      "-c",
+      "notice.hide_rate_limit_model_nudge=true"
     ],
     "env": {
       "CLAUDECODE": ""
@@ -151,7 +157,9 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "gpt-6.2-sol",
       "--dangerously-bypass-approvals-and-sandbox",
       "-c",
-      "check_for_update_on_startup=false"
+      "check_for_update_on_startup=false",
+      "-c",
+      "notice.hide_rate_limit_model_nudge=true"
     ],
     "env": {
       "CLAUDECODE": ""
@@ -167,6 +175,8 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "workspace-write",
       "-c",
       "sandbox_workspace_write.network_access=true",
+      "-c",
+      "notice.hide_rate_limit_model_nudge=true",
       "-m",
       "gpt-6.2-sol",
       "run the job"
@@ -185,6 +195,8 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "workspace-write",
       "-c",
       "sandbox_workspace_write.network_access=true",
+      "-c",
+      "notice.hide_rate_limit_model_nudge=true",
       "-m",
       "gpt-6.2-sol",
       "run the job"
@@ -206,6 +218,8 @@ const GOLDEN: Record<string, { argv?: string[]; env?: Record<string, string>; th
       "workspace-write",
       "-c",
       "sandbox_workspace_write.network_access=true",
+      "-c",
+      "notice.hide_rate_limit_model_nudge=true",
       "-m",
       "llama3.2:latest",
       "run the job"
