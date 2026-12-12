@@ -1338,7 +1338,9 @@ describe('standards-coverage ratchet script', () => {
       // 2026-12-01 (landed after the two above): 105 -> 107. Operator approval [source: owner approval 2026-12-01 18:07 PST].
       expect(presentTitles).toContain('Claims Carry Their Evidence and Its Limits');
       expect(presentTitles).toContain('Deadlines Reflect the Work and the Wait');
-      expect(report.total).toBe(107 + presentRatifiedAdditions.length);
+      // 2026-12-12: 107 -> 108. PROPOSED, pending operator ratification (not an approval): *The Owner Needs Only a Phone and a Face or Fingerprint*, a child of *Mobile-Complete Operator Actions* (Interaction). Operator directive (his own message of 2026-11-24, 11:49 PST); the article wording has not been put to him.
+      expect(presentTitles.has('The Owner Needs Only a Phone and a Face or Fingerprint')).toBe(true);
+      expect(report.total).toBe(108 + presentRatifiedAdditions.length);
     }
     expect(report.enforcedRatio).toBe(0);
     expect(Object.keys(report.areas).sort()).toEqual([
