@@ -1946,7 +1946,14 @@ export class LocalVerifyService {
       if (startupObservation && !this.cfg.peerOnly && this.health.snapshot().lastGreenHead === sha) {
         const lease = this.leaseState();
         const epochKnown = !this.leaseView || (typeof lease.epoch === 'number' && Number.isSafeInteger(lease.epoch) && lease.epoch >= 0);
-        const receipt = this.startupReceiptAllowed && this.health.isHealthy() && this.installedVerifierMatches() && epochKnown
+        const flakyHistory = this.readFlakyHistory();
+        const priorGreenMain = flakyHistory.greenMain as FlakyHistory['greenMain'] | null;
+        const savedAnchor = this.trust().anchor;
+        const priorMainWasClean = !flakyHistory.unreadable && !!priorGreenMain && priorGreenMain.headSha === sha
+          && priorGreenMain.origin === 'local' && Array.isArray(priorGreenMain.notClean) && priorGreenMain.notClean.length === 0
+          && savedAnchor?.fullEvidence === true && priorGreenMain.finishedAt === savedAnchor.finishedAt;
+        const receipt = this.startupReceiptAllowed && this.health.isHealthy() && this.installedVerifierMatches()
+          && epochKnown && priorMainWasClean
           ? matchingLocalMainReceipt(this.trust(), {
             head: sha, machineId: this.cfg.machineId, verifierVersion: this.cfg.verifierVersion,
             policyHash: this.policyHash, nodeVersion: this.cfg.nodeVersion, now,
@@ -1965,7 +1972,8 @@ export class LocalVerifyService {
         // Do not let later release-collapse logic turn that unknown into a fresh baseline.
         this.audit({ event: 'main-startup-receipt-rejected', headSha: sha,
           reason: !this.startupReceiptAllowed ? 'foreign-holder' : !this.health.isHealthy() ? 'unhealthy-watermark'
-            : !this.installedVerifierMatches() ? 'verifier-mismatch' : !epochKnown ? 'lease-epoch-unknown' : 'receipt-mismatch' });
+            : !this.installedVerifierMatches() ? 'verifier-mismatch' : !epochKnown ? 'lease-epoch-unknown'
+              : !priorMainWasClean ? 'prior-main-not-clean-or-unknown' : 'receipt-mismatch' });
         // A stale or unusable receipt requires a local baseline, even when a peer
         // already has this same head reserved. `rerun` bypasses remote-main dedupe;
         // a peer's green cannot establish this machine's independent baseline.
