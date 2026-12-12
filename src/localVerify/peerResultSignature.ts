@@ -11,7 +11,8 @@
  */
 import crypto from 'node:crypto';
 import { canonicalJson } from '../core/appMediaTypes.js';
-import { verifyMachineSignature, type MachineKeyLookup, type MachineSignature, type MachineSigner } from '../core/AppRecordSignatures.js';
+import { verifyMachineSignature } from '../core/machineSignatureVerify.js';
+import type { MachineKeyLookup, MachineSignature, MachineSigner } from '../core/machineSignatureVerify.js';
 
 export const PEER_RESULT_DOMAIN = 'instar-lv-peer-result-v1';
 

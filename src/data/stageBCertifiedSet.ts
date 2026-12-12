@@ -56,6 +56,10 @@ export const STAGE_B_CERTIFIED_SET = {
       "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
     },
     {
+      "file": "src/core/machineSignatureVerify.ts",
+      "reason": "The single machine-signature check, moved out of AppRecordSignatures and re-exported from it, so it is reached the same way: through team access on the mobile pairing service (team-roles-and-access step 2a). It imports only node:crypto and runs when a signed record is checked, not code the Stage-B canary exercises; certified by tests/unit/machine-signature-verify.test.ts."
+    },
+    {
       "file": "src/core/IdentityStore.ts",
       "reason": "Reached through team access on the mobile pairing service (team-roles-and-access step 2a). It is identity, phone or access-record code that runs only when a phone connects, not code the Stage-B canary exercises."
     },

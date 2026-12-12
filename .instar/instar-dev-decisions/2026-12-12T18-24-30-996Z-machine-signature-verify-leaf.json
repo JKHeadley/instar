@@ -1,0 +1,124 @@
+{
+  "ts": "2026-12-12T18:24:30.996Z",
+  "slug": "machine-signature-verify-leaf",
+  "headCommit": "d9f00083569cf58f38033acefc2414411e9a2f0f",
+  "suggestedTier": 2,
+  "declaredTier": 1,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 5,
+  "loc": 84,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/core/AppRecordSignatures.ts",
+      "src/core/machineSignatureVerify.ts",
+      "src/data/stageBCertifiedSet.ts",
+      "src/localVerify/peerResultSignature.ts",
+      "src/localVerify/smallPeerReceipts.ts"
+    ],
+    "addedLines": 55,
+    "deletedLines": 29
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "A move of one pure function and four types into a leaf file with a re-export; no behaviour change, no route, config or stored state.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T18-11-38-000Z-machine-signature-verify-leaf-b23abe3c.json",
+      "hash": "f9de779511cbb29daa1bf8ba2285ee050941be57",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/machine-signature-verify-leaf.md",
+      "hash": "9466c3e12cab0d9a88ba84b9194dcf5dc93ebc74",
+      "stagedHash": "9466c3e12cab0d9a88ba84b9194dcf5dc93ebc74"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": {
+        "present": true,
+        "chars": 265
+      },
+      "2. Under-block": {
+        "present": true,
+        "chars": 148
+      },
+      "3. Level-of-abstraction fit": {
+        "present": true,
+        "chars": 197
+      },
+      "4. Signal vs authority compliance": {
+        "present": true,
+        "chars": 164
+      },
+      "4b. Judgment-point check": {
+        "present": true,
+        "chars": 24
+      },
+      "5. Interactions": {
+        "present": true,
+        "chars": 1996
+      },
+      "6. External surfaces": {
+        "present": true,
+        "chars": 133
+      },
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 185
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 167
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 701
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/core/AppRecordSignatures.ts",
+        "added": 8,
+        "deleted": 27,
+        "baseBlob": "6430cec7a911a7842a81044066cda90e13b3a251",
+        "stagedBlob": "b0ef0f2bdf7531a047da210e6c75381f2c8600a9"
+      },
+      {
+        "path": "src/core/machineSignatureVerify.ts",
+        "added": 39,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "ba886a5664aad53efe027e92bd6102edfdfea43c"
+      },
+      {
+        "path": "src/data/stageBCertifiedSet.ts",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": "54ffb19119aad3d069e71c3f2e290a2ec06cbcfe",
+        "stagedBlob": "7e13ad25604ab03f8718b0aae8804dc890d8d2a8"
+      },
+      {
+        "path": "src/localVerify/peerResultSignature.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "8bb714eeee874df7859365d8ac12efe71ea7dc42",
+        "stagedBlob": "63237f8bffb29e69b18d6545c46e5dee93e0ba1e"
+      },
+      {
+        "path": "src/localVerify/smallPeerReceipts.ts",
+        "added": 2,
+        "deleted": 1,
+        "baseBlob": "3004da7b0b41eb25e8a489a072466275ace54301",
+        "stagedBlob": "1a1c06f792328a966a400a4f35370d6c531ccc42"
+      }
+    ]
+  }
+}
