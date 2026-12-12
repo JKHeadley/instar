@@ -723,3 +723,28 @@ describe('StatusReconciler — a local-floor install never posts success from th
     expect(local.posts.at(-1)).toMatchObject({ head: sha('f'), state: 'success', description: 'actions-floor green' });
   });
 });
+
+describe('StatusReconciler — a settings-unreadable hold names the failed read (2026-12-11)', () => {
+  it('the hold audit row and its signal carry why: which GitHub read failed and its reason', async () => {
+    const s = setup();
+    await s.rec.pass(); await s.rec.drain();
+    const gate = (s.rec as unknown as { floorGate: { seams: { readRulesetBypass: () => Promise<unknown> } } }).floorGate;
+    gate.seams.readRulesetBypass = async () => { throw new Error('net/http: TLS handshake timeout'); };
+    s.st.prs = [pr({ rollup: [lvStatus('SUCCESS')] })];
+    await s.rec.pass(); await s.rec.drain();
+    expect(s.audits.find((a) => a.event === 'local-floor-held')).toMatchObject({
+      reason: 'settings-unreadable',
+      why: 'GitHub settings read failed (ruleset bypass: net/http: TLS handshake timeout)',
+    });
+    expect(s.audits.find((a) => a.event === 'floor-settings' && a.state === 'settings-unreadable')).toMatchObject({ readErrors: { bypass: 'net/http: TLS handshake timeout' } });
+  });
+
+  it('an unreadable read that raised no error carries no why', async () => {
+    const s = setup();
+    s.st.bypass = null; // read succeeded but returned nothing: unreadable without an error
+    await s.rec.pass(); await s.rec.drain();
+    const held = s.audits.find((a) => a.event === 'local-floor-held');
+    expect(held).toMatchObject({ reason: 'settings-unreadable' });
+    expect(held).not.toHaveProperty('why');
+  });
+});
