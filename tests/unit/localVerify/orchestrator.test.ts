@@ -1355,6 +1355,18 @@ describe('runVerify — task-update RPC timeout in the complete unit lane', () =
     expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry-result', accepted: true }));
   });
 
+  it('treats the snapshot-saved worker timeout the same way, alone or mixed with task-update timeouts', async () => {
+    const snapshot = '[vitest-worker]: Timeout calling "snapshotSaved"';
+    for (const initialMessages of [[snapshot], [timeout, snapshot, timeout]]) {
+      const f = scenario({ initialMessages });
+      const r = await runVerify(input(), f.seams);
+      expect(r.kind === 'record' && r.record.outcome).toBe('success');
+      expect(f.execCalls.filter(call => call.args.some(a => a.endsWith('/' + retryFile)))).toHaveLength(1);
+      expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry', timeouts: initialMessages.length }));
+      expect(f.logs).toContainEqual(expect.objectContaining({ event: 'unit-task-update-retry-result', accepted: true }));
+    }
+  });
+
   it('confirms a clean timeout report from one of several unit parts with a whole-lane retry', async () => {
     const f = scenario({ unitParts: 2 });
     const r = await runVerify(input({ laneShards: { unitParts: 2 } }), f.seams);
@@ -1388,6 +1400,8 @@ describe('runVerify — task-update RPC timeout in the complete unit lane', () =
 
   it.each([
     { initialMessages: [timeout, 'unexpected worker exit'] },
+    { initialMessages: ['[vitest-worker]: Timeout calling "snapshotSaved"', 'unexpected worker exit'] },
+    { initialMessages: ['[vitest-worker]: Timeout calling "onCollected"'] },
     { initialMessages: Array(5).fill(timeout), initialErrorCount: 6 },
     { initialStatuses: ['failed'] },
     { initialStatuses: ['pending'] },
