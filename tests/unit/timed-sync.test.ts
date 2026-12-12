@@ -279,7 +279,7 @@ describe('timedSync sites', () => {
     ['src/core/MachineHeartbeat.ts', ['MachineHeartbeat.listAll']],
     ['src/core/CoherenceJournal.ts', ['CoherenceJournal.readTailTolerant']],
     ['src/core/CartographerTree.ts', ['CartographerTree.realpathSync', 'CartographerTree.readdirSync']],
-    ['src/core/JournalSyncApplier.ts', ['JournalSyncApplier.persistMeta']],
+    ['src/core/JournalSyncApplier.ts', ['JournalSyncApplier.writeMetaFence', 'JournalSyncApplier.persistMeta']],
     ['src/core/StuckInputSentinel.ts', ['StuckInputSentinel.captureOutput']],
     ['src/monitoring/neverSilent/NeverSilentWatcher.ts', ['NeverSilentWatcher.resolveSession']],
   ];

@@ -6232,6 +6232,8 @@ export async function startServer(options: StartOptions): Promise<void> {
               stateDir: config.stateDir,
               guardWrite: (p) => state.guardJournalWrite(p),
               logger: (m) => console.log(pc.dim(`  [journal-sync] ${m}`)),
+              // The peer meta write leaves the main thread (4.5 s stall on 12 Dec 2026); shutdown flushes it.
+              asyncMetaWrite: true,
             });
           } catch (e) { /* @silent-fallback-ok: journal observability must never endanger the observed operation (COHERENCE-JOURNAL-SPEC §3.1) */
             journalSyncApplier = undefined;
@@ -40731,6 +40733,8 @@ export async function startServer(options: StartOptions): Promise<void> {
           process.exit(1);
         },
       });
+      shutdownStep = 'journal-meta'; // bounded close of the peer meta writes; never throws (JournalSyncApplier.closeForShutdown)
+      await journalSyncApplier?.closeForShutdown(3000);
       shutdownStep = 'feature-rollout';
       await rolloutStop;
       shutdownStep = 'telegram-origin';
