@@ -39,7 +39,9 @@ The Chief of Staff ruled on 4 December 2026 at 20:50, on the basis of the owner'
 
 ## What stays refusing
 
-The switch governs only the named paperwork checks. These keep refusing in warn mode: the destructive-operation and direct-LLM-HTTP lints, adapter contract evidence, the URL path guard, the audit-report secret scan and convergence stamp, the decision-record write, causal-autopsy validation, the untracked later-work marker check, the proposal-derived runbook gate, and the framework-generality, operator-surface, delight, self-action and duplicate-build gates. CI, Local Verify and safe-merge are untouched; the switch is read only by the two local hooks.
+The switch governs only the named paperwork checks. These keep refusing in warn mode: the destructive-operation and direct-LLM-HTTP lints, adapter contract evidence, the URL path guard, the audit-report secret scan and convergence stamp, the decision-record write, causal-autopsy validation, the proposal-derived runbook gate, and the framework-generality, operator-surface, delight, self-action and duplicate-build gates. CI, Local Verify and safe-merge are untouched; the switch is read only by the two local hooks.
+
+**Amendment (2026-12-08).** The untracked later-work marker check no longer refuses in any mode; it warns. The Chief decided this (message b743adc4) under the owner's keep-it-simple rule of the same day: the check prevents none of the five real harms, and later work is recorded as dated commitments.
 
 ## Rollback
 

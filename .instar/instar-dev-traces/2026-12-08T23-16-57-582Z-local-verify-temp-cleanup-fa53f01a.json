@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "local-verify-temp-cleanup",
+  "sessionId": "fe333290-a31d-411a-ad40-ebfc450f858a",
+  "timestamp": "2026-12-08T23:16:57.582Z",
+  "artifactPath": "upgrades/side-effects/local-verify-temp-cleanup.md",
+  "artifactSha256": "4c5e451a95e59133a75d872c670ff8e0938545eef2802301f2423f112e5afed0",
+  "coveredFiles": [
+    "src/localVerify/orchestrator.ts",
+    "tests/unit/localVerify/orchestrator.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Small cleanup observability correction: it leaves the existing verdict, deletion scope, and authority unchanged; a failed removal now emits a diagnostic log event.",
+  "eli16Path": "docs/specs/local-verify-temp-cleanup.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-temp-cleanup.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

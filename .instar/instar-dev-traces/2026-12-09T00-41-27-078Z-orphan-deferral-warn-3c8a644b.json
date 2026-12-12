@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "slug": "orphan-deferral-warn",
+  "sessionId": "fafe34f4-3694-4933-bc3d-285bcba4ff61",
+  "timestamp": "2026-12-09T00:41:27.078Z",
+  "artifactPath": "upgrades/side-effects/orphan-deferral-warn.md",
+  "artifactSha256": "8f42806bb54518aa1fc3ec0d39ec21e20e475e98a464030412174afd77bb07ef",
+  "specPath": "docs/specs/paperwork-warn-switch.md",
+  "coveredFiles": [
+    "docs/specs/paperwork-warn-switch.eli16.md",
+    "docs/specs/paperwork-warn-switch.md",
+    "scripts/instar-dev-precommit.js",
+    "skills/instar-dev/SKILL.md",
+    "tests/unit/instar-dev-precommit-deferrals.test.ts",
+    "tests/unit/instar-dev-precommit-sha-error.test.ts",
+    "upgrades/next/orphan-deferral-warn.md",
+    "upgrades/side-effects/orphan-deferral-warn.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Commit-hook step 7.5 refusal becomes a warning (Chief b743adc4, WARN ff68d4e6 over a reviewer objection); detector, tracked-marker rule and override unchanged; local hook only; revert is one commit.",
+  "secondPass": "true",
+  "reviewerConcurred": false
+}

@@ -553,8 +553,9 @@ export interface ImportRelatedRefusal { file: string; reason: ImportRelatedRefus
  * May an import-related failed file be re-run on main evidence (spec
  * local-verify-import-related-rerun.md "Rule proposed")? Only when the file is on main's list,
  * it had no file-level failure, its named failed tests are the whole truth (1..20 of them, equal
- * to the failed count), no failed name occurs twice in the file, EVERY failed test is on the
- * list by full name, and the file's name-sequence hash equals the hash stored with each piece of
+ * to the failed count), no failed name occurs twice in the file, EVERY failed test has usable
+ * main evidence (its own record by full name, or else a usable record of another test in the same
+ * file: file-level evidence, Chief fb699b1b 2026-12-08), and the file's name-sequence hash equals the hash stored with each piece of
  * evidence used. Anything missing or malformed is a refusal: nothing here can pass vacuously.
  * Pure: the same input gives the same class on the coordinator and on a peer.
  */
@@ -572,11 +573,17 @@ export function importRelatedEligibility(c: FileCounts | undefined, entry: Flaky
   const usable = (t: FlakyOnMainTest | undefined): t is FlakyOnMainTest => !!t && typeof t.at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(t.at) && !Number.isNaN(Date.parse(t.at))
     && typeof t.line === 'string' && t.line.length <= IMPORT_RELATED_RERUN.lineChars && typeof t.setHash === 'string' && typeof t.runLog === 'string' && t.runLog.length <= 200;
   const byName = new Map(entry.tests.filter((t) => t && typeof t.test === 'string').map((t) => [t.test, t]));
+  // File-level evidence (Chief fb699b1b, 2026-12-08): a failed test with no main record by name
+  // may lean on a usable main failure of ANOTHER test in the same file, under the same name-sequence
+  // hash check below. Three consecutive by-name solo passes stay required; nothing else loosens.
+  const fileEvidence = entry.tests.filter(usable);
   const evidence: FlakyOnMainTest[] = [];
   for (const t of named) {
     const e = byName.get(t.name);
-    if (!usable(e)) return no('noMainEvidenceForTest', t.name);
-    evidence.push(e);
+    if (usable(e)) { evidence.push(e); continue; }
+    if (fileEvidence.length === 0) return no('noMainEvidenceForTest', t.name);
+    // One piece of evidence per failed test, index-aligned (the record pairs them by position).
+    evidence.push(fileEvidence.find((f) => f.setHash === c.testSetHash) ?? fileEvidence[0]);
   }
   if (typeof c.testSetHash !== 'string') return no('testSetChanged', named[0].name);
   for (const e of evidence) if (e.setHash !== c.testSetHash) return no('testSetChanged', e.test);
@@ -594,9 +601,9 @@ export type IsolationRerunDecision =
  * that collected nothing, or an unhandled error (or an unknown unhandled-error count) is a
  * different failure, and more than maxFiles failed files is a real break. A failed file in
  * `ineligible` (a PR verify: the PR changed it, or it imports a file the PR changed and not
- * every one of its failed tests has been shown flaky on `main`) is a real, possibly
+ * every one of its failed tests has main evidence, by name or from another test of the same file) is a real, possibly
  * order-dependent failure: nothing re-runs. `importRelated` names the failed files that import a
- * changed file AND whose failed tests are all on main's list: they are eligible and need three
+ * changed file AND whose failed tests all have main evidence: they are eligible and need three
  * passes; each still counts as one file. `budgetLeft` is what is left of the per-verify cap
  * (files). The reasons and their order are what they were. Pure: the
  * orchestrator calls it and the self-action registry drives it (local-verify-flake-rerun).

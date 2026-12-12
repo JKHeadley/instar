@@ -1589,7 +1589,7 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
    * proposed"), in this order: unavailable (no green `main` record, no isolation input,
    * unreadable diff, no import scan) and edited (the PR changed the test file) are ineligible, as
    * before; a file whose import graph reaches a changed file is ineligible too, UNLESS the
-   * import-related rule is on and every one of its failed tests is on main's list
+   * import-related rule is on and every one of its failed tests has main evidence (by name, or file-level)
    * (`importRelatedEligibility`): then it is returned in `importRelated` with its evidence and
    * needs three passes. Everything else is plain (one solo run). A file re-run-passed on the last
    * green `main` gets no exemption from the import check. With the switch off, or no list, the
@@ -2045,7 +2045,13 @@ export async function runVerify(input: VerifyRunInput, seams: OrchestratorSeams)
     }
     if (measurementWorktree) await cleanMeasurementWorktree();
     for (const dir of [...tempDirs, p.reportsDir]) {
-      await seams.fs.removeTree(dir).catch(() => { /* @silent-fallback-ok: temp cleanup is best-effort; logged by the seam */ });
+      try {
+        await seams.fs.removeTree(dir);
+      } catch (e) {
+        // Cleanup is best-effort so it cannot replace the verification verdict, but a leftover
+        // temp folder must be visible to the bounded next-run sweep and disk steward.
+        seams.log({ event: 'temp-cleanup-failed', path: dir, detail: e instanceof Error ? e.message : String(e) });
+      }
     }
     return kept;
   }
