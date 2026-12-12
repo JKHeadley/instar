@@ -36,6 +36,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { types as utilTypes } from 'node:util';
 import { scrub, scrubString } from './CredentialAuditEmit.js';
 import { scrubJsonValueForStore } from './durableSecretScrub.js';
 import { SafeFsExecutor } from './SafeFsExecutor.js';
@@ -155,6 +156,190 @@ export interface DecisionRowInput {
    * make the row a seam row.
    */
   producerCorrelationId?: string;
+  /**
+   * CMT-2880 — the stop-gate event id the stop-check shadow row observed: a
+   * typed PRODUCER input, never read from `context`. Accepted only on
+   * decisionPoint `stop-check` and only as an exact lowercase UUIDv4; written
+   * ONLY at `contextFull._contentFull.stopGateEventId` (machine-local, never
+   * served, never a top-level row field). Anything else is dropped and counted.
+   */
+  stopGateEventId?: unknown;
+  /**
+   * CMT-2880 — the producer's closed-shape check refused this context: the row
+   * is written with the fixed fallback context and no link (counted).
+   */
+  contextShapeRejected?: boolean;
+}
+
+/** CMT-2880: the decision point whose rows carry the private stop-gate link. */
+export const STOP_CHECK_DECISION_POINT = 'stop-check';
+/** CMT-2880: reserved context key, set only by the writer at `_contentFull.stopGateEventId`. */
+export const STOP_GATE_EVENT_ID_KEY = 'stopGateEventId';
+/** The fixed fallback for a context that cannot be recorded safely (existing marker). */
+const UNSERIALIZABLE_CONTEXT = '[unserializable-context]';
+
+const UUID_V4_LOWER_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/**
+ * The ORIGINAL value when it is exactly a lowercase RFC 4122 UUIDv4 (what
+ * `crypto.randomUUID()` emits), else undefined. No trimming, truncation or
+ * coercion: a trailing newline, an uppercase digit or a 37th character fails.
+ */
+export function validStopGateEventId(v: unknown): string | undefined {
+  return typeof v === 'string' && v.length === 36 && UUID_V4_LOWER_RE.test(v) ? v : undefined;
+}
+
+/* ── CMT-2880: bounded inert context copy (stop-check rows only) ────────────
+ * The stop-check row's context is copied into fresh null-prototype containers
+ * before EITHER projection is built: own data descriptors only, no getter,
+ * toJSON, Proxy trap or prototype hook ever runs, and every reserved
+ * `stopGateEventId` key a caller placed anywhere is removed (counted, value
+ * never kept). Work is bounded before anything is serialized. `Reflect.ownKeys`
+ * must allocate one object's key list before it can be counted; that single
+ * allocation is bounded upstream by the producer's closed-shape check
+ * (stopCheckProvenanceShape.ts), and every key it returns is charged. */
+const INERT_MAX_DEPTH = 32;
+const INERT_MAX_UNITS = 50_000;
+const INERT_MAX_CHARS = 256_000;
+
+class InertUnsupported {
+  constructor(readonly reason: string) {}
+}
+
+function defineInert(target: object, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
+/** A real array (Array.isArray stays true) with no prototype: no inherited toJSON or index accessor. */
+function newInertArray(): unknown[] {
+  const a: unknown[] = [];
+  Object.setPrototypeOf(a, null);
+  return a;
+}
+
+function newInertObject(): Record<string, unknown> {
+  return Object.create(null) as Record<string, unknown>;
+}
+
+export type InertCopyResult =
+  | { ok: true; value: unknown; stripped: number }
+  | { ok: false; reason: string };
+
+/** Exported for tests; the writer is its only production caller. */
+export function inertContextCopy(value: unknown, reservedKey: string = STOP_GATE_EVENT_ID_KEY): InertCopyResult {
+  const ancestors = new WeakSet<object>();
+  let units = 0;
+  let chars = 0;
+  let stripped = 0;
+  const fail = (reason: string): never => { throw new InertUnsupported(reason); };
+  const charge = (n: number): void => { units += n; if (units > INERT_MAX_UNITS) fail('work-bound'); };
+  const chargeChars = (n: number): void => { chars += n; if (chars > INERT_MAX_CHARS) fail('size-bound'); };
+
+  function visit(v: unknown, depth: number): unknown {
+    switch (typeof v) {
+      case 'string': chargeChars(v.length); return v;
+      case 'number':
+      case 'boolean': return v;
+      case 'undefined': return undefined;
+      case 'object': break;
+      default: return fail('unsupported-type');
+    }
+    if (v === null) return null;
+    if (depth >= INERT_MAX_DEPTH) fail('depth-bound');
+    // Tested first on every object, so no Proxy trap ever runs.
+    if (utilTypes.isProxy(v)) fail('proxy');
+    const o = v as object;
+    // Ancestors only: a true cycle is refused, a repeated sibling alias is copied at each location.
+    if (ancestors.has(o)) fail('cycle');
+    ancestors.add(o);
+    try {
+      if (Array.isArray(o)) {
+        if (Object.getPrototypeOf(o) !== Array.prototype) fail('array-prototype');
+        const ld = Object.getOwnPropertyDescriptor(o, 'length');
+        const len: unknown = ld && 'value' in ld ? ld.value : undefined;
+        if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0) return fail('array-length');
+        // Precheck the whole length against the remaining budget before any index is read.
+        if (len > INERT_MAX_UNITS - units) fail('work-bound');
+        charge(len); // holes included
+        const out = newInertArray();
+        for (let i = 0; i < len; i++) {
+          const d = Object.getOwnPropertyDescriptor(o, String(i));
+          let item: unknown = null; // a hole, never read through the prototype
+          if (d) {
+            if (!('value' in d)) fail('accessor');
+            const copied = visit(d.value, depth + 1);
+            item = copied === undefined ? null : copied;
+          }
+          defineInert(out, String(i), item);
+        }
+        return out;
+      }
+      const proto = Object.getPrototypeOf(o);
+      if (proto !== Object.prototype && proto !== null) fail('non-plain-object');
+      const keys = Reflect.ownKeys(o);
+      // Every key is charged: symbols, non-enumerables and the reserved key included.
+      charge(keys.length);
+      const out = newInertObject();
+      for (const k of keys) {
+        if (typeof k !== 'string') continue;
+        const d = Object.getOwnPropertyDescriptor(o, k);
+        if (!d || !d.enumerable) continue;
+        if (!('value' in d)) fail('accessor');
+        if (k === 'toJSON' && typeof d.value === 'function') fail('to-json');
+        if (k === reservedKey) { stripped++; continue; }
+        chargeChars(k.length);
+        const copied = visit(d.value, depth + 1);
+        if (copied !== undefined) defineInert(out, k, copied);
+      }
+      return out;
+    } finally {
+      ancestors.delete(o);
+    }
+  }
+
+  try {
+    return { ok: true, value: visit(value, 0), stripped };
+  } catch (err) {
+    if (err instanceof InertUnsupported) return { ok: false, reason: err.reason };
+    // @silent-fallback-ok — any unexpected throw takes the fixed fallback context (counted by the caller).
+    return { ok: false, reason: 'error' };
+  }
+}
+
+/** The inert-container value is a plain object (not an array, not a primitive). */
+function isInertObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * The served projection's scrub for stop-check rows: the same string-leaf
+ * semantics as CredentialAuditEmit.scrub (scrubString on every string, keys
+ * unchanged, other primitives as they are), but over inert containers and
+ * building inert containers — no `.map`, no ordinary-object assignment, so an
+ * own `__proto__` key stays data and no prototype hook is reachable.
+ * Input must come from inertContextCopy.
+ */
+function inertScrub(v: unknown): unknown {
+  if (typeof v === 'string') return scrubString(v);
+  if (v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) {
+    const out = newInertArray();
+    for (let i = 0; i < v.length; i++) defineInert(out, String(i), inertScrub(Object.getOwnPropertyDescriptor(v, String(i))?.value ?? null));
+    return out;
+  }
+  const out = newInertObject();
+  for (const k of Object.keys(v)) defineInert(out, k, inertScrub(Object.getOwnPropertyDescriptor(v, k)?.value));
+  return out;
+}
+
+/** A null-prototype row envelope; undefined fields are left out, as JSON would. */
+function inertRow(fields: Record<string, unknown>): ProvenanceRow {
+  const row = newInertObject();
+  for (const k of Object.keys(fields)) {
+    const v = fields[k];
+    if (v !== undefined) defineInert(row, k, v);
+  }
+  return row as unknown as ProvenanceRow;
 }
 
 /**
@@ -277,6 +462,22 @@ export class JudgmentProvenanceLog {
     labelClampViolations: 0,
     /** §5.4/FD3: outcome `grade` values failing the enum at write (field omitted, never stored). */
     invalidGradeDropped: 0,
+    /** CMT-2880: a supplied stopGateEventId that was malformed or on another decision point (once per row). */
+    stopGateEventIdRejected: 0,
+    /** CMT-2880: caller-placed reserved stopGateEventId keys removed from a stop-check context (occurrences). */
+    stopGateCallerKeyStripped: 0,
+    /** CMT-2880: stop-check rows that had at least one caller-placed reserved key. */
+    stopGateCallerKeyRows: 0,
+    /** CMT-2880: a valid link not written because the context could not be copied inertly. */
+    stopGateLinkUnavailableUnsupportedContext: 0,
+    /** CMT-2880: a valid link not written because the producer's shape check refused the context. */
+    stopGateLinkUnavailableShape: 0,
+    /** CMT-2880: a valid link not written because `_contentFull` was present but not an object. */
+    stopGateLinkUnavailableSlot: 0,
+    /** CMT-2880: a valid link lost to the degenerate (skeleton) row clamp. */
+    stopGateLinkUnavailableClamped: 0,
+    /** CMT-2880: stop-check contexts refused by the producer's closed-shape check. */
+    stopCheckContextShapeRejected: 0,
   };
 
   constructor(opts: JudgmentProvenanceLogOptions) {
@@ -333,6 +534,11 @@ export class JudgmentProvenanceLog {
       if (p.violated) this.counters.labelClampViolations++;
       promptId = p.value;
     }
+    if (input.decisionPoint === STOP_CHECK_DECISION_POINT) {
+      return this.recordStopCheckDecision(input, id, now, seamRow, { decision, optionsPresented, promptId });
+    }
+    // CMT-2880: the private stop-gate link exists only on stop-check rows.
+    if (input.stopGateEventId !== undefined && input.stopGateEventId !== null) this.counters.stopGateEventIdRejected++;
     let contextRedacted: string;
     try {
       // CONTENT-BEARING CONTAINMENT. `contextRedacted` is a SERVED field: it is
@@ -392,6 +598,150 @@ export class JudgmentProvenanceLog {
     this.enqueue(row);
     this.counters.decisionsWritten++;
     return id;
+  }
+
+  /**
+   * CMT-2880 — the stop-check row path. The context is copied inertly (every
+   * caller-placed reserved key removed) before EITHER projection is built; the
+   * served `contextRedacted` is scrubbed over inert containers; the validated
+   * typed producer link is then attached ONLY at `contextFull._contentFull`;
+   * the row envelope and every container in it are null-prototype; the clamp
+   * builds its head from the cleaned pre-insertion context. Every other
+   * decision point keeps the original path byte-for-byte.
+   */
+  private recordStopCheckDecision(
+    input: DecisionRowInput,
+    id: string,
+    now: number,
+    seamRow: boolean,
+    labels: { decision: string; optionsPresented: string[]; promptId: string | undefined },
+  ): string {
+    let link: string | undefined;
+    if (input.stopGateEventId !== undefined && input.stopGateEventId !== null) {
+      link = validStopGateEventId(input.stopGateEventId);
+      if (!link) this.counters.stopGateEventIdRejected++;
+    }
+    let contextFull: unknown = UNSERIALIZABLE_CONTEXT;
+    let contextRedacted = UNSERIALIZABLE_CONTEXT;
+    let preInsertion: unknown = UNSERIALIZABLE_CONTEXT;
+    if (input.contextShapeRejected) {
+      this.counters.stopCheckContextShapeRejected++;
+      if (link) this.counters.stopGateLinkUnavailableShape++;
+      link = undefined;
+    } else {
+      const copy = inertContextCopy(input.context, STOP_GATE_EVENT_ID_KEY);
+      if (!copy.ok || !isInertObject(copy.value)) {
+        if (link) this.counters.stopGateLinkUnavailableUnsupportedContext++;
+        link = undefined;
+      } else {
+        if (copy.stripped > 0) {
+          this.counters.stopGateCallerKeyStripped += copy.stripped;
+          this.counters.stopGateCallerKeyRows++;
+        }
+        const cleaned = copy.value;
+        // Served projection: the cleaned context minus the private key, scrubbed over inert containers.
+        const redactable = newInertObject();
+        for (const k of Object.keys(cleaned)) if (k !== CONTENT_FULL_KEY) defineInert(redactable, k, cleaned[k]);
+        try {
+          contextRedacted = JSON.stringify(inertScrub(redactable)).slice(0, REDACTED_CONTEXT_CLAMP);
+        } catch {
+          // @silent-fallback-ok — the fixed marker, exactly as the original path.
+          contextRedacted = UNSERIALIZABLE_CONTEXT;
+        }
+        preInsertion = cleaned;
+        contextFull = cleaned;
+        if (link) {
+          const hasSlot = Object.prototype.hasOwnProperty.call(cleaned, CONTENT_FULL_KEY);
+          const slot = hasSlot ? cleaned[CONTENT_FULL_KEY] : undefined;
+          if (hasSlot && !isInertObject(slot)) {
+            // Present but not an object: left exactly as given, no link (counted).
+            this.counters.stopGateLinkUnavailableSlot++;
+            link = undefined;
+          } else {
+            const privateSlot = newInertObject();
+            if (slot) for (const k of Object.keys(slot)) defineInert(privateSlot, k, (slot as Record<string, unknown>)[k]);
+            defineInert(privateSlot, STOP_GATE_EVENT_ID_KEY, link);
+            const full = newInertObject();
+            for (const k of Object.keys(cleaned)) if (k !== CONTENT_FULL_KEY) defineInert(full, k, cleaned[k]);
+            defineInert(full, CONTENT_FULL_KEY, privateSlot);
+            contextFull = full;
+          }
+        }
+      }
+    }
+    const options = newInertArray();
+    const given = labels.optionsPresented;
+    const optionCount = Array.isArray(given) ? Math.min(given.length, 16) : 0;
+    for (let i = 0; i < optionCount; i++) {
+      // Own data descriptors only: a hole never reads through the prototype.
+      const d = Object.getOwnPropertyDescriptor(given, String(i));
+      defineInert(options, String(i), d && 'value' in d && typeof d.value === 'string' ? d.value : 'unclassified');
+    }
+    const row = inertRow({
+      id,
+      ts: new Date(now).toISOString(),
+      kind: 'decision',
+      component: input.component,
+      decisionPoint: input.decisionPoint,
+      contextFull,
+      contextRedacted,
+      optionsPresented: options,
+      decision: labels.decision,
+      reason: scrubString(input.reason),
+      floor: input.floor,
+      fallbackRung: input.fallbackRung,
+      arbiter: input.arbiter ?? false,
+      model: input.model,
+      door: input.door,
+      tokensIn: input.tokensIn,
+      tokensOut: input.tokensOut,
+      latencyMs: input.latencyMs,
+      templateFingerprint: input.templateFingerprint,
+      ...(validProducerCorrelationId(input.producerCorrelationId) ? { producerCorrelationId: input.producerCorrelationId } : {}),
+      ...(seamRow
+        ? { correlationId: input.correlationId, promptId: labels.promptId, contentClass: input.contentClass, mintedBy: input.mintedBy }
+        : {}),
+    });
+    this.enqueue(this.clampStopCheckRow(row, preInsertion, link));
+    this.counters.decisionsWritten++;
+    return id;
+  }
+
+  /**
+   * CMT-2880 — the 64KB clamp for stop-check rows. Tier 1 builds its head from
+   * the cleaned PRE-insertion context (no link, every reserved key already
+   * removed), then attaches the link only at its private path. Tier 2 (a
+   * skeleton) carries no context and therefore no link (counted).
+   */
+  private clampStopCheckRow(row: ProvenanceRow, preInsertion: unknown, link: string | undefined): ProvenanceRow {
+    if (Buffer.byteLength(JSON.stringify(row), 'utf8') <= PROVENANCE_ROW_BYTE_CLAMP) return row;
+    const fields = row as unknown as Record<string, unknown>;
+    const clampedContext = newInertObject();
+    defineInert(clampedContext, 'truncated', true);
+    defineInert(clampedContext, 'head', (JSON.stringify(preInsertion) ?? '').slice(0, 8_192));
+    if (link) {
+      const privateSlot = newInertObject();
+      defineInert(privateSlot, STOP_GATE_EVENT_ID_KEY, link);
+      defineInert(clampedContext, CONTENT_FULL_KEY, privateSlot);
+    }
+    const tier1Fields: Record<string, unknown> = {};
+    for (const k of Object.keys(fields)) tier1Fields[k] = fields[k];
+    tier1Fields.contextFull = clampedContext;
+    tier1Fields.truncated = true;
+    const tier1 = inertRow(tier1Fields);
+    if (Buffer.byteLength(JSON.stringify(tier1), 'utf8') <= PROVENANCE_ROW_BYTE_CLAMP) return tier1;
+    if (link) this.counters.stopGateLinkUnavailableClamped++;
+    return inertRow({
+      id: row.id,
+      ts: row.ts,
+      kind: row.kind,
+      component: row.component,
+      decisionPoint: row.decisionPoint,
+      contextRedacted: (row.contextRedacted ?? '').slice(0, 512),
+      decision: row.decision,
+      fallbackRung: row.fallbackRung,
+      truncated: true,
+    });
   }
 
   /** A Jev settlement must wait for its audit row to reach disk before it can

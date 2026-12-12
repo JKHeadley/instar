@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "cmt-2880-stop-check-event-link",
+  "sessionId": "bab2fea3-c6bf-44d5-88b3-b65f3952739e",
+  "timestamp": "2026-12-07T20:51:36.744Z",
+  "artifactPath": "upgrades/side-effects/cmt-2880-stop-check-event-link.md",
+  "artifactSha256": "0a6a49f20b083f5db2e8c23bccee6b2424ade1f08783df2e1cc64c0c1faf5097",
+  "coveredFiles": [
+    "docs/specs/cmt-2880-stop-check-event-link.eli16.md",
+    "src/core/JevFirstDecision.ts",
+    "src/core/JevFirstStopCheck.ts",
+    "src/core/JudgmentProvenanceLog.ts",
+    "src/core/stopCheckProvenanceShape.ts",
+    "src/server/routes.ts",
+    "tests/fixtures/cmt-2880/intrinsic-hooks-child.ts",
+    "tests/integration/jev-first-stop-check-route.test.ts",
+    "tests/unit/JevFirstStopCheck.test.ts",
+    "tests/unit/jev-first-stop-check-event-link.test.ts",
+    "upgrades/next/cmt-2880-stop-check-event-link.md",
+    "upgrades/side-effects/cmt-2880-stop-check-event-link.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow correction: stop-check shadow provenance rows dropped their stop-gate event id on every row because a bare UUID failed the d-/b- producerCorrelationId validator. The fix adds a typed, validated private link stored only in the machine-local full record, with no gate routing or activation change and a plain revert path; small, reversible, no new capability.",
+  "eli16Path": "docs/specs/cmt-2880-stop-check-event-link.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/cmt-2880-stop-check-event-link.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

@@ -5,6 +5,10 @@ import { resolveDevAgentGate } from './devAgentGate.js';
 import { getFeatureMetricsRecorder } from './CircuitBreakingIntelligenceProvider.js';
 import type { JudgmentProvenanceLog } from './JudgmentProvenanceLog.js';
 import type { AuthorityOutcome, UntrustedContent } from './UnjustifiedStopGate.js';
+import { prepareStopCheckProvenanceContext } from './stopCheckProvenanceShape.js';
+
+/** The stop-check choice labels, one source for the question and the provenance shape check. */
+const STOP_CHECK_LABELS = (): readonly string[] => Object.keys(STOP_CHECK_CHOICE.criteria);
 
 /**
  * CMT-2538 — the stop check (UnjustifiedStopGate) as a Jev-first point, SHADOW
@@ -145,6 +149,9 @@ export function buildStopCheckJevFirst(input: {
     },
     askJev: input.askJev ?? createJevAsk(),
     recordDecision: (row) => input.provenance()?.recordDecisionFlushed(row) ?? null,
+    // CMT-2880: admit only the producer's own closed context shape, so the
+    // writer's bounded inert copy has a bounded input. Provenance only.
+    prepareProvenanceContext: (context) => prepareStopCheckProvenanceContext(context, STOP_CHECK_LABELS()),
     onJevCall: (pointId, answer) => {
       getFeatureMetricsRecorder()?.record({
         feature: `jev-first-jev:${pointId}`, kind: 'llm', outcome: answer ? 'unclassified' : 'error',
@@ -181,8 +188,9 @@ export function buildStopCheckJevFirst(input: {
       // cap records reason=oversize and makes no Jev call.
       model: STOP_CHECK_MODEL, timeoutMs: 5_000, maxStateBytes: 32_000,
       auditRate: 0.05, fallbackSelection: 'incumbent-no-benchmark',
-      // The row carries producerCorrelationId = the stop-gate eventId.
-      gradingGap: 'independent-judge-on-disagreements; joins stop-gate event on producerCorrelationId',
+      // CMT-2880: the row carries the stop-gate eventId machine-locally at
+      // contextFull._contentFull.stopGateEventId (never served, never top-level).
+      gradingGap: 'independent-judge-on-disagreements; joins stop-gate event on the private stopGateEventId',
     };
   };
   return { gateway, getPoint };
@@ -228,7 +236,9 @@ export function observeStopCheckShadow(input: {
         return jev.gateway.decide({
           point, state: stopCheckState(input.content),
           fallback: async () => answer,
-          link: () => ({ producerCorrelationId: input.eventId, sessionName: null }),
+          // The stop-gate eventId is a bare UUID, not a router seam id, so it
+          // rides its own typed field (CMT-2880), never producerCorrelationId.
+          link: () => ({ producerCorrelationId: null, sessionName: null, stopGateEventId: input.eventId }),
         });
       })
       .then(() => undefined, (err: unknown) => report(input.onError, err));
