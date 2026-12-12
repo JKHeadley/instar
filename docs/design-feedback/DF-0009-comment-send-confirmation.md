@@ -2,7 +2,7 @@
 
 Status: recorded, not yet diagnosed in code. No fix or live deployment is claimed.
 
-Source: Justin, Chief of Staff conversation [source: telegram 141385/4512420633010176 2026-11-28] (2026-11-28T22:19:30Z), verified in the Studio topic history by Project Alignment. Surface: Document page, Send comments. Any screenshot stays in the private agent records and is not published here.
+Source: Justin, Chief of Staff conversation (source: Telegram message, 2026-11-28; its message and topic numbers are kept in the agent's private records) (2026-11-28T22:19:30Z), verified in the Studio topic history by Project Alignment. Surface: Document page, Send comments. Any screenshot stays in the private agent records and is not published here.
 
 ## Owner's words
 > [photo] I like how the send comments sends them to the original chat. This is correct. However it was not obvious that they had been successfully sent in the document UI, which made me click the button twice. We should fix that

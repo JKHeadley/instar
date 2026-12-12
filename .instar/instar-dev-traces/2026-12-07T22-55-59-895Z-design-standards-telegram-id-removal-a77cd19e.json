@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "slug": "design-standards-telegram-id-removal",
+  "sessionId": "d8e2dfc9-4fe1-4d6c-95bd-49ecd0a789cb",
+  "timestamp": "2026-12-07T22:55:59.895Z",
+  "artifactPath": "upgrades/side-effects/design-standards-telegram-id-removal.md",
+  "artifactSha256": "6982763836819cbb2403918dbd89b56c88c5d794129d76884096b9b130ac7d96",
+  "coveredFiles": [
+    "docs/design-feedback/DF-0001-accounts-usage-mac-vs-web.md",
+    "upgrades/side-effects/design-standards-telegram-id-removal.eli16.md",
+    "upgrades/side-effects/design-standards-telegram-id-removal.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Documentation only: bounded follow-up removing the same private Telegram source numbers repeated in DF-0001's request-card readback; side-effects note and overview updated to match; no runtime code.",
+  "eli16Path": "upgrades/side-effects/design-standards-telegram-id-removal.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/design-standards-telegram-id-removal.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": null
+}
