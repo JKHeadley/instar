@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "local-verify-compatible-boot-receipt",
+  "sessionId": "109ff6b2-130d-4965-a4fa-72fdb6d0e9ed",
+  "timestamp": "2026-12-12T00:56:19.110Z",
+  "artifactPath": "upgrades/side-effects/local-verify-compatible-boot-receipt.md",
+  "artifactSha256": "50e9f98121b72ac642ec3523df24beea9007168c40eed3afd00e934b98c1da18",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/eli16/local-verify-compatible-boot-receipt.md",
+    "upgrades/next/local-verify-compatible-boot-receipt.md",
+    "upgrades/side-effects/local-verify-compatible-boot-receipt.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "This is a narrow, reversible startup receipt check; reverting it restores the prior full-check behavior. It does not change retry credit or baseline eligibility.",
+  "eli16Path": "upgrades/eli16/local-verify-compatible-boot-receipt.md",
+  "sideEffectsPath": "upgrades/side-effects/local-verify-compatible-boot-receipt.md",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

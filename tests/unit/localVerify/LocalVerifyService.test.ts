@@ -4856,6 +4856,50 @@ describe('local main receipts at startup', () => {
     next.svc.shutdown();
   });
 
+  it('rechecks a fullEvidence receipt when the saved local main had retried a test', async () => {
+    const stateDir = await completeLocalMain();
+    const historyPath = path.join(stateDir, 'state', 'local-verify', 'flaky-history.json');
+    const history = JSON.parse(fs.readFileSync(historyPath, 'utf8')) as {
+      greenMain: { headSha: string; finishedAt: string; notClean: string[]; origin?: string };
+    };
+    // This is the durable shape written by a successful retried main: the signed local
+    // fullEvidence receipt still exists, while the separate local record names its retry.
+    history.greenMain.notClean = ['tests/unit/previously-retried.test.ts'];
+    fs.writeFileSync(historyPath, JSON.stringify(history));
+
+    const next = setup({ stateDir });
+    wireLease(next.svc, 8);
+    next.setDiskVersion('1.0.0');
+    try {
+      await next.svc.boot();
+      next.svc.noteMainHead(head);
+      await next.svc.settle();
+      expect(next.spawned).toHaveLength(1);
+      expect(fs.readFileSync(next.svc.auditPath, 'utf8')).toContain('prior-main-not-clean-or-unknown');
+    } finally { next.svc.shutdown(); }
+  });
+
+  it('rechecks when a newer receipt disagrees with an older clean flaky-history entry for the same head', async () => {
+    const stateDir = await completeLocalMain();
+    const trustPath = path.join(stateDir, 'state', 'local-verify', 'peer-trust.json');
+    const trust = JSON.parse(fs.readFileSync(trustPath, 'utf8')) as {
+      anchor: { head: string; finishedAt: string; fullEvidence: boolean };
+    };
+    trust.anchor.finishedAt = new Date(Date.parse(trust.anchor.finishedAt) + 60_000).toISOString();
+    fs.writeFileSync(trustPath, JSON.stringify(trust));
+
+    const next = setup({ stateDir });
+    wireLease(next.svc, 8);
+    next.setDiskVersion('1.0.0');
+    try {
+      await next.svc.boot();
+      next.svc.noteMainHead(head);
+      await next.svc.settle();
+      expect(next.spawned).toHaveLength(1);
+      expect(fs.readFileSync(next.svc.auditPath, 'utf8')).toContain('prior-main-not-clean-or-unknown');
+    } finally { next.svc.shutdown(); }
+  });
+
   it('uses the first queued main run to complete startup before scheduled reconciliation', async () => {
     const next = setup({ watermark: { lastGreenHead: head } });
     wireLease(next.svc, 7);
