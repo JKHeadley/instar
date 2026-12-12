@@ -30,6 +30,10 @@
  * and wire the parse — the provider usage-contract test pins this contract.
  */
 
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { SafeFsExecutor } from './SafeFsExecutor.js';
 import type { IntelligenceProvider, IntelligenceOptions } from './types.js';
 import { resolveCliModelFlag } from '../providers/adapters/gemini-cli/models.js';
 import {
@@ -61,28 +65,74 @@ export interface GeminiCliIntelligenceProviderOptions {
   /** Absolute path to the `gemini` CLI binary. */
   geminiPath: string;
   /**
-   * Retained for API compatibility with the other providers' factories.
-   * Gemini one-shot judgment calls don't depend on cwd content (the prompt
-   * carries the full context), so this is currently unused — but the factory
-   * forwards it, so it is accepted.
+   * The caller's project directory. Used to keep a trusted temporary review
+   * outside the project. Ordinary evaluations inherit their previous cwd.
    */
   workingDirectory?: string;
   /** Optional override for the captured-output byte cap (per stream). */
   maxOutputBytes?: number;
   capacityPolicy?: GeminiCapacityPolicyConfig;
+  /**
+   * Pass `--skip-trust` on the one-shot ("Trust the current workspace for this
+   * session"). gemini CLI >= ~0.40 refuses a headless run outside a trusted
+   * folder with exit 55; the flag trusts the cwd for THIS invocation only — no
+   * global gemini setting and no trust env var is touched. Off by default, so
+   * only callers that opt in (today: the cross-model spec reviewer, which hands
+   * the CLI a prompt and never a workspace to act on) change behaviour.
+   *
+   * Older CLIs (measured: 0.35.0) do not know the flag and their strict argv
+   * parser exits 1 with `Unknown arguments: skip-trust`. Those CLIs also have
+   * no trust gate, so on that exact refusal the call is retried ONCE without
+   * the flag rather than regressing every agent still on an old gemini.
+   */
+  skipTrust?: boolean;
 }
+
+/** gemini's strict yargs refusal of a flag it predates (measured on 0.35.0). */
+const UNKNOWN_SKIP_TRUST_RE = /Unknown arguments?:[^\n]*skip-?trust/i;
 
 export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
   private readonly geminiPath: string;
   private readonly maxOutputBytes: number | undefined;
   private readonly capacityPolicy: GeminiCapacityPolicyConfig | undefined;
+  private readonly skipTrust: boolean;
+  private readonly workingDirectory: string | undefined;
 
   constructor(options: GeminiCliIntelligenceProviderOptions) {
     this.geminiPath = options.geminiPath;
+    this.skipTrust = options.skipTrust === true;
     this.maxOutputBytes = options.maxOutputBytes;
     this.capacityPolicy = options.capacityPolicy;
-    // options.workingDirectory is intentionally not stored — one-shot judgment
-    // calls carry their full context in the prompt and don't read cwd content.
+    this.workingDirectory = options.workingDirectory;
+  }
+
+  private async withAttemptDirectory<T>(run: (cwd?: string) => Promise<T>): Promise<T> {
+    if (!this.skipTrust) return run();
+
+    // The opt-in can trust only a fresh directory owned by this attempt, including when a retry omits the flag.
+    const root = realpathSync(tmpdir());
+    for (const folder of [process.cwd(), this.workingDirectory]) {
+      if (!folder) continue;
+      const project = realpathSync(folder);
+      if (dirname(project) === project) continue; // A filesystem root is not a project boundary.
+      const fromProject = relative(project, root);
+      if (!isAbsolute(fromProject) && fromProject !== '..' && !fromProject.startsWith(`..${sep}`)) {
+        throw new Error('Gemini reviewer needs a temporary directory outside the working folder');
+      }
+    }
+    const cwd = mkdtempSync(join(root, 'instar-gemini-review-'));
+    try {
+      return await run(cwd);
+    } finally {
+      try {
+        SafeFsExecutor.safeRmSync(cwd, {
+          recursive: true, force: true, operation: 'GeminiCliIntelligenceProvider:review-directory',
+        });
+      } catch (err) {
+        // @silent-fallback-ok: logged, and cleanup cannot hide the CLI outcome.
+        console.warn('[gemini-review] temporary directory cleanup failed:', err);
+      }
+    }
   }
 
   async evaluate(prompt: string, options?: IntelligenceOptions): Promise<string> {
@@ -101,18 +151,21 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
     const childEnv = buildGeminiChildEnv();
 
     let attempt = 0;
+    let skipTrust = this.skipTrust;
     // eslint-disable-next-line no-constant-condition
     while (true) {
-    const args = buildGeminiOneShotArgv(currentModel, prompt);
+    const baseArgs = buildGeminiOneShotArgv(currentModel, prompt);
+    const args = skipTrust ? ['--skip-trust', ...baseArgs] : baseArgs;
     // Observable Intelligence: surface the model actually being run this attempt
     // (currentModel can change across capacity-retries) so the funnel records the
     // provider/model that produced the result.
     try { options?.onModel?.({ model: currentModel, framework: 'gemini-cli' }); } catch { /* @silent-fallback-ok: onModel is pure observability — a throw must never break the LLM path */ }
-    const result = await spawnGeminiAndWait(this.geminiPath, args, {
+    const result = await this.withAttemptDirectory((cwd) => spawnGeminiAndWait(this.geminiPath, args, {
       timeoutMs: options?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       env: childEnv,
+      cwd,
       ...(this.maxOutputBytes !== undefined ? { maxOutputBytes: this.maxOutputBytes } : {}),
-    }).catch((err: Error & { stderr?: string }) => {
+    })).catch((err: Error & { stderr?: string }) => {
       // Generous stderr slice so the circuit breaker's rate-limit classifier
       // can see usage/limit language. Fail loudly so callers can fall back.
       const stderr = typeof err.stderr === 'string' ? err.stderr : '';
@@ -120,6 +173,13 @@ export class GeminiCliIntelligenceProvider implements IntelligenceProvider {
         `Gemini CLI error: ${err.message}` + (stderr ? ` — ${boundedHead(stderr, GEMINI_STDERR_MESSAGE_CHARS)}` : ''),
       );
     });
+
+    if (result.exitCode !== 0 && skipTrust && UNKNOWN_SKIP_TRUST_RE.test(result.stderr)) {
+      // An old CLI that predates both the flag and the trust gate. Retry once
+      // without it; `skipTrust` is now false so this branch cannot loop.
+      skipTrust = false;
+      continue;
+    }
 
     if (result.exitCode !== 0) {
       // The benign `Loaded cached credentials` stderr line only appears on a
