@@ -224,7 +224,7 @@ describe('Topic Profile E2E lifecycle', () => {
     loadOperatorDefault('latest:astra');
     const profile = await request(app).get(`/topic-profile/${TOPIC}`).set(auth());
     expect(profile.status).toBe(200);
-    expect(profile.body.resolved.model).toBe('gpt-6.2-astra');
+    expect(profile.body.resolved.model).toBe('gpt-6.3-astra');
     expect(buildCoherenceFlags({ boot: config })['defaultModel.codex-cli']).toBe('latest-astra');
   });
 
@@ -242,7 +242,7 @@ describe('Topic Profile E2E lifecycle', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe(saved);
 
     const profile = await request(app).get(`/topic-profile/${TOPIC}`).set(auth());
-    expect(profile.body.resolved.model).toBe('gpt-6.2-astra');
+    expect(profile.body.resolved.model).toBe('gpt-6.3-astra');
   });
 
   it('durably persisted the pin to state/topic-profiles.json and regenerated the legacy mirror', () => {

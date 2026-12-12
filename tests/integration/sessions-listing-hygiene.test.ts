@@ -18,7 +18,7 @@
  *   - pool.machines[].sessionCount counts the requested view (active-only
  *     by default), so 50 finished records no longer inflate a machine's count.
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import type http from 'node:http';
@@ -143,6 +143,23 @@ describe('GET /sessions — listing hygiene', () => {
     sess({ status: 'failed', name: 'failed-task' }),
     sess({ status: 'killed', name: 'killed-task' }),
   ];
+
+  it('serves the cached running model beside the launch model for running Codex rows', async () => {
+    const known = sess({ framework: 'codex-cli', model: 'gpt-6.2-sol' });
+    const unknown = sess({ framework: 'codex-cli', model: 'gpt-6.2-sol' });
+    const completed = sess({ framework: 'codex-cli', status: 'completed' });
+    const getCodexRunningModel = vi.fn((row: typeof known) => row.id === known.id ? 'gpt-6-luna' : null);
+    const app = mount(tmpDir, {
+      sessions: [known, unknown, completed],
+      presentation: { sessionManager: { getCodexRunningModel } as never },
+    });
+    const res = await request(app).get('/sessions?include=all').set(auth());
+    expect(res.status).toBe(200);
+    expect(res.body[0]).toMatchObject({ model: 'gpt-6.2-sol', runningModel: 'gpt-6-luna' });
+    expect(res.body[1]).toMatchObject({ model: 'gpt-6.2-sol', runningModel: null });
+    expect(res.body[2]).not.toHaveProperty('runningModel');
+    expect(getCodexRunningModel).toHaveBeenCalledTimes(2);
+  });
 
   it('names a retained Telegram conversation from disk after a stale adapter loses its title and binding', async () => {
     const stateDir = path.join(tmpDir, '.instar');

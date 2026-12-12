@@ -14116,6 +14116,9 @@ export function createRoutes(ctx: RouteContext): Router {
     const presentSession = createSessionPresentationResolver({ ...ctx, stateDir: ctx.config.stateDir });
     const enriched = sessions.map(s => {
       const result: Record<string, unknown> = { ...s };
+      if (s.status === 'running' && s.framework === CODEX_CLI_FRAMEWORK) {
+        result.runningModel = ctx.sessionManager?.getCodexRunningModel?.(s) ?? null;
+      }
 
       if (selfMachineId) {
         result.machineId = selfMachineId;

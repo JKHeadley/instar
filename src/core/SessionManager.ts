@@ -105,6 +105,8 @@ export interface SessionDiagnostics {
   totalMemoryMB: number;
   suggestions: string[];
 }
+import { CodexRunningModel } from '../monitoring/CodexRunningModel.js';
+import { findRolloutFileSync } from '../providers/adapters/openai-codex/observability/sessionPaths.js';
 import { DegradationReporter } from '../monitoring/DegradationReporter.js';
 import { hostFreeMemPct, type MemReadDeps } from '../monitoring/hostMemoryPressure.js';
 import { detectRateLimited, nextIdleThrottleAction, RATE_LIMIT_SETTLED_CAPTURE_LINES, type ThrottleSettleState } from '../monitoring/rateLimitDetection.js';
@@ -1567,7 +1569,20 @@ export class SessionManager extends EventEmitter {
   private readonly localMachineId: () => string;
   private readonly machineIdProvider: (() => string | null | undefined) | null;
   private readonly ownerEpochForConversation: (conversationId: string) => number;
-  private readonly codexRolloutPathForSession: (session: Session) => string | null;
+  private readonly codexRolloutPathForSession: (session: Session, boundedLookup?: boolean) => string | null;
+  private readonly codexRunningModel = new CodexRunningModel(
+    session => this.codexRolloutPathForSession(session, true),
+    event => DegradationReporter.getInstance().report(event),
+  );
+  private codexProfileModel?: (session: Session) => string | undefined;
+
+  setCodexRunningModelProfile(resolve: (session: Session) => string | undefined): void {
+    this.codexProfileModel = resolve;
+  }
+
+  getCodexRunningModel(session: Session): string | null {
+    return this.codexRunningModel.get(session);
+  }
   private readonly stageCRecoveryEnabled: boolean;
   /**
    * Last pane tail the monitor saw for a session still in its STARTUP window.
@@ -1686,7 +1701,7 @@ export class SessionManager extends EventEmitter {
     this.localMachineId = opts.localMachineId ?? (() => 'local');
     this.machineIdProvider = opts.machineId ?? null;
     this.ownerEpochForConversation = opts.ownerEpochForConversation ?? (() => 0);
-    this.codexRolloutPathForSession = opts.codexRolloutPathForSession ?? ((session) => {
+    this.codexRolloutPathForSession = opts.codexRolloutPathForSession ?? ((session, boundedLookup) => {
       if (!session.claudeSessionId) return null;
       // The live incarnation may use a pooled account home. Looking only in
       // ~/.codex makes a real rollout appear missing and refuses owner input
@@ -1715,6 +1730,7 @@ export class SessionManager extends EventEmitter {
         const e = error as { status?: number; stderr?: unknown };
         if (e.status !== 1 || !/unknown variable: CODEX_HOME\s*$/.test(String(e.stderr ?? ''))) return null;
       }
+      if (boundedLookup) return findRolloutFileSync(session.claudeSessionId, codexHome);
       return resolveFrameworkTranscriptPath({
         framework: 'codex-cli', sessionId: session.claudeSessionId,
         projectDir: session.cwd ?? this.config.projectDir,
@@ -4743,6 +4759,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
     this.monitoringInProgress = true;
     try {
       const running = this.state.listSessions({ status: 'running' }, true);
+      const liveCodexIds = new Set<string>();
       // Sweep the permission-prompt resolver's bounded state once per tick (evict
       // entries for ended sessions + per-entry TTL). The resolver's sweep is internally
       // guarded (it never throws into the monitor loop), so no outer guard is needed.
@@ -4855,6 +4872,8 @@ rm()  { "${shimRunner}" rm  "$@"; }
           await this.completeExitedSession(session);
           continue;
         }
+
+        if (alive === true && session.framework === CODEX_CLI_FRAMEWORK) liveCodexIds.add(session.id);
 
         await this.recordBuildContextMaybeAsync(session.tmuxSession);
 
@@ -5369,6 +5388,18 @@ rm()  { "${shimRunner}" rm  "$@"; }
       const stillRunning = this.state.listSessions({ status: 'running' });
       this._cachedRunningSessions = stillRunning;
       this._cachedRunningCount = stillRunning.length;
+      this.codexRunningModel.prune(stillRunning);
+      if (liveCodexIds.size > 0) {
+        try {
+          this.codexRunningModel.sampleNext(
+            stillRunning.filter(session => liveCodexIds.has(session.id)),
+            session => this.codexProfileModel?.(session),
+          );
+        } catch (err) {
+          // A diagnostic failure cannot interrupt normal session monitoring.
+          console.warn('[CodexRunningModel] Could not check the running model:', err instanceof Error ? err.name : 'unknown error');
+        }
+      }
       // Stage-B observation shares the monitor's single-flight cadence. The
       // observer has its own bounded row/byte budgets and never queues an
       // overlapping sweep.
@@ -9817,7 +9848,9 @@ rm()  { "${shimRunner}" rm  "$@"; }
     }
     const selected = decision.swapped ? decision.model : requestedModel;
     // Older-CLI safety: the newer GPT-6.x ids (gpt-6.1-sol, gpt-6.2-sol,
-    // gpt-6.2-astra) need Codex CLI >= 0.166.0. A tier or an unset model is
+    // gpt-6.2-astra) need Codex CLI >= 0.166.0, and gpt-6.3-astra needs
+    // 0.177.1 (it falls back to gpt-6.2-astra, then gpt-6-astra). This covers a
+    // configured frameworkDefaultModels pin as well. A tier or an unset model is
     // resolved to the id the builder would launch, so the tier default
     // (balanced → gpt-6.2-sol) is covered too. A local-provider launch passes
     // its model verbatim and is never touched.
@@ -10852,8 +10885,7 @@ rm()  { "${shimRunner}" rm  "$@"; }
       // interactive session must not display as a Claude one). Model is the
       // framework-resolved model THIS session was actually launched with —
       // we use launchDefaultModel (post Codex rate-limit swap), not the raw
-      // config default, so GET /sessions reports the real running model and an
-      // operator can confirm what a session picked up after a config change.
+      // config default, so GET /sessions records the model chosen at launch.
       // Left undefined only when no model was pinned (the CLI uses its own
       // account default).
       framework,

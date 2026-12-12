@@ -209,6 +209,8 @@ describe('frameworkSessionLaunch.buildInteractiveLaunch', () => {
         '--dangerously-bypass-approvals-and-sandbox',
         '-c',
         'check_for_update_on_startup=false',
+        '-c',
+        'notice.hide_rate_limit_model_nudge=true',
       ]);
     });
 
@@ -511,12 +513,13 @@ describe('frameworkSessionLaunch.resolveModelForFramework', () => {
       // (luna / sol / astra). See models.ts for the live-probe record.
       expect(resolveModelForFramework('codex-cli', 'fast')).toBe('gpt-6-luna');
       expect(resolveModelForFramework('codex-cli', 'balanced')).toBe('gpt-6.2-sol');
-      expect(resolveModelForFramework('codex-cli', 'capable')).toBe('gpt-6.2-astra');
+      // 2026-12-11: heavy moved to gpt-6.3-astra; fast and balanced unchanged.
+      expect(resolveModelForFramework('codex-cli', 'capable')).toBe('gpt-6.3-astra');
     });
     it('maps legacy Claude tier names to Codex equivalents (cross-port back-compat)', () => {
       expect(resolveModelForFramework('codex-cli', 'haiku')).toBe('gpt-6-luna');
       expect(resolveModelForFramework('codex-cli', 'sonnet')).toBe('gpt-6.2-sol');
-      expect(resolveModelForFramework('codex-cli', 'opus')).toBe('gpt-6.2-astra');
+      expect(resolveModelForFramework('codex-cli', 'opus')).toBe('gpt-6.3-astra');
     });
     it('passes raw Codex model ids through verbatim', () => {
       expect(resolveModelForFramework('codex-cli', 'gpt-5.4-codex')).toBe('gpt-5.4-codex');
@@ -649,11 +652,24 @@ describe('frameworkSessionLaunch — per-agent codex threadline MCP override', (
     expect(joined).toContain('mcp_servers.threadline.command="node"');
     expect(joined).toContain('mcp_servers.threadline.args=');
     expect(joined).toContain('--agent-name');
-    expect(joined).toContain('mcp_servers.threadline.kind="stdio"');
+    // Codex 0.177.x refuses a -c kind override; stdio follows from `command`.
+    expect(joined).not.toContain('mcp_servers.threadline.kind');
     // The -c overrides must precede the positional prompt.
     const lastCIdx = spec.argv.lastIndexOf('-c');
     expect(spec.argv[spec.argv.length - 1]).toBe('reply to peer');
     expect(lastCIdx).toBeLessThan(spec.argv.length - 1);
+  });
+
+  it('both codex launch modes hide the rate-limit model nudge, so no keystroke can lower a running session', () => {
+    const headless = buildHeadlessLaunch('codex-cli', { binaryPath: '/usr/local/bin/codex', prompt: 'x' });
+    const interactive = buildInteractiveLaunch('codex-cli', { binaryPath: '/usr/local/bin/codex' });
+    for (const argv of [headless.argv, interactive.argv]) {
+      const i = argv.indexOf('notice.hide_rate_limit_model_nudge=true');
+      expect(i).toBeGreaterThan(0);
+      expect(argv[i - 1]).toBe('-c');
+    }
+    // Headless: the override precedes the positional prompt.
+    expect(headless.argv.indexOf('notice.hide_rate_limit_model_nudge=true')).toBeLessThan(headless.argv.length - 1);
   });
 
   it('headless codex omits the override when not set', () => {

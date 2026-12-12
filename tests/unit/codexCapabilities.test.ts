@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vites
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { codexSupportsHookTrustBypass, codexSupportsGpt61Sol, codexSupportsNewerModels, codexModelForCli, codexModelForCliAsync, codexCliVersion, codexCliVersionCached, refreshCodexCliVersion, versionProbeTimeoutMs, CODEX_OLDER_CLI_FALLBACKS, __resetCodexCapabilityCache } from '../../src/core/codexCapabilities.js';
+import { codexSupportsHookTrustBypass, codexSupportsGpt61Sol, codexSupportsNewerModels, codexModelForCli, codexModelForCliAsync, codexCliVersion, codexCliVersionCached, refreshCodexCliVersion, versionProbeTimeoutMs, CODEX_OLDER_CLI_FALLBACKS, CODEX_MODEL_MIN_CLI, codexMinCliFor, codexCliRunsModel, __resetCodexCapabilityCache } from '../../src/core/codexCapabilities.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
 const made: string[] = [];
@@ -91,6 +91,7 @@ describe('older-CLI fallback for the GPT-6.x ids (live boundary 2026-11-17: 0.16
       'gpt-6.1-sol': 'gpt-6-sol',
       'gpt-6.2-sol': 'gpt-6-sol',
       'gpt-6.2-astra': 'gpt-6-astra',
+      'gpt-6.3-astra': 'gpt-6.2-astra',
     });
   });
 
@@ -192,8 +193,67 @@ describe('older-CLI fallback for the GPT-6.x ids (live boundary 2026-11-17: 0.16
     expect(codexModelForCli('gpt-6.2-sol', 'x', 'keep', () => null)).toBe('gpt-6.2-sol');
   });
 
+  it('asks an injected probe about each id in the chain', () => {
+    const asked: string[] = [];
+    const probe = (_b: string, id: string) => { asked.push(id); return id !== 'gpt-6.3-astra'; };
+    expect(codexModelForCli('gpt-6.3-astra', 'x', 'fallback', probe)).toBe('gpt-6.2-astra');
+    expect(asked).toEqual(['gpt-6.3-astra', 'gpt-6.2-astra']);
+  });
+
   it('keeps the old gpt-6.1 export as the same gate', () => {
     expect(codexSupportsGpt61Sol).toBe(codexSupportsNewerModels);
+  });
+});
+
+describe('gpt-6.3-astra has its own CLI floor (2026-12-11: answered on 0.177.3, refused on 0.172.0)', () => {
+  it('names 0.177.1 for gpt-6.3-astra and keeps the shared 0.166.0 floor for every other model', () => {
+    expect(CODEX_MODEL_MIN_CLI).toEqual({ 'gpt-6.3-astra': { major: 0, minor: 177, patch: 1 } });
+    expect(codexMinCliFor('gpt-6.3-astra')).toEqual({ major: 0, minor: 177, patch: 1 });
+    for (const id of ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-astra']) {
+      expect(codexMinCliFor(id)).toEqual({ major: 0, minor: 166, patch: 0 });
+    }
+  });
+
+  it.each([
+    ['codex-cli 0.177.3', 'gpt-6.3-astra'],
+    ['codex-cli 0.177.1', 'gpt-6.3-astra'],
+    ['codex-cli 0.180.0', 'gpt-6.3-astra'],
+    ['codex-cli 1.0.0', 'gpt-6.3-astra'],
+    ['codex-cli 0.177.0', 'gpt-6.2-astra'],
+    ['codex-cli 0.172.0', 'gpt-6.2-astra'],
+    ['codex-cli 0.166.0', 'gpt-6.2-astra'],
+    ['codex-cli 0.165.0', 'gpt-6-astra'], // too old for gpt-6.2-astra as well: the chain goes one step further
+  ])('CLI "%s" launches gpt-6.3-astra as %s', async (versionLine, expected) => {
+    const bin = fakeCodex(versionLine);
+    for (const policy of ['fallback', 'keep'] as const) {
+      expect(await codexModelForCliAsync('gpt-6.3-astra', bin, policy)).toBe(expected);
+      expect(codexModelForCli('gpt-6.3-astra', bin, policy)).toBe(expected);
+    }
+  });
+
+  it('other models keep the old floor behaviour on a CLI between the two floors', async () => {
+    const bin = fakeCodex('codex-cli 0.172.0');
+    for (const id of ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-luna']) {
+      expect(await codexModelForCliAsync(id, bin, 'fallback')).toBe(id);
+    }
+    expect(codexSupportsNewerModels(bin)).toBe(true);
+  });
+
+  it('codexCliRunsModel checks each model against its own floor', () => {
+    const mid = fakeCodex('codex-cli 0.172.0');
+    const current = fakeCodex('codex-cli 0.177.1');
+    expect(codexCliRunsModel(mid, 'gpt-6.3-astra')).toBe(false);
+    expect(codexCliRunsModel(mid, 'gpt-6.2-astra')).toBe(true);
+    expect(codexCliRunsModel(current, 'gpt-6.3-astra')).toBe(true);
+    expect(codexCliRunsModel('/nonexistent/codex', 'gpt-6.3-astra')).toBe(false);
+    // A model with no fallback is always runnable, as before.
+    expect(codexCliRunsModel('/nonexistent/codex', 'gpt-6-luna')).toBe(true);
+  });
+
+  it('an unreadable version keeps gpt-6.3-astra for one-shot calls and walks to gpt-6-astra for session launches', async () => {
+    const unknown = fakeCodex('not a version');
+    expect(await codexModelForCliAsync('gpt-6.3-astra', unknown, 'keep')).toBe('gpt-6.3-astra');
+    expect(await codexModelForCliAsync('gpt-6.3-astra', unknown, 'fallback')).toBe('gpt-6-astra');
   });
 });
 

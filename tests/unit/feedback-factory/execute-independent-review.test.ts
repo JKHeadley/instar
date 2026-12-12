@@ -44,6 +44,10 @@ describe('judgeRoutedFeedbackReview', () => {
     expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6.1-sol' }, opus], 'opus').reason).toBe('required-codex-model-mismatch');
     expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: undefined }, opus], 'opus').reason).toBe('required-codex-model-mismatch');
   });
+  it('accepts gpt-6.3-astra (the capable model since 2026-12-11) for an astra lead only', () => {
+    expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6.3-astra' }, opus], 'astra')).toEqual({ pass: true, reason: 'pass:feedback-routing-v1:astra:gpt-6.3-astra+claude-opus-5-5' });
+    expect(judgeRoutedFeedbackReview([{ ...ok('codex-cli', 'CLEAN'), model: 'gpt-6.3-astra' }, opus], 'opus').reason).toBe('required-codex-model-mismatch');
+  });
 });
 
 describe('judgeIndependentReview', () => {

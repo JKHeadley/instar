@@ -4,7 +4,13 @@ import { newestCodexFamilyModel, resolveFrameworkModelDefault } from '../../src/
 describe('framework model defaults', () => {
   it('resolves a family from the packaged registry', () => {
     expect(resolveFrameworkModelDefault('codex-cli', 'latest:sol')).toBe('gpt-6.2-sol');
-    expect(resolveFrameworkModelDefault('codex-cli', 'latest:astra')).toBe('gpt-6.2-astra');
+    expect(resolveFrameworkModelDefault('codex-cli', 'latest:astra')).toBe('gpt-6.3-astra');
+  });
+
+  it('latest:astra follows the newest live astra row (gpt-6.3-astra since 2026-12-11), never a retired one', () => {
+    expect(resolveFrameworkModelDefault('codex-cli', 'latest:astra')).toBe('gpt-6.3-astra');
+    // The older astra ids stay valid as exact pins.
+    expect(resolveFrameworkModelDefault('codex-cli', 'gpt-6.2-astra')).toBe('gpt-6.2-astra');
   });
 
   it('sorts versions numerically and keeps model families separate', () => {

@@ -72,6 +72,11 @@ import type { ModelTier } from '../../types.js';
  * 0.165.0 and older refuse them, so launchers on an older CLI take the
  * CODEX_OLDER_CLI_FALLBACKS model (gpt-6-sol / gpt-6-astra) from
  * src/core/codexCapabilities.ts. There is no gpt-6.2-luna, so fast stays gpt-6-luna.
+ *
+ * MOVED 2026-12-11 on the owner's decision: capable=gpt-6.3-astra (released that
+ * day, answered on CLI 0.177.3; needs 0.177.1 or later, 0.172.0 refuses it). A CLI
+ * below 0.177.1 takes gpt-6.2-astra, which is a fallback with its own 0.166.0
+ * floor. fast and balanced are unchanged.
  * This was the THIRD retirement in this class (2026-04-14 `-codex` suffix, 2026-06-03
  * gpt-5.2) and the first where the SAFETY FLOOR itself was dead — so the self-heal in
  * CodexCliIntelligenceProvider retried onto another rejected model and the fleet stayed
@@ -140,7 +145,12 @@ const TIER_TO_MODEL: Record<ModelTier, string> = {
   // heavy — frontier reasoning model; hard problems + the user's main chat.
   // gpt-5.5 was retired 2026-09-09 (404s); gpt-6-astra is the live frontier id.
   // 2026-11-17: gpt-6.2-astra (older CLIs fall back to gpt-6-astra).
-  capable: 'gpt-6.2-astra',
+  // 2026-12-11: gpt-6.3-astra on the owner's decision. Released that day; it
+  // answered on codex CLI 0.177.3 with a ChatGPT sign-in and needs 0.177.1 or
+  // later (0.172.0 refuses it). A CLI below 0.177.1 launches gpt-6.2-astra
+  // instead, and below 0.166.0 gpt-6-astra (CODEX_OLDER_CLI_FALLBACKS and
+  // CODEX_MODEL_MIN_CLI in src/core/codexCapabilities.ts).
+  capable: 'gpt-6.3-astra',
 };
 
 /**

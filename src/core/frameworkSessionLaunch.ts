@@ -88,9 +88,11 @@ export function resolveModelForFramework(
     // 2026-11-17: medium → gpt-6.2-sol, heavy → gpt-6.2-astra (CLI >= 0.166.0;
     // SessionManager.resolveCodexLaunchModel swaps in gpt-6-sol / gpt-6-astra on
     // an older CLI). No gpt-6.2-luna exists, so light stays gpt-6-luna.
+    // 2026-12-11: heavy → gpt-6.3-astra (CLI >= 0.177.1; an older CLI launches
+    // gpt-6.2-astra, or gpt-6-astra below 0.166.0).
     if (key === 'fast' || key === 'haiku') return 'gpt-6-luna';      // light tier
     if (key === 'balanced' || key === 'sonnet') return 'gpt-6.2-sol';  // medium
-    if (key === 'capable' || key === 'opus') return 'gpt-6.2-astra';  // heavy — frontier
+    if (key === 'capable' || key === 'opus') return 'gpt-6.3-astra';  // heavy — frontier
     return modelOrTier;
   }
   if (framework === 'gemini-cli') {
@@ -220,12 +222,26 @@ export function resolveInteractiveLaunchModel(
  */
 const CODEX_NO_UPDATE_PROMPT_FLAGS = ['-c', 'check_for_update_on_startup=false'];
 
+/**
+ * Codex offers, near an account's usage limit, to move a running session to a smaller model ("Approaching
+ * rate limits ... Uses fewer credits for upcoming turns / Keep current model"). Anything typed into the
+ * pane can answer it, and an answered switch stays for the life of the session: on 2026-12-11 four builder
+ * sessions were found on the small model three days after such a switch, while their record still showed
+ * the launch model. Hiding the nudge (the "Hide future rate limit reminders" choice, set at launch) means
+ * no keystroke can lower a session. Accepted by Codex's strict config parser (0.177.x); older versions
+ * ignore it. Both launch modes carry it.
+ */
+const CODEX_NO_MODEL_NUDGE_FLAGS = ['-c', 'notice.hide_rate_limit_model_nudge=true'];
+
 function codexThreadlineMcpFlags(mcp?: { command: string; args: string[] }): string[] {
   if (!mcp) return [];
   return [
     '-c', `mcp_servers.threadline.command=${JSON.stringify(mcp.command)}`,
     '-c', `mcp_servers.threadline.args=${JSON.stringify(mcp.args)}`,
-    '-c', `mcp_servers.threadline.kind=${JSON.stringify('stdio')}`,
+    // No `kind` override: a server with a `command` is stdio already, and Codex CLI 0.177.x refuses
+    // `-c mcp_servers.*.kind` ("unknown configuration field"), which killed every new Codex launch on
+    // 2026-12-11. Checked on 0.172.0: with or without it, the launch behaves the same, including when
+    // the shared config already holds an HTTP entry of the same name.
     // Long waits (docs/specs/threadline-mcp-local-http.md "Bounds", deadline 5):
     // threadline_send may wait up to 300 s for a reply; the client must outlast
     // the server-side deadlines. Ships live for the stdio helper too.
@@ -618,6 +634,7 @@ const codexCliBuilder: Builder = (options) => {
     argv.push('--dangerously-bypass-hook-trust');
   }
   argv.push(...CODEX_NO_UPDATE_PROMPT_FLAGS);
+  argv.push(...CODEX_NO_MODEL_NUDGE_FLAGS);
   argv.push(...codexThreadlineWiringFlags(options));
   // Topic Profile §6 — thinking mode → codex reasoning effort. `max` → xhigh;
   // `off` → low (codex reasoning models have no off level; the profile write
@@ -1340,6 +1357,8 @@ const codexCliHeadlessBuilder: HeadlessBuilder = (options) => {
   // override, goes before `-m <model> <prompt>` — with or without the --oss local provider.
   const thinking = options.thinkingMode ? codexThinkingTranslator(options.thinkingMode, null) : null;
   if (thinking) argv.push(...thinking.argv);
+  // After the sandbox and network overrides, before the positional prompt.
+  argv.push(...CODEX_NO_MODEL_NUDGE_FLAGS);
   argv.push('-m', model, options.prompt);
   return {
     ...(thinking ? { applied: thinking.applied, dropped: thinking.dropped } : {}),

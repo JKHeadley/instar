@@ -166,16 +166,24 @@
       },
       "topModels": [
         {
-          "id": "gpt-6.2-astra",
+          "id": "gpt-6.3-astra",
           "role": "capable-openai",
           "frontier": true,
+          "pricing": null,
+          "verifiedAt": "2026-12-11",
+          "note": "Released 2026-12-11. Live-probed that day: answered on codex CLI 0.177.3 with a ChatGPT sign-in. It needs codex CLI 0.177.1 or later; 0.172.0 refuses it. The codex `capable` tier target since 2026-12-11 on the owner's decision; a CLI below 0.177.1 falls back to gpt-6.2-astra (and below 0.166.0 to gpt-6-astra). Pricing not yet published for this id."
+        },
+        {
+          "id": "gpt-6.2-astra",
+          "role": "capable-openai-older-cli-fallback",
+          "frontier": false,
           "pricing": {
             "inPerMtok": 8,
             "outPerMtok": 40,
             "currency": "USD"
           },
           "verifiedAt": "2026-11-17",
-          "note": "Released 2026-11-17. Live-probed that day on codex CLI 0.169.0 on all five Codex accounts (listed in models_cache.json; codex exec answered OK), and on CLI 0.166.0 and 0.168.0. CLI 0.165.0, 0.160.0 and 0.156.1 refuse it (400 'not supported when using Codex with a ChatGPT account'). The codex `capable` tier target since 2026-11-17 on the operator's directive to move all codex usage to the GPT-6.2 family; a CLI below 0.166.0 falls back to gpt-6-astra. List price from the OpenRouter models API on 2026-11-17 (also in routing-prices.manifest.json)."
+          "note": "Released 2026-11-17. Live-probed that day on codex CLI 0.169.0 on all five Codex accounts (listed in models_cache.json; codex exec answered OK), and on CLI 0.166.0 and 0.168.0. CLI 0.165.0, 0.160.0 and 0.156.1 refuse it (400 'not supported when using Codex with a ChatGPT account'). The codex `capable` tier target from 2026-11-17 (the operator's directive to move all codex usage to the GPT-6.2 family) until 2026-12-11, when the capable tier moved to gpt-6.3-astra; it remains the model a Codex CLI from 0.166.0 up to (not including) 0.177.1 runs instead, and a CLI below 0.166.0 falls back to gpt-6-astra. List price from the OpenRouter models API on 2026-11-17 (also in routing-prices.manifest.json)."
         },
         {
           "id": "gpt-6.2-sol",
