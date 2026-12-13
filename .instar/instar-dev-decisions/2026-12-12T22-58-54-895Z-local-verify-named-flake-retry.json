@@ -1,0 +1,82 @@
+{
+  "ts": "2026-12-12T22:58:54.895Z",
+  "slug": "local-verify-named-flake-retry",
+  "headCommit": "5d0d5fc249584b088d232df0fe8e884ddc6c52e1",
+  "suggestedTier": 2,
+  "declaredTier": 3,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 159,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts",
+      "src/localVerify/unhandledErrorsReporter.ts"
+    ],
+    "addedLines": 140,
+    "deletedLines": 19
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The verifier verdict path handles new evidence and keeps the existing verdict authority.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-11-26T19-32-44-425Z-local-verify-named-flake-retry-53285786.json",
+      "hash": "0207127cfbcfe9a0ce582242a91a08a9bd800123",
+      "staged": false
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/local-verify-named-flake-retry.md",
+      "hash": "dd5424dfafc3b0e19055098482d6b1fd0cdb5d4a",
+      "stagedHash": "dd5424dfafc3b0e19055098482d6b1fd0cdb5d4a"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-named-flake-retry.md",
+      "hash": "6db81bd4ac0bca05f84c2becd83ffbd65ee635ea",
+      "stagedHash": "6db81bd4ac0bca05f84c2becd83ffbd65ee635ea",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-named-flake-retry-convergence.md",
+        "stagedHash": "862b0d44f08237d987ea85036c3f0d6e3c631c0f"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 301
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 127,
+        "deleted": 17,
+        "baseBlob": "80beb315770066e551da2698d65545075ed0952c",
+        "stagedBlob": "ca7d408d353c303818152c1fd78c9b5d0178b992"
+      },
+      {
+        "path": "src/localVerify/unhandledErrorsReporter.ts",
+        "added": 13,
+        "deleted": 2,
+        "baseBlob": "6dec067ea0d6decbf8b4ff39c17d8d6d02c05778",
+        "stagedBlob": "db6130a9a23bdb2f745a4d07ddd401b8cdafa383"
+      }
+    ]
+  }
+}

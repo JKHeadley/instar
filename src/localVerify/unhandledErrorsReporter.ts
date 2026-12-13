@@ -121,14 +121,25 @@ export function readUnhandledErrors(text: string | null, requireEmptyMessagesFor
   }
 }
 
-/** An exact, complete list of the worker's task-update RPC timeout, or null. */
+/**
+ * The vitest worker RPC timeouts that say only that the main process answered a worker late
+ * under load: the task-update report, and the snapshot-saved report every test file sends at its
+ * end (Studio main 6c03b98f, 12 Dec 2026: the unit lane exited 1 with zero failed tests and only
+ * 'Timeout calling "snapshotSaved"'; it replaces the stale pull request #3929).
+ */
+export const WORKER_RPC_TIMEOUT_MESSAGES: ReadonlySet<string> = new Set([
+  '[vitest-worker]: Timeout calling "onTaskUpdate"',
+  '[vitest-worker]: Timeout calling "snapshotSaved"',
+]);
+
+/** The count when every recorded error is one of the worker RPC timeouts above (complete list), or null. */
 export function readTaskUpdateTimeouts(text: string | null): number | null {
   if (text === null || text.length > 16 * 1024) return null;
   try {
     const report = JSON.parse(text) as Partial<UnhandledErrorsFile> | null;
     if (report?.v !== 1 || !Array.isArray(report.messages) || report.messages.length === 0 || report.messages.length > 5
         || report.messages.length !== report.unhandledErrors) return null;
-    return report.messages.every(message => message === '[vitest-worker]: Timeout calling "onTaskUpdate"')
+    return report.messages.every(message => typeof message === 'string' && WORKER_RPC_TIMEOUT_MESSAGES.has(message))
       ? report.messages.length
       : null;
   } catch {

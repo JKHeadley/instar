@@ -1,0 +1,74 @@
+{
+  "ts": "2026-12-12T22:05:43.606Z",
+  "slug": "manual-merge-main-grace",
+  "headCommit": "5d0d5fc249584b088d232df0fe8e884ddc6c52e1",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 57,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 56,
+    "deletedLines": 1
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The change modifies Local Verify scheduling or proof eligibility and retains the existing authority gates.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T21-31-54-466Z-manual-merge-main-grace-d33972b1.json",
+      "hash": "cd3d996e204d2f98cfce9a6e704cf0c0c48c1e87",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/manual-merge-main-grace.md",
+      "hash": "2b60dea15623c626ca2101814f7dec50dc91e77e",
+      "stagedHash": "2b60dea15623c626ca2101814f7dec50dc91e77e"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-squash-main-credit.md",
+      "hash": "ff7334af4c65a488dbf64a39ba94a4abcaee0e46",
+      "stagedHash": "ff7334af4c65a488dbf64a39ba94a4abcaee0e46",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-squash-main-credit-convergence.md",
+        "stagedHash": "976b5942f22c22de2bd8202391ad1dac7d372db3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 172
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 56,
+        "deleted": 1,
+        "baseBlob": "80beb315770066e551da2698d65545075ed0952c",
+        "stagedBlob": "9cbeff1489e4f1058aec037a0758162bc8f50c45"
+      }
+    ]
+  }
+}

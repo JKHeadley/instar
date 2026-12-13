@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "slug": "manual-merge-main-grace",
+  "sessionId": "36724caa-de4b-4fba-bd2a-49aec45e4311",
+  "timestamp": "2026-12-12T21:31:54.466Z",
+  "artifactPath": "upgrades/side-effects/manual-merge-main-grace.md",
+  "artifactSha256": "6bf66a3a531a1bc2c7d17aba1870e69b9b005079027bd27aeea36cfeef66ff85",
+  "specPath": "docs/specs/local-verify-squash-main-credit.md",
+  "coveredFiles": [
+    "src/localVerify/LocalVerifyService.ts",
+    "tests/unit/localVerify/LocalVerifyService.test.ts",
+    "upgrades/eli16/manual-merge-main-grace.md",
+    "upgrades/next/manual-merge-main-grace.md",
+    "upgrades/side-effects/manual-merge-main-grace.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The change modifies Local Verify scheduling or proof eligibility and retains the existing authority gates.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

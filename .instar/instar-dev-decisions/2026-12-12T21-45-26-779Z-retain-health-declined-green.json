@@ -1,0 +1,74 @@
+{
+  "ts": "2026-12-12T21:45:26.779Z",
+  "slug": "retain-health-declined-green",
+  "headCommit": "a83f7b3cae65c07a49251dcecd63d41d0ac5f1ee",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 50,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/localVerify/LocalVerifyService.ts"
+    ],
+    "addedLines": 43,
+    "deletedLines": 7
+  },
+  "causalAutopsy": null,
+  "classClosure": null,
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "The dispatcher re-offers a previously declined result once under the existing exact-base merge proof.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-12T20-46-35-045Z-retain-health-declined-green-cf2799c3.json",
+      "hash": "1fee996260f5060acefe4f6cc6a5e2a4462edddb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/retain-health-declined-green.md",
+      "hash": "65f04d5ace3e193c17885b298ea20b969ade7b0d",
+      "stagedHash": "65f04d5ace3e193c17885b298ea20b969ade7b0d"
+    },
+    "spec": {
+      "path": "docs/specs/local-verify-squash-main-credit.md",
+      "hash": "ff7334af4c65a488dbf64a39ba94a4abcaee0e46",
+      "stagedHash": "ff7334af4c65a488dbf64a39ba94a4abcaee0e46",
+      "staged": false,
+      "convergenceReport": {
+        "path": "docs/specs/reports/local-verify-squash-main-credit-convergence.md",
+        "stagedHash": "976b5942f22c22de2bd8202391ad1dac7d372db3"
+      }
+    },
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": "missing",
+      "8. Rollback cost": "missing",
+      "Second-pass review": {
+        "present": true,
+        "chars": 303
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/localVerify/LocalVerifyService.ts",
+        "added": 43,
+        "deleted": 7,
+        "baseBlob": "21a274dba29b31a72954e3ab3b74b38b3753cb17",
+        "stagedBlob": "92a8499aed1ba920131f40683ce9bda22e54daf0"
+      }
+    ]
+  }
+}
