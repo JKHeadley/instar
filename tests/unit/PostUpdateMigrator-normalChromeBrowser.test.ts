@@ -34,7 +34,7 @@ import {
 } from '../../src/core/PostUpdateMigrator.js';
 import { generateClaudeMd } from '../../src/scaffold/templates.js';
 import { BROWSER_SCRIPT_NAMES } from '../../src/commands/init.js';
-import { NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING, NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION, NORMAL_CHROME_BROWSER_MAC_INPUT_REPLACEMENTS, NORMAL_CHROME_BROWSER_MAC_FOCUS_OLD, NORMAL_CHROME_BROWSER_MAC_FOCUS_NEW } from '../../src/data/builtinSkillContent.js';
+import { NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING, NORMAL_CHROME_BROWSER_MAC_INPUT_SECTION, NORMAL_CHROME_BROWSER_MAC_INPUT_REPLACEMENTS, NORMAL_CHROME_BROWSER_MAC_FOCUS_OLD, NORMAL_CHROME_BROWSER_MAC_FOCUS_NEW, NORMAL_CHROME_BROWSER_PRIVATE_VAULT_REPLACEMENTS, NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX, NORMAL_CHROME_BROWSER_LINUX_SECTION } from '../../src/data/builtinSkillContent.js';
 import { NORMAL_CHROME_BROWSER_SKILL_CONTENT, NORMAL_CHROME_BROWSER_SHARED_RULES, NORMAL_CHROME_BROWSER_WINDOWS_SECTION, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING, NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_NOTE, NORMAL_CHROME_BROWSER_PAGE_NOT_RENDERING_ROW, NORMAL_CHROME_BROWSER_LAUNCH_ROW_ANCHOR, NORMAL_CHROME_BROWSER_LAUNCH_ROW_FLAG_SENTENCE } from '../../src/data/builtinSkillContent.js';
 import { SafeFsExecutor } from '../../src/core/SafeFsExecutor.js';
 
@@ -43,7 +43,7 @@ const HEADING = NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING;
 const HEADING_V1 = NORMAL_CHROME_BROWSER_CLAUDEMD_HEADING_V1;
 const V1_FIXTURE = path.resolve(process.cwd(), 'tests/fixtures/skills/normal-chrome-browser-v1.md');
 
-function call(m: PostUpdateMigrator, method: 'migrateClaudeMd' | 'migrateScripts' | 'migrateNormalChromeBrowserSkill' | 'migrateNormalChromeWindowsBlankPageNote' | 'migrateNormalChromeWindowsPickerNote' | 'migrateNormalChromeMacInput' | 'migrateAccountActionSafetySkill' | 'migrateFrameworkShadowCapabilities'): MigrationResult {
+function call(m: PostUpdateMigrator, method: 'migrateClaudeMd' | 'migrateScripts' | 'migrateNormalChromeBrowserSkill' | 'migrateNormalChromeWindowsBlankPageNote' | 'migrateNormalChromeWindowsPickerNote' | 'migrateNormalChromeMacInput' | 'migrateNormalChromePrivateVaultInput' | 'migrateAccountActionSafetySkill' | 'migrateFrameworkShadowCapabilities'): MigrationResult {
   const result: MigrationResult = { upgraded: [], skipped: [], errors: [] };
   (m as unknown as Record<string, (r: MigrationResult) => void>)[method](result);
   return result;
@@ -303,6 +303,7 @@ describe('PostUpdateMigrator — normal-Chrome browser', () => {
 
     const PICKER_LABEL = 'skills/normal-chrome-browser/SKILL.md (Windows file picker and secret input)';
     const MAC_INPUT_LABEL = 'skills/normal-chrome-browser/SKILL.md (macOS real click and key press: chrome-input.sh)';
+    const VAULT_LABEL = 'skills/normal-chrome-browser/SKILL.md (private vault delivery)';
 
     it('the Windows skill migrations bring an untouched previous copy to fresh-install parity (LF and CRLF), once', () => {
       fs.mkdirSync(path.dirname(skillPath()), { recursive: true });
@@ -310,15 +311,19 @@ describe('PostUpdateMigrator — normal-Chrome browser', () => {
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([NOTE_LABEL]);
       expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([PICKER_LABEL]);
       expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([MAC_INPUT_LABEL]);
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([VAULT_LABEL]);
       expect(fs.readFileSync(skillPath(), 'utf-8')).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT);
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([]);
       expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([]);
       expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([]);
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([]);
       fs.writeFileSync(skillPath(), previous().replace(/\n/g, '\r\n'));
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([NOTE_LABEL]);
       expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([PICKER_LABEL]);
       expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([MAC_INPUT_LABEL]);
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([VAULT_LABEL]);
       expect(fs.readFileSync(skillPath(), 'utf-8')).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(/\n/g, '\r\n'));
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([]);
     });
 
     it('an edited copy gets the Windows notes in place and keeps its own text', () => {
@@ -327,6 +332,7 @@ describe('PostUpdateMigrator — normal-Chrome browser', () => {
       expect(call(m, 'migrateNormalChromeWindowsBlankPageNote').upgraded).toEqual([NOTE_LABEL]);
       expect(call(m, 'migrateNormalChromeWindowsPickerNote').upgraded).toEqual([PICKER_LABEL]);
       expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([MAC_INPUT_LABEL]);
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([VAULT_LABEL]);
       const after = fs.readFileSync(skillPath(), 'utf-8');
       expect(after).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT + '\n## My notes\n\nkeep me\n');
       expect(after.indexOf(NORMAL_CHROME_BROWSER_WINDOWS_BLANK_PAGE_HEADING)).toBeLessThan(after.indexOf(NORMAL_CHROME_BROWSER_SKILL_MARKER));
@@ -432,6 +438,122 @@ describe('PostUpdateMigrator — normal-Chrome browser', () => {
       call(m, 'migrateNormalChromeWindowsPickerNote');
       expect(call(m, 'migrateNormalChromeMacInput').upgraded).toEqual([]);
       expect(count(fs.readFileSync(skillPath(), 'utf-8'), NORMAL_CHROME_BROWSER_MAC_INPUT_HEADING)).toBe(1);
+    });
+  });
+
+  describe('migrateNormalChromePrivateVaultInput (secret-get private delivery)', () => {
+    const LABEL = 'skills/normal-chrome-browser/SKILL.md (private vault delivery)';
+    const V2_FIXTURE = path.resolve(process.cwd(), 'tests/fixtures/skills/normal-chrome-browser-v2.md');
+    const V3_FIXTURE = path.resolve(process.cwd(), 'tests/fixtures/skills/normal-chrome-browser-v3.md');
+    const write = (text: string) => { fs.mkdirSync(path.dirname(skillPath()), { recursive: true }); fs.writeFileSync(skillPath(), text); };
+    const read = () => fs.readFileSync(skillPath(), 'utf-8');
+    /** The shipped text just before private delivery: every new sentence put back to its old wording. */
+    const previousShipped = (): string => {
+      let t = NORMAL_CHROME_BROWSER_SKILL_CONTENT;
+      for (const [oldText, newText] of NORMAL_CHROME_BROWSER_PRIVATE_VAULT_REPLACEMENTS) t = t.split(newText).join(oldText);
+      return t;
+    };
+    /** Each old sentence the real shipped fixtures carry (frozen hashes unchanged). */
+    const oldSentencesIn = (text: string) => NORMAL_CHROME_BROWSER_PRIVATE_VAULT_REPLACEMENTS.filter(([o]) => text.includes(o)).length;
+
+    it('each old sentence is real shipped text; the current text has none of them and each new sentence once; no new sentence contains its old one', () => {
+      expect(createHash('sha256').update(fs.readFileSync(V3_FIXTURE, 'utf-8')).digest('hex')).toBe('0eba71ec8c2eca715f5bcb3140743b75df8e1411f3ad2b6be4fdc6e0c86da457');
+      expect(oldSentencesIn(fs.readFileSync(V3_FIXTURE, 'utf-8'))).toBe(3);
+      expect(oldSentencesIn(fs.readFileSync(V2_FIXTURE, 'utf-8'))).toBe(3);
+      expect(oldSentencesIn(fs.readFileSync(V1_FIXTURE, 'utf-8'))).toBe(3);
+      for (const [oldText, newText] of NORMAL_CHROME_BROWSER_PRIVATE_VAULT_REPLACEMENTS) {
+        expect(NORMAL_CHROME_BROWSER_SKILL_CONTENT, oldText).not.toContain(oldText);
+        expect(newText.includes(oldText), oldText).toBe(false);
+      }
+      for (const [, newText] of NORMAL_CHROME_BROWSER_PRIVATE_VAULT_REPLACEMENTS.slice(0, 3)) expect(count(NORMAL_CHROME_BROWSER_SKILL_CONTENT, newText), newText).toBe(1);
+      expect(NORMAL_CHROME_BROWSER_SKILL_CONTENT).not.toContain('secret-get.mjs authToken`');
+      expect(NORMAL_CHROME_BROWSER_SKILL_CONTENT).not.toContain('read it with `node .instar/scripts/secret-get.mjs');
+      expect(NORMAL_CHROME_BROWSER_SKILL_CONTENT).not.toContain('get its own API token');
+      // The output warning and the private-capture route stay in the shipped text.
+      expect(count(NORMAL_CHROME_BROWSER_SKILL_CONTENT, 'this discards the client’s output')).toBe(2);
+      expect(count(NORMAL_CHROME_BROWSER_SKILL_CONTENT, '`--pipe-fd3` to capture the token privately')).toBe(2);
+      expect(previousShipped()).not.toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT);
+    });
+
+    it('brings the previous shipped copy to fresh-install parity, LF and CRLF, and a second run is a no-op', () => {
+      write(previousShipped());
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([LABEL]);
+      expect(read()).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT);
+      expect(call(m, 'migrateNormalChromePrivateVaultInput')).toEqual({ upgraded: [], skipped: [], errors: [] });
+      write(previousShipped().replace(/\n/g, '\r\n'));
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([LABEL]);
+      expect(read()).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT.replace(/\n/g, '\r\n'));
+      expect(call(m, 'migrateNormalChromePrivateVaultInput')).toEqual({ upgraded: [], skipped: [], errors: [] });
+    });
+
+    it('replaces whole sentences only: no old surrounding words are left beside the new command', () => {
+      write(fs.readFileSync(V3_FIXTURE, 'utf-8'));
+      call(m, 'migrateNormalChromePrivateVaultInput');
+      const after = read();
+      expect(after).not.toContain('read it with');
+      expect(after).not.toContain('get its own API token');
+      expect(after).not.toContain('Credentials come from the vault');
+      expect(after).not.toContain('secret-get.mjs authToken`');
+    });
+
+    it('an edited copy keeps its edits, the old sentences in its kept text are replaced, a rewritten sentence is left alone, and the appendix shared rules stay current', () => {
+      const v2 = fs.readFileSync(V2_FIXTURE, 'utf-8');
+      const rewritten = 'Outside a spawned session I use my own wrapper script for the token.';
+      const edited = v2.replace(NORMAL_CHROME_BROWSER_PRIVATE_VAULT_REPLACEMENTS[1][0], rewritten) + '\n## My notes\n\nkeep me\n';
+      for (const eol of ['\n', '\r\n']) {
+        write(edited.replace(/\n/g, eol));
+        call(m, 'migrateNormalChromeBrowserSkill');
+        expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([LABEL]);
+        const after = read();
+        expect(eol === '\n' || !/[^\r]\n/.test(after)).toBe(true);
+        const lf = after.replace(/\r\n/g, '\n');
+        expect(lf).toContain('## My notes\n\nkeep me');
+        expect(lf).toContain(rewritten);
+        expect(lf).toContain(NORMAL_CHROME_BROWSER_LINUX_SECTION.trim());
+        expect(oldSentencesIn(lf)).toBe(0);
+        expect(lf).toContain(NORMAL_CHROME_BROWSER_PRIVATE_VAULT_REPLACEMENTS[0][1]);
+        expect(lf).toContain(NORMAL_CHROME_BROWSER_PRIVATE_VAULT_REPLACEMENTS[2][1]);
+        expect(call(m, 'migrateNormalChromeBrowserSkill').upgraded).toEqual([]);
+        expect(call(m, 'migrateNormalChromePrivateVaultInput')).toEqual({ upgraded: [], skipped: [], errors: [] });
+        expect(read()).toBe(after);
+      }
+    });
+
+    it('an edited first-shipped (v1) copy gets the appendix and its kept v1 sentences replaced, once', () => {
+      write(fs.readFileSync(V1_FIXTURE, 'utf-8') + '\n## My notes\n\nkeep me\n');
+      call(m, 'migrateNormalChromeBrowserSkill');
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([LABEL]);
+      const after = read();
+      expect(after).toContain('## My notes\n\nkeep me');
+      expect(after).toContain(NORMAL_CHROME_BROWSER_SKILL_WINDOWS_APPENDIX.trim());
+      expect(oldSentencesIn(after)).toBe(0);
+      expect(after).not.toContain('secret-get.mjs authToken`');
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([]);
+    });
+
+    it('leaves the current shipped text, another skill and a missing file alone', () => {
+      write(NORMAL_CHROME_BROWSER_SKILL_CONTENT);
+      expect(call(m, 'migrateNormalChromePrivateVaultInput')).toEqual({ upgraded: [], skipped: [], errors: [] });
+      const other = '---\nname: something-else\n---\n' + NORMAL_CHROME_BROWSER_PRIVATE_VAULT_REPLACEMENTS[1][0] + '\n';
+      write(other);
+      expect(call(m, 'migrateNormalChromePrivateVaultInput').upgraded).toEqual([]);
+      expect(read()).toBe(other);
+      SafeFsExecutor.safeRmSync(skillPath(), { force: true, operation: 'tests/unit/PostUpdateMigrator-normalChromeBrowser.test.ts private-vault' });
+      expect(call(m, 'migrateNormalChromePrivateVaultInput')).toEqual({ upgraded: [], skipped: [], errors: [] });
+    });
+
+    it('in the real order, every shipped version ends at the current text and a second pass changes nothing', () => {
+      const order = ['migrateNormalChromeBrowserSkill', 'migrateAccountActionSafetySkill', 'migrateNormalChromeWindowsBlankPageNote', 'migrateNormalChromeWindowsPickerNote', 'migrateNormalChromeMacInput', 'migrateNormalChromePrivateVaultInput'] as const;
+      for (const fixture of [V1_FIXTURE, V2_FIXTURE, V3_FIXTURE]) {
+        for (const eol of ['\n', '\r\n']) {
+          write(fs.readFileSync(fixture, 'utf-8').replace(/\n/g, eol));
+          for (const step of order) expect(call(m, step).errors, `${fixture} ${step}`).toEqual([]);
+          const after = read();
+          expect(after.replace(/\r\n/g, '\n'), fixture).toBe(NORMAL_CHROME_BROWSER_SKILL_CONTENT);
+          for (const step of order) expect(call(m, step).upgraded, `${fixture} ${step} second pass`).toEqual([]);
+          expect(read()).toBe(after);
+        }
+      }
     });
   });
 
