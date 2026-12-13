@@ -68,15 +68,6 @@ concurrency:
   # the evidence a merge was sound. Only branch/PR runs supersede.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-# npm registry retries for every `npm ci` step. Without these, one connect
-# ETIMEDOUT / IPv6 ENETUNREACH to the registry fails a whole job: main CI failed
-# that way on 5+ distinct commits between 2026-12-03 and 2026-12-11. npm defaults
-# are 2 retries at 10s-60s; these give 5 at 20s-120s.
-env:
-  NPM_CONFIG_FETCH_RETRIES: "5"
-  NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "20000"
-  NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "120000"
-
 # EVERY JOB DECLARES timeout-minutes (ACT-059). Without one a job inherits
 # GitHub's 6-hour default, and on 2026-10-08 a hung unit shard held PR 2141
 # BLOCKED for 6h00m while every other check was green. Limits are about twice
