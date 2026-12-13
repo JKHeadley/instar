@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-13T20:09:50.329Z",
+  "slug": "group-28-df5f97c4",
+  "headCommit": "df5f97c4eb8a6c87e1c9f5db163921b6625bdb7f",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 81,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-failure-diagnostics.md",
+      "src/localVerify/failureEvidence.ts"
+    ],
+    "addedLines": 78,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "The summary formatter only changes stored diagnostic text. It cannot schedule another verification, trigger a repair or change the result."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "One reviewed verifier correction with matching unit tests and awareness guidance.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T20-08-28-003Z-group-28-df5f97c4-017556b9.json",
+      "hash": "6b6005dbe51a003e8220b6ca2fe82d3136e982e4",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-28-df5f97c4.md",
+      "hash": "7dd7b4ca46a7e8432fe449ef52ed649a12a12da9",
+      "stagedHash": "7dd7b4ca46a7e8432fe449ef52ed649a12a12da9"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 118
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 138
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 414
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-failure-diagnostics.md",
+        "added": 1,
+        "deleted": 1,
+        "baseBlob": "bcae376b430ee4de431a676c4ef088fc7038050a",
+        "stagedBlob": "ca7e72cb4577ebb049dd0b8b25ce1824c2d92ff1"
+      },
+      {
+        "path": "src/localVerify/failureEvidence.ts",
+        "added": 77,
+        "deleted": 2,
+        "baseBlob": "3b31c317996742cdadcd187dbab135f6282cda34",
+        "stagedBlob": "da137569c8c376038df502bdf1c01bf8adb33a95"
+      }
+    ]
+  }
+}

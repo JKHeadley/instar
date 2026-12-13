@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { ParsedLaneReport } from './laneReport.js';
 import { scrubForStore } from '../core/durableSecretScrub.js';
+import { FAILURE_MESSAGE_MAX } from './laneReport.js';
 
 /** One private diagnostic per kept failed checkout; never used to decide a verdict. */
 export const FAILURE_EVIDENCE_BYTES = 64 * 1024;
@@ -101,6 +102,79 @@ export function maskedTail(text: string, max: number = PROCESS_TAIL_CHARS): { te
   return { text: masked, cut };
 }
 
+/**
+ * Any assertion text that opens like a cut notice ("[BOUNDED INPUT"), whether the parser's own
+ * leading-cut disclosure from boundedTail or a reporter's imitation of it. The notice text comes
+ * with untrusted text and is never echoed.
+ */
+const CUT_NOTICE_LIKE = /^\s*\[\s*BOUNDED INPUT/i;
+export const TAIL_WITHHELD = '[withheld: this assertion message was cut by the parser, or opens like a cut notice, so none of it is kept here; the raw report copy has it]';
+export const HEAD_CUT_MARK = ' [cut at the parser bound: the last partial value is left out]';
+export const MASK_FAILED = '[REDACTED:failure-text-mask-error]';
+/** The start of the parser's file-level fallback message (laneReport fileLevelFallbackMessage). */
+const FALLBACK_PREFIX = 'file-level failure (status ';
+const FALLBACK_BASE = /^file-level failure \(status ([a-z]+), no message from the reporter\): (no test results|\d+ [a-z]+(?:, \d+ [a-z]+)*)/;
+/** The status words the fallback may name and still be kept: every other word may be a 40-character cut and is withheld. */
+const FALLBACK_WORDS = new Set(['passed', 'failed', 'skipped', 'pending', 'todo', 'disabled', 'unknown', 'missing']);
+const FALLBACK_NONE_FOUND = '; lane reporter checked suite/hook errors and unhandled errors for this file: none found';
+export const FALLBACK_CAUSE_WITHHELD = '; cause: [withheld: the lane reporter cause may have been cut before masking; the raw report copy has it]';
+export const FALLBACK_WITHHELD = 'file-level failure (no message from the reporter; its status, test outcomes or cause may have been cut before masking, so they are withheld here; the raw report copy has them)';
+
+/**
+ * The parser's fallback text, or any message opening like it, built only from fixed words. Its
+ * status words were cut at 40 characters and a lane reporter cause at 240 (with an ellipsis), both
+ * below the 400-character head bound, so a value cut there has no marker to find. Only the closed
+ * status vocabulary and the fixed "none found" sentence are kept; a cause is always withheld, and
+ * anything else gives the fixed FALLBACK_WITHHELD reason.
+ */
+function fallbackSummary(text: string): string {
+  const m = FALLBACK_BASE.exec(text);
+  if (!m) return FALLBACK_WITHHELD;
+  const words = [m[1], ...(m[2] === 'no test results' ? [] : m[2].split(', ').map(part => part.slice(part.indexOf(' ') + 1)))];
+  if (!words.every(word => FALLBACK_WORDS.has(word))) return FALLBACK_WITHHELD;
+  const rest = text.slice(m[0].length);
+  const whole = text.length < FAILURE_MESSAGE_MAX;
+  if (rest === '' && whole) return m[0];
+  if (rest === FALLBACK_NONE_FOUND && whole) return m[0] + FALLBACK_NONE_FOUND;
+  if (rest.startsWith('; cause: ')) return m[0] + FALLBACK_CAUSE_WITHHELD;
+  return FALLBACK_WITHHELD;
+}
+
+/**
+ * Named failure text (a test name, an assertion message, a suite or file-level message) with
+ * recognized credentials masked, for the private summary only. The parser bounded this text before
+ * it reaches here, and a value cut at a bound can be too short for any pattern to recognize, so:
+ * - kind 'tail' (an assertion message kept by boundedTail, at most failureFullChars): text that opens
+ *   like a cut notice, the parser's or an imitation, is withheld whole behind TAIL_WITHHELD (a cut can
+ *   leave a value or a key block's lost opening line anywhere in it). Other text is whole and is masked.
+ * - kind 'head' (a suite, file-level, first-failure or fallback message cut by the parser at
+ *   FAILURE_MESSAGE_MAX with no marker): the fallback, or text opening like it, is rebuilt from fixed
+ *   words only (fallbackSummary). Other text of exactly that length or more may stop mid-value, so its
+ *   last partial line (or, on one line, its last run of non-space characters and the spaces before it)
+ *   is dropped and HEAD_CUT_MARK added. A shorter text is whole and is only masked.
+ * - kind 'whole' (a test name, which the parser lists only when within its bound): masked only.
+ * Then private key blocks are masked by their markers (a BEGIN with no END masks to the end, an END
+ * whose BEGIN was cut away masks back to the start) and the shared scrubber runs; both fail closed,
+ * and any other fault withholds the text. Text already cut by the parser is never claimed safe beyond
+ * these recognized formats.
+ */
+export function maskedFailureText(text: string, kind: 'tail' | 'head' | 'whole'): string {
+  try {
+    let kept = text;
+    let suffix = '';
+    if (kind === 'tail' && CUT_NOTICE_LIKE.test(kept)) return TAIL_WITHHELD;
+    if (kind === 'head' && kept.startsWith(FALLBACK_PREFIX)) return fallbackSummary(kept);
+    if (kind === 'head' && kept.length >= FAILURE_MESSAGE_MAX) {
+      const newline = kept.lastIndexOf('\n');
+      kept = newline !== -1 ? kept.slice(0, newline) : kept.replace(/\s*\S*$/, '');
+      suffix = HEAD_CUT_MARK;
+    }
+    return scrubForStore(maskKeyBlocks(kept)).text + suffix;
+  } catch {
+    return MASK_FAILED;
+  }
+}
+
 const entryBytes = (entry: unknown): number => Buffer.byteLength(JSON.stringify(entry)) + 1;
 
 /**
@@ -184,8 +258,9 @@ export class FailureEvidence {
       if (!counts.failed) continue;
       const tests = counts.failedTests ?? [];
       if ((counts.assertionFailures ?? 0) > tests.length) this.truncated = true;
-      const messages: Array<{ lane: string; file: string; test?: string; message: string }> = tests.map(t => ({ lane, file, test: t.name, message: t.full }));
-      if (!tests.length || counts.fileLevelFailure) messages.push({ lane, file, test: undefined, message: counts.message ?? 'File failed without an assertion message' });
+      // Names and messages are masked into new entries; the parsed report is never changed.
+      const messages: Array<{ lane: string; file: string; test?: string; message: string }> = tests.map(t => ({ lane, file, test: maskedFailureText(t.name, 'whole'), message: maskedFailureText(t.full, 'tail') }));
+      if (!tests.length || counts.fileLevelFailure) messages.push({ lane, file, test: undefined, message: counts.message == null ? 'File failed without an assertion message' : maskedFailureText(counts.message, 'head') });
       for (const entry of messages) {
         const size = entryBytes(entry);
         // A named test failure outranks process output: when the budget is full, process entries
