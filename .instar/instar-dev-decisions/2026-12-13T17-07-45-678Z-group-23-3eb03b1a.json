@@ -1,0 +1,75 @@
+{
+  "ts": "2026-12-13T17:07:45.678Z",
+  "slug": "group-23-3eb03b1a",
+  "headCommit": "3eb03b1ae2314297c7c32740520d540de5236ff3",
+  "suggestedTier": 1,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 1,
+  "loc": 4,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/data/awareness/local-verify-failure-diagnostics.md"
+    ],
+    "addedLines": 4,
+    "deletedLines": 0
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from both groups. Parent Group 22: fold-call-positive-early-stop, test harness only, no self-triggered action; pre-push-discovery-timing, discovery emits one local timing line per invocation and triggers no retry or additional test run. This group: slack-pipeline-local-api-edge, test only, no self-triggered action; local-ci-test-parity audit (docs/audits, read by tests), documentation only, no self-triggered action; local-verify-failure-diagnostics-coverage, tests and instruction text only, its fixture starts only its own one-shot node children in a temporary folder."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Combined Group 23 tree: three separately reviewed members stacked on Group 22's unlanded head 3eb03b1a (stacking trial), each retaining its own records and reviews.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T17-06-16-000Z-group-23-3eb03b1a-fb02ddf6.json",
+      "hash": "0e66a0f0b3e75b14613c6f87b72b141c2296aedb",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-23-3eb03b1a.md",
+      "hash": "91f1b47674f0e827e315a133fe5ec4c6b7acc3cf",
+      "stagedHash": "91f1b47674f0e827e315a133fe5ec4c6b7acc3cf"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 60
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 536
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/data/awareness/local-verify-failure-diagnostics.md",
+        "added": 4,
+        "deleted": 0,
+        "baseBlob": null,
+        "stagedBlob": "bcae376b430ee4de431a676c4ef088fc7038050a"
+      }
+    ]
+  }
+}

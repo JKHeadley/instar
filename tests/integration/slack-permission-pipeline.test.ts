@@ -47,6 +47,23 @@ function createAdapter(stateDir: string, observer: SlackPermissionObserver): Sla
     } as never,
     stateDir,
   );
+  // The adapter's Slack Web API client is the network edge. Left real, every
+  // message made a users.info call (and fire-and-forget reaction calls) to
+  // slack.com with this fake token, so the file paid real network round trips
+  // and failed or slowed with the network. The pipeline under test is the
+  // permission path inside _handleMessage, so the edge answers locally: a name
+  // for users.info (the id, as Slack would resolve a cast member) and ok for
+  // the rest.
+  (adapter as unknown as { apiClient: { call: unknown } }).apiClient.call = async (
+    method: string,
+    params?: Record<string, unknown>,
+  ) => {
+    if (method === 'users.info') {
+      const id = String(params?.user ?? '');
+      return { ok: true, user: { id, name: id, is_bot: false } };
+    }
+    return { ok: true };
+  };
   adapter.onMessage(async () => {});
   adapter.setPermissionObserver(observer);
   return adapter;

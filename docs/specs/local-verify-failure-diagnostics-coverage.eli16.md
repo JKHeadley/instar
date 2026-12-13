@@ -1,0 +1,7 @@
+# Tests for what a failed verification run keeps
+
+When a local verification run fails, the kept checkout holds a private failure file and copies of the raw test reports, so the person investigating can see why without running the check again. That code landed in #4669, carried from the original #3739, but #3739's integration test, its end-to-end test, the shared test fixture they use and its short agent note were left behind.
+
+This change brings those four back, rewritten for the code that actually landed. The fixture runs the real verifier against a temporary folder, with small child processes that act like test runners: one where a test file fails because a setup hook never finished, one where every test passes but the process crashes afterwards, and one where everything passes. The tests check that the failure file keeps the right message or the crashed process's error output, that the raw reports are copied privately before the temporary reports are deleted, that a successful run keeps nothing, that the verifier's logs and its status page do not show the private details, and that a count of zero unhandled errors can still be told apart from a count that is unknown.
+
+The agent note tells agents where to look and how to read those details, and says plainly that test names and raw report copies are not masked, so the whole kept checkout stays private. No production code changes. The tests use only made-up data.

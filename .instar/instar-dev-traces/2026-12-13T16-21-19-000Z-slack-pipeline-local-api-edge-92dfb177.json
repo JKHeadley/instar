@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "slack-pipeline-local-api-edge",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T16:21:19.000Z",
+  "artifactPath": "upgrades/side-effects/slack-pipeline-local-api-edge.md",
+  "sideEffectsPath": "upgrades/side-effects/slack-pipeline-local-api-edge.md",
+  "artifactSha256": "4c23f9e8e203b7b37f60400bf099dddcd31462455f5ff4319414a7718d71602b",
+  "coveredFiles": [
+    "tests/integration/slack-permission-pipeline.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test fixture only, no shipped source changes: one integration test answers the Slack Web API client locally.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test fixture only; no src change and no self-triggered action"
+  }
+}
