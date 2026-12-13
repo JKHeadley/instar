@@ -73,12 +73,12 @@ describe('WaitingList', () => {
     expect(w.list.list()[0].live).toBe(false);
   });
 
-  it('stays bounded: past maxWaiters the longest-idle waiters are removed', () => {
+  it('refuses new requests at capacity without evicting an existing waiter', () => {
     const w = make();
-    for (let pr = 1; pr <= WAITING_LIST_LIMITS.maxWaiters + 3; pr++) { w.list.refused(pr); w.advance(1); }
+    for (let pr = 1; pr <= WAITING_LIST_LIMITS.maxWaiters; pr++) w.list.refused(pr);
+    expect(w.list.refused(WAITING_LIST_LIMITS.maxWaiters + 1)).toBeNull();
     expect(w.list.size()).toBe(WAITING_LIST_LIMITS.maxWaiters);
-    expect(w.list.get(1)).toBeNull();
-    expect(w.audits.filter((a) => a.reason === 'over-cap')).toHaveLength(3);
+    expect(w.list.get(1)).not.toBeNull();
   });
 
   it('restores with downtime added back; a stale waiter stays stale after a restart', () => {
@@ -91,5 +91,27 @@ describe('WaitingList', () => {
     const w2 = make(w.file, w.now() + 3 * 60 * MIN);
     w2.list.load();
     expect(w2.list.list().map((x) => [x.pr, x.live])).toEqual([[1, false], [2, true]]);
+  });
+  it('keeps the bound revision and explicit intent across a restart, and never drops an idle waiter', () => {
+    const w = make();
+    const head = { headSha: 'a'.repeat(40), baseRefName: 'main' };
+    expect(w.list.refused(5, head, true)).toMatchObject({ pr: 5, head, explicit: true });
+    w.advance(24 * 60 * MIN);
+    w.list.tick();
+    expect(w.list.get(5)).not.toBeNull();
+    const w2 = make(w.file, w.now() + MIN);
+    w2.list.load();
+    expect(w2.list.get(5)).toMatchObject({ pr: 5, head, explicit: true });
+    expect(w2.audits.some((a) => a.reason === 'idle')).toBe(false);
+  });
+
+  it('a new revision restarts the wait instead of inheriting the old place', () => {
+    const w = make();
+    w.list.refused(5, { headSha: 'a'.repeat(40), baseRefName: 'main' });
+    const first = w.list.get(5)!.firstRefusedAt;
+    w.advance(MIN);
+    const moved = w.list.refused(5, { headSha: 'b'.repeat(40), baseRefName: 'main' })!;
+    expect(moved.firstRefusedAt).toBe(first + MIN);
+    expect(moved.refusals).toBe(1);
   });
 });

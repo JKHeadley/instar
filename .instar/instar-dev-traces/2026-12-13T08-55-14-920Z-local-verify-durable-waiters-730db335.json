@@ -1,0 +1,30 @@
+{
+  "version": 2,
+  "slug": "local-verify-durable-waiters",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T08:55:14.920Z",
+  "artifactPath": "upgrades/side-effects/local-verify-durable-waiters.md",
+  "artifactSha256": "2e7144532930290405d8825aa4e7ddc5783292496cc66c17785b2bc892bd9cc4",
+  "coveredFiles": [
+    "docs/specs/local-verify-durable-waiters.eli16.md",
+    "src/localVerify/LocalVerifyService.ts",
+    "src/localVerify/operatorQueue.ts",
+    "src/localVerify/serviceSeams.ts",
+    "src/localVerify/waitingList.ts",
+    "tests/unit/localVerify/operatorHoldService.test.ts",
+    "tests/unit/localVerify/waitingList.test.ts",
+    "tests/unit/localVerify/waitingListService.test.ts",
+    "upgrades/next/local-verify-durable-waiters.md",
+    "upgrades/side-effects/local-verify-durable-waiters.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "The retry batch is bounded by the sweep size, interval, queue cap, line health and exact revision. It reuses ordinary admission."
+  }
+}
