@@ -1,0 +1,83 @@
+{
+  "ts": "2026-12-13T18:36:52.973Z",
+  "slug": "group-25-4afcaa84",
+  "headCommit": "4afcaa845c32de143e0ce3386e7e09c37c84f495",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 1,
+  "riskFloorReasons": [],
+  "belowFloor": false,
+  "files": 2,
+  "loc": 53,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "scripts/lib/pre-push-scope.mjs",
+      "scripts/pre-push-smoke.mjs"
+    ],
+    "addedLines": 50,
+    "deletedLines": 3
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member pre-push-candidate-listing: the hook runs once per push and starts no new action; it narrows the files one Vitest listing reads."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 25 tree: one separately reviewed push-gate change on 4afcaa84, retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T18-35-04-000Z-group-25-4afcaa84-ea45f442.json",
+      "hash": "f5f2c06da5fbb324e9a5ec0408b268a82ea6ca8c",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-25-4afcaa84.md",
+      "hash": "ad1c1ee5b090e08f10551360014d8c8ae4b6a4f6",
+      "stagedHash": "ad1c1ee5b090e08f10551360014d8c8ae4b6a4f6"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 31
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 18
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 353
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "scripts/lib/pre-push-scope.mjs",
+        "added": 39,
+        "deleted": 2,
+        "baseBlob": "68d8f6d10165000e140f30464ecfcc7928a14177",
+        "stagedBlob": "f597e73b8d4e15ae6d5608250ace7262e2b63af2"
+      },
+      {
+        "path": "scripts/pre-push-smoke.mjs",
+        "added": 11,
+        "deleted": 1,
+        "baseBlob": "2a1aaad9070c5112642df5e9ea15acad09dfd78e",
+        "stagedBlob": "6473b8b1287ec1e21a2e00653912d5641c799235"
+      }
+    ]
+  }
+}

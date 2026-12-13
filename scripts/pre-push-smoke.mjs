@@ -14,6 +14,7 @@ import {
   decideStaticSkip,
   failedTestFilesFromVitestJson,
   readSmokeLimits,
+  relatedCandidateTests,
   resolvePrePushBase,
   smokeListBase,
   summarizeVitestFilesOnlyJson,
@@ -202,7 +203,16 @@ if (direct) {
     process.exit(0);
   }
   // Related discovery transforms imports. Do it once and reuse the file list.
-  const filenames = listSmokeTests(['--changed', smokeListBase(base.ref)], { filesOnly: true });
+  // The static scan's candidate tests are passed as file filters, so Vitest transforms only
+  // their import graphs instead of the whole suite (about 150 s on 13 Dec 2026 for 7-10 files).
+  // No candidate, or a scan error, keeps the whole-suite listing.
+  let candidates = [];
+  try { candidates = relatedCandidateTests(changed); }
+  catch (err) { console.warn(`pre-push smoke: candidate scan failed (${err instanceof Error ? err.message : String(err)}); listing the whole suite.`); }
+  console.log(candidates.length > 0
+    ? `Local smoke: related listing over ${candidates.length} candidate test files from the import scan.`
+    : 'Local smoke: related listing over the whole suite (the import scan found no candidate).');
+  const filenames = listSmokeTests(['--changed', smokeListBase(base.ref), ...candidates.map(file => path.resolve(file))], { filesOnly: true });
   exitOnUnusableListing(filenames, { changed: changed.length });
   files = filenames.selected.files;
 }

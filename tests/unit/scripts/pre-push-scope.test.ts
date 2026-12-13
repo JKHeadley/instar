@@ -15,6 +15,7 @@ import {
   resolvePrePushBase,
   smokeListBase,
   estimateRelatedTestFiles,
+  relatedCandidateTests,
   evaluateStaticBreadth,
   STATIC_BREADTH_MARGIN,
   decideStaticSkip,
@@ -104,6 +105,67 @@ if (out) {
       expect(invocations.map(args => args[1])).toEqual(['list', 'list', 'run']);
       expect(invocations.filter(args => args.includes('--changed'))).toHaveLength(1);
       expect(invocations[0]).toContain('--filesOnly');
+      expect(invocations[1]).toContain(selected);
+      expect(invocations[2]).toContain(selected);
+    } finally {
+      SafeFsExecutor.safeRmSync(dir, { recursive: true, force: true, operation: 'pre-push-scope.test.ts:cleanup' });
+    }
+  }, 30_000);
+
+  it.skipIf(process.platform === 'win32')('passes the import-scan candidates to the single related listing as file filters', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instar-smoke-cli-'));
+    try {
+      const bin = path.join(dir, 'bin');
+      fs.mkdirSync(bin);
+      const selected = path.join(dir, 'tests/unit/one.test.ts');
+      const calls = path.join(dir, 'calls.jsonl');
+      fs.mkdirSync(path.join(dir, 'src/core'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'tests/unit'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'src/core/narrow.ts'), 'export const narrow = 1;\n');
+      fs.writeFileSync(selected, "import { narrow } from '../../src/core/narrow.js';\n");
+      fs.writeFileSync(path.join(dir, 'tests/unit/other.test.ts'), "import { x } from 'vitest';\n");
+      fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh
+case "$1 $2" in
+  'branch --show-current') echo 'fixture';;
+  'rev-parse --abbrev-ref') echo 'origin/main';;
+  'rev-parse --verify') echo 'base';;
+  'diff --name-only') echo 'src/core/narrow.ts';;
+  *) exit 1;;
+esac
+`, { mode: 0o755 });
+      fs.writeFileSync(path.join(bin, 'npx'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.SMOKE_FIXTURE_CALLS, JSON.stringify(args) + '\\n');
+const out = args.find(a => a.startsWith('--json='));
+if (out) {
+  const entry = { file: process.env.SMOKE_FIXTURE_SELECTED };
+  if (!args.includes('--filesOnly')) entry.name = 'fixture case';
+  fs.writeFileSync(out.slice(7), JSON.stringify([entry]));
+}
+`, { mode: 0o755 });
+      const script = fileURLToPath(new URL('../../../scripts/pre-push-smoke.mjs', import.meta.url));
+      const result = spawnSync(process.execPath, [script], {
+        cwd: dir,
+        encoding: 'utf8',
+        timeout: 20_000,
+        env: {
+          ...process.env,
+          PATH: [bin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+          SMOKE_FIXTURE_CALLS: calls,
+          SMOKE_FIXTURE_SELECTED: selected,
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const invocations = fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line) as string[]);
+      expect(invocations.map(args => args[1])).toEqual(['list', 'list', 'run']);
+      expect(invocations.filter(args => args.includes('--changed'))).toHaveLength(1);
+      expect(invocations[0]).toContain('--filesOnly');
+      // The listing is limited to the scan's candidate; an unrelated test is not passed.
+      // (macOS resolves the temp dir through /private, so match the path's tail.)
+      expect(invocations[0].some(a => a.endsWith('/tests/unit/one.test.ts'))).toBe(true);
+      expect(invocations[0].some(a => a.endsWith('other.test.ts'))).toBe(false);
+      expect(result.stdout).toContain('related listing over 1 candidate test files');
       expect(invocations[1]).toContain(selected);
       expect(invocations[2]).toContain(selected);
     } finally {
@@ -412,6 +474,46 @@ if (out) {
         'tests/unit/b.test.ts': "import '../../scripts/b.mjs';\n",
       };
       expect(estimateRelatedTestFiles(['scripts/lib/a.mts'], { files: Object.keys(t), readFile: (f: string) => t[f] }).testFiles).toBe(1);
+    });
+  });
+
+  describe('relatedCandidateTests (file filters for the related listing)', () => {
+    const tree: Record<string, string> = {
+      'src/core/leaf.ts': 'export const leaf = 1;\n',
+      'src/core/typesOnly.ts': 'export type T = number;\n',
+      'src/core/mid.ts': "import { leaf } from './leaf.js';\nexport const mid = leaf;\n",
+      'src/data/table.json': '{}',
+      'src/core/usesJson.ts': "import table from '../data/table.json';\nexport const t = table;\n",
+      'src/core/usesTypes.ts': "import { type T } from './typesOnly.js';\nexport const u: T = 1;\n",
+      'tests/unit/a.test.ts': "import { mid } from '../../src/core/mid.js';\n",
+      'tests/unit/mocked.test.ts': "vi.mock('../../src/core/leaf.js', () => ({ leaf: 2 }));\n",
+      'tests/unit/json.test.ts': "import { t } from '../../src/core/usesJson.js';\n",
+      'tests/unit/types.test.ts': "import { u } from '../../src/core/usesTypes.js';\n",
+      'tests/unit/unrelated.test.ts': "import { x } from 'vitest';\n",
+      'tests/helpers/setupUser.ts': "export { mid } from '../../src/core/mid.js';\n",
+      'tests/vitest-setup.ts': "import '../src/core/usesTypes.js';\n",
+    };
+    const opts = { files: Object.keys(tree).filter(f => !f.endsWith('.json')), readFile: (f: string) => tree[f] };
+
+    it('collects the reached test files, following vi.mock paths, and leaves unrelated tests out', () => {
+      expect(relatedCandidateTests(['src/core/leaf.ts'], opts).sort()).toEqual(['tests/unit/a.test.ts', 'tests/unit/mocked.test.ts']);
+    });
+
+    it('reaches importers of a changed non-source file such as JSON', () => {
+      expect(relatedCandidateTests(['src/data/table.json'], opts)).toEqual(['tests/unit/json.test.ts']);
+    });
+
+    it('lists a changed test file itself', () => {
+      expect(relatedCandidateTests(['tests/unit/unrelated.test.ts'], opts)).toEqual(['tests/unit/unrelated.test.ts']);
+    });
+
+    it('returns no candidates (whole-suite listing) when the walk reaches a setup file', () => {
+      // usesTypes is imported by tests/vitest-setup.ts, a dependency of every test.
+      expect(relatedCandidateTests(['src/core/usesTypes.ts'], opts)).toEqual([]);
+    });
+
+    it('returns no candidates (whole-suite listing) for a changed source outside src, tests and scripts', () => {
+      expect(relatedCandidateTests(['src/core/leaf.ts', 'packages/threadline-core/src/index.ts'], opts)).toEqual([]);
     });
   });
 
