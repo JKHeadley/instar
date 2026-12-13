@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "recovery-fixture-setup",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T09:35:57.000Z",
+  "artifactPath": "upgrades/side-effects/recovery-fixture-setup.md",
+  "sideEffectsPath": "upgrades/side-effects/recovery-fixture-setup.md",
+  "artifactSha256": "be32f9550a054f7c7a072d87a44a9dbec36ed3ccc72053c8a3f7cf83da2ce10b",
+  "coveredFiles": [
+    "tests/helpers/recoverySlotReuse.ts",
+    "tests/integration/recovery-installation-control-lifecycle.test.ts",
+    "tests/integration/recovery-installation-lifecycle.test.ts",
+    "tests/integration/recovery-installation-refusal-lifecycle.test.ts",
+    "tests/integration/recovery-installation-update-lifecycle.test.ts",
+    "tests/unit/recovery-slot-reuse.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Test fixtures only, no shipped source changes. Throughput concurred on exact source tree 36635f4a; the reviewed test code is byte-equal here on main 62c15b6d.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "test fixtures only; no src change and no self-triggered action"
+  }
+}

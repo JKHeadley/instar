@@ -43,7 +43,8 @@ if(j.includes('--paginate')&&/\\/files/.test(j)) out([[{filename:'scripts/x.mjs'
 const p=a[1]||'';
 if(/pulls\\/2302\\/files/.test(p)) out([{filename:'scripts/x.mjs'}]);
 if(/pulls\\/2302\\/commits/.test(p)) out([]);
-if(/pulls\\/2302$/.test(p)){const n=cnt('pr');out({head:{sha:st.HEAD},base:{ref:'main'},body:st.bodies[Math.min(n,st.bodies.length-1)],user:{login:'EchoOfDawn'},labels:[],created_at:'2026-12-01T00:00:00Z'});}
+if(/pulls\\?state=open&base=/.test(p)) out([[]]);
+if(/pulls\\/2302$/.test(p)){const n=cnt('pr');out({state:'open',head:{sha:st.HEAD,ref:'feature',repo:{full_name:'JKHeadley/instar'}},base:{ref:'main',repo:{full_name:'JKHeadley/instar'}},body:st.bodies[Math.min(n,st.bodies.length-1)],user:{login:'EchoOfDawn'},labels:[],created_at:'2026-12-01T00:00:00Z'});}
 if(/commits\\/main$/.test(p)) out({sha:'b'.repeat(40)});
 if(/contents\\/package.json/.test(p)) out({content:Buffer.from(JSON.stringify({files:['scripts']})).toString('base64'),encoding:'base64'});
 if(/STANDARDS-REGISTRY/.test(p)) out('# registry\\n');

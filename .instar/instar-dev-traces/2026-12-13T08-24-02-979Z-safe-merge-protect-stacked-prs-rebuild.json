@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "slug": "safe-merge-protect-stacked-prs",
+  "sessionId": "2f07883f-75d0-4459-b5e3-4fc0067c1733",
+  "timestamp": "2026-12-13T08:24:02.979Z",
+  "artifactPath": "upgrades/side-effects/safe-merge-protect-stacked-prs.md",
+  "artifactSha256": "3f50ca7eceed376e02fe2787c706c5a42028a7d598468958b2f9e2058d51a2e0",
+  "coveredFiles": [
+    "docs/specs/safe-merge-protect-stacked-prs.eli16.md",
+    "scripts/safe-merge.mjs",
+    "tests/integration/safe-merge-change-class-second-read.test.ts",
+    "tests/integration/safe-merge-no-checks-ran.test.ts",
+    "tests/unit/safe-merge-hardening.test.ts",
+    "upgrades/next/safe-merge-protect-stacked-prs.md",
+    "upgrades/side-effects/safe-merge-protect-stacked-prs.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Narrow branch lifecycle protection before the existing head-pinned merge; rebuild of PR #3924 on main 62c15b6d.",
+  "eli16Path": "docs/specs/safe-merge-protect-stacked-prs.eli16.md",
+  "sideEffectsPath": "upgrades/side-effects/safe-merge-protect-stacked-prs.md",
+  "secondPass": "not-required",
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "guard",
+    "reason": "Retargeting processes the initial dependent list once. Each update is confirmed and a final guard checks the parent before merging."
+  }
+}

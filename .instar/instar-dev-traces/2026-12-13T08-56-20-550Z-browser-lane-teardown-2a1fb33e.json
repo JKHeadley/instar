@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "slug": "browser-lane-teardown",
+  "sessionId": "aee46efe-1857-43c0-ad12-fe28313d16fc",
+  "timestamp": "2026-12-13T08:56:20.550Z",
+  "artifactPath": "upgrades/side-effects/browser-lane-teardown.md",
+  "artifactSha256": "74763d845fdd069f1881d2eb5320cd91871bc4b9710f59c98011db55e9cd52c0",
+  "coveredFiles": [
+    "tests/setup/browserLane.ts",
+    "tests/unit/browser-lane.test.ts",
+    "tests/unit/dashboard-viewport-scroll.test.ts",
+    "upgrades/side-effects/browser-lane-teardown.md"
+  ],
+  "phase": "complete",
+  "tier": 1,
+  "tierReasoning": "Independent review of the local rebuild for screening. No deployment or merge.",
+  "secondPass": true,
+  "reviewerConcurred": true
+}

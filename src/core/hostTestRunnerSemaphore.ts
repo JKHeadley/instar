@@ -2560,11 +2560,16 @@ export class HostTestRunnerSemaphore {
     return this.liveHoldersByLane(this.readHolders(), this.now()).suite.length >= ctx.suiteCap.cap;
   }
 
-  status(): ReturnType<HostTestRunnerSemaphore['statusUntimed']> {
-    return timedSync('hostTestRunner.status', () => this.statusUntimed());
+  /**
+   * `includeRecentEvents: false` is the capacity-only read for placement callers:
+   * holders, caps and saturation are unchanged, but the diagnostic event ledger is
+   * not opened (recentEvents and skipHistogram come back empty).
+   */
+  status(opts: { includeRecentEvents?: boolean } = {}): ReturnType<HostTestRunnerSemaphore['statusUntimed']> {
+    return timedSync('hostTestRunner.status', () => this.statusUntimed(opts));
   }
 
-  private statusUntimed(): {
+  private statusUntimed({ includeRecentEvents = true }: { includeRecentEvents?: boolean } = {}): {
     cap: number;
     targetedCap: number;
     posture: TestPosture;
@@ -2584,7 +2589,8 @@ export class HostTestRunnerSemaphore {
     const read = this.readHolders();
     const nowMs = this.now();
     const liveByLane = this.liveHoldersByLane(read, nowMs);
-    const recentEvents = readLedgerTail(this.paths, 50);
+    // Placement and capacity callers only need current holders and caps.
+    const recentEvents = includeRecentEvents ? readLedgerTail(this.paths, 50) : [];
     let nextSuiteClass: 'ordinary' | 'merge-gate' | 'unknown' = 'unknown';
     if (this.turnHistoryEligible(ctx) && read.turn &&
         resolveAlternatingSuiteTurns(ctx.tuning.file?.alternatingSuiteTurns) !== 'off') {

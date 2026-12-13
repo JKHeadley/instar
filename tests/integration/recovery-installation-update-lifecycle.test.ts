@@ -1,6 +1,8 @@
 // This suite, recovery-installation-lifecycle.test.ts, recovery-installation-control-lifecycle.test.ts and recovery-installation-refusal-lifecycle.test.ts
 // intentionally own independent hoisted mocks and fresh per-case runtimes. Keep fixture setup identical.
-import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+// Each case still gets its own slot folder; tests/helpers/recoverySlotReuse.ts only spares a repeat of the
+// real build and smoke start for byte-identical inputs, and production verifies every copy in full.
+import {afterAll,afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';import {pathToFileURL} from 'node:url';
 
 const host=vi.hoisted(()=>({loaded:new Map<string,{file:string;content:string}>(),calls:[] as Array<{args:string[];holdPresent:boolean}>,failBootstrap:'',eioBootstrap:'',failPrint:'',home:'',holdFile:'',ownedNode:''}));
@@ -50,11 +52,16 @@ const SLOT_SMOKE_TEST_TIMEOUT_MS=90_000;
 vi.mock('../../src/recovery/RecoveryRuntimeSlot.js',async importOriginal=>{
  const actual=await importOriginal<typeof import('../../src/recovery/RecoveryRuntimeSlot.js')>();
  const {execFileSync}=await import('node:child_process');
- return{...actual,prepareRecoveryRuntimeSlot:(entrypoint:string,stateDir:string)=>{
-  if(!host.ownedNode)throw new Error('protected fixture interpreter missing');
+ const {recoverySlotReuse}=await import('../helpers/recoverySlotReuse.js');
+ // The real builder, smoke start included. It runs once per distinct input in this file.
+ const build=(entrypoint:string,stateDir:string)=>{
   const code=`const {prepareRecoveryRuntimeSlot}=await import(process.argv[1]);process.stdout.write(JSON.stringify(prepareRecoveryRuntimeSlot(process.argv[2],process.argv[3],{smokeTimeoutMs:Number(process.argv[4])})));`;
   return JSON.parse(execFileSync(host.ownedNode,['--input-type=module','-e',code,pathToFileURL(path.resolve('dist/recovery/RecoveryRuntimeSlot.js')).href,entrypoint,stateDir,String(SLOT_SMOKE_TEST_TIMEOUT_MS)],{
    encoding:'utf8',timeout:180_000,maxBuffer:16384,stdio:['ignore','pipe','pipe'],cwd:host.home,env:{HOME:host.home,PATH:'/usr/bin:/bin',NODE_PATH:''}}));
+ };
+ return{...actual,prepareRecoveryRuntimeSlot:(entrypoint:string,stateDir:string)=>{
+  if(!host.ownedNode)throw new Error('protected fixture interpreter missing');
+  return recoverySlotReuse.prepare({entrypoint,stateDir,interpreter:host.ownedNode,build,verifyInstalled:actual.prepareRecoveryRuntimeSlot,capacity:actual.RECOVERY_RUNTIME_SLOT_CAPACITY});
  }};
 });
 
@@ -67,6 +74,7 @@ import {loadRecoveryConfig,LaunchdRecoveryControl,RecoveryEngine,type RecoveryHo
 import {recoveryKeyPair,signRecovery,OFFLINE_LEASE_MS,type RecoveryCertificate,type RecoveryCheckpoint,type RecoveryEnvelope} from '../../src/recovery/RecoveryProtocol.js';
 import {SafeFsExecutor} from '../../src/core/SafeFsExecutor.js';
 import {endBodyTiming,startSetupTiming} from '../helpers/phaseTiming.js';
+import {noteSlotTiming,recoverySlotReuse} from '../helpers/recoverySlotReuse.js';
 import {installBootWrapper} from '../../src/commands/setup.js';
 
 function sshPublicKey():string{
@@ -108,9 +116,10 @@ describe('production recovery enrollment and persistent installation lifecycle',
   certificate=signRecovery<RecoveryCertificate>({domain:'instar-recovery-certificate-v1',agentId,publicKey:signer.publicKey,generation:1,issuedAt:now-1000,expiresAt:now+30*OFFLINE_LEASE_MS},root.privateKey);
   checkpoint=signRecovery<RecoveryCheckpoint>({domain:'instar-recovery-checkpoint-v1',agentId,targetMachineId:machineId,challenge:prepared.challenge,version:1,issuedAt:now,expiresAt:now+OFFLINE_LEASE_MS,principals:[{machineId:'peer',pairingEpoch:42,generation:1,sshPublicKey:peerSsh.publicKey,relayPublicKey:peerRelay.publicKey}],revoked:[]},signer.privateKey);
   advert=signRecovery<RecoveryEnrollmentAdvert>({domain:'instar-recovery-enrollment-v1',agentId,machineId:'peer',generation:1,sshPublicKey:peerSsh.publicKey,relayPublicKey:peerRelay.publicKey,sshClientPublicKey:sshPublicKey(),ssh:{host:'192.0.2.11',port:22,username:'fixture-peer',hostFingerprint:'a'.repeat(64)},relayUrl:'https://recovery.invalid',issuedAt:now,expiresAt:now+300000},peerMachine.privateKey);
-  setupDone();
+  setupDone();noteSlotTiming(ctx.task,'setup');
  });
- afterEach((ctx)=>{endBodyTiming(ctx.task);Object.defineProperty(process,'platform',platformDescriptor);vi.restoreAllMocks();SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'recovery-installation-lifecycle.test:cleanup'});});
+ afterAll(()=>{recoverySlotReuse.dispose();});
+ afterEach((ctx)=>{endBodyTiming(ctx.task);noteSlotTiming(ctx.task,'body');Object.defineProperty(process,'platform',platformDescriptor);vi.restoreAllMocks();SafeFsExecutor.safeRmSync(directory,{recursive:true,force:true,operation:'recovery-installation-lifecycle.test:cleanup'});});
  const grantLines=()=>fs.readFileSync(path.join(host.home,'.ssh','authorized_keys'),'utf8');
  const planFile=(label:string)=>path.join(host.home,'Library','LaunchAgents',label+'.plist');
  const prepareNext=async(next:string)=>{const updated=new RecoveryEnrollment({...((enrollment as unknown as {o:ConstructorParameters<typeof RecoveryEnrollment>[0]}).o),entrypoint:next});await updated.prepare();config=loadRecoveryConfig(configFile);return config;};

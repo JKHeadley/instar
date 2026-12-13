@@ -136,9 +136,35 @@ export async function acquireBrowserLane(o: BrowserLaneOptions = {}): Promise<()
   return () => { if (readHolder(lockPath) === me) removeLock(lockPath); };
 }
 
-/** Hold the browser lane for the whole calling test file. Call once, at top level. */
+/**
+ * Hold the browser lane for the whole calling test file. Call once, at top level.
+ * The lane is given back at afterAll, or when the process exits without reaching it.
+ * No signal handler is installed: a runner that catches SIGINT/SIGTERM to cancel keeps
+ * the lane through its own teardown, and a worker killed outright leaves a lock whose
+ * dead pid the next waiter takes over (holderIsStale).
+ */
 export function useBrowserLane(): void {
-  let release: (() => void) | null = null;
-  beforeAll(async () => { release = await acquireBrowserLane(); }, BROWSER_LANE_WAIT_MS + 30_000);
-  afterAll(() => { release?.(); release = null; });
+  let teardown: (() => void) | null = null;
+  beforeAll(async () => {
+    teardown = holdUntilTeardown(await acquireBrowserLane());
+  }, BROWSER_LANE_WAIT_MS + 30_000);
+  afterAll(() => { teardown?.(); teardown = null; });
+}
+
+type ExitProcess = Pick<NodeJS.Process, 'once' | 'removeListener'>;
+
+/**
+ * Keep a taken lane until teardown or process exit, whichever comes first, and release
+ * it once. Returns the teardown (the afterAll path), which also removes the exit listener.
+ */
+export function holdUntilTeardown(release: () => void, proc: ExitProcess = process): () => void {
+  let held = true;
+  const releaseOnce = () => {
+    if (!held) return;
+    held = false;
+    proc.removeListener('exit', releaseOnce);
+    release();
+  };
+  proc.once('exit', releaseOnce);
+  return releaseOnce;
 }
