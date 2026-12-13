@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "group-32-d76369d0",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T22:51:15.000Z",
+  "artifactPath": "upgrades/side-effects/group-32-d76369d0.md",
+  "sideEffectsPath": "upgrades/side-effects/group-32-d76369d0.md",
+  "artifactSha256": "efbf3c5a88aace33cd92f9bee2eee5a98a246d5a7389f0e2627005cfe6d65eeb",
+  "coveredFiles": [
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/integration/codex-dangerous-command-block.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-gh-pr-merge-gate.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "Group 32 tree: one separately reviewed change on d76369d0 (the dangerous-command guard fails closed), retaining its own record and review.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member: the guard refuses an unreadable command once with a reason; nothing starts, retries or repeats."
+  }
+}

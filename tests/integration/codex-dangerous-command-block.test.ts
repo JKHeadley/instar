@@ -100,9 +100,10 @@ describe('Codex dangerous-command-guard (stdin payload)', () => {
     expect(res.status).toBe(2);
   });
 
-  it('empty/garbage stdin does not crash or false-block — exit 0', () => {
+  it('garbage stdin does not crash; it is refused with a reason (fail closed) — exit 2', () => {
     const res = spawnSync('bash', [guard], { input: 'not json', cwd: dir, encoding: 'utf-8', env: { ...process.env, CLAUDE_PROJECT_DIR: '' } });
-    expect(res.status).toBe(0);
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain('could not read this command');
   });
 
   const words = {

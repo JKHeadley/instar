@@ -1,0 +1,94 @@
+{
+  "ts": "2026-12-13T22:54:50.473Z",
+  "slug": "group-32-d76369d0",
+  "headCommit": "d76369d062df540e56da2888ba2788ecd576892a",
+  "suggestedTier": 2,
+  "declaredTier": 2,
+  "riskFloor": 2,
+  "riskFloorReasons": [
+    "irreversibility: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator",
+    "migration / fleet-rollout surface: src/core/PostUpdateMigrator.ts touches PostUpdateMigrator (fleet migration machinery)"
+  ],
+  "belowFloor": false,
+  "files": 3,
+  "loc": 1508,
+  "scope": {
+    "basis": "staged-in-scope-paths-including-deleted",
+    "files": [
+      "src/commands/init.ts",
+      "src/core/PostUpdateMigrator.ts",
+      "src/templates/hooks/dangerous-command-guard.sh"
+    ],
+    "addedLines": 1401,
+    "deletedLines": 107
+  },
+  "causalAutopsy": null,
+  "classClosure": {
+    "defectClass": "unbounded-self-action",
+    "closure": "n/a",
+    "reason": "carried from the member: the guard refuses an unreadable command once with a reason; nothing starts, retries or repeats."
+  },
+  "verdict": "pass",
+  "judgment": {
+    "version": 1,
+    "tierReasoning": "Group 32 tree: one separately reviewed change on d76369d0 (the dangerous-command guard fails closed), retaining its own record and review.",
+    "trace": {
+      "path": ".instar/instar-dev-traces/2026-12-13T22-51-15-000Z-group-32-d76369d0-9325c8c7.json",
+      "hash": "0261192379431e601573c6f619eb59e5664a7c2e",
+      "staged": true
+    },
+    "traceDiffers": false,
+    "artifact": {
+      "path": "upgrades/side-effects/group-32-d76369d0.md",
+      "hash": "e49fbfd4f58b283840951bf0243f4d6f6b696915",
+      "stagedHash": "e49fbfd4f58b283840951bf0243f4d6f6b696915"
+    },
+    "spec": null,
+    "template": "5a833a6f995f029522eae1837c4308a17cc5dc7f",
+    "headings": {
+      "1. Over-block": "missing",
+      "2. Under-block": "missing",
+      "3. Level-of-abstraction fit": "missing",
+      "4. Signal vs authority compliance": "missing",
+      "4b. Judgment-point check": "missing",
+      "5. Interactions": "missing",
+      "6. External surfaces": "missing",
+      "7. Multi-machine posture": {
+        "present": true,
+        "chars": 43
+      },
+      "8. Rollback cost": {
+        "present": true,
+        "chars": 58
+      },
+      "Second-pass review": {
+        "present": true,
+        "chars": 277
+      }
+    },
+    "secondPassStatus": "required-concurred",
+    "perFileLines": [
+      {
+        "path": "src/commands/init.ts",
+        "added": 674,
+        "deleted": 53,
+        "baseBlob": "c52be66210d13eba142309ef661e33349bc132c2",
+        "stagedBlob": "0422c626d7a4c644fd3432b0af7087b3da9710b6"
+      },
+      {
+        "path": "src/core/PostUpdateMigrator.ts",
+        "added": 676,
+        "deleted": 54,
+        "baseBlob": "1a6bf57162a8978851967d7e1487a13a39e97f4c",
+        "stagedBlob": "f6ed2f91cae5162a58605a76716386aef77627d4"
+      },
+      {
+        "path": "src/templates/hooks/dangerous-command-guard.sh",
+        "added": 51,
+        "deleted": 0,
+        "baseBlob": "76681aced0962d9b9bca228cfd653dfd7eb2f0e8",
+        "stagedBlob": "7562a79f98b0130aa99b028d27c80493eb66acc1"
+      }
+    ]
+  }
+}

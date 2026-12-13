@@ -1,0 +1,27 @@
+{
+  "version": 2,
+  "slug": "dangerous-command-guard-fail-closed",
+  "sessionId": "1f5c67b9-9627-4871-bc37-9be7b786df0a",
+  "timestamp": "2026-12-13T22:50:18.780Z",
+  "artifactPath": "upgrades/side-effects/dangerous-command-guard-fail-closed.md",
+  "artifactSha256": "c5568f0175d199a62739780a9449e227fb4de8c0e8bc798e53c4df1e8ce9b03a",
+  "specPath": "docs/specs/dangerous-command-guard-fail-closed.md",
+  "coveredFiles": [
+    "docs/specs/dangerous-command-guard-fail-closed.eli16.md",
+    "docs/specs/dangerous-command-guard-fail-closed.md",
+    "docs/specs/reports/dangerous-command-guard-fail-closed-convergence.md",
+    "src/commands/init.ts",
+    "src/core/PostUpdateMigrator.ts",
+    "src/templates/hooks/dangerous-command-guard.sh",
+    "tests/integration/codex-dangerous-command-block.test.ts",
+    "tests/unit/dangerous-command-guard-fail-closed.test.ts",
+    "tests/unit/dangerous-command-guard-gh-pr-merge-gate.test.ts",
+    "upgrades/next/dangerous-command-guard-fail-closed.md",
+    "upgrades/side-effects/dangerous-command-guard-fail-closed.md"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "The shipped dangerous-command guard refuses, instead of allowing, when its input is unreadable, empty or carries a null level (all three copies); in the init and migrator copies its merge gate also refuses quoted operators and a hidden --admin. Reverting the commit restores the old guard.",
+  "secondPass": "true",
+  "reviewerConcurred": true
+}

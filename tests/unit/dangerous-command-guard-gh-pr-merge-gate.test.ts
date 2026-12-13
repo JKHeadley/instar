@@ -49,7 +49,8 @@ function readInitGuard(): string {
 describe('dangerous-command-guard.sh: gh pr merge gate is present in both writers', () => {
   it('PostUpdateMigrator.getDangerousCommandGuard contains the gh pr merge gate', () => {
     const guard = renderMigratorGuard();
-    expect(guard).toMatch(/gh \+pr \+merge/);
+    expect(guard).toContain('DCG_MERGE_SCAN');
+    expect(guard).toContain('INSTAR_MERGE_PY');
     expect(guard).toContain('--auto');
     expect(guard).toContain('watch-exit-merge');
     expect(guard).not.toMatch(/^\+$/m);
@@ -58,7 +59,8 @@ describe('dangerous-command-guard.sh: gh pr merge gate is present in both writer
 
   it('init.ts installHooks inline copy contains the gh pr merge gate', () => {
     const guard = readInitGuard();
-    expect(guard).toMatch(/gh \+pr \+merge/);
+    expect(guard).toContain('DCG_MERGE_SCAN');
+    expect(guard).toContain('INSTAR_MERGE_PY');
     expect(guard).toContain('--auto');
     expect(guard).toContain('watch-exit-merge');
     expect(guard).not.toMatch(/^\+$/m);
@@ -125,7 +127,7 @@ describe('dangerous-command-guard.sh: gh pr merge runtime behavior', () => {
       checks: [{ name: 'Unit Tests (node 20, shard 1/4)', state: 'FAILURE' }, { name: 'verify', state: 'SUCCESS' }],
       prNum: 999,
     });
-    const r = runGuard('gh pr merge 999 --squash');
+    const r = runGuard('gh pr merge 999 -R o/r --squash');
     expect(r.code, `expected exit 2 (BLOCKED), got code=${r.code} stderr=${r.stderr}`).toBe(2);
     expect(r.stderr).toContain('non-passing checks');
     expect(r.stderr).toContain('FAILURE');
@@ -136,7 +138,7 @@ describe('dangerous-command-guard.sh: gh pr merge runtime behavior', () => {
       checks: [{ name: 'Unit Tests', state: 'PENDING' }, { name: 'Build', state: 'SUCCESS' }],
       prNum: 999,
     });
-    const r = runGuard('gh pr merge 999 --squash');
+    const r = runGuard('gh pr merge 999 -R o/r --squash');
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('PENDING');
   });
@@ -150,7 +152,7 @@ describe('dangerous-command-guard.sh: gh pr merge runtime behavior', () => {
       ],
       prNum: 999,
     });
-    const r = runGuard('gh pr merge 999 --squash');
+    const r = runGuard('gh pr merge 999 -R o/r --squash');
     expect(r.code, `expected exit 0 (ALLOWED), got code=${r.code} stderr=${r.stderr}`).toBe(0);
     expect(r.stderr).not.toContain('non-passing');
   });
@@ -164,7 +166,7 @@ describe('dangerous-command-guard.sh: gh pr merge runtime behavior', () => {
       ],
       prNum: 999,
     });
-    const r = runGuard('gh pr merge 999 --squash');
+    const r = runGuard('gh pr merge 999 -R o/r --squash');
     expect(r.code).toBe(0);
   });
 
@@ -175,7 +177,7 @@ describe('dangerous-command-guard.sh: gh pr merge runtime behavior', () => {
       checks: [{ name: 'Unit Tests', state: 'FAILURE' }],
       prNum: 999,
     });
-    const r = runGuard('gh pr merge 999 --auto --squash');
+    const r = runGuard('gh pr merge 999 -R o/r --auto --squash');
     expect(r.code, `expected exit 0 when --auto is passed, got code=${r.code} stderr=${r.stderr}`).toBe(0);
   });
 
@@ -202,13 +204,21 @@ describe('dangerous-command-guard.sh: gh pr merge runtime behavior', () => {
     expect(r.code, '--admin must not bypass the gate when checks are red').toBe(2);
   });
 
-  it('BLOCKS when invoked without a PR number, using current-branch PR resolution', () => {
+  it('BLOCKS when invoked without a PR number (the current-branch PR is not resolved from the folder any more)', () => {
     installMockGh({
-      checks: [{ name: 'Unit Tests', state: 'FAILURE' }],
-      prNum: 42, // gh pr view returns 42 as current PR
+      checks: [{ name: 'Unit Tests', state: 'SUCCESS' }],
+      prNum: 42,
     });
     const r = runGuard('gh pr merge --squash');
     expect(r.code).toBe(2);
-    expect(r.stderr).toContain('PR #42');
+    expect(r.stderr).toContain('name the PR by number');
+  });
+
+  it('BLOCKS --admin even when checks are green (it bypasses branch protection)', () => {
+    installMockGh({ checks: [{ name: 'Unit Tests', state: 'SUCCESS' }], prNum: 539 });
+    const r = runGuard('gh pr merge 539 -R o/r --admin --squash');
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('--admin');
+    expect(runGuard('gh pr merge 539 -R o/r --admin --auto --squash').code).toBe(2);
   });
 });
