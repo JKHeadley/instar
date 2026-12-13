@@ -16,6 +16,7 @@ import { DegradationReporter } from '../DegradationReporter.js';
 import { featureEvidence } from '../FeatureEvidenceLog.js';
 import type { RopeResultRecorder } from '../../server/poolPeerFetch.js';
 import { readPeerDiskStatus, type DiskStewardPeer } from './peerRead.js';
+import { readFreeSpace } from './freeSpace.js';
 
 export const DISK_TOPIC_NAME = 'Disk space (all machines)';
 export const DISK_TOPIC_STATE_KEY = 'agent-disk-topic';
@@ -120,10 +121,9 @@ export function createDiskSteward(input: DiskStewardWiringInput): { steward: Dis
     agentHome: input.agentHome,
     stateFile: path.join(stewardDir, `${input.machineId}.json`),
     now: () => Date.now(),
-    statfs: () => {
-      try { const s = fs.statfsSync(input.agentHome); return { free: Number(s.bavail) * Number(s.bsize), total: Number(s.blocks) * Number(s.bsize) }; }
-      catch { return null; } // @silent-fallback-ok — reported by the steward as a degradation
-    },
+    // macOS counts purgeable space (local Time Machine snapshots, system caches) as free for the
+    // levels; plain statfs free space is kept alongside and used whenever that read is unavailable.
+    statfs: () => readFreeSpace(input.agentHome),
     isHolder: input.isHolder,
     runner,
     pruneEnabled: () => dsCfg().prune?.enabled === true,

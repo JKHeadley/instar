@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "slug": "principal-coherence-teardown",
+  "sessionId": "5aefd2e3-264b-4c99-b85a-2635a5bad1f9",
+  "timestamp": "2026-12-13T07:22:36.000Z",
+  "artifactPath": "upgrades/side-effects/principal-coherence-teardown.md",
+  "sideEffectsPath": "upgrades/side-effects/principal-coherence-teardown.md",
+  "artifactSha256": "50a5447978d991b4f5be11012f5a1cfadf280fab6837297cee0365fc7cdde84f",
+  "coveredFiles": [
+    "tests/integration/principal-coherence-signal.test.ts"
+  ],
+  "phase": "complete",
+  "tier": 2,
+  "tierReasoning": "A narrow correction with a named, proven cause from a Studio main check; one non-author read.",
+  "secondPass": true,
+  "reviewerConcurred": true,
+  "classClosure": {
+    "defectClass": "novel",
+    "closure": "n/a",
+    "reason": "a named race fixed at its source, with a regression test"
+  }
+}

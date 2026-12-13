@@ -19,14 +19,15 @@ import {buildWriteDomainRegistry} from '../../src/core/WriteDomainRegistry.js';
 import {FencedLease} from '../../src/core/FencedLease.js';
 import {sign} from '../../src/core/MachineIdentity.js';
 import {SafeFsExecutor} from '../../src/core/SafeFsExecutor.js';
+import {closeFixtureServer,holdFixtureSocketsOpen} from '../helpers/fixtureSockets.js';
 const directories:string[]=[],servers:Server[]=[],cleanups:Array<()=>void>=[];
-afterEach(async()=>{for(const s of servers.splice(0))await new Promise<void>(resolve=>s.close(()=>resolve()));for(const c of cleanups.splice(0).reverse())c();for(const dir of directories.splice(0))SafeFsExecutor.safeRmSync(dir,{recursive:true,force:true,operation:'graph-source-cold-recovery-cleanup'});});
+afterEach(async()=>{for(const s of servers.splice(0))await closeFixtureServer(s);for(const c of cleanups.splice(0).reverse())c();for(const dir of directories.splice(0))SafeFsExecutor.safeRmSync(dir,{recursive:true,force:true,operation:'graph-source-cold-recovery-cleanup'});});
 async function beforeWriterDisappears(){
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'graph-cold-source-'));directories.push(dir);
  const f=replicationFixture(),now=Date.parse('2026-11-05T08:07:00Z');
  const {app,service}=createGraphWitnessServer({databasePath:path.join(dir,'independent-witness.sqlite'),witnessId:f.membership.witnessId,failureDomain:f.membership.failureDomain,signingPrivateKey:f.witness.privateKey,
   enrollments:{echo:{ownerPublicKey:f.owner.publicKey.export({type:'spki',format:'pem'}).toString(),bearerToken:'cold-recovery-transport-only-credential'}},installedFailureDomains:['origin','survivor'],now:()=>now});cleanups.push(()=>service.close());
- const server=await new Promise<Server>(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});servers.push(server);const address=server.address();if(!address||typeof address==='string')throw new Error('fixture-address');
+ const server=await new Promise<Server>(resolve=>{const s=holdFixtureSocketsOpen(app.listen(0,'127.0.0.1',()=>resolve(s)));});servers.push(server);const address=server.address();if(!address||typeof address==='string')throw new Error('fixture-address');
  const clientOptions:GraphWitnessClientOptions={baseUrl:`http://127.0.0.1:${address.port}`,agentId:'echo',bearerToken:'cold-recovery-transport-only-credential',witnessId:f.membership.witnessId,
   witnessPublicKey:f.witness.publicKey.export({type:'spki',format:'pem'}).toString(),ownerPublicKey:f.owner.publicKey.export({type:'spki',format:'pem'}).toString(),expectedFailureDomain:f.membership.failureDomain,allowLoopbackHttpForTests:true};
  const client=new GraphWitnessClient(clientOptions);await client.verifyRemote();await client.registerMembership(f.membership);

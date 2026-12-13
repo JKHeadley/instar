@@ -13,6 +13,7 @@ import {sealGraphBundle} from '../../src/core/GraphWitnessCrypto.js';
 import {canonicalHash,signGraphRecord,GRAPH_SIGNATURE_DOMAINS as D} from '../../src/core/GraphWitnessTypes.js';
 import {SafeFsExecutor} from '../../src/core/SafeFsExecutor.js';
 import {replicationFixture} from '../unit/conversation-graph-replication.fixtures.js';
+import {closeFixtureServer,holdFixtureSocketsOpen} from '../helpers/fixtureSockets.js';
 const dirs:string[]=[];const closers:Array<()=>Promise<void>>=[];
 async function directory(){const dir=await fs.mkdtemp(path.join(os.tmpdir(),'witness-only-source-'));dirs.push(dir);return dir;}
 afterEach(async()=>{for(const close of closers.splice(0).reverse())await close();for(const dir of dirs.splice(0))SafeFsExecutor.safeRmSync(dir,{recursive:true,force:true,operation:'witness-only-recovery-test-cleanup'});});
@@ -25,8 +26,12 @@ async function saveThenLoseWriter(){
  const config={databasePath,witnessId:f.membership.witnessId,failureDomain:f.membership.failureDomain,signingPrivateKey:f.witness.privateKey,
   enrollments:{echo:{ownerPublicKey:publicPem(f.owner.publicKey),bearerToken:'witness-only-recovery-transport'}},installedFailureDomains:['installed-fleet'],now:()=>Date.parse('2026-11-05T08:07:00Z')};
  let runtime=createGraphWitnessServer(config);runtime.service.registerMembership(f.membership);let server:Server;
- async function listen(){server=runtime.app.listen(0,'127.0.0.1');await new Promise<void>(resolve=>server.once('listening',resolve));return `http://127.0.0.1:${(server.address() as {port:number}).port}`;}
- let baseUrl=await listen();const clientOptions={agentId:'echo',bearerToken:config.enrollments.echo.bearerToken,witnessId:config.witnessId,witnessPublicKey:publicPem(f.witness.publicKey),ownerPublicKey:publicPem(f.owner.publicKey),expectedFailureDomain:config.failureDomain,allowLoopbackHttpForTests:true};
+ async function listen(){server=holdFixtureSocketsOpen(runtime.app.listen(0,'127.0.0.1'));await new Promise<void>(resolve=>server.once('listening',resolve));return `http://127.0.0.1:${(server.address() as {port:number}).port}`;}
+ let baseUrl=await listen();
+ // Registered at the first listen and read at cleanup time, so it closes whichever listener and runtime are current,
+ // including after the restart below, and the first listener cannot escape cleanup if a later step throws.
+ closers.push(async()=>{await closeFixtureServer(server);runtime.service.close();});
+ const clientOptions={agentId:'echo',bearerToken:config.enrollments.echo.bearerToken,witnessId:config.witnessId,witnessPublicKey:publicPem(f.witness.publicKey),ownerPublicKey:publicPem(f.owner.publicKey),expectedFailureDomain:config.failureDomain,allowLoopbackHttpForTests:true};
  const application=crypto.randomBytes(4096),applicationHash=canonicalHash(application.toString('base64url'));const record=f.record();
  const envelope=encodeGraphSourceEnvelope(record.coreType,record.core,record.authorizationProof,application);application.fill(0);
  record.encryptedSourceBundle=sealGraphBundle(envelope,f.membership.members,record.packet);envelope.fill(0);record.packet.sourceBundleHash=canonicalHash(record.encryptedSourceBundle);record.packetSignature=signGraphRecord(D.packet,record.packet,f.members[0].signing.privateKey);
@@ -37,8 +42,7 @@ async function saveThenLoseWriter(){
  SafeFsExecutor.safeRmSync(writerDirectory,{recursive:true,force:true,operation:'witness-only-recovery-simulate-original-writer-loss'});
  // Force the managed witness to recover its original signature from durable
  // disk too, rather than returning anything retained in the accepting call.
- await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));runtime.service.close();runtime=createGraphWitnessServer(config);baseUrl=await listen();
- closers.push(async()=>{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));runtime.service.close();});
+ await closeFixtureServer(server!);runtime.service.close();runtime=createGraphWitnessServer(config);baseUrl=await listen();
  return {writerDirectory,survivorOptions,key,packetSignatureHash,coreHash,applicationHash,client:new GraphWitnessClient({...clientOptions,baseUrl})};
 }
 describe('Saved source continuity from independent witness only',()=>{

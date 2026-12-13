@@ -231,8 +231,9 @@ export class SyncCallRecorder {
     this.target = null;
   }
 
-  stats(): { writes: number; dropped: number; faults: number } {
-    return { writes: this.writes, dropped: this.dropped, faults: this.faults };
+  /** `pending`: places still held by a line whose write has not settled (read-only). */
+  stats(): { writes: number; dropped: number; faults: number; pending: number } {
+    return { writes: this.writes, dropped: this.dropped, faults: this.faults, pending: this.window.child.pending + this.window.timed.pending };
   }
 
   /** The monotonic start. A clock that throws must never stop the measured work. */

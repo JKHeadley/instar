@@ -134,7 +134,7 @@ describe('timedSync through the real writer', () => {
     expect(depth).toBe(1); // the inner call found the one place taken, and formatted nothing
     expect(rec.stats().dropped).toBe(1);
     release();
-    await until(() => rows().length === 1);
+    await until(() => rows().length === 1 && rec!.stats().pending === 0); // the bytes are readable before the write settles and frees the place
     timedSync('X.after', () => 1); // and the place is given back
     await until(() => rows().some((r) => r.cmd === 'X.after'));
     expect(rows().map((r) => r.cmd)).toEqual(['X.outer', 'X.after']);
